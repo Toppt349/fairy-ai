@@ -64,10 +64,12 @@ def stylesheet(p: Palette) -> str:
         QWidget#settingsFields {{ background: {p.shell}; }}
         QWidget#islandReply {{
             background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.hero_start},stop:1 {p.surface});
-            border: 1px solid {p.line}; border-radius: 13px;
+            border: 1px solid {p.line}; border-left: 2px solid {p.violet}; border-radius: 14px;
         }}
         QLabel#islandReplyTitle {{ color: {p.accent}; font-size: 13px; font-weight: 700; }}
         QTextEdit#islandReplyBody {{ background: transparent; border: none; }}
+        QLineEdit#islandPrompt {{ background: {p.shell}; border-radius: 12px; }}
+        QLineEdit#islandPrompt:focus {{ border-color: {p.accent}; }}
         QMenu {{ background: {p.surface}; border: 1px solid {p.line}; padding: 6px; }}
         QMenu::item {{ padding: 7px 24px; }} QMenu::item:selected {{ background: {p.hover}; }}
         QMenu::item:disabled {{ color: {p.muted}; }}

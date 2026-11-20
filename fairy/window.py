@@ -712,8 +712,8 @@ class MainWindow(QWidget):
         if ram and ram.load >= 88:
             self.motion_enabled = False
         self.events.append((datetime.now().strftime("%H:%M:%S"), "waiting"))
-        self.island.begin_reply()
         self.island.set_state("waiting")
+        self.island.begin_reply()
         self.status.setText(self.t("waiting"))
         self.refresh_history()
         self.refresh_controls()

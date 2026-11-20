@@ -76,9 +76,9 @@ Fairy accepts a saved LM Studio server address without a path and sends model di
 
 ## Latest replies and Enter in chat
 
-Sending from the main chat or Island automatically expands the visible Island without activating it. The preview clears on a new request, streams only the current assistant answer and formats completed Markdown inside a scrollable card. It returns to the compact state about 7.5 seconds after completion when the pointer and focus are outside the panel. Enter sends from the main composer and Shift+Enter adds a line. Ctrl+Enter still works.
+Sending from the main chat or Island clears the prior preview and collapses the Island to a thinking pill. The first visible answer text expands the Island without taking focus. The preview streams only the current assistant answer and formats completed Markdown inside a scrollable card. The card fits short answers and caps the body at 104 logical pixels. The quick-chat controls share one row. It returns to the compact state about 7.5 seconds after completion when the pointer and focus are outside the panel. Enter sends from the main composer and Shift+Enter adds a line. Ctrl+Enter still works.
 
-All 18 tests passed, including the live LM Studio chat. Desktop regression coverage exercises Enter, Shift+Enter, automatic expansion, replacement of the previous answer and partial streaming after cancellation.
+All 18 tests passed, including the live LM Studio chat. Desktop regression coverage exercises Enter, Shift+Enter, the collapsed thinking state, expansion once text arrives, replacement of the previous answer and partial streaming after cancellation. Live Thai answer captures were checked at 100% and 150% scaling. The expanded panel measured 384×249 logical pixels for the long replies, compared with the previous 416×327.
 
 ## Exact next task
 

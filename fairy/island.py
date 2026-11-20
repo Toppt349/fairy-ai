@@ -29,7 +29,10 @@ from .appearance import stylesheet
 from .eye_motion import AnimatedEye
 from .widgets import button, label
 
-REPLY_HEIGHT = 142
+COLLAPSED_WIDTH = 208
+EXPANDED_WIDTH = 384
+ENTRY_HEIGHT = 38
+HEADER_HEIGHT = 44
 
 
 class ReplyBrowser(QTextBrowser):
@@ -69,7 +72,7 @@ class FairyIsland(QWidget):
         self.reply_timer.timeout.connect(self.end_reply_peek)
         self.reply_motion = QVariantAnimation(self, duration=200)
         self.reply_motion.setStartValue(0.0)
-        self.reply_motion.setEndValue(1.0)
+        self.reply_motion.setEndValue(0.0)
         self.reply_motion.setEasingCurve(QEasingCurve.Type.InOutSine)
         self.reply_motion.valueChanged.connect(lambda _: self.place(self.phase))
 
@@ -83,15 +86,20 @@ class FairyIsland(QWidget):
         details = QVBoxLayout(self.details)
         details.setContentsMargins(0, 0, 0, 0)
         details.setSpacing(7)
-        self.model = label("", muted=True)
-        details.addWidget(self.model)
         row = QHBoxLayout()
         self.entry = QLineEdit()
+        self.entry.setObjectName("islandPrompt")
+        self.entry.setFixedHeight(ENTRY_HEIGHT)
         self.entry.returnPressed.connect(self.submit)
         row.addWidget(self.entry, 1)
         self.action = button("", primary=True)
+        self.action.setFixedHeight(ENTRY_HEIGHT)
         self.action.clicked.connect(self.submit)
         row.addWidget(self.action)
+        self.open_main = button("↗")
+        self.open_main.setFixedSize(ENTRY_HEIGHT, ENTRY_HEIGHT)
+        self.open_main.clicked.connect(self.open_chat)
+        row.addWidget(self.open_main)
         details.addLayout(row)
         self.reply_card = QWidget()
         self.reply_card.setObjectName("islandReply")
@@ -109,12 +117,8 @@ class FairyIsland(QWidget):
         self.reply.setTabChangesFocus(True)
         self.reply.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         reply_layout.addWidget(self.reply)
-        self.reply_card.setFixedHeight(REPLY_HEIGHT)
         self.reply_card.hide()
         details.addWidget(self.reply_card)
-        self.open_main = button("", flat=True)
-        self.open_main.clicked.connect(self.open_chat)
-        details.addWidget(self.open_main)
         self.details.hide()
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
         self.watch = QTimer(self, interval=1200)
@@ -181,9 +185,10 @@ class FairyIsland(QWidget):
             self.applied_colors = self.main.colors
             self.setStyleSheet(stylesheet(self.main.colors))
         self.motion_enabled = self.main.motion_enabled
-        self.summary.setText(t(self.state))
-        self.summary.setAccessibleName("Fairy Island · " + t(self.state))
-        self.model.setText(self.main.profile.model or t("unconfigured"))
+        status = t("island_thinking" if self.state == "waiting" else self.state)
+        self.summary.setText(status)
+        self.summary.setAccessibleName("Fairy Island · " + status)
+        self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
         self.entry.setPlaceholderText(t("prompt"))
         self.entry.setAccessibleName(t("prompt"))
         busy = self.main.worker is not None
@@ -191,26 +196,38 @@ class FairyIsland(QWidget):
         self.action.setText(
             t("stop" if busy else "island_send" if self.main.profile.model else "connect")
         )
-        self.open_main.setText(t("chat") + "  ↗")
+        self.open_main.setToolTip(t("chat"))
+        self.open_main.setAccessibleName(t("chat"))
         self.reply_title.setText(t("island_latest_reply"))
         self.reply.setAccessibleName(t("island_latest_reply"))
         self.update()
 
     def begin_reply(self):
-        self.reply_timer.stop()
-        self.reply_peek = False
+        self.expand(False)
         self.reply.clear()
-        self.reply.setPlaceholderText(self.main.t("waiting"))
-        if self.reply_card.isHidden():
-            self.reply_card.show()
-            if self.expanded and self.isVisible() and self.main.motion_enabled:
-                self.reply_motion.start()
-            else:
-                self.reply_motion.setCurrentTime(self.reply_motion.duration())
-        if self.isVisible():
-            self.reply_peek = True
-            if not self.expanded:
-                self.expand(True)
+        self.reply_card.hide()
+        self.resize_reply_extent(0)
+
+    def fit_reply(self):
+        text_height = self.reply.document().size().height()
+        self.reply.setFixedHeight(max(36, min(104, round(text_height) + 3)))
+        card_height = self.reply_card.layout().sizeHint().height()
+        self.reply_card.setFixedHeight(card_height)
+        self.resize_reply_extent(card_height + self.details.layout().spacing())
+
+    def resize_reply_extent(self, height):
+        target = float(height)
+        if self.reply_motion.endValue() == target:
+            return
+        current = self.reply_motion.currentValue()
+        self.reply_motion.stop()
+        self.reply_motion.setStartValue(current)
+        self.reply_motion.setEndValue(target)
+        if (self.expanded or self.phase > 0) and self.isVisible() and self.main.motion_enabled:
+            self.reply_motion.start()
+        else:
+            self.reply_motion.setCurrentTime(self.reply_motion.duration())
+            self.place(self.phase)
 
     def append_reply(self, text):
         if not text:
@@ -220,6 +237,14 @@ class FairyIsland(QWidget):
         cursor = QTextCursor(self.reply.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(text)
+        if self.reply_card.isHidden() and self.reply.toPlainText().strip():
+            self.reply_card.show()
+            self.fit_reply()
+            if self.isVisible():
+                self.reply_peek = True
+                self.expand(True)
+        elif not self.reply_card.isHidden():
+            self.fit_reply()
         if follow:
             scroll.setValue(scroll.maximum())
 
@@ -231,6 +256,7 @@ class FairyIsland(QWidget):
             self.reply.document().setMarkdown(
                 markdown, features.MarkdownDialectGitHub | features.MarkdownNoHTML
             )
+            self.fit_reply()
             self.reply.verticalScrollBar().setValue(0)
         self.reply.setPlaceholderText(self.main.t(state))
         if self.reply_peek:
@@ -296,30 +322,26 @@ class FairyIsland(QWidget):
         self.phase = phase
         screen = self.main.screen() or QApplication.primaryScreen()
         area = screen.availableGeometry()
-        width = round(208 + phase * 208)
-        reply_height = (
-            round((REPLY_HEIGHT + 7) * self.reply_motion.currentValue())
-            if not self.reply_card.isHidden()
-            else 0
+        width = round((COLLAPSED_WIDTH + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)) * self.scale)
+        height = round(
+            HEADER_HEIGHT + phase * (ENTRY_HEIGHT + 12 + self.reply_motion.currentValue())
         )
-        height = round(44 + phase * (134 + reply_height))
-        width = round(width * self.scale)
-        height = round(height * max(1, self.scale))
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
         resized = self.width() != width or self.height() != height
         self.setGeometry(x, area.top() + 8, width, height)
         self.summary.setGeometry(16, 5, width - 32, 32)
         # Keep inputs at their final size while the native bounds reveal them.
-        final_width = round(416 * self.scale)
+        final_width = round(EXPANDED_WIDTH * self.scale)
         self.details.setGeometry(
             (width - final_width) // 2 + 16,
             40 + round(5 * (1 - phase)),
             final_width - 32,
-            round(
-                (178 + (REPLY_HEIGHT + 7 if not self.reply_card.isHidden() else 0))
-                * max(1, self.scale)
-            )
-            - 50,
+            ENTRY_HEIGHT
+            + (
+                0
+                if self.reply_card.isHidden()
+                else self.reply_card.height() + self.details.layout().spacing()
+            ),
         )
         self.reveal.setOpacity(max(0.0, min(1.0, (phase - 0.12) / 0.8)))
         self.details.setVisible(phase > 0 or self.expanded)
@@ -330,7 +352,8 @@ class FairyIsland(QWidget):
         self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
     def enterEvent(self, event):
-        self.expand(True)
+        if self.state != "waiting":
+            self.expand(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):

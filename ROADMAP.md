@@ -18,4 +18,4 @@ NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live
 
 LM Studio discovery and streaming were reverified with a saved server address that omits `/v1`.
 
-Fairy Island now opens automatically on send and previews the latest streamed reply.
+Fairy Island stays compact while awaiting a reply and opens a height-limited preview when answer text arrives.

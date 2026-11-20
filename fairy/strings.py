@@ -1,6 +1,7 @@
 from .core import Failure
 
 STRINGS = {
+    "island_thinking": ("กำลังคิด…", "Thinking…"),
     "island_latest_reply": ("คำตอบล่าสุดของ Fairy", "Fairy's latest reply"),
     "island_send": ("ส่ง", "Send"),
     "recent_files": ("ไฟล์ที่แนบล่าสุด", "Recent attachment"),
