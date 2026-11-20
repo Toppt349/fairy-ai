@@ -54,6 +54,14 @@ class Profile:
     def local(self) -> bool:
         return urlsplit(self.endpoint).hostname in LOOPBACK
 
+    @property
+    def api_endpoint(self) -> str:
+        # LM Studio accepts the server address in settings. Its compatible
+        # routes live under /v1. Keep the saved address for credential lookup.
+        if self.provider is Provider.LM_STUDIO and not urlsplit(self.endpoint).path:
+            return f"{self.endpoint}/v1"
+        return self.endpoint
+
     @classmethod
     def checked(cls, provider: Provider, endpoint: str, model: str = "") -> "Profile":
         endpoint = endpoint.strip()

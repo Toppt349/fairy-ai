@@ -2,6 +2,8 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Fixed LM Studio discovery and streaming when the saved server address omits `/v1`.
+
 - Added NVIDIA and Google Gemini cloud presets. Smoothed Island expansion and mid-transition reversals with a stable input layout.
 
 - Added dashboard cards, grouped navigation, searchable provider models, current-session activity, on-demand Windows/NVIDIA telemetry, text attachments, copy and code coloring.

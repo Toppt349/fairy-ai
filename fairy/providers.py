@@ -50,7 +50,7 @@ class ChatProvider:
         if google_catalog:
             headers = {"x-goog-api-key": self.secret}
         return httpx.AsyncClient(
-            base_url=self.profile.endpoint + "/",
+            base_url=self.profile.api_endpoint + "/",
             headers=headers,
             timeout=httpx.Timeout(read_timeout, connect=5),
             follow_redirects=False,

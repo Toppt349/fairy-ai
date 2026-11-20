@@ -70,6 +70,10 @@ NVIDIA and Google Gemini have separate locked official URLs, credentials and sav
 
 Latest run: 16 tests passed and one opt-in LM Studio test skipped. Controlled transports verified both providers' auth headers, discovery and streaming. Public unauthenticated checks returned HTTP 200 for the NVIDIA catalog and 403 for the native Gemini catalog. Authenticated hosted inference still needs user-provided keys. Inspected expanded Island rendering after captures at both target sizes and scale factors. Lint, formatting and dependency checks passed.
 
+## LM Studio server address
+
+Fairy accepts a saved LM Studio server address without a path and sends model discovery and chat requests under `/v1`. Existing profiles and credentials retain their saved address. On this host, all 18 tests passed with the live desktop test configured with the same bare server address. The test discovered models, streamed a Thai response from LM Studio and reopened the saved response. Ruff and pip checks passed.
+
 ## Exact next task
 
 Validate optional fullscreen hiding, Premium backdrop fallback, screen-reader access and placement on physical mixed-DPI monitors. Measure warmed CPU, GPU/VRAM and inference tokens/second across all three UI modes with the same local model, prompt and hardware. Model weights/download management, autonomous plan execution, voice input/output and audio-driven mascot states still require backend capabilities. Keep their controls gated until integrated.

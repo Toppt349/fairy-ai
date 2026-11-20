@@ -89,6 +89,27 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await api.models(), ["demo"])
             self.assertEqual([part async for part in api.stream([])], ["hello"])
 
+    async def test_lm_studio_server_address_uses_versioned_routes(self):
+        expected_paths = ["/v1/models", "/v1/chat/completions"]
+
+        def route(request):
+            self.assertEqual(request.url.path, expected_paths.pop(0))
+            self.assertEqual(request.headers["authorization"], "Bearer local-token")
+            if request.method == "GET":
+                return httpx.Response(200, json={"data": [{"id": "local-model"}]})
+            return httpx.Response(
+                200, text='data: {"choices":[{"delta":{"content":"สวัสดี"}}]}\n\ndata: [DONE]\n\n'
+            )
+
+        api = ChatProvider(
+            Profile(Provider.LM_STUDIO, "http://127.0.0.1:1234/", "local-model"),
+            "local-token",
+            httpx.MockTransport(route),
+        )
+        self.assertEqual(await api.models(), ["local-model"])
+        self.assertEqual([part async for part in api.stream([])], ["สวัสดี"])
+        self.assertEqual(expected_paths, [])
+
     async def test_ollama_ndjson_and_model_listing(self):
         def route(request):
             if request.method == "GET":
