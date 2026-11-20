@@ -17,3 +17,5 @@ The next UI task is mixed-DPI and fullscreen validation of the native overlay. S
 NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live Thai chat with an authorized key for each hosted service.
 
 LM Studio discovery and streaming were reverified with a saved server address that omits `/v1`.
+
+Fairy Island now opens automatically on send and previews the latest streamed reply.

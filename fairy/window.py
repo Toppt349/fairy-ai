@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QSizeGrip,
     QSizePolicy,
     QStackedWidget,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -43,7 +42,16 @@ from .providers import ChatProvider
 from .settings import Settings
 from .storage import Storage
 from .strings import Strings
-from .widgets import Hero, RenderedMessage, TitleBar, button, fade_in, label, reveal_label
+from .widgets import (
+    ChatInput,
+    Hero,
+    RenderedMessage,
+    TitleBar,
+    button,
+    fade_in,
+    label,
+    reveal_label,
+)
 from .worker import ChatWorker
 from .workspace import Hardware, memory, navigation
 
@@ -410,7 +418,8 @@ class MainWindow(QWidget):
         compose = QVBoxLayout(card)
         compose.setContentsMargins(11, 9, 11, 9)
         compose.setSpacing(4)
-        self.input = QTextEdit()
+        self.input = ChatInput()
+        self.input.submitted.connect(self.send)
         self.input.setObjectName("composer")
         self.input.setAcceptRichText(False)
         self.input.setTabChangesFocus(True)
@@ -703,6 +712,7 @@ class MainWindow(QWidget):
         if ram and ram.load >= 88:
             self.motion_enabled = False
         self.events.append((datetime.now().strftime("%H:%M:%S"), "waiting"))
+        self.island.begin_reply()
         self.island.set_state("waiting")
         self.status.setText(self.t("waiting"))
         self.refresh_history()
@@ -725,7 +735,9 @@ class MainWindow(QWidget):
             follow = scroll.maximum() - scroll.value() < 42
             cursor = QTextCursor(self.active_message.document())
             cursor.movePosition(QTextCursor.MoveOperation.End)
-            cursor.insertText("".join(self.parts))
+            chunk = "".join(self.parts)
+            cursor.insertText(chunk)
+            self.island.append_reply(chunk)
             self.parts.clear()
             if follow:
                 self.scroll_to_end()
@@ -748,6 +760,7 @@ class MainWindow(QWidget):
             self.active_message.display(content, markdown=state == "complete")
             self.active_message = None
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
+        self.island.finish_reply(state, tail="".join(self.parts))
         self.island.set_state(state)
         if state == "complete":
             self.seen_endpoints.add(self.profile.endpoint)

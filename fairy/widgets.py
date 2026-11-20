@@ -1,7 +1,15 @@
 import re
 from math import cos, pi, sin
 
-from PySide6.QtCore import QEvent, QPointF, QPropertyAnimation, QRectF, Qt, QVariantAnimation
+from PySide6.QtCore import (
+    QEvent,
+    QPointF,
+    QPropertyAnimation,
+    QRectF,
+    Qt,
+    QVariantAnimation,
+    Signal,
+)
 from PySide6.QtGui import (
     QColor,
     QLinearGradient,
@@ -20,6 +28,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QTextBrowser,
+    QTextEdit,
     QWidget,
 )
 
@@ -215,6 +224,31 @@ class Hero(QWidget):
         painter.setClipping(False)
         painter.setPen(QPen(QColor(p.line), 1))
         painter.drawPath(clip)
+
+
+class ChatInput(QTextEdit):
+    submitted = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self.composing = False
+
+    def inputMethodEvent(self, event):
+        self.composing = bool(event.preeditString())
+        super().inputMethodEvent(event)
+
+    def keyPressEvent(self, event):
+        if (
+            event.key() in {Qt.Key.Key_Return, Qt.Key.Key_Enter}
+            and event.modifiers()
+            in {Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier}
+            and not self.composing
+        ):
+            if not event.isAutoRepeat():
+                self.submitted.emit()
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class CodeColors(QSyntaxHighlighter):

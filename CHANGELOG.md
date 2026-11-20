@@ -2,6 +2,9 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Show the latest streamed reply in a Fairy Island card that opens automatically when a prompt is sent.
+- Send from the main chat with Enter and add a line with Shift+Enter.
+
 - Fixed LM Studio discovery and streaming when the saved server address omits `/v1`.
 
 - Added NVIDIA and Google Gemini cloud presets. Smoothed Island expansion and mid-transition reversals with a stable input layout.

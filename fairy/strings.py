@@ -1,6 +1,8 @@
 from .core import Failure
 
 STRINGS = {
+    "island_latest_reply": ("คำตอบล่าสุดของ Fairy", "Fairy's latest reply"),
+    "island_send": ("ส่ง", "Send"),
     "recent_files": ("ไฟล์ที่แนบล่าสุด", "Recent attachment"),
     "none_files": ("เลือกไฟล์ข้อความเพื่อร่างคำถาม", "Choose a text file for your draft"),
     "model_count": ("พบ {count} โมเดล", "{count} models found"),
@@ -66,8 +68,8 @@ STRINGS = {
     "send": ("ส่งข้อความ", "Send"),
     "stop": ("หยุดตอบ", "Stop response"),
     "shortcut": (
-        "Ctrl+Enter เพื่อส่ง · เก็บประวัติในเครื่อง",
-        "Ctrl+Enter to send · History saved locally",
+        "Enter เพื่อส่ง · Shift+Enter เพื่อขึ้นบรรทัดใหม่",
+        "Enter to send · Shift+Enter for a new line",
     ),
     "waiting": ("กำลังรอคำตอบจากโมเดล…", "Waiting for the model…"),
     "streaming": ("กำลังรับคำตอบ…", "Receiving the response…"),

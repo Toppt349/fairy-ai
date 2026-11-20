@@ -74,6 +74,12 @@ Latest run: 16 tests passed and one opt-in LM Studio test skipped. Controlled tr
 
 Fairy accepts a saved LM Studio server address without a path and sends model discovery and chat requests under `/v1`. Existing profiles and credentials retain their saved address. On this host, all 18 tests passed with the live desktop test configured with the same bare server address. The test discovered models, streamed a Thai response from LM Studio and reopened the saved response. Ruff and pip checks passed.
 
+## Latest replies and Enter in chat
+
+Sending from the main chat or Island automatically expands the visible Island without activating it. The preview clears on a new request, streams only the current assistant answer and formats completed Markdown inside a scrollable card. It returns to the compact state about 7.5 seconds after completion when the pointer and focus are outside the panel. Enter sends from the main composer and Shift+Enter adds a line. Ctrl+Enter still works.
+
+All 18 tests passed, including the live LM Studio chat. Desktop regression coverage exercises Enter, Shift+Enter, automatic expansion, replacement of the previous answer and partial streaming after cancellation.
+
 ## Exact next task
 
 Validate optional fullscreen hiding, Premium backdrop fallback, screen-reader access and placement on physical mixed-DPI monitors. Measure warmed CPU, GPU/VRAM and inference tokens/second across all three UI modes with the same local model, prompt and hardware. Model weights/download management, autonomous plan execution, voice input/output and audio-driven mascot states still require backend capabilities. Keep their controls gated until integrated.
