@@ -1,6 +1,14 @@
 from .core import Failure
 
 STRINGS = {
+    "idle": ("พร้อมสนทนา", "Ready to chat"),
+    "complete": ("ได้รับคำตอบแล้ว", "Response ready"),
+    "toggle_island": (
+        "เปิดหรือซ่อน Fairy Island (Ctrl+Shift+I)",
+        "Show or hide Fairy Island (Ctrl+Shift+I)",
+    ),
+    "motion": ("การเคลื่อนไหว", "Motion"),
+    "animate": ("เปิดแอนิเมชัน", "Enable animations"),
     "workspace": ("พื้นที่ทำงาน", "Workspace"),
     "chat": ("แชตกับ Fairy", "Chat with Fairy"),
     "new": ("แชตใหม่", "New chat"),

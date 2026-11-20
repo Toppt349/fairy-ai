@@ -16,6 +16,7 @@ class Palette:
     danger: str
     hero_start: str
     hero_end: str
+    violet: str
 
 
 DARK = Palette(
@@ -31,7 +32,8 @@ DARK = Palette(
     "#07171f",
     "#ff919b",
     "#151d36",
-    "#1b2848",
+    "#23214a",
+    "#af9bff",
 )
 LIGHT = Palette(
     "#eef2fa",
@@ -47,17 +49,19 @@ LIGHT = Palette(
     "#9e2138",
     "#edf4ff",
     "#d5e4fc",
+    "#66499c",
 )
 
 
 def stylesheet(p: Palette) -> str:
     return f"""
         QWidget {{
-            color: {p.text}; font-family: "Leelawadee UI", "Segoe UI"; font-size: 14px;
+            color: {p.text}; font-family: "Leelawadee UI", "Segoe UI"; font-size: 15px;
         }}
-        QWidget#window {{ background: {p.shell}; border: 1px solid {p.line}; }}
+        QWidget#window {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:0.62 {p.sidebar},stop:1 {p.hero_end}); border: 1px solid {p.line}; }}
         QWidget#titlebar {{ border-bottom: 1px solid {p.line}; }}
         QWidget#sidebar {{ background: {p.sidebar}; border-right: 1px solid {p.line}; }}
+        QWidget#settingsFields {{ background: {p.shell}; }}
         QDialog {{ background: {p.shell}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}
@@ -74,6 +78,8 @@ def stylesheet(p: Palette) -> str:
             background: {p.surface}; selection-background-color: {p.hover}; color: {p.text};
         }}
         QComboBox QLineEdit {{ background: transparent; border: none; }}
+        QPushButton:checked {{ color: {p.violet}; background: {p.hero_start}; border-color: {p.violet}; }}
+        QPushButton:pressed {{ border-color: {p.accent}; }}
         QPushButton:hover {{ background: {p.hover}; }}
         QPushButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {p.accent}; }}
         QPushButton:disabled {{ color: {p.muted}; background: {p.sidebar}; }}
@@ -86,7 +92,7 @@ def stylesheet(p: Palette) -> str:
         QPushButton[flat="true"]:focus {{ border-color: {p.accent}; }}
         QPushButton[chrome="true"] {{ border-radius: 0; padding: 0; font-family: "Segoe UI"; }}
         QTextEdit#composer {{ background: transparent; border: none; padding: 5px 6px; }}
-        QWidget#composeCard {{ background: {p.surface}; border: 1px solid {p.line}; border-radius: 17px; }}
+        QWidget#composeCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.surface},stop:1 {p.hero_start}); border: 1px solid {p.line}; border-radius: 17px; }}
         QWidget#composeCard[focused="true"] {{ border-color: {p.accent}; }}
         QListWidget, QScrollArea, QWidget#feed {{ background: transparent; border: none; }}
         QListWidget::item {{ padding: 8px; margin-bottom: 2px; border-radius: 7px; }}

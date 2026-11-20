@@ -44,6 +44,10 @@ class Storage:
         except sqlite3.Error:
             raise FairyError(Failure.STORAGE) from None
 
+    def set_preference(self, name: str, value: str) -> None:
+        with self.transaction() as db:
+            db.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?)", (name, value))
+
     def preference(self, name: str, default: str = "") -> str:
         with self.transaction() as db:
             row = db.execute("SELECT value FROM preferences WHERE name = ?", (name,)).fetchone()

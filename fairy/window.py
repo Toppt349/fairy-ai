@@ -1,7 +1,15 @@
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QIcon,
+    QKeySequence,
+    QLinearGradient,
+    QPainter,
+    QShortcut,
+    QTextCursor,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -11,6 +19,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QScrollArea,
     QSizeGrip,
+    QSizePolicy,
     QStackedWidget,
     QTextEdit,
     QVBoxLayout,
@@ -20,11 +29,13 @@ from PySide6.QtWidgets import (
 from .appearance import DARK, LIGHT, stylesheet
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
+from .island import FairyIsland
+from .mascot import eye_image
 from .providers import ChatProvider
 from .settings import Settings
 from .storage import Storage
 from .strings import Strings
-from .widgets import Hero, RenderedMessage, TitleBar, button, label
+from .widgets import Hero, RenderedMessage, TitleBar, button, fade_in, label, reveal_label
 from .worker import ChatWorker
 
 
@@ -45,17 +56,28 @@ class MainWindow(QWidget):
         self.setObjectName("window")
         self.setWindowTitle("Fairy AI")
         self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
-        self.setMinimumSize(820, 550)
-        self.resize(1120, 730)
+        self.setMinimumSize(800, 455)
+        available = self.screen().availableGeometry()
+        self.resize(min(1120, available.width()), min(730, available.height()))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setWindowIcon(QIcon(eye_image()))
         self.load_preferences()
+        self.island = FairyIsland(self)
         self.build()
+        self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
+        self.winId()
+        self.windowHandle().screenChanged.connect(lambda _: self.island.place(self.island.phase))
+        QShortcut(QKeySequence("Ctrl+Shift+I"), self, activated=self.island_toggle.click)
+        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.search.setFocus)
         self.input.setFocus()
+        QShortcut(QKeySequence("Ctrl+I"), self, activated=self.focus_island)
         QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.send)
         QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.send)
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.new_chat)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
 
     def load_preferences(self) -> None:
+        self.motion_enabled = self.store.preference("motion", "1") == "1"
         self.t = Strings(self.store.preference("language", "th"))
         self.colors = LIGHT if self.store.preference("theme") == "light" else DARK
         provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
@@ -90,16 +112,22 @@ class MainWindow(QWidget):
         self.search.textChanged.connect(self.refresh_history)
         side.addWidget(self.search)
         self.conversations = QListWidget()
+        self.conversations.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.conversations.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.conversations.currentItemChanged.connect(self.select_chat)
         side.addWidget(self.conversations, 1)
         self.remove = button("", flat=True)
         self.remove.clicked.connect(self.delete_chat)
         side.addWidget(self.remove)
+        self.island_toggle = button("Fairy Island")
+        self.island_toggle.setCheckable(True)
+        self.island_toggle.toggled.connect(self.toggle_island)
+        side.addWidget(self.island_toggle)
         self.settings = button("")
         self.settings.clicked.connect(self.open_settings)
         side.addWidget(self.settings)
 
-        pane = QVBoxLayout()
+        self.pane = pane = QVBoxLayout()
         pane.setContentsMargins(28, 19, 28, 12)
         pane.setSpacing(14)
         body.addLayout(pane, 1)
@@ -129,6 +157,49 @@ class MainWindow(QWidget):
         self.refresh_language()
         self.refresh_history()
         self.refresh_controls()
+
+    def focus_island(self):
+        self.island_toggle.setChecked(True)
+        self.island.show()
+        self.island.expand(True)
+        self.island.activateWindow()
+        self.island.entry.setFocus()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
+        for point, value in (
+            (0.0, self.colors.shell),
+            (0.62, self.colors.sidebar),
+            (1.0, self.colors.hero_end),
+        ):
+            tone = QColor(value)
+            tone.setAlpha(245)
+            gradient.setColorAt(point, tone)
+        painter.fillRect(self.rect(), gradient)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        compact = self.height() < 620
+        gutter = max(18, (self.width() - 236 - 1180) // 2)
+        self.pane.setContentsMargins(gutter, 8 if compact else 20, gutter, 8)
+        self.pane.setSpacing(7 if compact else 14)
+        self.hero.layout().setContentsMargins(25, 10 if compact else 36, 25, 10 if compact else 36)
+        self.hero.setMinimumHeight(0 if compact else min(350, int(self.height() * 0.31)))
+        self.welcome.setStyleSheet("font-size: 32px;" if compact else "")
+        self.input.setFixedHeight(40 if compact else 58)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.island_toggle.isChecked():
+            self.island.show()
+
+    def toggle_island(self, enabled):
+        try:
+            self.store.set_preference("island", str(int(enabled)))
+        except FairyError as error:
+            self.say_error(error)
+        self.island.setVisible(enabled and self.isVisible())
 
     def title_bar(self) -> QWidget:
         title = TitleBar()
@@ -166,9 +237,9 @@ class MainWindow(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(11)
         layout.addStretch()
-        hero = Hero()
+        self.hero = hero = Hero()
         content = QVBoxLayout(hero)
-        content.setContentsMargins(32, 26, 30, 28)
+        content.setContentsMargins(32, 35, 30, 35)
         content.setSpacing(11)
         self.welcome = label("", heroTitle=True)
         content.addWidget(self.welcome)
@@ -241,6 +312,9 @@ class MainWindow(QWidget):
             (self.stop, "stop"),
         ):
             item.setText(self.t(key))
+        self.island.sync()
+        self.island_toggle.setToolTip(self.t("toggle_island"))
+        self.island_toggle.setAccessibleName(self.t("toggle_island"))
         self.new.setText("+  " + self.t("new"))
         self.search.setPlaceholderText(self.t("search"))
         self.search.setAccessibleName(self.t("search"))
@@ -250,7 +324,8 @@ class MainWindow(QWidget):
             item.setToolTip(self.t(key))
             item.setAccessibleName(self.t(key))
         for key, item in self.suggestions.items():
-            item.setText(self.t(key))
+            icon = {"draft": "✎", "explain": "◇", "ideas": "✧"}[key]
+            item.setText(icon + "   " + self.t(key))
         self.mode.setText(self.t("local" if self.profile.local else "cloud"))
         self.mode.setVisible(bool(self.profile.endpoint))
         model = self.profile.model
@@ -328,11 +403,13 @@ class MainWindow(QWidget):
             self.say_error(error)
         self.scroll_to_end()
 
-    def add_message(self, message: Message) -> RenderedMessage:
+    def add_message(self, message: Message, *, animate=False) -> RenderedMessage:
         bubble = QWidget()
+        bubble.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        edge = self.colors.accent if message.role == "assistant" else self.colors.violet
         bubble.setStyleSheet(
             f"QWidget#bubble {{background: {self.colors.surface}; border: 1px solid "
-            f"{self.colors.line}; border-radius: 13px;}}"
+            f"{self.colors.line}; border-left: 2px solid {edge}; border-radius: 13px;}}"
         )
         bubble.setObjectName("bubble")
         layout = QVBoxLayout(bubble)
@@ -340,6 +417,7 @@ class MainWindow(QWidget):
         layout.setSpacing(5)
         sender = self.t("you") if message.role == "user" else "Fairy"
         header = label(sender, accent=message.role == "assistant", muted=message.role == "user")
+        header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         layout.addWidget(header)
         text = RenderedMessage()
         layout.addWidget(text)
@@ -348,6 +426,9 @@ class MainWindow(QWidget):
         if message.status in {"cancelled", "error", "interrupted"}:
             content += ("\n\n" if content else "") + self.t(message.status)
         text.display(content, markdown=message.role == "assistant" and message.status == "complete")
+        if animate:
+            bubble.show()
+            reveal_label(header, self.motion_enabled)
         return text
 
     def scroll_to_end(self) -> None:
@@ -382,6 +463,7 @@ class MainWindow(QWidget):
         try:
             dialog = Settings(self, self.store, self.credentials, self.profile.provider, self.t)
             dialog.setStyleSheet(stylesheet(self.colors))
+            fade_in(dialog, self.motion_enabled)
             if dialog.exec():
                 self.load_preferences()
                 self.refresh_language()
@@ -392,13 +474,13 @@ class MainWindow(QWidget):
         except FairyError as error:
             self.say_error(error)
 
-    def send(self) -> None:
+    def send(self, checked=False, *, quick_prompt=None):
         if self.worker is not None:
             return
         if not self.profile.model:
             self.open_settings()
             return
-        prompt = self.prompt()
+        prompt = self.prompt() if quick_prompt is None else quick_prompt
         if not prompt:
             return
         if len(prompt) > 8000:
@@ -413,6 +495,8 @@ class MainWindow(QWidget):
                 not profile.local
                 and (self.conversation, profile.endpoint) not in self.cloud_consents
             ):
+                if quick_prompt is not None:
+                    self.island.open_chat()
                 if not self.confirm(
                     self.t("allow_title"),
                     self.t("allow_body", host=urlsplit(profile.endpoint).netloc),
@@ -432,17 +516,21 @@ class MainWindow(QWidget):
         self.worker.outcome.connect(self.finalize)
         self.worker.finished.connect(self.request_finished)
         self.stack.setCurrentIndex(1)
-        self.add_message(Message("user", prompt))
-        self.active_message = self.add_message(Message("assistant", "", "active"))
-        self.input.clear()
+        self.add_message(Message("user", prompt), animate=True)
+        self.active_message = self.add_message(Message("assistant", "", "active"), animate=True)
+        if quick_prompt is None:
+            self.input.clear()
+        self.island.set_state("waiting")
         self.status.setText(self.t("waiting"))
         self.refresh_history()
         self.refresh_controls()
         self.scroll_to_end()
         self.worker.start()
+        return True
 
     def show_delta(self, text: str) -> None:
-        if not self.parts:
+        if self.island.state == "waiting":
+            self.island.set_state("streaming")
             self.status.setText(self.t("streaming"))
         self.parts.append(text)
         if not self.update_stream.isActive():
@@ -452,7 +540,10 @@ class MainWindow(QWidget):
         if self.active_message is not None:
             scroll = self.scroll.verticalScrollBar()
             follow = scroll.maximum() - scroll.value() < 42
-            self.active_message.display("".join(self.parts), markdown=False)
+            cursor = QTextCursor(self.active_message.document())
+            cursor.movePosition(QTextCursor.MoveOperation.End)
+            cursor.insertText("".join(self.parts))
+            self.parts.clear()
             if follow:
                 self.scroll_to_end()
 
@@ -462,7 +553,8 @@ class MainWindow(QWidget):
         previous = self.scroll.verticalScrollBar()
         follow = previous.maximum() - previous.value() < 42
         content = self.worker.answer()
-        self.status.setText(self.t.error(result) if state == "error" else "")
+        self.status.setText(self.t.error(result) if state == "error" else self.t(state))
+        reveal_label(self.status, self.motion_enabled)
         try:
             self.store.finish_turn(self.response_id, content, state)
         except FairyError as error:
@@ -472,6 +564,7 @@ class MainWindow(QWidget):
                 content += ("\n\n" if content else "") + self.t(state)
             self.active_message.display(content, markdown=state == "complete")
             self.active_message = None
+        self.island.set_state(state)
         self.response_id = None
         self.parts.clear()
         if follow:
@@ -481,6 +574,7 @@ class MainWindow(QWidget):
         if self.worker is not None:
             self.worker.deleteLater()
             self.worker = None
+        self.island.sync()
         self.refresh_controls()
 
     def stop_response(self) -> None:
@@ -503,4 +597,5 @@ class MainWindow(QWidget):
                     self.say_error(error)
                     event.ignore()
                     return
+        self.island.close()
         event.accept()

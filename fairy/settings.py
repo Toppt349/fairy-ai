@@ -1,5 +1,15 @@
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit, QVBoxLayout
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QLineEdit,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .core import DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
@@ -19,6 +29,7 @@ class Settings(QDialog):
         self.credentials = credentials
         self.t = t
         self.colors = parent.colors
+        self.motion_enabled = parent.motion_enabled
         self.worker: RequestWorker | None = None
         self.setWindowTitle(t("settings"))
         self.setMinimumWidth(530)
@@ -30,7 +41,13 @@ class Settings(QDialog):
         self.help = label("", muted=True)
         self.help.setWordWrap(True)
         layout.addWidget(self.help)
-        form = QFormLayout()
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        panel = QWidget()
+        panel.setObjectName("settingsFields")
+        scroll.setWidget(panel)
+        form = QFormLayout(panel)
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setSpacing(10)
 
@@ -59,7 +76,13 @@ class Settings(QDialog):
         self.theme.addItem(t("light"), "light")
         self.theme.setCurrentIndex(max(0, self.theme.findData(store.preference("theme", "dark"))))
         form.addRow(t("theme"), self.theme)
-        layout.addLayout(form)
+        self.motion = QCheckBox(t("animate"))
+        self.motion.setChecked(parent.motion_enabled)
+        form.addRow(t("motion"), self.motion)
+        layout.addWidget(scroll, 1)
+        self.resize(
+            570, min(640, parent.height() - 30, parent.screen().availableGeometry().height() - 50)
+        )
 
         actions = QHBoxLayout()
         self.discover = button(t("fetch"))
@@ -180,6 +203,7 @@ class Settings(QDialog):
                 ChatProvider(profile, saved)
             if secret:
                 self.credentials.write(profile, secret)
+            self.store.set_preference("motion", str(int(self.motion.isChecked())))
             self.store.save_settings(profile, self.language.currentData(), self.theme.currentData())
         except FairyError as error:
             self.say(error)

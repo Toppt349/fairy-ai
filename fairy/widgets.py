@@ -1,8 +1,25 @@
-from math import sin
+from math import cos, pi, sin
 
-from PySide6.QtCore import QEvent, QPointF, Qt
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QTextDocument
-from PySide6.QtWidgets import QComboBox, QLabel, QPushButton, QTextBrowser, QWidget
+from PySide6.QtCore import QEvent, QPointF, QPropertyAnimation, QRectF, Qt, QVariantAnimation
+from PySide6.QtGui import (
+    QColor,
+    QLinearGradient,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QRadialGradient,
+    QTextDocument,
+)
+from PySide6.QtWidgets import (
+    QComboBox,
+    QGraphicsOpacityEffect,
+    QLabel,
+    QPushButton,
+    QTextBrowser,
+    QWidget,
+)
+
+from .mascot import eye_image
 
 
 def label(text: str, **properties: bool) -> QLabel:
@@ -14,11 +31,61 @@ def label(text: str, **properties: bool) -> QLabel:
 
 
 def button(text: str, **properties: bool) -> QPushButton:
-    item = QPushButton(text)
+    item = ActionButton(text)
     item.setCursor(Qt.CursorShape.PointingHandCursor)
     for name, value in properties.items():
         item.setProperty(name, value)
     return item
+
+
+def reveal_label(widget, enabled):
+    if not enabled or not widget.isVisible():
+        return
+    effect = QGraphicsOpacityEffect(widget)
+    widget.setGraphicsEffect(effect)
+    animation = QPropertyAnimation(effect, b"opacity", effect, duration=150)
+    animation.setStartValue(0.35)
+    animation.setEndValue(1.0)
+    animation.finished.connect(lambda: widget.setGraphicsEffect(None))
+    animation.start()
+
+
+def fade_in(window, enabled=True):
+    if not enabled:
+        return
+    animation = QVariantAnimation(window, duration=125)
+    animation.setStartValue(0.82)
+    animation.setEndValue(1.0)
+    animation.valueChanged.connect(window.setWindowOpacity)
+    animation.finished.connect(animation.deleteLater)
+    animation.start()
+
+
+class ActionButton(QPushButton):
+    """Animate the hover underline only during pointer transitions."""
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        if (
+            self.property("chrome")
+            or not self.isEnabled()
+            or not getattr(self.window(), "motion_enabled", True)
+        ):
+            return
+        if not hasattr(self, "hover_motion"):
+            self.hover_motion = QVariantAnimation(self, duration=130)
+            self.hover_motion.setStartValue(0.0)
+            self.hover_motion.setEndValue(1.0)
+            self.hover_motion.valueChanged.connect(lambda _: self.update())
+        self.hover_motion.start()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.underMouse() and hasattr(self, "hover_motion"):
+            p = QPainter(self)
+            p.setPen(self.palette().text().color())
+            length = round((self.width() - 24) * float(self.hover_motion.currentValue() or 0))
+            p.drawLine(12, self.height() - 4, 12 + length, self.height() - 4)
 
 
 class TitleBar(QWidget):
@@ -34,6 +101,10 @@ class TitleBar(QWidget):
 
 
 class Select(QComboBox):
+    def showPopup(self):
+        super().showPopup()
+        fade_in(self.view().window(), self.window().motion.isChecked())
+
     def paintEvent(self, event) -> None:
         super().paintEvent(event)
         painter = QPainter(self)
@@ -82,6 +153,33 @@ class Hero(QWidget):
                 -14 + offset * 0.72,
             )
             painter.drawPath(curve)
+        # Projection grid and dial are static. Qt reuses the decoded mascot bitmap.
+
+        radius = min(height * 0.345, width * 0.135)
+        cx, cy = width * 0.795, height * 0.49
+        halo = QRadialGradient(QPointF(cx, cy), radius * 1.7)
+        halo.setColorAt(0, QColor(52, 144, 255, 140))
+        halo.setColorAt(0.7, QColor(117, 89, 255, 45))
+        halo.setColorAt(1, QColor(117, 89, 255, 0))
+        painter.fillRect(bounds, halo)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        for step in range(64):
+            angle = step * pi / 32
+            a = radius * 1.11
+            b = a + (8 if step % 8 == 0 else 3)
+            painter.setPen(QPen(QColor(p.violet if step % 8 else p.accent), 1.25))
+            painter.drawLine(
+                QPointF(cx + a * cos(angle), cy + a * sin(angle)),
+                QPointF(cx + b * cos(angle), cy + b * sin(angle)),
+            )
+        rim = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
+        painter.setPen(QPen(QColor(p.accent), 1))
+        painter.drawArc(rim, 16 * 22, 16 * 104)
+        painter.drawArc(rim, 16 * 202, 16 * 104)
+        eye = eye_image()
+        if not eye.isNull():
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(rim, eye, QRectF(eye.rect()))
         painter.setClipping(False)
         painter.setPen(QPen(QColor(p.line), 1))
         painter.drawPath(clip)

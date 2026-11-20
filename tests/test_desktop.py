@@ -87,6 +87,27 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(30)
         return window
 
+    def test_island_hit_region_focus_keyboard_and_persistence(self):
+        window = self.window()
+        island = window.island
+        self.assertTrue(island.isWindow())
+        self.assertTrue(island.isVisible())
+        window.activateWindow()
+        window.input.setFocus()
+        QTest.mouseMove(island, island.rect().center())
+        until(lambda: island.width() == 416)
+        self.assertFalse(island.mask().contains(island.rect().topLeft()))
+        self.assertTrue(window.input.hasFocus())
+        QTest.mouseMove(window.input, window.input.rect().center())
+        until(lambda: island.width() == 208)
+        window.focus_island()
+        until(lambda: island.entry.hasFocus())
+        QTest.keyClick(island.entry, Qt.Key.Key_Escape)
+        until(lambda: island.width() == 208)
+        window.island_toggle.click()
+        self.assertFalse(island.isVisible())
+        self.assertEqual(self.store.preference("island"), "0")
+
     def test_desktop_setup_chat_switch_cancel_and_history(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), ChatServer)
         server.requests = []
@@ -143,11 +164,16 @@ class DesktopTests(unittest.TestCase):
         window.refresh_language()
         window.render_chat()
         self.assertEqual(window.heading.text(), "Chat with Fairy")
-        window.input.setPlainText("ทำต่อเลย")
-        QTest.mouseClick(window.submit, Qt.MouseButton.LeftButton)
-        until(lambda: bool(window.parts))
-        QTest.mouseClick(window.stop, Qt.MouseButton.LeftButton)
+        window.input.setPlainText("unsent main draft")
+        window.island.expand(True)
+        window.island.entry.setText("ทำต่อเลย")
+        window.island.submit()
+        self.assertEqual(window.island.state, "waiting")
+        self.assertEqual(window.input.toPlainText(), "unsent main draft")
+        until(lambda: window.island.state == "streaming")
+        QTest.mouseClick(window.island.action, Qt.MouseButton.LeftButton)
         until(lambda: window.worker is None)
+        self.assertEqual(window.island.state, "cancelled")
         self.assertEqual(self.store.messages(convo)[-1].status, "cancelled")
         self.assertEqual(self.store.messages(convo)[-1].content, "ทดสอบ ")
         self.assertEqual(server.requests[1]["model"], "second")

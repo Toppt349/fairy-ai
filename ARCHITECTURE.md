@@ -30,3 +30,7 @@ Use HTTPX async and SQLite from Python's standard library. The current lifecycle
 - The app sends at most 12,000 user/history characters and up to 30 prior messages before trimming. It accepts a current prompt of up to 8,000 characters. These are character limits. Context capacity varies by model.
 - Provider error bodies are discarded. Assistant Markdown disables raw HTML, link navigation and resource loading. User text is displayed literally. Chat history is readable by the current Windows user and is stored without application-level encryption.
 - Future action tools require typed schemas, scope checks, approval where applicable, audit records and verification separate from the model's text. Phase 1 currently performs text requests and local history operations.
+
+## Native Island and mascot
+
+MainWindow owns a separate top-level Qt tool window. Showing or hovering the Island preserves the active application. Explicit activation enables keyboard entry. Quick chat and cancellation go through MainWindow's regular send and stop methods. Window bounds and the rounded native hit mask track the size transition. Idle geometry is event-driven. The reference asset is decoded to a bounded pixmap and shared across both windows. Preferences use the existing SQLite table.
