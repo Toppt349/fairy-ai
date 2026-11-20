@@ -1,0 +1,506 @@
+from urllib.parse import urlsplit
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QScrollArea,
+    QSizeGrip,
+    QStackedWidget,
+    QTextEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .appearance import DARK, LIGHT, stylesheet
+from .core import FairyError, Message, Profile, Provider, chat_context
+from .credentials import Credentials
+from .providers import ChatProvider
+from .settings import Settings
+from .storage import Storage
+from .strings import Strings
+from .widgets import Hero, RenderedMessage, TitleBar, button, label
+from .worker import ChatWorker
+
+
+class MainWindow(QWidget):
+    def __init__(self, store: Storage, credentials: Credentials) -> None:
+        super().__init__()
+        self.store = store
+        self.credentials = credentials
+        self.conversation: int | None = None
+        self.cloud_consents: set[tuple[int, str]] = set()
+        self.worker: ChatWorker | None = None
+        self.response_id: int | None = None
+        self.active_message: RenderedMessage | None = None
+        self.parts: list[str] = []
+        self.update_stream = QTimer(self, interval=45, singleShot=True)
+        self.update_stream.timeout.connect(self.flush_stream)
+
+        self.setObjectName("window")
+        self.setWindowTitle("Fairy AI")
+        self.setWindowFlags(Qt.WindowType.Window | Qt.WindowType.FramelessWindowHint)
+        self.setMinimumSize(820, 550)
+        self.resize(1120, 730)
+        self.load_preferences()
+        self.build()
+        self.input.setFocus()
+        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.send)
+        QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.send)
+        QShortcut(QKeySequence("Ctrl+N"), self, activated=self.new_chat)
+        QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
+
+    def load_preferences(self) -> None:
+        self.t = Strings(self.store.preference("language", "th"))
+        self.colors = LIGHT if self.store.preference("theme") == "light" else DARK
+        provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
+        self.profile = self.store.profile(provider)
+        self.setStyleSheet(stylesheet(self.colors))
+
+    def build(self) -> None:
+        root = QVBoxLayout(self)
+        root.setContentsMargins(1, 1, 1, 1)
+        root.setSpacing(0)
+        root.addWidget(self.title_bar())
+
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        root.addLayout(body, 1)
+        sidebar = QWidget()
+        sidebar.setObjectName("sidebar")
+        sidebar.setFixedWidth(236)
+        body.addWidget(sidebar)
+        side = QVBoxLayout(sidebar)
+        side.setContentsMargins(17, 23, 17, 18)
+        side.setSpacing(12)
+        self.workspace = label("", muted=True)
+        side.addWidget(self.workspace)
+        self.new = button("", primary=True)
+        self.new.clicked.connect(self.new_chat)
+        side.addWidget(self.new)
+        side.addSpacing(12)
+        self.history = label("", muted=True)
+        side.addWidget(self.history)
+        self.search = QLineEdit()
+        self.search.textChanged.connect(self.refresh_history)
+        side.addWidget(self.search)
+        self.conversations = QListWidget()
+        self.conversations.currentItemChanged.connect(self.select_chat)
+        side.addWidget(self.conversations, 1)
+        self.remove = button("", flat=True)
+        self.remove.clicked.connect(self.delete_chat)
+        side.addWidget(self.remove)
+        self.settings = button("")
+        self.settings.clicked.connect(self.open_settings)
+        side.addWidget(self.settings)
+
+        pane = QVBoxLayout()
+        pane.setContentsMargins(28, 19, 28, 12)
+        pane.setSpacing(14)
+        body.addLayout(pane, 1)
+        header = QHBoxLayout()
+        self.heading = label("", heading=True)
+        header.addWidget(self.heading)
+        header.addStretch()
+        self.mode = label("", accent=True)
+        header.addWidget(self.mode)
+        self.model = button("")
+        self.model.clicked.connect(self.open_settings)
+        header.addWidget(self.model)
+        pane.addLayout(header)
+
+        self.stack = QStackedWidget()
+        pane.addWidget(self.stack, 1)
+        self.stack.addWidget(self.welcome_page())
+        self.stack.addWidget(self.chat_page())
+        pane.addWidget(self.composer_card())
+        footer = QHBoxLayout()
+        self.hint = label("", muted=True)
+        footer.addWidget(self.hint)
+        footer.addStretch()
+        self.grip = QSizeGrip(self)
+        footer.addWidget(self.grip)
+        pane.addLayout(footer)
+        self.refresh_language()
+        self.refresh_history()
+        self.refresh_controls()
+
+    def title_bar(self) -> QWidget:
+        title = TitleBar()
+        title.setObjectName("titlebar")
+        title.setFixedHeight(40)
+        layout = QHBoxLayout(title)
+        layout.setContentsMargins(17, 0, 0, 0)
+        layout.setSpacing(0)
+        brand = label("FAIRY AI", brand=True, accent=True)
+        brand.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout.addWidget(brand)
+        layout.addStretch()
+        self.chrome = []
+        for symbol, key, action in (
+            ("−", "minimize", self.showMinimized),
+            ("□", "maximize", self.toggle_maximized),
+            ("×", "close", self.close),
+        ):
+            control = button(symbol, chrome=True, flat=True)
+            control.setFixedSize(48, 39)
+            control.clicked.connect(action)
+            self.chrome.append((control, key))
+            layout.addWidget(control)
+        return title
+
+    def toggle_maximized(self) -> None:
+        if self.isMaximized():
+            self.showNormal()
+        else:
+            self.showMaximized()
+
+    def welcome_page(self) -> QWidget:
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(11)
+        layout.addStretch()
+        hero = Hero()
+        content = QVBoxLayout(hero)
+        content.setContentsMargins(32, 26, 30, 28)
+        content.setSpacing(11)
+        self.welcome = label("", heroTitle=True)
+        content.addWidget(self.welcome)
+        self.intro = label("", muted=True)
+        content.addWidget(self.intro)
+        layout.addWidget(hero)
+        shortcuts = QHBoxLayout()
+        shortcuts.setSpacing(10)
+        self.suggestions = {}
+        for key in ("draft", "explain", "ideas"):
+            item = button("")
+            item.clicked.connect(lambda checked=False, name=key: self.suggest(name))
+            self.suggestions[key] = item
+            shortcuts.addWidget(item, 1)
+        layout.addLayout(shortcuts)
+        layout.addStretch()
+        return page
+
+    def chat_page(self) -> QWidget:
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        feed = QWidget()
+        feed.setObjectName("feed")
+        self.feed = QVBoxLayout(feed)
+        self.feed.setContentsMargins(4, 12, 14, 12)
+        self.feed.setSpacing(15)
+        self.feed.addStretch()
+        self.scroll.setWidget(feed)
+        return self.scroll
+
+    def composer_card(self) -> QWidget:
+        card = QWidget()
+        card.setObjectName("composeCard")
+        compose = QVBoxLayout(card)
+        compose.setContentsMargins(11, 9, 11, 9)
+        compose.setSpacing(4)
+        self.input = QTextEdit()
+        self.input.setObjectName("composer")
+        self.input.setAcceptRichText(False)
+        self.input.setTabChangesFocus(True)
+        self.input.setFixedHeight(58)
+        self.input.textChanged.connect(self.refresh_controls)
+        compose.addWidget(self.input)
+        actions = QHBoxLayout()
+        self.status = label("", muted=True)
+        self.status.setWordWrap(True)
+        actions.addWidget(self.status, 1)
+        self.stop = button("")
+        self.stop.clicked.connect(self.stop_response)
+        actions.addWidget(self.stop)
+        self.submit = button("", primary=True)
+        self.submit.clicked.connect(self.send)
+        actions.addWidget(self.submit)
+        compose.addLayout(actions)
+        return card
+
+    def refresh_language(self) -> None:
+        for item, key in (
+            (self.workspace, "workspace"),
+            (self.history, "history"),
+            (self.heading, "chat"),
+            (self.settings, "settings"),
+            (self.remove, "delete"),
+            (self.welcome, "welcome"),
+            (self.intro, "intro"),
+            (self.hint, "shortcut"),
+            (self.submit, "send"),
+            (self.stop, "stop"),
+        ):
+            item.setText(self.t(key))
+        self.new.setText("+  " + self.t("new"))
+        self.search.setPlaceholderText(self.t("search"))
+        self.search.setAccessibleName(self.t("search"))
+        self.input.setPlaceholderText(self.t("prompt"))
+        self.input.setAccessibleName(self.t("prompt"))
+        for item, key in self.chrome:
+            item.setToolTip(self.t(key))
+            item.setAccessibleName(self.t(key))
+        for key, item in self.suggestions.items():
+            item.setText(self.t(key))
+        self.mode.setText(self.t("local" if self.profile.local else "cloud"))
+        self.mode.setVisible(bool(self.profile.endpoint))
+        model = self.profile.model
+        self.model.setText((model[:34] + "…") if len(model) > 35 else model or self.t("connect"))
+        self.model.setToolTip(f"{self.profile.provider}  ·  {model or self.t('unconfigured')}")
+
+    def refresh_controls(self) -> None:
+        busy = self.worker is not None
+        for widget in (self.new, self.conversations, self.search, self.settings, self.model):
+            widget.setEnabled(not busy)
+        self.remove.setVisible(self.conversation is not None)
+        self.remove.setEnabled(not busy)
+        self.stop.setVisible(busy)
+        self.submit.setVisible(not busy)
+        self.submit.setText(self.t("send" if self.profile.model else "connect"))
+        self.submit.setEnabled(not busy and (not self.profile.model or bool(self.prompt())))
+
+    def refresh_history(self) -> None:
+        try:
+            records = self.store.conversations(self.search.text().strip())
+        except FairyError as error:
+            self.say_error(error)
+            return
+        blocked = self.conversations.blockSignals(True)
+        try:
+            self.conversations.clear()
+            for conversation in records:
+                item = QListWidgetItem(conversation.title)
+                item.setToolTip(conversation.title)
+                item.setData(Qt.ItemDataRole.UserRole, conversation.id)
+                self.conversations.addItem(item)
+                if self.conversation == conversation.id:
+                    self.conversations.setCurrentItem(item)
+        finally:
+            self.conversations.blockSignals(blocked)
+
+    def select_chat(self, item: QListWidgetItem | None, previous=None) -> None:
+        if item is not None and self.worker is None:
+            self.conversation = item.data(Qt.ItemDataRole.UserRole)
+            self.status.clear()
+            self.render_chat()
+            self.refresh_controls()
+
+    def new_chat(self) -> None:
+        if self.worker is not None:
+            return
+        self.conversation = None
+        self.input.clear()
+        self.status.clear()
+        self.refresh_history()
+        self.render_chat()
+        self.refresh_controls()
+        self.input.setFocus()
+
+    def delete_chat(self) -> None:
+        if self.worker is not None or self.conversation is None:
+            return
+        if not self.confirm(self.t("delete"), self.t("delete_question"), self.t("delete")):
+            return
+        try:
+            self.store.delete(self.conversation)
+        except FairyError as error:
+            self.say_error(error)
+            return
+        self.new_chat()
+
+    def render_chat(self) -> None:
+        while self.feed.count() > 1:
+            self.feed.takeAt(0).widget().deleteLater()
+        self.stack.setCurrentIndex(int(self.conversation is not None))
+        try:
+            for message in self.store.messages(self.conversation):
+                self.add_message(message)
+        except FairyError as error:
+            self.say_error(error)
+        self.scroll_to_end()
+
+    def add_message(self, message: Message) -> RenderedMessage:
+        bubble = QWidget()
+        bubble.setStyleSheet(
+            f"QWidget#bubble {{background: {self.colors.surface}; border: 1px solid "
+            f"{self.colors.line}; border-radius: 13px;}}"
+        )
+        bubble.setObjectName("bubble")
+        layout = QVBoxLayout(bubble)
+        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setSpacing(5)
+        sender = self.t("you") if message.role == "user" else "Fairy"
+        header = label(sender, accent=message.role == "assistant", muted=message.role == "user")
+        layout.addWidget(header)
+        text = RenderedMessage()
+        layout.addWidget(text)
+        self.feed.insertWidget(self.feed.count() - 1, bubble)
+        content = message.content
+        if message.status in {"cancelled", "error", "interrupted"}:
+            content += ("\n\n" if content else "") + self.t(message.status)
+        text.display(content, markdown=message.role == "assistant" and message.status == "complete")
+        return text
+
+    def scroll_to_end(self) -> None:
+        scroll = self.scroll.verticalScrollBar()
+        QTimer.singleShot(0, scroll, lambda: scroll.setValue(scroll.maximum()))
+
+    def suggest(self, key: str) -> None:
+        self.input.setPlainText(self.t(f"{key}_prompt"))
+        cursor = self.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+
+    def prompt(self) -> str:
+        return self.input.toPlainText().strip()
+
+    def confirm(self, title: str, body: str, proceed: str) -> bool:
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle(title)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(body)
+        yes = dialog.addButton(proceed, QMessageBox.ButtonRole.AcceptRole)
+        cancel = dialog.addButton(self.t("cancel"), QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        return dialog.clickedButton() is yes
+
+    def open_settings(self) -> None:
+        if self.worker is not None:
+            return
+        try:
+            dialog = Settings(self, self.store, self.credentials, self.profile.provider, self.t)
+            dialog.setStyleSheet(stylesheet(self.colors))
+            if dialog.exec():
+                self.load_preferences()
+                self.refresh_language()
+                self.refresh_controls()
+                self.status.clear()
+                self.render_chat()
+            dialog.deleteLater()
+        except FairyError as error:
+            self.say_error(error)
+
+    def send(self) -> None:
+        if self.worker is not None:
+            return
+        if not self.profile.model:
+            self.open_settings()
+            return
+        prompt = self.prompt()
+        if not prompt:
+            return
+        if len(prompt) > 8000:
+            self.status.setText(self.t("limit"))
+            return
+        try:
+            profile = Profile.checked(
+                self.profile.provider, self.profile.endpoint, self.profile.model
+            )
+            api = ChatProvider(profile, self.credentials.read(profile))
+            if (
+                not profile.local
+                and (self.conversation, profile.endpoint) not in self.cloud_consents
+            ):
+                if not self.confirm(
+                    self.t("allow_title"),
+                    self.t("allow_body", host=urlsplit(profile.endpoint).netloc),
+                    self.t("allow"),
+                ):
+                    return
+            context = chat_context(self.store.messages(self.conversation, limit=30), prompt)
+            self.conversation, self.response_id = self.store.begin_turn(self.conversation, prompt)
+        except FairyError as error:
+            self.say_error(error)
+            return
+        if not profile.local:
+            self.cloud_consents.add((self.conversation, profile.endpoint))
+        self.parts.clear()
+        self.worker = ChatWorker(api, context, self)
+        self.worker.delta.connect(self.show_delta)
+        self.worker.outcome.connect(self.finalize)
+        self.worker.finished.connect(self.request_finished)
+        self.stack.setCurrentIndex(1)
+        self.add_message(Message("user", prompt))
+        self.active_message = self.add_message(Message("assistant", "", "active"))
+        self.input.clear()
+        self.status.setText(self.t("waiting"))
+        self.refresh_history()
+        self.refresh_controls()
+        self.scroll_to_end()
+        self.worker.start()
+
+    def show_delta(self, text: str) -> None:
+        if not self.parts:
+            self.status.setText(self.t("streaming"))
+        self.parts.append(text)
+        if not self.update_stream.isActive():
+            self.update_stream.start()
+
+    def flush_stream(self) -> None:
+        if self.active_message is not None:
+            scroll = self.scroll.verticalScrollBar()
+            follow = scroll.maximum() - scroll.value() < 42
+            self.active_message.display("".join(self.parts), markdown=False)
+            if follow:
+                self.scroll_to_end()
+
+    def finalize(self, state: str, result) -> None:
+        assert self.response_id is not None and self.worker is not None
+        self.update_stream.stop()
+        previous = self.scroll.verticalScrollBar()
+        follow = previous.maximum() - previous.value() < 42
+        content = self.worker.answer()
+        self.status.setText(self.t.error(result) if state == "error" else "")
+        try:
+            self.store.finish_turn(self.response_id, content, state)
+        except FairyError as error:
+            self.say_error(error)
+        if self.active_message is not None:
+            if state != "complete":
+                content += ("\n\n" if content else "") + self.t(state)
+            self.active_message.display(content, markdown=state == "complete")
+            self.active_message = None
+        self.response_id = None
+        self.parts.clear()
+        if follow:
+            self.scroll_to_end()
+
+    def request_finished(self) -> None:
+        if self.worker is not None:
+            self.worker.deleteLater()
+            self.worker = None
+        self.refresh_controls()
+
+    def stop_response(self) -> None:
+        if self.worker is not None:
+            self.worker.cancel()
+
+    def say_error(self, error: FairyError) -> None:
+        self.status.setText(self.t.error(error.code))
+
+    def closeEvent(self, event) -> None:
+        if self.worker is not None:
+            self.worker.cancel()
+            self.worker.wait()
+            if self.response_id is not None:
+                try:
+                    self.store.finish_turn(
+                        self.response_id, self.worker.answer(), self.worker.state
+                    )
+                except FairyError as error:
+                    self.say_error(error)
+                    event.ignore()
+                    return
+        event.accept()

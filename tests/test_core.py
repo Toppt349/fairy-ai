@@ -1,0 +1,84 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from uuid import uuid4
+
+from fairy.core import Failure, FairyError, Message, Profile, Provider, chat_context
+from fairy.credentials import Credentials
+from fairy.storage import Storage
+
+
+class CoreTests(unittest.TestCase):
+    def test_endpoints_validate_transport_and_scope(self):
+        local = Profile.checked(Provider.LM_STUDIO, " http://LOCALHOST:1234/v1/ ")
+        self.assertTrue(local.local)
+        self.assertEqual(local.endpoint, "http://127.0.0.1:1234/v1")
+        self.assertFalse(Profile.checked(Provider.COMPATIBLE, "https://example.test/v1").local)
+        self.assertTrue(Profile.checked(Provider.COMPATIBLE, "http://[::1]:8000/v1").local)
+        for provider, endpoint in [
+            (Provider.COMPATIBLE, "http://192.168.0.1/v1"),
+            (Provider.COMPATIBLE, "https://user:pass@example.test/v1"),
+            (Provider.COMPATIBLE, "https://example.test/v1?token=secret"),
+            (Provider.COMPATIBLE, "https://example.test:0/v1"),
+            (Provider.COMPATIBLE, "https://example.test/v1#"),
+            (Provider.COMPATIBLE, "http://127.0.0.1\\@example.test/v1"),
+            (Provider.OLLAMA, "https://example.test"),
+            (Provider.OPENAI, "https://example.test/v1"),
+        ]:
+            with self.subTest(endpoint=endpoint), self.assertRaises(FairyError) as error:
+                Profile.checked(provider, endpoint)
+            self.assertEqual(error.exception.code, Failure.ENDPOINT)
+
+    def test_context_keeps_recent_whole_turn_and_omits_partial_answers(self):
+        messages = [
+            Message("user", "x" * 12000),
+            Message("assistant", "old reply"),
+            Message("user", "คำถามแรก"),
+            Message("assistant", "partial", "cancelled"),
+            Message("user", "คำถามถัดไป"),
+            Message("assistant", "คำตอบ"),
+        ]
+        context = chat_context(messages, "แล้วทำยังไงต่อ")
+        self.assertEqual(
+            [m.content for m in context], ["คำถามแรก", "คำถามถัดไป", "คำตอบ", "แล้วทำยังไงต่อ"]
+        )
+
+    def test_storage_reopens_recovers_and_deletes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            database = Path(folder) / "fairy.sqlite3"
+            store = Storage(database)
+            convo, response = store.begin_turn(None, "สวัสดี Fairy")
+            store.finish_turn(response, "พบข้อความนี้", "complete")
+            store.begin_turn(convo, "ต่อเลย")
+            profile = Profile.checked(Provider.LM_STUDIO, "http://localhost:1234/v1", "model-a")
+            store.save_settings(profile, "en", "light")
+            store.close()
+            reopened = Storage(database)
+            try:
+                self.assertEqual(reopened.profile(Provider.LM_STUDIO), profile)
+                self.assertEqual(reopened.preference("language"), "en")
+                self.assertEqual(reopened.preference("theme"), "light")
+                self.assertEqual(reopened.conversations("ข้อความ")[0].id, convo)
+                self.assertEqual(reopened.messages(convo)[-1].status, "interrupted")
+                reopened.delete(convo)
+                self.assertEqual(reopened.messages(convo), [])
+                self.assertEqual(reopened.conversations(), [])
+                new_convo, _ = reopened.begin_turn(None, "ใหม่")
+                self.assertGreater(new_convo, convo)
+            finally:
+                reopened.close()
+
+    @unittest.skipUnless(os.name == "nt", "Windows Credential Manager required")
+    def test_credential_scoped_by_endpoint_and_removable(self):
+        vault = Credentials(f"FairyAI-Test-{uuid4()}")
+        first = Profile.checked(Provider.COMPATIBLE, "https://one.example.test/v1", "model-a")
+        second = Profile.checked(Provider.COMPATIBLE, "https://two.example.test/v1")
+        try:
+            self.assertEqual(vault.read(first), "")
+            vault.write(first, "test-credential-value")
+            self.assertEqual(vault.read(first), "test-credential-value")
+            self.assertEqual(vault.read(second), "")
+        finally:
+            vault.delete(first)
+        self.assertEqual(vault.read(first), "")

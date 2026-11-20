@@ -1,0 +1,32 @@
+# Architecture
+
+## First desktop milestone
+
+```text
+MainWindow or Settings
+  → RequestWorker running asyncio off the Qt UI thread
+  → ChatProvider and the selected HTTP endpoint
+  → Qt signals for deltas, cancellation and final outcome
+  → MainWindow and transactional SQLite persistence
+```
+
+- `core.py` defines immutable models, normalized error codes, endpoint validation and bounded conversation context.
+- `providers.py` normalizes two wire formats into model ID lists and asynchronous text deltas. LM Studio, OpenAI and custom endpoints use Chat Completions SSE. Ollama uses the native streaming chat API. The user chooses a model at runtime.
+- `worker.py` owns each network request's asyncio loop and cancels the running asyncio task from Qt. Qt widgets and the SQLite connection remain on the main thread. Live text paints on demand with a short coalescing timer.
+- `storage.py` writes the human message and an active response record in one transaction. It updates the response on completion, cancellation or error, and marks any still-active response as interrupted on the next launch. A process lock serializes runs using the same data location.
+- `credentials.py` uses the current user's Windows Credential Manager and keys each record to a hash of its provider and normalized endpoint.
+- `window.py`, `settings.py`, `widgets.py`, `appearance.py` and `strings.py` implement the native shell, onboarding, accessibility names, appearance and localization. The initial glass appearance uses a static gradient and tinted surfaces.
+
+## Deployment and design decisions
+
+Use Qt Widgets in a single process with PySide6 Essentials. Qt WebEngine and pywebview/WebView2 were considered as ways to host React. This milestone uses one native event loop and avoids an embedded browser and a JavaScript/Python bridge. A standalone FastAPI server would add a listener and a process lifecycle for calls already available in-process. Revisit the API boundary when external clients need it. See [Qt for Python](https://doc.qt.io/qtforpython-6/gettingstarted.html) and [pywebview installation](https://pywebview.idepy.com/en/guide/installation).
+
+Use HTTPX async and SQLite from Python's standard library. The current lifecycle is one cancellable text request at a time. Evaluate LangGraph against the actual checkpoint, recovery and authorization transitions when the first agent workflow is implemented. [HTTPX async client](https://www.python-httpx.org/async/) · [LangGraph](https://github.com/langchain-ai/langgraph).
+
+## Trust boundaries
+
+- Local profiles normalize localhost to an explicit loopback IP. Remote compatible profiles use HTTPS. The OpenAI preset is pinned to its official base URL. Redirects and environment proxies are disabled.
+- Settings' discovery action sends a model list request and its credential only. A separate session consent gates transmission of conversation text to a remote endpoint. Model switches retain history, and a different remote endpoint requires fresh consent.
+- The app sends at most 12,000 user/history characters and up to 30 prior messages before trimming. It accepts a current prompt of up to 8,000 characters. These are character limits. Context capacity varies by model.
+- Provider error bodies are discarded. Assistant Markdown disables raw HTML, link navigation and resource loading. User text is displayed literally. Chat history is readable by the current Windows user and is stored without application-level encryption.
+- Future action tools require typed schemas, scope checks, approval where applicable, audit records and verification separate from the model's text. Phase 1 currently performs text requests and local history operations.

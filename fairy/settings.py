@@ -1,0 +1,199 @@
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QComboBox, QDialog, QFormLayout, QHBoxLayout, QLineEdit, QVBoxLayout
+
+from .core import DEFAULT_ENDPOINTS, FairyError, Profile, Provider
+from .credentials import Credentials
+from .providers import ChatProvider
+from .storage import Storage
+from .strings import Strings
+from .widgets import Select, button, label
+from .worker import RequestWorker
+
+
+class Settings(QDialog):
+    def __init__(
+        self, parent, store: Storage, credentials: Credentials, provider: Provider, t: Strings
+    ) -> None:
+        super().__init__(parent)
+        self.store = store
+        self.credentials = credentials
+        self.t = t
+        self.colors = parent.colors
+        self.worker: RequestWorker | None = None
+        self.setWindowTitle(t("settings"))
+        self.setMinimumWidth(530)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(26, 23, 26, 23)
+        layout.setSpacing(14)
+        layout.addWidget(label(t("settings"), heading=True))
+        self.help = label("", muted=True)
+        self.help.setWordWrap(True)
+        layout.addWidget(self.help)
+        form = QFormLayout()
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setSpacing(10)
+
+        self.provider = Select()
+        for available in Provider:
+            self.provider.addItem(available, available)
+        form.addRow(t("provider"), self.provider)
+        self.endpoint = QLineEdit()
+        form.addRow(t("endpoint"), self.endpoint)
+        self.model = Select()
+        self.model.setEditable(True)
+        self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.model.lineEdit().setPlaceholderText(t("model_hint"))
+        form.addRow(t("model"), self.model)
+        self.secret = QLineEdit()
+        self.secret.setEchoMode(QLineEdit.EchoMode.Password)
+        self.secret.setPlaceholderText(t("key_hint"))
+        form.addRow(t("key"), self.secret)
+        self.language = Select()
+        self.language.addItem("ไทย", "th")
+        self.language.addItem("English", "en")
+        self.language.setCurrentIndex(max(0, self.language.findData(t.language)))
+        form.addRow(t("language"), self.language)
+        self.theme = Select()
+        self.theme.addItem(t("dark"), "dark")
+        self.theme.addItem(t("light"), "light")
+        self.theme.setCurrentIndex(max(0, self.theme.findData(store.preference("theme", "dark"))))
+        form.addRow(t("theme"), self.theme)
+        layout.addLayout(form)
+
+        actions = QHBoxLayout()
+        self.discover = button(t("fetch"))
+        self.remove_secret = button(t("clear_key"), flat=True)
+        actions.addWidget(self.discover)
+        actions.addWidget(self.remove_secret)
+        layout.addLayout(actions)
+        self.status = label("", accent=True)
+        self.status.setWordWrap(True)
+        self.status.setMinimumHeight(36)
+        layout.addWidget(self.status)
+
+        footer = QHBoxLayout()
+        self.dismiss = button(t("cancel"), flat=True)
+        self.save = button(t("save"), primary=True)
+        self.save.setDefault(True)
+        footer.addStretch(1)
+        footer.addWidget(self.dismiss)
+        footer.addWidget(self.save)
+        layout.addLayout(footer)
+        self.provider.currentIndexChanged.connect(self.load_profile)
+        self.discover.clicked.connect(self.fetch)
+        self.remove_secret.clicked.connect(self.forget_key)
+        self.dismiss.clicked.connect(self.reject)
+        self.save.clicked.connect(self.save_profile)
+        self.provider.setCurrentIndex(self.provider.findData(provider))
+        self.load_profile()
+
+    def load_profile(self) -> None:
+        provider = Provider(self.provider.currentData())
+        profile = self.store.profile(provider)
+        self.endpoint.setText(profile.endpoint)
+        self.endpoint.setReadOnly(provider is Provider.OPENAI)
+        self.endpoint.setPlaceholderText(DEFAULT_ENDPOINTS[Provider.LM_STUDIO])
+        self.model.clear()
+        self.model.setEditText(profile.model)
+        self.secret.clear()
+        help_key = {
+            Provider.OPENAI: "cloud_setup",
+            Provider.COMPATIBLE: "compatible_setup",
+        }.get(provider, "local_setup")
+        self.help.setText(self.t(help_key))
+        self.status.clear()
+
+    def profile(self) -> Profile:
+        return Profile.checked(
+            Provider(self.provider.currentData()), self.endpoint.text(), self.model.currentText()
+        )
+
+    def say(self, error: FairyError) -> None:
+        self.status.setText(self.t.error(error.code))
+
+    def fetch(self) -> None:
+        try:
+            profile = self.profile()
+            secret = self.secret.text().strip() or self.credentials.read(profile)
+            api = ChatProvider(profile, secret)
+        except FairyError as error:
+            self.say(error)
+            return
+        self.status.setText(self.t("fetching"))
+        self.set_busy(True)
+        self.worker = RequestWorker(api.models(), self)
+        self.worker.outcome.connect(self.model_result)
+        self.worker.finished.connect(self.request_finished)
+        self.worker.start()
+
+    def model_result(self, status: str, result) -> None:
+        if status == "error":
+            self.status.setText(self.t.error(result))
+        elif status == "complete":
+            existing = self.model.currentText().strip()
+            self.model.clear()
+            self.model.addItems(result)
+            if existing or len(result) != 1:
+                self.model.setEditText(existing)
+            self.status.setText(
+                self.t("fetched", count=len(result)) if result else self.t("no_models")
+            )
+        else:
+            self.status.clear()
+
+    def request_finished(self) -> None:
+        if self.worker is not None:
+            self.worker.deleteLater()
+            self.worker = None
+        self.set_busy(False)
+
+    def set_busy(self, busy: bool) -> None:
+        for item in (
+            self.provider,
+            self.endpoint,
+            self.model,
+            self.secret,
+            self.discover,
+            self.remove_secret,
+            self.save,
+            self.language,
+            self.theme,
+        ):
+            item.setEnabled(not busy)
+
+    def forget_key(self) -> None:
+        try:
+            self.credentials.delete(self.profile())
+        except FairyError as error:
+            self.say(error)
+            return
+        self.secret.clear()
+        self.status.setText(self.t("key_removed"))
+
+    def save_profile(self) -> None:
+        try:
+            profile = self.profile()
+            secret = self.secret.text().strip()
+            saved = secret or self.credentials.read(profile)
+            if profile.model or secret:
+                ChatProvider(profile, saved)
+            if secret:
+                self.credentials.write(profile, secret)
+            self.store.save_settings(profile, self.language.currentData(), self.theme.currentData())
+        except FairyError as error:
+            self.say(error)
+            return
+        self.accept()
+
+    def reject(self) -> None:
+        if self.worker is not None:
+            self.worker.cancel()
+            self.worker.wait()
+        super().reject()
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self.reject()
+        else:
+            super().keyPressEvent(event)
