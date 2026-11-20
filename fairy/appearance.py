@@ -20,20 +20,20 @@ class Palette:
 
 
 DARK = Palette(
-    "#0e1220",
+    "#0B1020",
     "#101626",
-    "#171f33",
+    "#151C30",
     "#202b45",
     "#29354e",
     "#f1f5ff",
-    "#a3b0c9",
-    "#72e9fb",
+    "#9DAAC2",
+    "#65E8FF",
     "#9ff1ff",
     "#07171f",
-    "#ff919b",
+    "#FF727C",
     "#151d36",
     "#23214a",
-    "#af9bff",
+    "#A68BFA",
 )
 LIGHT = Palette(
     "#eef2fa",
@@ -56,12 +56,20 @@ LIGHT = Palette(
 def stylesheet(p: Palette) -> str:
     return f"""
         QWidget {{
-            color: {p.text}; font-family: "Leelawadee UI", "Segoe UI"; font-size: 15px;
+            color: {p.text}; font-family: "Noto Sans Thai", "Leelawadee UI", "Segoe UI"; font-size: 15px;
         }}
         QWidget#window {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:0.62 {p.sidebar},stop:1 {p.hero_end}); border: 1px solid {p.line}; }}
         QWidget#titlebar {{ border-bottom: 1px solid {p.line}; }}
         QWidget#sidebar {{ background: {p.sidebar}; border-right: 1px solid {p.line}; }}
         QWidget#settingsFields {{ background: {p.shell}; }}
+        QMenu {{ background: {p.surface}; border: 1px solid {p.line}; padding: 6px; }}
+        QMenu::item {{ padding: 7px 24px; }} QMenu::item:selected {{ background: {p.hover}; }}
+        QMenu::item:disabled {{ color: {p.muted}; }}
+        QPushButton[nav="true"] {{ text-align: left; padding-left: 14px; font-weight: 600; }}
+        QPushButton[card="true"] {{ text-align: left; padding: 15px; border-radius: 13px; background: {p.hero_start}; }}
+        QPushButton[card="true"]:hover {{ border-color: {p.violet}; }}
+        QProgressBar {{ background: {p.surface}; color: {p.text}; text-align:center; border: 1px solid {p.line}; }}
+        QProgressBar::chunk {{ background: {p.hover}; }}
         QDialog {{ background: {p.shell}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}

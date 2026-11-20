@@ -1,3 +1,4 @@
+import re
 from math import cos, pi, sin
 
 from PySide6.QtCore import QEvent, QPointF, QPropertyAnimation, QRectF, Qt, QVariantAnimation
@@ -7,8 +8,11 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QRadialGradient,
+    QSyntaxHighlighter,
     QTextDocument,
+    QTextFormat,
 )
 from PySide6.QtWidgets import (
     QComboBox,
@@ -19,7 +23,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .mascot import eye_image
+from .eye_motion import AnimatedEye
 
 
 def label(text: str, **properties: bool) -> QLabel:
@@ -118,9 +122,43 @@ class Select(QComboBox):
 class Hero(QWidget):
     """A static background for the welcome panel."""
 
-    def paintEvent(self, event) -> None:
+    def __init__(self, main):
+        super().__init__()
+        self.patch_key = None
+        self.eye = AnimatedEye(self, main)
+        self.eye.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        radius = min(self.height() * 0.345, self.width() * 0.135)
+        self.eye.setGeometry(
+            round(self.width() * 0.795 - radius),
+            round(self.height() * 0.49 - radius),
+            round(2 * radius),
+            round(2 * radius),
+        )
+        self.eye.raise_()
+
+    def eye_background(self):
+        rect = self.eye.geometry()
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), rect, self.window().colors, self.window().quality, dpr)
+        if self.patch_key != key:
+            self.patch_key = key
+            self.patch = QPixmap(round(rect.width() * dpr), round(rect.height() * dpr))
+            self.patch.setDevicePixelRatio(dpr)
+            self.patch.fill(QColor(self.window().colors.hero_start))
+            p = QPainter(self.patch)
+            p.translate(-rect.x(), -rect.y())
+            self.paint_surface(p)
+            p.end()
+        return self.patch
+
+    def paintEvent(self, event):
+        self.paint_surface(QPainter(self))
+
+    def paint_surface(self, painter):
         p = self.window().colors
-        painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         bounds = self.rect().adjusted(0, 0, -1, -1)
         clip = QPainterPath()
@@ -141,20 +179,18 @@ class Hero(QWidget):
         stripe.setColorAt(0.6, QColor(158, 146, 254, 53))
         stripe.setColorAt(1, QColor(114, 232, 255, 115))
         painter.setPen(QPen(stripe, 0.9))
-        for row in range(25):
-            offset = row * 11
-            curve = QPainterPath(QPointF(width * 0.38, height + offset * 0.1))
-            curve.cubicTo(
-                width * 0.66,
-                height + offset * 0.65,
-                width * 0.71 + sin(row / 12) * 40,
-                -35 + offset * 1.6,
-                width + 15,
-                -14 + offset * 0.72,
-            )
-            painter.drawPath(curve)
-        # Projection grid and dial are static. Qt reuses the decoded mascot bitmap.
-
+        # Segmented light guides curve around the optical assembly.
+        density = {"Eco": 4, "Balanced": 10, "Premium": 16}[self.window().quality]
+        for row in range(density):
+            y = height * (0.14 + 0.72 * row / density)
+            x = width * (0.49 + 0.05 * sin(row))
+            trace = QPainterPath(QPointF(x, y))
+            trace.lineTo(x + width * 0.06, y)
+            trace.lineTo(x + width * 0.12, y - height * 0.16)
+            trace.lineTo(width, y - height * 0.16)
+            painter.drawPath(trace)
+        painter.setPen(QPen(QColor(p.accent), 2))
+        painter.drawLine(QPointF(28, 1), QPointF(min(128, width * 0.2), 1))
         radius = min(height * 0.345, width * 0.135)
         cx, cy = width * 0.795, height * 0.49
         halo = QRadialGradient(QPointF(cx, cy), radius * 1.7)
@@ -176,13 +212,30 @@ class Hero(QWidget):
         painter.setPen(QPen(QColor(p.accent), 1))
         painter.drawArc(rim, 16 * 22, 16 * 104)
         painter.drawArc(rim, 16 * 202, 16 * 104)
-        eye = eye_image()
-        if not eye.isNull():
-            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-            painter.drawPixmap(rim, eye, QRectF(eye.rect()))
         painter.setClipping(False)
         painter.setPen(QPen(QColor(p.line), 1))
         painter.drawPath(clip)
+
+
+class CodeColors(QSyntaxHighlighter):
+    tokens = re.compile(
+        r"""(?P<string>"[^"\n]*"|'[^'\n]*')|(?P<comment>\#[^\n]*|//[^\n]*)|(?P<keyword>\b(?:def|class|return|if|else|elif|for|in|while|import|from|async|await|function|const|let|var|true|false|True|False|None)\b)|(?P<number>\b\d+(?:\.\d+)?\b)"""
+    )
+
+    def highlightBlock(self, text):
+        if not self.currentBlock().blockFormat().hasProperty(QTextFormat.Property.BlockCodeFence):
+            return
+        colors = self.colors
+        for match in self.tokens.finditer(text):
+            ink = {
+                "string": colors.accent,
+                "keyword": colors.violet,
+                "number": colors.accent,
+                "comment": colors.muted,
+            }[match.lastgroup]
+            start = len(text[: match.start()].encode("utf-16-le")) // 2
+            length = len(match.group().encode("utf-16-le")) // 2
+            self.setFormat(start, length, QColor(ink))
 
 
 class RenderedMessage(QTextBrowser):
@@ -210,6 +263,9 @@ class RenderedMessage(QTextBrowser):
 
     def display(self, content: str, *, markdown: bool) -> None:
         if markdown:
+            if "```" in content or "~~~" in content:
+                self.highlighter = CodeColors(self.document())
+                self.highlighter.colors = self.window().colors
             features = QTextDocument.MarkdownFeature
             self.document().setMarkdown(
                 content, features.MarkdownDialectGitHub | features.MarkdownNoHTML

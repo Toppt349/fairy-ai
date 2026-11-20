@@ -87,6 +87,23 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(30)
         return window
 
+    def test_dashboard_navigation_and_appearance(self):
+        window = self.window()
+        menu = window.explore.menu()
+        self.assertEqual(sum(len(group.menu().actions()) for group in menu.actions()), 22)
+        self.assertFalse(window.recent_card.isEnabled())
+        self.assertIn("RAM", window.hardware_card.text())
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        dialog.quality.setCurrentText("Eco")
+        dialog.glass.setValue(215)
+        dialog.align.setCurrentIndex(0)
+        dialog.save_profile()
+        window.load_preferences()
+        window.island.configure()
+        self.assertFalse(window.motion_enabled)
+        self.assertEqual(window.glass_alpha, 215)
+        self.assertEqual(window.island.x(), window.screen().availableGeometry().left() + 8)
+
     def test_island_hit_region_focus_keyboard_and_persistence(self):
         window = self.window()
         island = window.island
@@ -130,7 +147,7 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(50)
         if capture := os.environ.get("FAIRY_CAPTURE"):
             self.assertTrue(window.grab().save(capture))
-        self.assertEqual(window.heading.text(), "แชตกับ Fairy")
+        self.assertEqual(window.heading.text(), "หน้าแรก")
         self.assertLessEqual(window.minimumHeight(), 720)
 
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)

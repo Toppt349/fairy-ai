@@ -4,7 +4,7 @@
 | --- | --- | --- |
 | 0 | Initialize Git, document architecture and security, provide quality checks and handoff files | Complete |
 | 1 | Native Thai desktop app, guided setup, local/cloud text adapters, switching, streaming, cancellation and persistent history | First functional milestone complete. Live LM Studio verified. Authenticated cloud, live Ollama and Windows 10 validation remain open. |
-| 2 | User-provided Fairy eye, event-driven mascot and independent Fairy Island with settings and resource measurements | Native Island, the supplied eye, real status transitions and reduced motion implemented. Mixed-monitor, fullscreen and GPU validation remain open. |
+| 2 | User-provided Fairy eye, event-driven mascot and independent Fairy Island with settings and resource measurements | Native Island, the supplied eye, real status transitions and reduced motion implemented. Layered mascot, configurable overlay and optional fullscreen hiding implemented. Physical mixed-monitor, fullscreen and GPU attribution validation remain open. |
 | 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | Planned |
 | 4 | Research, browser tasks, grounded citations, documents, file workspace and selective memory retrieval | Planned |
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |

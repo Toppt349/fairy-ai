@@ -1,0 +1,207 @@
+"""Bounded, composited movements of the original orbital emblem."""
+
+from functools import lru_cache
+from math import atan2, cos, exp, hypot, pi, sin
+
+from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap, QRadialGradient
+from PySide6.QtWidgets import QWidget
+
+from .mascot import eye_image
+
+# Positions measured on the supplied square image. Keep the outer silhouette registered.
+CENTER = (0.491, 0.492)
+GLINT = (0.577, 0.614)
+IRIS_RADIUS = 0.270
+PUPIL_RADIUS = 0.093
+GLINT_RADIUS = 0.065
+
+
+def disk(cx, cy, r):
+    path = QPainterPath()
+    path.addEllipse(QPointF(cx, cy), r, r)
+    return path
+
+
+def cut(source, path):
+    result = QPixmap(source.size())
+    result.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(result)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    painter.setClipPath(path)
+    painter.drawPixmap(0, 0, source)
+    painter.end()
+    return result
+
+
+@lru_cache(maxsize=1)
+def eye_layers():
+    source = eye_image()
+    if source.isNull():
+        return ()
+    width, height = source.width(), source.height()
+    cx, cy = CENTER[0] * width, CENTER[1] * height
+    hx, hy = GLINT[0] * width, GLINT[1] * height
+    pupil_r = PUPIL_RADIUS * width
+    glint_r = GLINT_RADIUS * width
+    inner = disk(cx, cy, IRIS_RADIUS * width)
+    entire = QPainterPath()
+    entire.addRect(QRectF(source.rect()))
+    outer = cut(source, entire.subtracted(disk(cx, cy, IRIS_RADIUS * width - 1.5)))
+    # Reconstruct only the surfaces normally hidden by moving pieces, using
+    # the opposite side of the same ring and the cyan pixels beside the pupil.
+    backing = source.toImage().convertToFormat(QImage.Format.Format_ARGB32)
+    original = backing.copy()
+    for y in range(int(hy - glint_r) - 2, int(hy + glint_r) + 3):
+        for x in range(int(hx - glint_r) - 2, int(hx + glint_r) + 3):
+            if hypot(x - hx, y - hy) < glint_r + 1:
+                # Match the adjacent texture along the same concentric ring.
+                angle = atan2(y - cy, x - cx)
+                radius = hypot(x - cx, y - cy)
+                center_angle = atan2(hy - cy, hx - cx)
+                edges = []
+                for offset in (-0.66, 0.66):
+                    theta = center_angle + offset
+                    edges.append(
+                        original.pixelColor(
+                            round(cx + radius * cos(theta)), round(cy + radius * sin(theta))
+                        )
+                    )
+                mix = max(0.0, min(1.0, 0.5 + (angle - center_angle) / 1.32))
+                left, right = edges
+                backing.setPixelColor(
+                    x,
+                    y,
+                    QColor(
+                        *(round(a + (b - a) * mix) for a, b in zip(left.getRgb(), right.getRgb()))
+                    ),
+                )
+    pupil = cut(QPixmap.fromImage(backing), disk(cx, cy, pupil_r))
+    for y in range(int(cy - pupil_r) - 2, int(cy + pupil_r) + 3):
+        for x in range(int(cx - pupil_r) - 2, int(cx + pupil_r) + 3):
+            dx, dy = x - cx, y - cy
+            distance = hypot(dx, dy)
+            if distance <= pupil_r + 1:
+                factor = (pupil_r + 2) / max(0.01, distance)
+                backing.setPixel(
+                    x, y, backing.pixel(round(cx + dx * factor), round(cy + dy * factor))
+                )
+    iris = cut(QPixmap.fromImage(backing), inner)
+    glint = cut(source, disk(hx, hy, glint_r + 1))
+    glow = QPixmap(source.size())
+    glow.fill(Qt.GlobalColor.transparent)
+    brush = QRadialGradient(QPointF(cx, cy), width * 0.50)
+    brush.setColorAt(0, Qt.GlobalColor.transparent)
+    brush.setColorAt(0.86, QColor(95, 208, 255, 110))
+    brush.setColorAt(1, Qt.GlobalColor.transparent)
+    p = QPainter(glow)
+    p.fillRect(glow.rect(), brush)
+    p.end()
+    return outer, iris, pupil, glint, glow
+
+
+@lru_cache(maxsize=1)
+def island_layers():
+    return tuple(
+        layer.scaledToWidth(72, Qt.TransformationMode.SmoothTransformation)
+        for layer in eye_layers()
+    )
+
+
+class AnimatedEye(QWidget):
+    def __init__(self, parent, main):
+        super().__init__(parent)
+        self.main = main
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.progress = 0.0
+        self.sequence = 0
+        self.elapsed = QElapsedTimer()
+        self.frames = QTimer(self)
+        self.frames.timeout.connect(self.advance)
+        self.rest = QTimer(self, singleShot=True)
+        self.rest.timeout.connect(self.start_motion)
+
+    def allowed(self):
+        return (
+            self.main.motion_enabled
+            and (self.main.worker is None or not self.main.profile.local)
+            and self.isVisible()
+            and not self.window().isMinimized()
+            and not eye_image().isNull()
+        )
+
+    def schedule(self):
+        self.frames.stop()
+        self.rest.stop()
+        self.progress = 0.0
+        self.update()
+        if self.allowed() and self.main.worker is None:
+            self.rest.start(6300 if self.main.quality == "Premium" else 10000)
+
+    def start_motion(self):
+        if not self.allowed():
+            self.schedule()
+            return
+        self.rest.stop()
+        eye_layers()
+        self.sequence += 1
+        self.elapsed.start()
+        self.frames.start(33 if self.main.quality == "Premium" else 42)
+
+    def advance(self):
+        if not self.allowed() or self.elapsed.elapsed() >= 1750:
+            self.schedule()
+            return
+        self.progress = self.elapsed.elapsed() / 1750
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.schedule()
+
+    def hideEvent(self, event):
+        self.frames.stop()
+        self.rest.stop()
+        self.progress = 0.0
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        if self.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent):
+            p.drawPixmap(0, 0, self.parentWidget().eye_background())
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        source = eye_image()
+        if source.isNull():
+            return
+        p.scale(self.width() / source.width(), self.height() / source.height())
+        t = self.progress
+        if t <= 0 or t >= 1:
+            p.drawPixmap(0, 0, source)
+            return
+        outer, iris, pupil, glint, glow = (
+            island_layers() if self.width() * self.devicePixelRatioF() <= 72 else eye_layers()
+        )
+        p.scale(source.width() / outer.width(), source.height() / outer.height())
+        envelope = sin(pi * t) ** 2
+        w, h = outer.width(), outer.height()
+        cx, cy = CENTER[0] * w, CENTER[1] * h
+        dx = w * 0.013 * envelope * cos(self.sequence * 2.4)
+        dy = h * 0.009 * envelope * sin(self.sequence * 2.4)
+        blink = 0.62 * exp(-(((t - 0.66) / 0.051) ** 2)) if self.sequence % 3 != 0 else 0
+        p.setOpacity(0.45 * envelope)
+        p.drawPixmap(0, 0, glow)
+        p.setOpacity(1)
+        p.drawPixmap(0, 0, outer)
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(2.2 * envelope * sin(self.sequence))
+        p.translate(-cx, -cy)
+        p.drawPixmap(0, 0, iris)
+        p.restore()
+        p.save()
+        p.translate(cx + dx, cy + dy)
+        p.scale(1, 1 - blink)
+        p.translate(-cx, -cy)
+        p.drawPixmap(0, 0, pupil)
+        p.restore()
+        p.drawPixmap(QPointF(dx * 0.25, dy * 0.25), glint)

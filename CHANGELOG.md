@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased — native Fairy Island and desktop design
+## Unreleased — premium workspace and layered eye
+
+- Added dashboard cards, grouped navigation, searchable provider models, current-session activity, on-demand Windows/NVIDIA telemetry, text attachments, copy and code coloring.
+- Added visual quality presets, glass opacity and native Island positioning, sizing, optional topmost and fullscreen hiding.
+- Composited the supplied mascot into reusable layers with a bounded gaze, blink, highlight, ring rotation and glow animation. Hidden surfaces and local inference suspend optional motion.
+
+## Earlier milestone — native Fairy Island and desktop design
 
 - Added the translucent native Fairy Island with hover expansion, quick chat, stop, keyboard focus and live response status.
 - Integrated the user's local eye image in the welcome view and animated overlay. Refined the responsive Thai layout, dark and light themes, chat bubbles, settings and keyboard controls.

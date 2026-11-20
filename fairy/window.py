@@ -1,3 +1,6 @@
+from collections import deque
+from datetime import datetime
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import Qt, QTimer
@@ -11,6 +14,9 @@ from PySide6.QtGui import (
     QTextCursor,
 )
 from PySide6.QtWidgets import (
+    QApplication,
+    QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -31,12 +37,15 @@ from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .island import FairyIsland
 from .mascot import eye_image
+from .material import apply_backdrop
+from .model_browser import ModelBrowser
 from .providers import ChatProvider
 from .settings import Settings
 from .storage import Storage
 from .strings import Strings
 from .widgets import Hero, RenderedMessage, TitleBar, button, fade_in, label, reveal_label
 from .worker import ChatWorker
+from .workspace import Hardware, memory, navigation
 
 
 class MainWindow(QWidget):
@@ -50,6 +59,9 @@ class MainWindow(QWidget):
         self.response_id: int | None = None
         self.active_message: RenderedMessage | None = None
         self.parts: list[str] = []
+        self.events = deque(maxlen=80)
+        self.recent_files = deque(maxlen=6)
+        self.seen_endpoints = set()
         self.update_stream = QTimer(self, interval=45, singleShot=True)
         self.update_stream.timeout.connect(self.flush_stream)
 
@@ -65,7 +77,7 @@ class MainWindow(QWidget):
         self.island = FairyIsland(self)
         self.build()
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
-        self.winId()
+        apply_backdrop(self)
         self.windowHandle().screenChanged.connect(lambda _: self.island.place(self.island.phase))
         QShortcut(QKeySequence("Ctrl+Shift+I"), self, activated=self.island_toggle.click)
         QShortcut(QKeySequence("Ctrl+K"), self, activated=self.search.setFocus)
@@ -78,6 +90,9 @@ class MainWindow(QWidget):
 
     def load_preferences(self) -> None:
         self.motion_enabled = self.store.preference("motion", "1") == "1"
+        self.quality = self.store.preference("quality", "Balanced")
+        self.glass_alpha = int(self.store.preference("glass", "245"))
+        self.motion_enabled = self.motion_enabled and self.quality != "Eco"
         self.t = Strings(self.store.preference("language", "th"))
         self.colors = LIGHT if self.store.preference("theme") == "light" else DARK
         provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
@@ -102,6 +117,11 @@ class MainWindow(QWidget):
         side.setSpacing(12)
         self.workspace = label("", muted=True)
         side.addWidget(self.workspace)
+        self.home_link = button("", nav=True)
+        self.home_link.clicked.connect(lambda: self.navigate("home"))
+        side.addWidget(self.home_link)
+        self.explore = button("", nav=True)
+        side.addWidget(self.explore)
         self.new = button("", primary=True)
         self.new.clicked.connect(self.new_chat)
         side.addWidget(self.new)
@@ -174,7 +194,7 @@ class MainWindow(QWidget):
             (1.0, self.colors.hero_end),
         ):
             tone = QColor(value)
-            tone.setAlpha(245)
+            tone.setAlpha(255 if self.quality == "Eco" else self.glass_alpha)
             gradient.setColorAt(point, tone)
         painter.fillRect(self.rect(), gradient)
 
@@ -185,6 +205,8 @@ class MainWindow(QWidget):
         self.pane.setContentsMargins(gutter, 8 if compact else 20, gutter, 8)
         self.pane.setSpacing(7 if compact else 14)
         self.hero.layout().setContentsMargins(25, 10 if compact else 36, 25, 10 if compact else 36)
+        self.intro.setVisible(not compact)
+        self.detail_panel.setVisible(not compact)
         self.hero.setMinimumHeight(0 if compact else min(350, int(self.height() * 0.31)))
         self.welcome.setStyleSheet("font-size: 32px;" if compact else "")
         self.input.setFixedHeight(40 if compact else 58)
@@ -236,8 +258,7 @@ class MainWindow(QWidget):
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(11)
-        layout.addStretch()
-        self.hero = hero = Hero()
+        self.hero = hero = Hero(self)
         content = QVBoxLayout(hero)
         content.setContentsMargins(32, 35, 30, 35)
         content.setSpacing(11)
@@ -255,8 +276,119 @@ class MainWindow(QWidget):
             self.suggestions[key] = item
             shortcuts.addWidget(item, 1)
         layout.addLayout(shortcuts)
+        self.cards = QHBoxLayout()
+        self.provider_card = button("", card=True)
+        self.provider_card.clicked.connect(self.open_settings)
+        self.hardware_card = button("", card=True)
+        self.hardware_card.clicked.connect(lambda: self.navigate("hardware"))
+        self.recent_card = button("", card=True)
+        self.recent_card.clicked.connect(self.open_recent)
+        for card in (self.provider_card, self.hardware_card, self.recent_card):
+            self.cards.addWidget(card, 1)
+        layout.addLayout(self.cards)
+        self.detail_panel = QWidget()
+        detail = QHBoxLayout(self.detail_panel)
+        detail.setContentsMargins(0, 0, 0, 0)
+        self.activity_card = button("", card=True)
+        self.activity_card.clicked.connect(lambda: self.navigate("activity"))
+        detail.addWidget(self.activity_card, 1)
+        self.files_card = button("", card=True)
+        self.files_card.clicked.connect(self.attach_text)
+        detail.addWidget(self.files_card, 1)
+        layout.addWidget(self.detail_panel)
         layout.addStretch()
-        return page
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(page)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        page.setAutoFillBackground(False)
+        scroll.viewport().setAutoFillBackground(False)
+        return scroll
+
+    def refresh_dashboard(self):
+        self.provider_card.setText(self.t("provider") + "   ↗\n" + str(self.profile.provider))
+        ram = memory()
+        self.hardware_card.setText(
+            self.t("hardware") + "   ↗\n" + (f"RAM   {ram.load}%" if ram else "RAM   —")
+        )
+        self.activity_card.setText(self.t("activity") + "   ↗\n" + self.t(self.island.state))
+        self.files_card.setText(
+            self.t("recent_files")
+            + "   +\n"
+            + (
+                self.fontMetrics().elidedText(
+                    self.recent_files[-1], Qt.TextElideMode.ElideMiddle, 190
+                )
+                if self.recent_files
+                else self.t("none_files")
+            )
+        )
+        seen = self.profile.endpoint in self.seen_endpoints
+        self.provider_card.setToolTip(self.t("seen" if seen else "unverified"))
+        records = self.store.conversations()
+        self.recent_card.setEnabled(bool(records))
+        self.recent_card.setText(
+            self.t("recent")
+            + "   ↗\n"
+            + (
+                self.fontMetrics().elidedText(records[0].title, Qt.TextElideMode.ElideRight, 120)
+                if records
+                else self.t("none_yet")
+            )
+        )
+
+    def open_recent(self):
+        rows = self.store.conversations()
+        if rows and self.worker is None:
+            self.conversation = rows[0].id
+            self.render_chat()
+            self.refresh_history()
+            self.refresh_controls()
+
+    def navigate(self, route):
+        if route == "hardware":
+            dialog = Hardware(self)
+            dialog.exec()
+            dialog.deleteLater()
+        elif route == "models" and self.worker is None:
+            dialog = ModelBrowser(self)
+            if dialog.exec():
+                self.load_preferences()
+                self.refresh_language()
+                self.refresh_controls()
+            dialog.deleteLater()
+        elif route == "activity":
+            dialog = QDialog(self)
+            dialog.setWindowTitle(self.t("activity"))
+            layout = QVBoxLayout(dialog)
+            layout.addWidget(label(self.t("activity"), heading=True))
+            layout.addWidget(label(self.t("session"), muted=True))
+            rows = QListWidget()
+            for stamp, state in reversed(self.events):
+                rows.addItem(stamp + "   " + self.t(state))
+            if not self.events:
+                rows.addItem(self.t("empty_activity"))
+            layout.addWidget(rows)
+            if self.worker is not None:
+                stop = button(self.t("stop"))
+                stop.clicked.connect(self.stop_response)
+                stop.clicked.connect(dialog.accept)
+                self.worker.finished.connect(dialog.accept)
+                layout.addWidget(stop)
+            dialog.resize(430, 320)
+            dialog.exec()
+            dialog.deleteLater()
+        elif route in {"providers", "settings"}:
+            self.open_settings()
+        elif route == "mascot":
+            self.focus_island()
+        elif route == "home":
+            self.stack.setCurrentIndex(0)
+            self.refresh_dashboard()
+            self.heading.setText(self.t("home"))
+        elif route == "chat":
+            self.render_chat()
+            self.input.setFocus()
 
     def chat_page(self) -> QWidget:
         self.scroll = QScrollArea()
@@ -288,6 +420,9 @@ class MainWindow(QWidget):
         actions = QHBoxLayout()
         self.status = label("", muted=True)
         self.status.setWordWrap(True)
+        self.attach = button("")
+        self.attach.clicked.connect(self.attach_text)
+        actions.addWidget(self.attach)
         actions.addWidget(self.status, 1)
         self.stop = button("")
         self.stop.clicked.connect(self.stop_response)
@@ -297,6 +432,27 @@ class MainWindow(QWidget):
         actions.addWidget(self.submit)
         compose.addLayout(actions)
         return card
+
+    def attach_text(self):
+        file, _ = QFileDialog.getOpenFileName(self, self.t("attach"), "", "Text (*.txt *.md *.csv)")
+        if not file:
+            return
+        path = Path(file)
+        try:
+            with path.open("rb") as stream:
+                data = stream.read(32001)
+            addition = "\n[" + path.name + "]\n" + data.decode("utf-8-sig")
+            if len(self.input.toPlainText()) + len(addition) > 8000:
+                raise ValueError
+        except (OSError, ValueError):
+            self.status.setText(self.t("file_error"))
+            return
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertText(addition)
+        self.recent_files.append(path.name)
+        self.refresh_dashboard()
+        self.input.setFocus()
 
     def refresh_language(self) -> None:
         for item, key in (
@@ -312,6 +468,18 @@ class MainWindow(QWidget):
             (self.stop, "stop"),
         ):
             item.setText(self.t(key))
+        self.home_link.setText("⌂    " + self.t("home"))
+        self.explore.setText("☰    " + self.t("sections"))
+        previous = self.explore.menu()
+        self.explore.setMenu(navigation(self))
+        if previous:
+            previous.deleteLater()
+        self.attach.setText("+   " + self.t("attach"))
+        self.refresh_dashboard()
+        if self.stack.currentIndex() == 0:
+            self.heading.setText(self.t("home"))
+        self.hero.eye.schedule()
+        self.island.eye.schedule()
         self.island.sync()
         self.island_toggle.setToolTip(self.t("toggle_island"))
         self.island_toggle.setAccessibleName(self.t("toggle_island"))
@@ -378,6 +546,7 @@ class MainWindow(QWidget):
         self.refresh_history()
         self.render_chat()
         self.refresh_controls()
+        self.refresh_dashboard()
         self.input.setFocus()
 
     def delete_chat(self) -> None:
@@ -395,6 +564,7 @@ class MainWindow(QWidget):
     def render_chat(self) -> None:
         while self.feed.count() > 1:
             self.feed.takeAt(0).widget().deleteLater()
+        self.heading.setText(self.t("chat"))
         self.stack.setCurrentIndex(int(self.conversation is not None))
         try:
             for message in self.store.messages(self.conversation):
@@ -418,8 +588,13 @@ class MainWindow(QWidget):
         sender = self.t("you") if message.role == "user" else "Fairy"
         header = label(sender, accent=message.role == "assistant", muted=message.role == "user")
         header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
-        layout.addWidget(header)
+        controls = QHBoxLayout()
+        controls.addWidget(header, 1)
+        copy = button(self.t("copy"), flat=True)
+        controls.addWidget(copy)
+        layout.addLayout(controls)
         text = RenderedMessage()
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(text.toPlainText()))
         layout.addWidget(text)
         self.feed.insertWidget(self.feed.count() - 1, bubble)
         content = message.content
@@ -466,6 +641,9 @@ class MainWindow(QWidget):
             fade_in(dialog, self.motion_enabled)
             if dialog.exec():
                 self.load_preferences()
+                apply_backdrop(self)
+                self.island.configure()
+                self.island.setVisible(self.island_toggle.isChecked())
                 self.refresh_language()
                 self.refresh_controls()
                 self.status.clear()
@@ -515,11 +693,16 @@ class MainWindow(QWidget):
         self.worker.delta.connect(self.show_delta)
         self.worker.outcome.connect(self.finalize)
         self.worker.finished.connect(self.request_finished)
+        self.heading.setText(self.t("chat"))
         self.stack.setCurrentIndex(1)
         self.add_message(Message("user", prompt), animate=True)
         self.active_message = self.add_message(Message("assistant", "", "active"), animate=True)
         if quick_prompt is None:
             self.input.clear()
+        ram = memory()
+        if ram and ram.load >= 88:
+            self.motion_enabled = False
+        self.events.append((datetime.now().strftime("%H:%M:%S"), "waiting"))
         self.island.set_state("waiting")
         self.status.setText(self.t("waiting"))
         self.refresh_history()
@@ -564,7 +747,11 @@ class MainWindow(QWidget):
                 content += ("\n\n" if content else "") + self.t(state)
             self.active_message.display(content, markdown=state == "complete")
             self.active_message = None
+        self.events.append((datetime.now().strftime("%H:%M:%S"), state))
         self.island.set_state(state)
+        if state == "complete":
+            self.seen_endpoints.add(self.profile.endpoint)
+        self.refresh_dashboard()
         self.response_id = None
         self.parts.clear()
         if follow:
@@ -574,7 +761,9 @@ class MainWindow(QWidget):
         if self.worker is not None:
             self.worker.deleteLater()
             self.worker = None
+        self.motion_enabled = self.quality != "Eco" and self.store.preference("motion", "1") == "1"
         self.island.sync()
+        self.island.eye.start_motion()
         self.refresh_controls()
 
     def stop_response(self) -> None:

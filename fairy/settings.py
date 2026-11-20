@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QScrollArea,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -51,6 +52,7 @@ class Settings(QDialog):
         form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         form.setSpacing(10)
 
+        form.addRow(label(t("provider"), accent=True))
         self.provider = Select()
         for available in Provider:
             self.provider.addItem(available, available)
@@ -66,6 +68,7 @@ class Settings(QDialog):
         self.secret.setEchoMode(QLineEdit.EchoMode.Password)
         self.secret.setPlaceholderText(t("key_hint"))
         form.addRow(t("key"), self.secret)
+        form.addRow(label(t("appearance"), accent=True))
         self.language = Select()
         self.language.addItem("ไทย", "th")
         self.language.addItem("English", "en")
@@ -77,8 +80,34 @@ class Settings(QDialog):
         self.theme.setCurrentIndex(max(0, self.theme.findData(store.preference("theme", "dark"))))
         form.addRow(t("theme"), self.theme)
         self.motion = QCheckBox(t("animate"))
-        self.motion.setChecked(parent.motion_enabled)
+        self.motion.setChecked(store.preference("motion", "1") == "1")
         form.addRow(t("motion"), self.motion)
+        self.quality = Select()
+        self.quality.addItems(["Eco", "Balanced", "Premium"])
+        self.quality.setCurrentText(parent.quality)
+        form.addRow(t("performance"), self.quality)
+        self.glass = QSlider(Qt.Orientation.Horizontal)
+        self.glass.setRange(195, 255)
+        self.glass.setValue(parent.glass_alpha)
+        form.addRow(t("opacity"), self.glass)
+        form.addRow(label("Fairy Island", accent=True))
+        self.pin = QCheckBox(t("pin"))
+        self.pin.setChecked(store.preference("pin", "1") == "1")
+        form.addRow("Fairy Island", self.pin)
+        self.align = Select()
+        self.align.addItems(["↖", "↑", "↗"])
+        self.align.setCurrentIndex(int(store.preference("align", "1")))
+        form.addRow(t("position"), self.align)
+        self.island_size = QSlider(Qt.Orientation.Horizontal)
+        self.island_size.setRange(90, 125)
+        self.island_size.setValue(int(store.preference("island_scale", "100")))
+        form.addRow(t("island_size"), self.island_size)
+        self.full = QCheckBox(t("hide_full"))
+        self.full.setChecked(store.preference("hide_full", "0") == "1")
+        form.addRow(self.full)
+        reset = button(t("reset_ui"), flat=True)
+        reset.clicked.connect(self.reset_appearance)
+        form.addRow(reset)
         layout.addWidget(scroll, 1)
         self.resize(
             570, min(640, parent.height() - 30, parent.screen().availableGeometry().height() - 50)
@@ -194,6 +223,16 @@ class Settings(QDialog):
         self.secret.clear()
         self.status.setText(self.t("key_removed"))
 
+    def reset_appearance(self):
+        self.theme.setCurrentIndex(0)
+        self.motion.setChecked(True)
+        self.quality.setCurrentText("Balanced")
+        self.glass.setValue(245)
+        self.pin.setChecked(True)
+        self.align.setCurrentIndex(1)
+        self.island_size.setValue(100)
+        self.full.setChecked(False)
+
     def save_profile(self) -> None:
         try:
             profile = self.profile()
@@ -203,6 +242,15 @@ class Settings(QDialog):
                 ChatProvider(profile, saved)
             if secret:
                 self.credentials.write(profile, secret)
+            for key, value in (
+                ("quality", self.quality.currentText()),
+                ("glass", self.glass.value()),
+                ("pin", int(self.pin.isChecked())),
+                ("align", self.align.currentIndex()),
+                ("island_scale", self.island_size.value()),
+                ("hide_full", int(self.full.isChecked())),
+            ):
+                self.store.set_preference(key, str(value))
             self.store.set_preference("motion", str(int(self.motion.isChecked())))
             self.store.save_settings(profile, self.language.currentData(), self.theme.currentData())
         except FairyError as error:

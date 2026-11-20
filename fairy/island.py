@@ -1,5 +1,8 @@
 """Top-level desktop companion. All animations run for a bounded duration."""
 
+import ctypes
+from ctypes import wintypes
+
 from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import (
     QColor,
@@ -13,7 +16,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from .appearance import stylesheet
-from .mascot import eye_image
+from .eye_motion import AnimatedEye
 from .widgets import button, label
 
 
@@ -38,10 +41,8 @@ class FairyIsland(QWidget):
         self.motion = QVariantAnimation(self, duration=170)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.motion.valueChanged.connect(self.place)
-        self.pulse = QVariantAnimation(self, duration=240)
-        self.pulse.setStartValue(1.0)
-        self.pulse.setEndValue(0.0)
-        self.pulse.valueChanged.connect(lambda _: self.update())
+        self.eye = AnimatedEye(self, main)
+        self.eye.setGeometry(15, 5, 32, 32)
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
 
@@ -73,8 +74,63 @@ class FairyIsland(QWidget):
         layout.addWidget(self.details)
         self.details.hide()
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
+        self.watch = QTimer(self, interval=1200)
+        self.watch.timeout.connect(self.check_fullscreen)
+        self.configure()
         self.sync()
+        self.eye.raise_()
         self.place(0.0)
+
+    def configure(self):
+        self.align = int(self.main.store.preference("align", "1"))
+        self.scale = int(self.main.store.preference("island_scale", "100")) / 100
+        enabled = self.main.store.preference("pin", "1") == "1"
+        visible = self.isVisible()
+        self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
+        if visible:
+            self.show()
+        self.watch.setInterval(1200)
+        if self.main.store.preference("hide_full", "0") == "1":
+            self.watch.start()
+        else:
+            self.watch.stop()
+        self.place(self.phase)
+
+    def check_fullscreen(self):
+        if not self.main.isVisible() or not self.main.island_toggle.isChecked():
+            return
+        api = ctypes.windll.user32
+        hwnd = api.GetForegroundWindow()
+        name = ctypes.create_unicode_buffer(128)
+        api.GetClassNameW(hwnd, name, 128)
+        bounds = wintypes.RECT()
+        if not api.GetWindowRect(hwnd, ctypes.byref(bounds)):
+            return
+
+        # Use native pixels for both rectangles, including on mixed-DPI screens.
+        class MonitorInfo(ctypes.Structure):
+            _fields_ = [
+                ("size", wintypes.DWORD),
+                ("monitor", wintypes.RECT),
+                ("work", wintypes.RECT),
+                ("flags", wintypes.DWORD),
+            ]
+
+        info = MonitorInfo()
+        info.size = ctypes.sizeof(info)
+        monitor = api.MonitorFromWindow(int(self.main.winId()), 2)
+        if not api.GetMonitorInfoW(monitor, ctypes.byref(info)):
+            return
+        r = info.monitor
+        full = (
+            hwnd not in (int(self.main.winId()), int(self.winId()))
+            and name.value not in ("Progman", "WorkerW", "Shell_TrayWnd")
+            and bounds.left <= r.left
+            and bounds.right >= r.right
+            and bounds.top <= r.top
+            and bounds.bottom >= r.bottom
+        )
+        self.setVisible(not full)
 
     def sync(self):
         t = self.main.t
@@ -98,7 +154,7 @@ class FairyIsland(QWidget):
         self.state = state
         self.sync()
         if self.isVisible() and self.main.motion_enabled:
-            self.pulse.start()
+            self.eye.start_motion()
         if state in {"complete", "error", "cancelled"}:
             self.reset.start()
 
@@ -149,7 +205,10 @@ class FairyIsland(QWidget):
         area = screen.availableGeometry()
         width = round(208 + phase * 208)
         height = round(44 + phase * 134)
-        self.setGeometry(area.center().x() - width // 2, area.top() + 8, width, height)
+        width = round(width * self.scale)
+        height = round(height * max(1, self.scale))
+        x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
+        self.setGeometry(x, area.top() + 8, width, height)
         outline = QPainterPath()
         outline.addRoundedRect(QRectF(self.rect()), 21, 21)
         self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
@@ -170,7 +229,6 @@ class FairyIsland(QWidget):
 
     def hideEvent(self, event):
         self.motion.stop()
-        self.pulse.stop()
         self.expand(False)
         super().hideEvent(event)
 
@@ -179,15 +237,7 @@ class FairyIsland(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         base = QColor(self.main.colors.sidebar)
-        base.setAlpha(240)
+        base.setAlpha(self.main.glass_alpha if self.main.quality != "Eco" else 255)
         p.setBrush(base)
         p.setPen(QColor(self.main.colors.violet if self.state != "idle" else self.main.colors.line))
         p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 21, 21)
-        pix = eye_image()
-        side = (
-            28 + int(4 * (self.pulse.currentValue() or 0))
-            if self.pulse.state() == self.pulse.State.Running
-            else 28
-        )
-        if not pix.isNull():
-            p.drawPixmap(QRectF(17, 21 - side / 2, side, side), pix, QRectF(pix.rect()))

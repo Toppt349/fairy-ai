@@ -45,8 +45,25 @@ On Windows 11, the final suite passed 13 tests including live LM Studio, streami
 
 These measurements exclude LM Studio. Windows GPU counters yielded no matching process samples in either run. GPU utilization and VRAM remain unverified. During a separate live local inference, a 30 ms GUI heartbeat fired 182 times, with a largest observed interval of 62 ms. This is an event-loop sample, not a frame-rate benchmark.
 
+## Premium workspace and layered mascot
+
+The dashboard opens the recent chat and shows the active profile, session activity, recent attachment and current RAM sample. Explore Workspace groups 22 destinations. Planned integrations have disabled entries. The model browser searches IDs obtained from the selected provider. The hardware dialog takes an on-demand Windows CPU and memory sample and reads NVIDIA GPU/VRAM when nvidia-smi is available. These are whole-machine readings. Chat accepts bounded UTF-8 text attachments into the visible draft, copies rendered replies and highlights fenced code. Eco, Balanced and Premium control optional effects. Appearance settings cover material opacity, Island size, position, pinning and fullscreen hiding. The Windows 11 system backdrop is requested in Premium mode and its appearance depends on the compositor.
+
+The supplied eye artwork is rendered unchanged at rest. The moving version uses cached outer ring, iris, pupil, highlight and radial glow layers. The renderer reconstructs the small concealed areas beneath the pupil and reflection from neighboring source colors. Gaze, blink and rotation follow elapsed time in 1.75-second bursts, with 10 seconds of rest in Balanced mode. The tiny Island uses scaled layer caches. Eco mode, hidden windows and active local inference suspend decorative motion. The source PNG and visual review captures remain local.
+
+Verified on this Windows 11 host with **15 passing tests**, including live LM Studio and the mascot timer and restoration regression. Ruff checks and pip check passed. Reviewed raster captures at both target resolutions and 100%/150% Qt scale, plus the model browser, hardware panel, real streamed chat, the extracted layers and blink sequence. One live inference produced 150 timer callbacks with a largest interval of 63 ms using a 30 ms heartbeat.
+
+| Single local sample | Before this redesign | Updated shell, immediately after opening |
+| --- | ---: | ---: |
+| Startup to visible title | 735 ms | 656 ms |
+| UI process working set | 92.4 MiB | 95.6 MiB |
+| Private memory | 45.8 MiB | 48.4 MiB |
+| Process CPU time in five idle seconds | 0 ms | 0 ms |
+
+The idle samples precede the first scheduled movement and exclude LM Studio. Two warmed two-second UI benchmark runs recorded 172–359 ms of process CPU time while forcing both eyes to animate, versus 47–63 ms with static eyes in the same event-pump harness. GPU process counters provided no attributable sample. These observations do not establish a throughput or VRAM guarantee.
+
 ## Exact next task
 
-Run the Island on two physical monitors with different Windows scaling. Move the main window between monitors during streaming, minimize it, open a fullscreen application, and exercise quick chat, cancellation and keyboard focus. Record placement, activation and hit-test results. Implement optional fullscreen auto-hide and verify that the prior enabled state returns on exit. Repeat the GPU measurements with Windows Performance Recorder if process counters are unavailable.
+Validate optional fullscreen hiding, Premium backdrop fallback, screen-reader access and placement on physical mixed-DPI monitors. Measure warmed CPU, GPU/VRAM and inference tokens/second across all three UI modes with the same local model, prompt and hardware. Model weights/download management, autonomous plan execution, voice input/output and audio-driven mascot states still require backend capabilities. Keep their controls gated until integrated.
 
-Run the commands in README.md with FAIRY_LM_MODEL set to an available local chat model. Inspect fairy/island.py for native geometry and input, fairy/mascot.py for the cached asset and fairy/window.py for worker state wiring.
+For the next Codex session, start in fairy/eye_motion.py for source-mask coordinates and scheduling, fairy/widgets.py for the cached hero surface, fairy/workspace.py for routing and telemetry, and fairy/island.py for native placement. Run the commands in README.md with FAIRY_LM_MODEL set. Use the original local image and compare a neutral frame with the PNG before changing mask geometry.
