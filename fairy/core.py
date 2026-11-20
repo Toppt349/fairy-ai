@@ -7,6 +7,8 @@ class Provider(StrEnum):
     LM_STUDIO = "LM Studio"
     OLLAMA = "Ollama"
     OPENAI = "OpenAI"
+    NVIDIA = "NVIDIA"
+    GEMINI = "Google Gemini"
     COMPATIBLE = "OpenAI-compatible"
 
 
@@ -14,8 +16,11 @@ DEFAULT_ENDPOINTS = {
     Provider.LM_STUDIO: "http://127.0.0.1:1234/v1",
     Provider.OLLAMA: "http://127.0.0.1:11434",
     Provider.OPENAI: "https://api.openai.com/v1",
+    Provider.NVIDIA: "https://integrate.api.nvidia.com/v1",
+    Provider.GEMINI: "https://generativelanguage.googleapis.com/v1beta",
     Provider.COMPATIBLE: "",
 }
+CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GEMINI})
 LOOPBACK = {"127.0.0.1", "::1"}
 
 
@@ -81,7 +86,7 @@ class Profile:
         if port is not None:
             authority += f":{port}"
         normalized = urlunsplit((parts.scheme, authority, parts.path.rstrip("/"), "", ""))
-        if provider is Provider.OPENAI and normalized != DEFAULT_ENDPOINTS[Provider.OPENAI]:
+        if provider in CLOUD_PROVIDERS and normalized != DEFAULT_ENDPOINTS[provider]:
             raise FairyError(Failure.ENDPOINT)
         return cls(provider, normalized, model.strip())
 

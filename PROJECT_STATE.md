@@ -62,6 +62,14 @@ Verified on this Windows 11 host with **15 passing tests**, including live LM St
 
 The idle samples precede the first scheduled movement and exclude LM Studio. Two warmed two-second UI benchmark runs recorded 172–359 ms of process CPU time while forcing both eyes to animate, versus 47–63 ms with static eyes in the same event-pump harness. GPU process counters provided no attributable sample. These observations do not establish a throughput or VRAM guarantee.
 
+## Island hover and hosted providers
+
+The Island reverses along one 240 ms eased timeline and keeps the quick-chat layout at its expanded width. Its controls fade while the native hit bounds track the visible pill. A five-cycle desktop probe measured median paint intervals of 16.3 ms before and 16.1 ms after. Median largest width change per transition fell from 53 to 22 logical pixels. These are Qt paint events on this host, not compositor frame times.
+
+NVIDIA and Google Gemini have separate locked official URLs, credentials and saved model profiles. NVIDIA uses the compatible models and streaming chat endpoints. Gemini discovery pages through the native catalog with the API key in a header and filters for generateContent. Streaming uses Google's OpenAI-compatible chat endpoint. Both follow the existing per-conversation cloud consent path.
+
+Latest run: 16 tests passed and one opt-in LM Studio test skipped. Controlled transports verified both providers' auth headers, discovery and streaming. Public unauthenticated checks returned HTTP 200 for the NVIDIA catalog and 403 for the native Gemini catalog. Authenticated hosted inference still needs user-provided keys. Inspected expanded Island rendering after captures at both target sizes and scale factors. Lint, formatting and dependency checks passed.
+
 ## Exact next task
 
 Validate optional fullscreen hiding, Premium backdrop fallback, screen-reader access and placement on physical mixed-DPI monitors. Measure warmed CPU, GPU/VRAM and inference tokens/second across all three UI modes with the same local model, prompt and hardware. Model weights/download management, autonomous plan execution, voice input/output and audio-driven mascot states still require backend capabilities. Keep their controls gated until integrated.

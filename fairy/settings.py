@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .core import DEFAULT_ENDPOINTS, FairyError, Profile, Provider
+from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .providers import ChatProvider
 from .storage import Storage
@@ -144,13 +144,13 @@ class Settings(QDialog):
         provider = Provider(self.provider.currentData())
         profile = self.store.profile(provider)
         self.endpoint.setText(profile.endpoint)
-        self.endpoint.setReadOnly(provider is Provider.OPENAI)
+        self.endpoint.setReadOnly(provider in CLOUD_PROVIDERS)
         self.endpoint.setPlaceholderText(DEFAULT_ENDPOINTS[Provider.LM_STUDIO])
         self.model.clear()
         self.model.setEditText(profile.model)
         self.secret.clear()
         help_key = {
-            Provider.OPENAI: "cloud_setup",
+            **dict.fromkeys(CLOUD_PROVIDERS, "cloud_setup"),
             Provider.COMPATIBLE: "compatible_setup",
         }.get(provider, "local_setup")
         self.help.setText(self.t(help_key))

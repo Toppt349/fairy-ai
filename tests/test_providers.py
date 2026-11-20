@@ -3,7 +3,7 @@ import unittest
 
 import httpx
 
-from fairy.core import Failure, FairyError, Message, Profile, Provider
+from fairy.core import DEFAULT_ENDPOINTS, Failure, FairyError, Message, Profile, Provider
 from fairy.providers import ChatProvider
 
 
@@ -32,6 +32,62 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             [part async for part in api.stream([Message("user", "ช่วยหน่อย")])], ["ได้", "เลย"]
         )
+
+    async def test_cloud_presets_catalog_and_stream(self):
+        for provider in (Provider.NVIDIA, Provider.GEMINI):
+            base = DEFAULT_ENDPOINTS[provider]
+            profile = Profile.checked(provider, base, "demo")
+            with self.assertRaises(FairyError):
+                ChatProvider(profile)
+            with self.assertRaises(FairyError):
+                Profile.checked(provider, "https://example.test")
+
+            def route(request):
+                if request.method == "GET" and provider is Provider.GEMINI:
+                    self.assertEqual(request.headers["x-goog-api-key"], "test")
+                    self.assertEqual(request.url.path, "/v1beta/models")
+                    if "pageToken" not in request.url.params:
+                        return httpx.Response(
+                            200,
+                            json={
+                                "models": [
+                                    {
+                                        "name": "models/embed",
+                                        "supportedGenerationMethods": ["embedContent"],
+                                    }
+                                ],
+                                "nextPageToken": "next",
+                            },
+                        )
+                    return httpx.Response(
+                        200,
+                        json={
+                            "models": [
+                                {
+                                    "name": "models/demo",
+                                    "supportedGenerationMethods": ["generateContent"],
+                                }
+                            ]
+                        },
+                    )
+                self.assertEqual(request.headers["authorization"], "Bearer test")
+                if request.method == "GET":
+                    self.assertEqual(str(request.url), base + "/models")
+                    return httpx.Response(200, json={"data": [{"id": "demo"}]})
+                path = (
+                    "/openai/chat/completions"
+                    if provider is Provider.GEMINI
+                    else "/chat/completions"
+                )
+                self.assertEqual(str(request.url), base + path)
+                return httpx.Response(
+                    200,
+                    text='data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n',
+                )
+
+            api = ChatProvider(profile, "test", httpx.MockTransport(route))
+            self.assertEqual(await api.models(), ["demo"])
+            self.assertEqual([part async for part in api.stream([])], ["hello"])
 
     async def test_ollama_ndjson_and_model_listing(self):
         def route(request):

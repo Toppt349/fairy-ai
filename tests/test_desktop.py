@@ -104,6 +104,26 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.glass_alpha, 215)
         self.assertEqual(window.island.x(), window.screen().availableGeometry().left() + 8)
 
+    def test_reversing_island_preserves_progress_and_draft(self):
+        window = self.window()
+        island = window.island
+        island.expand(True)
+        island.motion.setCurrentTime(110)
+        phase = island.phase
+        island.entry.setText("draft")
+        island.expand(False)
+        self.assertAlmostEqual(island.phase, phase)
+        self.assertTrue(island.details.isVisible())
+        self.assertFalse(island.details.isEnabled())
+        island.expand(True)
+        self.assertAlmostEqual(island.phase, phase)
+        until(lambda: island.phase == 1)
+        self.assertEqual(island.entry.text(), "draft")
+        window.motion_enabled = False
+        island.expand(False)
+        self.assertFalse(island.details.isVisible())
+        self.assertEqual(island.phase, 0)
+
     def test_island_hit_region_focus_keyboard_and_persistence(self):
         window = self.window()
         island = window.island

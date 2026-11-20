@@ -4,7 +4,7 @@ from contextlib import contextmanager
 
 import httpx
 
-from .core import Failure, FairyError, Message, Profile, Provider
+from .core import CLOUD_PROVIDERS, Failure, FairyError, Message, Profile, Provider
 
 SYSTEM_PROMPT = (
     "คุณคือ Fairy ผู้ช่วย AI ตอบเป็นภาษาไทยอย่างเป็นธรรมชาติ เว้นแต่ผู้ใช้ขอภาษาอื่น หากข้อมูลไม่พอให้บอกตรง ๆ"
@@ -38,15 +38,17 @@ class ChatProvider:
         self.profile = Profile.checked(profile.provider, profile.endpoint, profile.model)
         self.secret = secret
         self.transport = transport
-        if self.profile.provider is Provider.OPENAI and not secret:
+        if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
 
     @property
     def ollama(self) -> bool:
         return self.profile.provider is Provider.OLLAMA
 
-    def client(self, read_timeout: float) -> httpx.AsyncClient:
+    def client(self, read_timeout: float, *, google_catalog: bool = False) -> httpx.AsyncClient:
         headers = {"Authorization": f"Bearer {self.secret}"} if self.secret else {}
+        if google_catalog:
+            headers = {"x-goog-api-key": self.secret}
         return httpx.AsyncClient(
             base_url=self.profile.endpoint + "/",
             headers=headers,
@@ -58,7 +60,10 @@ class ChatProvider:
 
     async def models(self) -> list[str]:
         with safe_errors():
-            async with self.client(10) as client:
+            google = self.profile.provider is Provider.GEMINI
+            async with self.client(10, google_catalog=google) as client:
+                if google:
+                    return await self._gemini_models(client)
                 response = await client.get("api/tags" if self.ollama else "models")
                 response.raise_for_status()
                 records = response.json()["models" if self.ollama else "data"]
@@ -66,6 +71,25 @@ class ChatProvider:
                     raise FairyError(Failure.PROTOCOL)
                 key = "name" if self.ollama else "id"
                 return sorted({m[key] for m in records if isinstance(m.get(key), str) and m[key]})
+
+    async def _gemini_models(self, client: httpx.AsyncClient) -> list[str]:
+        names = set()
+        params = {"pageSize": "1000"}
+        seen = set()
+        while True:
+            response = await client.get("models", params=params)
+            response.raise_for_status()
+            page = response.json()
+            for record in page.get("models", []):
+                if "generateContent" in record.get("supportedGenerationMethods", []):
+                    names.add(record["name"].removeprefix("models/"))
+            token = page.get("nextPageToken")
+            if not token:
+                return sorted(names)
+            if token in seen:
+                raise FairyError(Failure.PROTOCOL)
+            seen.add(token)
+            params["pageToken"] = token
 
     async def stream(self, messages: list[Message]) -> AsyncIterator[str]:
         if not self.profile.model:
@@ -82,6 +106,8 @@ class ChatProvider:
         with safe_errors():
             async with self.client(120) as client:
                 path = "api/chat" if self.ollama else "chat/completions"
+                if self.profile.provider is Provider.GEMINI:
+                    path = "openai/chat/completions"
                 async with client.stream("POST", path, json=payload) as response:
                     response.raise_for_status()
                     async for content in self._events(response):

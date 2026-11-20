@@ -13,3 +13,5 @@
 | 8 | Plugins, MCP, shared workflows, installer, updates and backup/migration | Planned |
 
 The next UI task is mixed-DPI and fullscreen validation of the native overlay. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
+
+NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live Thai chat with an authorized key for each hosted service.

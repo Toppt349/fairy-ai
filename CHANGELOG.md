@@ -2,6 +2,8 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Added NVIDIA and Google Gemini cloud presets. Smoothed Island expansion and mid-transition reversals with a stable input layout.
+
 - Added dashboard cards, grouped navigation, searchable provider models, current-session activity, on-demand Windows/NVIDIA telemetry, text attachments, copy and code coloring.
 - Added visual quality presets, glass opacity and native Island positioning, sizing, optional topmost and fullscreen hiding.
 - Composited the supplied mascot into reusable layers with a bounded gaze, blink, highlight, ring rotation and glow animation. Hidden surfaces and local inference suspend optional motion.

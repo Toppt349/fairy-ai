@@ -13,7 +13,14 @@ from PySide6.QtGui import (
     QRegion,
     QShortcut,
 )
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QGraphicsOpacityEffect,
+    QHBoxLayout,
+    QLineEdit,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .appearance import stylesheet
 from .eye_motion import AnimatedEye
@@ -38,23 +45,23 @@ class FairyIsland(QWidget):
         self.phase = 0.0
         self.collapse_timer = QTimer(self, singleShot=True, interval=380)
         self.collapse_timer.timeout.connect(self.collapse_if_outside)
-        self.motion = QVariantAnimation(self, duration=170)
-        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.motion = QVariantAnimation(self, duration=240)
+        self.motion.setEasingCurve(QEasingCurve.Type.InOutSine)
+        self.motion.setStartValue(0.0)
+        self.motion.setEndValue(1.0)
         self.motion.valueChanged.connect(self.place)
         self.eye = AnimatedEye(self, main)
         self.eye.setGeometry(15, 5, 32, 32)
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 5, 16, 10)
-        layout.setSpacing(4)
-        layout.setSizeConstraint(layout.SizeConstraint.SetNoConstraint)
         self.summary = button("", flat=True)
         self.summary.setFixedHeight(32)
         self.summary.clicked.connect(self.toggle)
-        layout.addWidget(self.summary)
-        self.details = QWidget()
+        self.summary.setParent(self)
+        self.details = QWidget(self)
+        self.reveal = QGraphicsOpacityEffect(self.details)
+        self.details.setGraphicsEffect(self.reveal)
         details = QVBoxLayout(self.details)
         details.setContentsMargins(0, 0, 0, 0)
         details.setSpacing(7)
@@ -71,7 +78,6 @@ class FairyIsland(QWidget):
         self.open_main = button("", flat=True)
         self.open_main.clicked.connect(self.open_chat)
         details.addWidget(self.open_main)
-        layout.addWidget(self.details)
         self.details.hide()
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
         self.watch = QTimer(self, interval=1200)
@@ -185,19 +191,19 @@ class FairyIsland(QWidget):
     def expand(self, expanded):
         self.collapse_timer.stop()
         self.expanded = expanded
-        self.motion.stop()
-        target = float(expanded)
-        if expanded:
-            self.details.show()
-        else:
-            self.details.hide()
+        if not expanded:
             self.entry.clearFocus()
-        if self.main.motion_enabled and self.isVisible() and target != self.phase:
-            self.motion.setStartValue(self.phase)
-            self.motion.setEndValue(target)
-            self.motion.start()
+        self.details.setEnabled(expanded)
+        direction = self.motion.Direction.Forward if expanded else self.motion.Direction.Backward
+        self.motion.setDirection(direction)
+        if self.main.motion_enabled and self.isVisible() and self.phase != float(expanded):
+            self.details.show()
+            if self.motion.state() != self.motion.State.Running:
+                self.motion.start()
         else:
-            self.place(target)
+            self.motion.stop()
+            self.motion.setCurrentTime(self.motion.duration() if expanded else 0)
+            self.place(float(expanded))
 
     def place(self, phase):
         self.phase = phase
@@ -208,7 +214,21 @@ class FairyIsland(QWidget):
         width = round(width * self.scale)
         height = round(height * max(1, self.scale))
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
+        resized = self.width() != width or self.height() != height
         self.setGeometry(x, area.top() + 8, width, height)
+        self.summary.setGeometry(16, 5, width - 32, 32)
+        # Keep inputs at their final size while the native bounds reveal them.
+        final_width = round(416 * self.scale)
+        self.details.setGeometry(
+            (width - final_width) // 2 + 16,
+            40 + round(5 * (1 - phase)),
+            final_width - 32,
+            round(178 * max(1, self.scale)) - 50,
+        )
+        self.reveal.setOpacity(max(0.0, min(1.0, (phase - 0.12) / 0.8)))
+        self.details.setVisible(phase > 0 or self.expanded)
+        if not resized and not self.mask().isEmpty():
+            return
         outline = QPainterPath()
         outline.addRoundedRect(QRectF(self.rect()), 21, 21)
         self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
