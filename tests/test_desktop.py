@@ -300,7 +300,7 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("Fairy", window.t(key, done=1, total=4))
             self.assertNotIn("แฟรี่", window.t(key, done=1, total=4))
         window.voice.set_state("armed")
-        self.assertEqual(window.island.summary.text(), "รอคำว่า “Fairy”")
+        self.assertEqual(window.island.summary.text(), "Fairy")
 
     def test_reply_sound_runs_once_only_for_completed_chat_and_can_be_muted(self):
         self.store.save_settings(

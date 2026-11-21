@@ -4,6 +4,7 @@ Updated 2026-11-21. The native chat app, Island and mascot support optional on-d
 
 ## Wake blip and the name shown as "Fairy" (2026-11-22, Claude Code)
 
+- While the microphone waits for the name, the island now shows just "Fairy" (both languages).
 - The island's waiting text, the voice teaching button and its hints now write the name as “Fairy” in English instead of Thai “แฟรี่”. Saying it in Thai still works; only the text on screen changed.
 - When Fairy hears its name (the built-in spotter or the learned voice) it plays a short, soft two-note blip: G5 then D6 with a faint high sparkle fading out, 0.2 s long, peak about 12% of full scale, built from almost-pure tones with a hint of the third harmonic for a pixel feel without buzz. It starts and ends at silence, so there is no click. It is lower and rounder than the reply chime and plays from memory without blocking the app.
 - A Settings switch ("เล่นเสียงบิ๊บเบา ๆ เมื่อ Fairy ได้ยินชื่อ") turns it off. Tests keep it off so they stay silent.

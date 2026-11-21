@@ -256,7 +256,7 @@ STRINGS = {
     ),
     "mic_transcribing": ("กำลังถอดเสียง…", "Transcribing…"),
     "mic_off": ("ไมค์ปิด", "Mic off"),
-    "mic_armed": ("รอคำว่า “Fairy”", "Listening for “Fairy”"),
+    "mic_armed": ("Fairy", "Fairy"),
     "mic_starting": ("กำลังเปิดไมค์…", "Starting mic…"),
     "mic_listening": ("กำลังฟัง…", "Listening…"),
     "mic_review": ("ถอดเสียงแล้ว", "Transcription ready"),
