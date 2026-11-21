@@ -2,12 +2,13 @@
 
 import ctypes
 from ctypes import wintypes
-from math import cos, sin, tanh, tau
+from math import acos, atan2, ceil, cos, hypot, pi, sin, tanh, tau
 
 from PySide6.QtCore import (
     QEasingCurve,
     QElapsedTimer,
     QEvent,
+    QPointF,
     QRectF,
     Qt,
     QTimer,
@@ -54,6 +55,46 @@ CORNER_RADIUS = 21
 HOVER_MARGIN = 8
 HOVER_DELAY = 55
 REPLY_MAX_HEIGHT = 132
+# Press compression in logical pixels, and the companion bubble that buds off the capsule.
+SQUISH_WIDTH = 14
+SQUISH_HEIGHT = 5
+BUD_RADIUS = 15
+BUD_GAP = 13
+BRIDGE_REACH = 1.55
+
+
+def metaball(c1, r1, c2, r2, *, spread=0.5, handle=2.4):
+    """Bezier neck between two circles, empty once they are far enough apart."""
+    d = hypot(c2.x() - c1.x(), c2.y() - c1.y())
+    if r1 <= 0 or r2 <= 0 or d <= abs(r1 - r2) or d > r1 + r2 * BRIDGE_REACH:
+        return None
+
+    def clamp_acos(value):
+        return acos(max(-1.0, min(1.0, value)))
+
+    u1 = u2 = 0.0
+    if d < r1 + r2:
+        u1 = clamp_acos((r1 * r1 + d * d - r2 * r2) / (2 * r1 * d))
+        u2 = clamp_acos((r2 * r2 + d * d - r1 * r1) / (2 * r2 * d))
+    between = atan2(c2.y() - c1.y(), c2.x() - c1.x())
+    widest = clamp_acos((r1 - r2) / d)
+    a1 = between + u1 + (widest - u1) * spread
+    a2 = between - u1 - (widest - u1) * spread
+    a3 = between + pi - u2 - (pi - u2 - widest) * spread
+    a4 = between - pi + u2 + (pi - u2 - widest) * spread
+
+    def at(center, radius, angle):
+        return QPointF(center.x() + radius * cos(angle), center.y() + radius * sin(angle))
+
+    p1, p2, p3, p4 = at(c1, r1, a1), at(c1, r1, a2), at(c2, r2, a3), at(c2, r2, a4)
+    reach = min(spread * handle, hypot(p1.x() - p3.x(), p1.y() - p3.y()) / (r1 + r2))
+    reach *= min(1.0, d * 2 / (r1 + r2))
+    path = QPainterPath(p1)
+    path.cubicTo(at(p1, r1 * reach, a1 - pi / 2), at(p3, r2 * reach, a3 + pi / 2), p3)
+    path.lineTo(p4)
+    path.cubicTo(at(p4, r2 * reach, a4 - pi / 2), at(p2, r1 * reach, a2 + pi / 2), p2)
+    path.closeSubpath()
+    return path
 
 
 def microphone_icon(color, dpr):
@@ -67,6 +108,19 @@ def microphone_icon(color, dpr):
     p.drawArc(QRectF(4, 3, 12, 12), 180 * 16, 180 * 16)
     p.drawLine(10, 15, 10, 18)
     p.drawLine(7, 18, 13, 18)
+    p.end()
+    return QIcon(pix)
+
+
+def stop_icon(color, dpr):
+    pix = QPixmap(round(16 * dpr), round(16 * dpr))
+    pix.setDevicePixelRatio(dpr)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(QColor(color))
+    p.drawRoundedRect(QRectF(4, 4, 8, 8), 2.2, 2.2)
     p.end()
     return QIcon(pix)
 
@@ -246,7 +300,29 @@ class FairyIsland(QWidget):
         self.opening = Spring(490, 33)
         self.offset_x = Spring(420, 31, tolerance=0.09)
         self.offset_y = Spring(380, 29, tolerance=0.09)
-        self.springs = (self.opening, self.offset_x, self.offset_y)
+        # Press compression overshoots a little on release, like a soft bubble.
+        self.squish = Spring(720, 25, tolerance=0.002)
+        self.glow = Spring(260, 27, tolerance=0.004)
+        self.bud = Spring(330, 19, tolerance=0.003)
+        self.springs = (
+            self.opening,
+            self.offset_x,
+            self.offset_y,
+            self.squish,
+            self.glow,
+            self.bud,
+        )
+        self.align = 1
+        self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
+        self.bud_center = QPointF()
+        self.bud_radius = 0.0
+        self.bud_anchor = (QPointF(), 0.0)
+        self.mask_key = None
+        self.task_worker = None
+        self.task_clock = QElapsedTimer()
+        self.task_tick = QTimer(self, interval=1000)
+        self.task_tick.timeout.connect(self.show_model_line)
+        self.model_text = ""
         self.motion = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self.clock = QElapsedTimer()
         self.motion.timeout.connect(self.advance_motion)
@@ -290,6 +366,13 @@ class FairyIsland(QWidget):
         self.mic.pressed.connect(lambda: self.main.voice.press(island=True))
         self.mic.released.connect(lambda: self.main.voice.release())
         self.mic_style = None
+        self.bud_button = button("", flat=True)
+        self.bud_button.setObjectName("islandBud")
+        self.bud_button.setParent(self)
+        self.bud_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.bud_button.clicked.connect(self.main.stop_response)
+        self.bud_button.hide()
+        self.bud_style = None
         self.activity_dots = ActivityDots(self)
         self.details = QWidget(self)
         self.reveal = QGraphicsOpacityEffect(self.details)
@@ -303,6 +386,11 @@ class FairyIsland(QWidget):
         self.entry.setFixedHeight(ENTRY_HEIGHT)
         self.entry.returnPressed.connect(self.submit)
         row.addWidget(self.entry, 1)
+        self.pause = button("")
+        self.pause.setFixedHeight(ENTRY_HEIGHT)
+        self.pause.clicked.connect(self.main.pause_desktop)
+        self.pause.hide()
+        row.addWidget(self.pause)
         self.action = button("", primary=True)
         self.action.setFixedHeight(ENTRY_HEIGHT)
         self.action.clicked.connect(self.submit)
@@ -332,7 +420,14 @@ class FairyIsland(QWidget):
         self.reply_card.hide()
         details.addWidget(self.reply_card)
         self.details.hide()
-        for control in (self.mic, self.entry, self.action, self.open_main, self.reply.viewport()):
+        for control in (
+            self.mic,
+            self.entry,
+            self.pause,
+            self.action,
+            self.open_main,
+            self.reply.viewport(),
+        ):
             control.setMouseTracking(True)
             control.installEventFilter(self)
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
@@ -427,7 +522,16 @@ class FairyIsland(QWidget):
         )
         self.model_name.setToolTip(model)
         self.model_name.setAccessibleName(model)
-        self.fit_model()
+        worker = self.main.worker
+        if worker is not self.task_worker:
+            # Time the real request owned by MainWindow, from the moment Fairy starts it.
+            self.task_worker = worker
+            self.task_clock.start()
+        if worker is not None and self.isVisible():
+            self.task_tick.start()
+        else:
+            self.task_tick.stop()
+        self.show_model_line()
         mic_on = bool(voice and not voice.read_only and voice.state not in ("off", "paused"))
         mic_style = (self.main.colors, mic_on, self.devicePixelRatioF())
         if mic_style != self.mic_style:
@@ -452,6 +556,15 @@ class FairyIsland(QWidget):
         self.entry.setAccessibleName(t("prompt"))
         busy = self.main.worker is not None
         self.entry.setEnabled(not busy)
+        desktop = busy and self.main.worker.desktop is not None
+        self.pause.setVisible(desktop)
+        self.pause.setText(
+            t("desktop_resume" if desktop and self.main.worker.desktop_paused else "desktop_pause")
+        )
+        bud_style = (self.main.colors, self.devicePixelRatioF())
+        if bud_style != self.bud_style:
+            self.bud_style = bud_style
+            self.bud_button.setIcon(stop_icon(self.main.colors.danger, self.devicePixelRatioF()))
         action = "island_send" if self.main.profile.model else "connect"
         if busy:
             action = (
@@ -462,6 +575,9 @@ class FairyIsland(QWidget):
                 else "stop"
             )
         self.action.setText(t(action))
+        self.bud_button.setToolTip(t(action))
+        self.bud_button.setAccessibleName(t(action))
+        self.set_bud(busy and not self.expanded)
         self.open_main.setToolTip(t("chat"))
         self.open_main.setAccessibleName(t("chat"))
         self.reply_title.setText(t("island_latest_reply"))
@@ -545,6 +661,8 @@ class FairyIsland(QWidget):
 
     def set_state(self, state):
         self.reset.stop()
+        if state != self.state and state in ("complete", "error"):
+            self.eye.react("success" if state == "complete" else "error")
         self.state = state
         self.sync()
         if self.isVisible() and self.main.motion_enabled:
@@ -576,18 +694,56 @@ class FairyIsland(QWidget):
     def toggle(self):
         self.expand(not self.expanded)
 
+    def show_model_line(self):
+        text = self.model_name.toolTip()
+        if self.main.worker is not None and self.task_clock.isValid():
+            seconds = self.task_clock.elapsed() // 1000
+            text = f"{text} · {self.main.t('island_elapsed', seconds=seconds)}"
+        self.model_text = text
+        self.fit_model()
+
     def fit_model(self):
         self.model_name.setText(
             self.model_name.fontMetrics().elidedText(
-                self.model_name.toolTip(), Qt.TextElideMode.ElideMiddle, self.model_name.width()
+                self.model_text or self.model_name.toolTip(),
+                Qt.TextElideMode.ElideMiddle,
+                self.model_name.width(),
             )
         )
+
+    def set_bud(self, shown):
+        self.bud.target = 1.0 if shown else 0.0
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        elif not self.bud.settled:
+            self.bud.snap(self.bud.target)
+            self.place(self.phase)
+
+    def press_feedback(self, pressed):
+        self.squish.target = 1.0 if pressed else 0.0
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.squish.snap(0.0)
+        if pressed:
+            self.eye.react("press")
+
+    def hover_feedback(self, inside):
+        self.glow.target = 1.0 if inside else 0.0
+        if self.main.motion_enabled and self.isVisible() and self.main.quality != "Eco":
+            self.drive_motion()
+        else:
+            self.glow.snap(0.0)
+            self.update()
 
     def settle_motion(self):
         self.motion.stop()
         self.opening.snap(float(self.expanded))
         self.offset_x.snap(0)
         self.offset_y.snap(0)
+        self.squish.snap(0)
+        self.glow.snap(0)
+        self.bud.snap(self.bud.target)
         self.place(self.opening.value)
 
     def drive_motion(self):
@@ -608,9 +764,12 @@ class FairyIsland(QWidget):
             if self.hit(cursor):
                 self.expand(True)
         dt = min(self.clock.restart() / 1000, 0.08)
+        glowing = not self.glow.settled
         for spring in self.springs:
             spring.advance(dt)
         self.place(self.opening.value)
+        if glowing:
+            self.update()
         if all(s.settled for s in self.springs):
             self.motion.stop()
 
@@ -627,6 +786,7 @@ class FairyIsland(QWidget):
             self.reply_peek = False
             self.entry.clearFocus()
         self.details.setEnabled(expanded)
+        self.bud.target = float(self.main.worker is not None and not expanded)
         self.opening.target = float(expanded)
         self.opening.damping = (31 if self.main.quality == "Premium" else 33) if expanded else 43
         if self.main.motion_enabled and self.isVisible():
@@ -640,33 +800,60 @@ class FairyIsland(QWidget):
         area = screen.availableGeometry()
         pull = abs(self.offset_y.value)
         stretch = abs(self.offset_x.value) * 0.17 - pull * 0.16
-        width = round(
-            (COLLAPSED_WIDTH + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)) * self.scale + stretch
-        )
-        height = round(
+        base_height = (
             HEADER_HEIGHT
             + phase * (ENTRY_HEIGHT + 30 + self.reply_motion.currentValue())
             + pull * 0.20
         )
+        press = self.squish.value
+        width = round(
+            (COLLAPSED_WIDTH + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)) * self.scale
+            + stretch
+            - SQUISH_WIDTH * press
+        )
+        height = round(base_height - SQUISH_HEIGHT * press)
+        # The stop bubble buds from the capsule end that faces the open screen side.
+        side = -1 if self.align == 2 else 1
+        r1 = min(CORNER_RADIUS, height / 2)
+        center_y = min(height, HEADER_HEIGHT) / 2
+        grown = self.bud.value
+        r2 = BUD_RADIUS * (0.6 + 0.4 * max(0.0, min(1.0, grown))) if grown > 0.001 else 0.0
+        travel = max(0.0, grown) * (r1 + BUD_GAP + BUD_RADIUS)
+        extra = max(0, ceil(travel - r1 + r2 + 1)) if r2 else 0
+        left = extra if side < 0 else 0
+        self.pill = QRectF(left, 0, width, height)
+        anchor_x = left + width - r1 if side > 0 else left + r1
+        self.bud_anchor = (QPointF(anchor_x, center_y), r1)
+        self.bud_center = QPointF(anchor_x + side * travel, center_y)
+        self.bud_radius = r2
+        total = width + extra
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
-        resized = self.width() != width or self.height() != height
-        x = max(area.left(), min(area.right() - width + 1, x + round(self.offset_x.value)))
-        y = max(area.top(), area.top() + 8 + round(self.offset_y.value))
+        x = max(area.left(), min(area.right() - total + 1, x - left + round(self.offset_x.value)))
+        y = max(
+            area.top(),
+            area.top() + 8 + round(self.offset_y.value) + round((base_height - height) / 2),
+        )
+        resized = self.width() != total or self.height() != height
         if resized or self.x() != x or self.y() != y:
-            self.setGeometry(x, y, width, height)
+            self.setGeometry(x, y, total, height)
         header_open = phase >= 0.78
-        self.summary.setGeometry(7, 3, width - (58 if header_open else 14), 32)
-        self.model_name.setGeometry(54, 31, width - 130, 20)
+        self.summary.setGeometry(left + 7, 3, width - (58 if header_open else 14), 32)
+        self.model_name.setGeometry(left + 54, 31, width - 130, 20)
         self.fit_model()
         self.model_name.setVisible(header_open)
-        self.mic.setGeometry(width - 50, 10, 34, 34)
+        self.mic.setGeometry(left + width - 50, 10, 34, 34)
         self.mic.setVisible(header_open and self.expanded)
-        self.activity_dots.move(width - (88 if header_open else 44), 11)
-        self.eye.move(12, 4 + round(5 * phase))
+        self.activity_dots.move(left + width - (88 if header_open else 44), 11)
+        self.eye.move(left + 12, 4 + round(5 * phase))
+        size = round(2 * r2)
+        self.bud_button.setGeometry(
+            round(self.bud_center.x() - r2), round(center_y - r2), size, size
+        )
+        self.bud_button.setVisible(grown > 0.55 and self.main.worker is not None)
         # Keep inputs at their final size while the native bounds reveal them.
         final_width = round(EXPANDED_WIDTH * self.scale)
         self.details.setGeometry(
-            (width - final_width) // 2 + 16,
+            left + (width - final_width) // 2 + 16,
             57 + round(5 * (1 - phase)),
             final_width - 32,
             ENTRY_HEIGHT
@@ -679,11 +866,35 @@ class FairyIsland(QWidget):
         self.reveal.setOpacity(max(0.0, min(1.0, (phase - 0.12) / 0.8)))
         self.reveal.setEnabled(self.reveal.opacity() < 1.0)
         self.details.setVisible(phase > 0 or self.expanded)
-        if not resized and not self.mask().isEmpty():
+        key = (total, height, left, round(self.bud_center.x(), 1), round(r2, 1))
+        if key == self.mask_key and not self.mask().isEmpty():
             return
-        outline = QPainterPath()
-        outline.addRoundedRect(QRectF(self.rect()), CORNER_RADIUS, CORNER_RADIUS)
-        self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
+        self.mask_key = key
+        region = QRegion()
+        for polygon in self.outline().toFillPolygons():
+            region = region.united(QRegion(polygon.toPolygon()))
+        self.setMask(region)
+        if not resized:
+            self.update()
+
+    def outline(self, inset=0.0):
+        """The glass silhouette: capsule, stop bubble and the gooey neck between them."""
+        shape = QPainterPath()
+        shape.addRoundedRect(
+            self.pill.adjusted(inset, inset, -inset, -inset),
+            CORNER_RADIUS - inset,
+            CORNER_RADIUS - inset,
+        )
+        if self.bud_radius:
+            radius = self.bud_radius - inset
+            bubble = QPainterPath()
+            bubble.addEllipse(self.bud_center, radius, radius)
+            shape = shape.united(bubble)
+            anchor, r1 = self.bud_anchor
+            neck = metaball(anchor, r1 - inset, self.bud_center, radius)
+            if neck is not None:
+                shape = shape.united(neck)
+        return shape
 
     def pointer_move(self, pos):
         self.eye.look_at(pos)
@@ -692,6 +903,8 @@ class FairyIsland(QWidget):
         delta = pos - self.press_at
         if not self.dragging and delta.manhattanLength() < QApplication.startDragDistance():
             return
+        if not self.dragging:
+            self.press_feedback(False)
         self.dragging = True
         self.hover_timer.stop()
         self.collapse_timer.stop()
@@ -715,7 +928,9 @@ class FairyIsland(QWidget):
         if kind == QEvent.Type.MouseButtonPress:
             self.press_at = event.globalPosition().toPoint()
             self.hover_timer.stop()
+            self.press_feedback(True)
             return False
+        self.press_feedback(False)
         dragged = self.dragging
         self.press_at = None
         self.dragging = False
@@ -739,7 +954,14 @@ class FairyIsland(QWidget):
             msg = wintypes.MSG.from_address(int(message))
             if msg.message == 0x0021:  # WM_MOUSEACTIVATE
                 child = self.childAt(self.mapFromGlobal(QCursor.pos()))
-                if child in (None, self.summary, self.model_name, self.activity_dots, self.eye):
+                if child in (
+                    None,
+                    self.summary,
+                    self.model_name,
+                    self.activity_dots,
+                    self.eye,
+                    self.bud_button,
+                ):
                     return True, 3  # MA_NOACTIVATE, still deliver the mouse event
         return super().nativeEvent(event_type, message)
 
@@ -760,6 +982,7 @@ class FairyIsland(QWidget):
         return self.mask().contains(self.mapFromGlobal(cursor))
 
     def enterEvent(self, event):
+        self.hover_feedback(True)
         if self.press_at is None and (self.expanded or self.state != "waiting"):
             self.eye.look_at(event.globalPosition().toPoint())
             # Geometry and mask changes can deliver an enter event during a frame.
@@ -773,6 +996,7 @@ class FairyIsland(QWidget):
     def leaveEvent(self, event):
         cursor = QCursor.pos()
         if not self.hit(cursor):
+            self.hover_feedback(False)
             self.eye.look_at(None)
             self.hover_timer.stop()
             if cursor != self.dismissed_cursor:
@@ -824,8 +1048,11 @@ class FairyIsland(QWidget):
         self.dragging = False
         self.summary.setDown(False)
         self.activity_dots.timer.stop()
+        self.task_tick.stop()
         self.stop_reply_finish()
         self.motion.stop()
+        self.squish.snap(0)
+        self.glow.snap(0)
         if self.reply_motion.state() == self.reply_motion.State.Running:
             self.reply_motion.stop()
             self.reply_motion.setCurrentTime(self.reply_motion.duration())
@@ -843,28 +1070,47 @@ class FairyIsland(QWidget):
         colors = self.main.colors
         base = QColor(colors.sidebar)
         base.setAlpha(self.main.glass_alpha if self.main.quality != "Eco" else 255)
-        rect = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, CORNER_RADIUS, CORNER_RADIUS)
+        rect = self.pill.adjusted(0.75, 0.75, -0.75, -0.75)
+        shape = self.outline(0.75)
         fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
         edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
         for stop, tone in ((0, colors.hover), (0.48, colors.sidebar), (1, colors.hero_end)):
             shade = QColor(tone)
             shade.setAlpha(base.alpha())
             fill.setColorAt(stop, shade)
+        glow = max(0.0, min(1.0, self.glow.value))
+        line = QColor(colors.line).toRgb()
+        lit = QColor(colors.accent).toRgb()
         edge.setColorAt(0, QColor(colors.accent))
-        edge.setColorAt(0.38, QColor(colors.line))
+        edge.setColorAt(
+            0.38,
+            QColor(
+                round(line.red() + (lit.red() - line.red()) * 0.45 * glow),
+                round(line.green() + (lit.green() - line.green()) * 0.45 * glow),
+                round(line.blue() + (lit.blue() - line.blue()) * 0.45 * glow),
+            ),
+        )
         edge.setColorAt(1, QColor(colors.violet))
         p.fillPath(shape, fill)
         if self.main.quality != "Eco":
             sheen = QLinearGradient(0, 0, 18, HEADER_HEIGHT)
-            sheen.setColorAt(0, QColor(196, 241, 255, 23))
+            sheen.setColorAt(0, QColor(196, 241, 255, round(23 + 22 * glow)))
             sheen.setColorAt(1, QColor(196, 241, 255, 0))
             p.fillPath(shape, sheen)
+            if glow > 0.01:
+                # A soft inner rim lights up under the pointer; the mask clips the outside.
+                rim = QColor(colors.accent)
+                rim.setAlphaF(0.22 * glow)
+                p.save()
+                p.setClipPath(shape)
+                p.setPen(QPen(rim, 4))
+                p.drawPath(shape)
+                p.restore()
         p.setPen(QPen(edge, 1))
         p.drawPath(shape)
         if self.phase < 0.78 and self.activity_dots.isHidden():
             ink = QColor(colors.muted)
             ink.setAlpha(165)
             p.setPen(QPen(ink, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(self.width() - 29, 22, self.width() - 19, 22)
+            right = self.pill.right()
+            p.drawLine(round(right - 29), 22, round(right - 19), 22)

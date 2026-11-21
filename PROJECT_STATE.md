@@ -2,7 +2,37 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
 
-## Latest handoff — one Windows-MCP process across desktop turns (2026-11-21, Claude Code)
+## Latest handoff — UI redesign round 1: Fairy Island and eye (2026-11-21, Claude Code)
+
+The user asked for a full liquid-glass redesign. They chose to bundle an OFL Thai font, to hide screens whose backend does not exist yet (memory, plugins, multi-task agent dashboard), and to start with the Island and eye.
+
+**Technology decision.** Motion for React, fluidkit, gooey-react and shadcn/ui are all MIT licensed, but they target the browser DOM (CSS clip-path, SVG filters, WebGL). Using them would require a web view inside the Qt app, which this architecture rejected for memory and bridge cost. The same techniques are implemented natively instead: a metaball Bézier neck in `QPainterPath` (the approach fluidkit uses) and the existing `Spring` integrator.
+
+**Implemented**
+
+- *Font.* IBM Plex Sans Thai Regular/Medium/SemiBold/Bold (SIL OFL 1.1) ships in `fairy/assets/fonts` and is registered on first stylesheet use. A non-editable install includes the fonts and `OFL.txt`.
+- *Press and hover.* Pressing the Island compresses it by 14×5 logical px. Releasing overshoots by about 17% and settles. Hover lights an inner cyan rim through a separate spring. Dragging cancels the press compression, and the existing elastic drag and pull-to-open still apply.
+- *Gooey stop bubble.* While a real request runs and the Island is collapsed, a stop bubble buds from the capsule end. It forms a metaball neck that thins and separates, and the mask covers the bubble, so the gap between them stays click-through. The bubble calls the existing `stop_response`. It retracts when the Island expands, where the regular stop button and, for Windows control, the existing pause action appear in the quick-chat row. The model line shows the request's real elapsed time.
+- *Eye.* Success adds an underdamped bounce and error a shake with a red ring drawn over the outer ring. Listening dilates the pupil. While thinking, the original glint orbits the inner ring and returns to its place. Retrieval, streaming and Windows control add a scanning arc. The Island eye keeps looping only while real work or voice is active. During local inference in Balanced it slows to about 15 fps. The artwork's layers are unchanged.
+
+**Verified on this host** (Windows 11, two 1920×1080 monitors at 100%, isolated profile, live LM Studio `gemma-3-4b-it`)
+
+| Check | Result |
+| --- | --- |
+| Visual review | Contact sheets of rest, hover, press, rebound, bubble at 0.3/0.55/0.72/0.86/1.0, a real request collapsed and expanded, a finished reply, and the eye states at 150 px. Repeated with `QT_SCALE_FACTOR=1.5`. Captures stay outside the repository. |
+| Windows hit test (`WindowFromPoint`) | Bubble centre and capsule belong to the Island. The gap between them reaches the window behind. |
+| Idle | 0 Island repaints in 5 s; 0.3% of one core in the real Qt event loop. |
+| Bubble animation | 72–74 paints in 1.2 s; median paint gap 14.7–15.1 ms, p95 17–21 ms. |
+| Eye loop cost while busy | Medians over 4 alternating 6-second rounds: Balanced 1.04% → 1.82% of one core, Premium 1.43% → 2.74%. Occasional 18–30% spikes appeared in both on and off rounds and come from elsewhere in the process or OS. Whole-request A/B runs with live inference were too noisy to attribute. |
+| Tests | 64 passed with every opt-in enabled. The new tests cover press squish, hover glow, reduced motion, budding from a real worker, mask and gap, stopping through the bubble, retraction and pause when expanded, metaball separation, and eye reactions. |
+
+**Found, not fixed yet.** Thai text in the Island reply wraps inside words, for example "ได้รับแ|รง", because Qt on Windows has no Thai dictionary breaker. This predates the redesign. Plan: insert word-break opportunities using the ICU that ships with Windows (`icu.dll` BreakIterator) in the typography round.
+
+**Not verified.** Physical drag and press with a real mouse in this round (synthetic Qt events and real cursor positioning were used), mixed-DPI monitors, Narrator on the new bubble button, and GPU/VRAM attribution.
+
+**Next exact task (round 2).** Define the design system tokens: spacing scale, radii, elevation, type ramp in IBM Plex Sans Thai, and motion durations and springs. Add Thai word breaking. Then redesign the title bar, collapsible sidebar with icon set, dashboard and chat on that system, hiding unimplemented screens. Capture 1366×768 and 1920×1080 at 100% and 150% before and after.
+
+## One Windows-MCP process across desktop turns (2026-11-21, Claude Code)
 
 `DesktopHost` in `fairy/desktop_control.py` keeps one Windows-MCP process on a small background event-loop thread. Each Qt worker turn still runs in its own `asyncio.run` loop and talks to the session through a proxy. `execute`, pause and cancellation therefore stay in the worker loop unchanged. Every turn ends by releasing desktop control. After a clean turn, or a refusal or tool error that leaves the protocol in step, the process stays for 120 idle seconds. A cancelled, timed-out or closed-pipe turn closes the process, as before. Closing Fairy, the idle timer or revoking both Windows permissions in settings stops it. A kill-on-close job object ties the server tree to Fairy if Fairy is forced to exit.
 

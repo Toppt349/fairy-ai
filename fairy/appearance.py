@@ -1,4 +1,21 @@
 from dataclasses import dataclass
+from functools import cache
+from pathlib import Path
+
+from PySide6.QtGui import QFontDatabase
+
+FONT_FAMILY = "IBM Plex Sans Thai"
+FONTS = Path(__file__).with_name("assets") / "fonts"
+
+
+@cache
+def load_fonts() -> bool:
+    """Register the bundled OFL Thai/Latin family once per process."""
+    loaded = [
+        QFontDatabase.addApplicationFont(str(path))
+        for path in sorted(FONTS.glob("IBMPlexSansThai-*.ttf"))
+    ]
+    return any(index >= 0 for index in loaded)
 
 
 @dataclass(frozen=True)
@@ -54,9 +71,10 @@ LIGHT = Palette(
 
 
 def stylesheet(p: Palette) -> str:
+    load_fonts()
     return f"""
         QWidget {{
-            color: {p.text}; font-family: "Noto Sans Thai", "Leelawadee UI", "Segoe UI"; font-size: 15px;
+            color: {p.text}; font-family: "IBM Plex Sans Thai", "Leelawadee UI", "Segoe UI"; font-size: 15px;
         }}
         QWidget#window {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:0.62 {p.sidebar},stop:1 {p.hero_end}); border: 1px solid {p.line}; }}
         QWidget#titlebar {{ border-bottom: 1px solid {p.line}; }}
@@ -111,6 +129,10 @@ def stylesheet(p: Palette) -> str:
             background: transparent; font-weight: 600; min-height: 0px; }}
         QLabel#islandModel {{ font-size: 12px; color: {p.muted}; }}
         QPushButton#islandMic {{ border-radius: 16px; padding: 0px; min-height: 0px; }}
+        QPushButton#islandBud {{ border-radius: 13px; padding: 0px; min-height: 0px;
+            background: transparent; border: 1px solid transparent; }}
+        QPushButton#islandBud:hover {{ background: {p.hover}; }}
+        QPushButton#islandBud:focus {{ border-color: {p.accent}; }}
         QPushButton[chrome="true"] {{ border-radius: 0; padding: 0; font-family: "Segoe UI"; }}
         QTextEdit#composer {{ background: transparent; border: none; padding: 5px 6px; }}
         QWidget#composeCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.surface},stop:1 {p.hero_start}); border: 1px solid {p.line}; border-radius: 17px; }}

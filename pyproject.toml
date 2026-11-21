@@ -17,6 +17,9 @@ voice = [
 ]
 dev = ["ruff>=0.15,<0.16"]
 
+[tool.setuptools.package-data]
+fairy = ["assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
+
 [tool.ruff]
 target-version = "py312"
 line-length = 100

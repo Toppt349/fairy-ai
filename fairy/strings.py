@@ -17,6 +17,7 @@ STRINGS = {
         "Play a soft sound when Fairy finishes answering",
     ),
     "desktop_pause": ("พักควบคุม", "Pause control"),
+    "island_elapsed": ("{seconds} วิ", "{seconds}s"),
     "desktop_resume": ("ทำต่อ", "Resume"),
     "desktop_paused": ("พักการควบคุมแล้ว", "Desktop control paused"),
     "desktop_screenshot_result": (

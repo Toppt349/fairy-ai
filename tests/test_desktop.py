@@ -288,6 +288,90 @@ class DesktopTests(unittest.TestCase):
                 until(lambda: window.worker is None)
                 play.assert_called_once_with()
 
+    def test_island_press_squish_hover_glow_and_reduced_motion(self):
+        window = self.window()
+        island = window.island
+        QCursor.setPos(window.input.mapToGlobal(window.input.rect().center()))
+        island.expand(False)
+        until(lambda: island.phase == 0 and island.motion.isActive() is False)
+        rest = island.width()
+        QTest.mousePress(island.summary, Qt.MouseButton.LeftButton, pos=QPoint(30, 16))
+        self.assertEqual(island.squish.target, 1.0)
+        until(lambda: island.width() <= rest - 10)
+        QTest.mouseRelease(island.summary, Qt.MouseButton.LeftButton, pos=QPoint(30, 16))
+        self.assertEqual(island.squish.target, 0.0)
+        until(lambda: island.squish.settled)
+        island.expand(False)
+        until(lambda: not island.motion.isActive())
+        self.assertEqual(island.width(), rest)
+        island.hover_feedback(True)
+        until(lambda: island.glow.value > 0.9)
+        island.hover_feedback(False)
+        until(lambda: island.glow.settled and island.glow.value == 0)
+
+        window.motion_enabled = False
+        island.press_feedback(True)
+        self.assertEqual(island.squish.value, 0)
+        self.assertFalse(island.motion.isActive())
+
+    def test_island_stop_bubble_buds_from_real_work_and_stops_it(self):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from fairy.island import metaball
+
+        window = self.window()
+        island = window.island
+        QCursor.setPos(window.input.mapToGlobal(window.input.rect().center()))
+        island.expand(False)
+        until(lambda: not island.motion.isActive())
+        self.assertFalse(island.bud_button.isVisible())
+        worker = SimpleNamespace(desktop=None, desktop_paused=False, cancel=Mock())
+        window.worker = worker
+        self.addCleanup(setattr, window, "worker", None)
+        island.sync()
+        self.assertEqual(island.bud.target, 1.0)
+        until(lambda: island.bud.settled)
+        self.assertTrue(island.bud_button.isVisible())
+        center = island.bud_button.geometry().center()
+        self.assertTrue(island.mask().contains(center))
+        # The gap between capsule and bubble stays click-through once they separate.
+        gap = QPoint(round(island.pill.right() + 4), center.y())
+        self.assertFalse(island.mask().contains(gap))
+        self.assertIn("·", island.model_text)
+        island.bud_button.click()
+        worker.cancel.assert_called_once()
+
+        island.expand(True)
+        self.assertEqual(island.bud.target, 0.0)
+        until(lambda: island.bud.settled)
+        self.assertFalse(island.bud_button.isVisible())
+        worker.desktop = object()
+        island.sync()
+        self.assertTrue(island.pause.isVisibleTo(island))
+        island.expand(False)
+        window.worker = None
+        island.sync()
+        until(lambda: island.bud.settled and island.bud.value == 0)
+
+        anchor, near, far = QPoint(0, 0), QPoint(20, 0), QPoint(60, 0)
+        self.assertIsNone(metaball(anchor, 21, anchor, 15))
+        self.assertIsNotNone(metaball(anchor, 21, near, 15))
+        self.assertIsNone(metaball(anchor, 21, far, 15))
+
+    def test_eye_reacts_to_outcomes_and_respects_reduced_motion(self):
+        window = self.window()
+        eye = window.island.eye
+        window.island.set_state("error")
+        until(lambda: eye.shake.value != 0 or not eye.allowed())
+        if eye.allowed():
+            until(lambda: eye.shake.settled, timeout=5)
+        window.island.set_state("idle")
+        window.motion_enabled = False
+        eye.react("success")
+        self.assertEqual(eye.pop.value, 0)
+        self.assertFalse(eye.gaze_timer.isActive())
+
     def test_island_opens_on_the_main_window_screen(self):
         # On a two-monitor host Windows opened the main window on the secondary display.
         window = self.window()

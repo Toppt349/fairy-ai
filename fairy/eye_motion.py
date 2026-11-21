@@ -1,10 +1,18 @@
 """Bounded, composited movements of the original orbital emblem."""
 
 from functools import lru_cache
-from math import atan2, cos, exp, hypot, pi, sin
+from math import atan2, cos, degrees, exp, hypot, pi, sin
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap, QRadialGradient
+from PySide6.QtGui import (
+    QColor,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QPixmap,
+    QRadialGradient,
+)
 from PySide6.QtWidgets import QWidget
 
 from .mascot import eye_image
@@ -16,6 +24,13 @@ GLINT = (0.577, 0.614)
 IRIS_RADIUS = 0.270
 PUPIL_RADIUS = 0.093
 GLINT_RADIUS = 0.065
+THINKING = ("waiting", "web_classify")
+WORKING = ("streaming", "web_search", "web_read", "web_compare")
+
+
+def smootherstep(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * t * (t * (6 * t - 15) + 10)
 
 
 def disk(cx, cy, r):
@@ -124,6 +139,11 @@ class AnimatedEye(QWidget):
         self.tracking = False
         self.gaze_x = Spring(360, 37, tolerance=0.004)
         self.gaze_y = Spring(360, 37, tolerance=0.004)
+        # Underdamped reactions: a bounce for success and presses, a shake for errors.
+        self.pop = Spring(520, 11, tolerance=0.0015)
+        self.shake = Spring(900, 12, tolerance=0.0015)
+        self.dilate = Spring(300, 30, tolerance=0.004)
+        self.reactions = (self.gaze_x, self.gaze_y, self.pop, self.shake, self.dilate)
         self.gaze_clock = QElapsedTimer()
         self.gaze_timer = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self.gaze_timer.timeout.connect(self.advance_gaze)
@@ -157,17 +177,51 @@ class AnimatedEye(QWidget):
             "speaking",
             "transcribing",
         )
-        if (
+        if self.allowed() and self.interactive and self.busy():
+            # Real work keeps the Island eye moving; it stops with the task.
+            self.rest.start(60)
+        elif (
             self.allowed()
             and self.main.worker is None
             and (not self.interactive or self.tracking or active)
         ):
             self.rest.start(6300 if self.main.quality == "Premium" else 10000)
 
+    def task(self):
+        island = getattr(self.main, "island", None)
+        return island.state if island else "idle"
+
+    def voice_state(self):
+        return getattr(getattr(self.main, "voice", None), "state", "")
+
+    def busy(self):
+        task = self.task()
+        return (
+            self.main.worker is not None
+            and (task in THINKING or task in WORKING or task.startswith("desktop_"))
+        ) or self.voice_state() in ("listening", "speaking", "transcribing")
+
+    def react(self, kind):
+        """Spring reactions to real events; skipped when motion is reduced."""
+        if not self.allowed():
+            return
+        if kind == "press":
+            self.pop.velocity -= 1.6
+        elif kind == "success":
+            self.pop.velocity += 2.8
+        elif kind == "error":
+            self.shake.velocity += 2.4
+        self.drive_reactions()
+
+    def drive_reactions(self):
+        if not self.gaze_timer.isActive() and not all(s.settled for s in self.reactions):
+            self.gaze_clock.start()
+            self.gaze_timer.start()
+
     def clear_gaze(self):
         self.gaze_timer.stop()
-        self.gaze_x.snap(0)
-        self.gaze_y.snap(0)
+        for spring in self.reactions:
+            spring.snap(0)
         self.tracking = False
 
     def look_at(self, global_pos):
@@ -188,18 +242,18 @@ class AnimatedEye(QWidget):
         ):
             self.rest.stop()
         self.gaze_x.target, self.gaze_y.target = dx, dy
-        if not self.gaze_timer.isActive() and not (self.gaze_x.settled and self.gaze_y.settled):
-            self.gaze_clock.start()
-            self.gaze_timer.start()
+        self.drive_reactions()
 
     def advance_gaze(self):
         if not self.allowed():
             self.clear_gaze()
         else:
+            listening = self.interactive and self.voice_state() == "listening"
+            self.dilate.target = 1.0 if listening else 0.0
             seconds = min(self.gaze_clock.restart() / 1000, 0.08)
-            self.gaze_x.advance(seconds)
-            self.gaze_y.advance(seconds)
-            if self.gaze_x.settled and self.gaze_y.settled:
+            for spring in self.reactions:
+                spring.advance(seconds)
+            if all(spring.settled for spring in self.reactions):
                 self.gaze_timer.stop()
         self.update()
 
@@ -213,8 +267,17 @@ class AnimatedEye(QWidget):
         else:
             eye_layers()
         self.sequence += 1
+        if self.interactive:
+            listening = self.voice_state() == "listening"
+            if self.dilate.target != float(listening):
+                self.dilate.target = float(listening)
+                self.drive_reactions()
         self.elapsed.start()
-        self.frames.start(33 if self.main.quality == "Premium" else 42)
+        interval = 33 if self.main.quality == "Premium" else 42
+        if self.main.worker is not None and self.main.profile.local and interval > 33:
+            # Leave CPU time to on-device inference while the Island eye keeps working.
+            interval = 66
+        self.frames.start(interval)
 
     def advance(self):
         if not self.allowed() or self.elapsed.elapsed() >= 1750:
@@ -243,7 +306,7 @@ class AnimatedEye(QWidget):
         if source.isNull():
             return
         t = self.progress
-        if (t <= 0 or t >= 1) and not (self.gaze_x.value or self.gaze_y.value):
+        if (t <= 0 or t >= 1) and not any(spring.value for spring in self.reactions):
             physical_width = max(1, round(self.width() * self.devicePixelRatioF()))
             key = (source.cacheKey(), physical_width)
             if key != self.still_key:
@@ -260,14 +323,26 @@ class AnimatedEye(QWidget):
         envelope = sin(pi * t) ** 2
         w, h = outer.width(), outer.height()
         cx, cy = CENTER[0] * w, CENTER[1] * h
+        # Reactions move the whole emblem so the artwork itself stays unchanged.
+        p.translate(cx + self.shake.value * w, cy)
+        p.scale(1 + 0.11 * self.pop.value, 1 + 0.11 * self.pop.value)
+        p.translate(-cx, -cy)
         dx = w * (0.048 * self.gaze_x.value + 0.013 * envelope * cos(self.sequence * 2.4))
         dy = h * (0.048 * self.gaze_y.value + 0.009 * envelope * sin(self.sequence * 2.4))
         blink = 0.62 * exp(-(((t - 0.66) / 0.051) ** 2)) if self.sequence % 3 != 0 else 0
         voice = getattr(self.main, "voice", None)
-        island = getattr(self.main, "island", None)
-        task = island.state if island else "idle"
+        task = self.task()
         turn = 2.2 * envelope * sin(self.sequence)
         glow_strength = 0.45
+        # The glint travels around the inner ring while Fairy thinks or works and
+        # comes back to its original place at the end of every lap.
+        orbit = 0.0
+        working = self.interactive and (task in WORKING or task.startswith("desktop_"))
+        if self.interactive and self.main.worker is not None and task in THINKING:
+            orbit = 360 * smootherstep(t)
+        elif working and self.main.worker is not None:
+            orbit = -360 * smootherstep(t)
+        pupil_scale = 1 + 0.17 * self.dilate.value
         if voice and voice.state == "listening":
             dy -= h * 0.012 * envelope
             glow_strength = 0.65
@@ -284,25 +359,40 @@ class AnimatedEye(QWidget):
             glow_strength = 0.6
         elif task == "complete":
             glow_strength = 0.9
-        elif task == "error":
-            ink = QColor(self.main.colors.danger)
-            ink.setAlphaF(0.6 * envelope)
-            p.setPen(ink)
-            p.drawEllipse(QPointF(cx, cy), w * 0.454, h * 0.454)
         p.setOpacity(glow_strength * envelope)
         p.drawPixmap(0, 0, glow)
         p.setOpacity(1)
         p.drawPixmap(0, 0, outer)
+        if task == "error" and not (voice and voice.state in ("listening", "speaking")):
+            # Draw over the outer ring so the warning stays visible at Island size.
+            ink = QColor(self.main.colors.danger)
+            ink.setAlphaF(0.75 * max(envelope, min(1.0, abs(self.shake.value) * 12)))
+            p.setPen(QPen(ink, w * 0.02))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(cx, cy), w * 0.446, h * 0.446)
         p.save()
         p.translate(cx, cy)
         p.rotate(turn)
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, iris)
         p.restore()
+        if working and self.main.worker is not None:
+            # A short scanning arc on the iris marks real tool or retrieval work.
+            scan = QColor(self.main.colors.accent)
+            scan.setAlphaF(0.35 + 0.4 * envelope)
+            p.setPen(QPen(scan, w * 0.022, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            radius = IRIS_RADIUS * w * 1.06
+            span = QRectF(cx - radius, cy - radius, 2 * radius, 2 * radius)
+            p.drawArc(span, round(-degrees(2 * pi * t) * 16), 70 * 16)
         p.save()
         p.translate(cx + dx, cy + dy)
-        p.scale(1, 1 - blink)
+        p.scale(pupil_scale, pupil_scale * (1 - blink))
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, pupil)
         p.restore()
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(orbit)
+        p.translate(-cx, -cy)
         p.drawPixmap(QPointF(dx * 0.25, dy * 0.25), glint)
+        p.restore()

@@ -18,7 +18,7 @@ All supported launch targets and Notepad typing are verified on the real desktop
 
 The live GitHub-release route with local `gemma-3-4b-it` now answers Thai and English questions in 10–19 s with a saved, dated citation. Next for web research, run Brave and Tavily with authorized test keys and SearXNG with a configured instance on the same Thai and English corpus. Compare source relevance, duplicated reporting, publication dates, and behavior when a provider exhausts quota. Browser automation remains a separate milestone.
 
-The Island now follows the main window to a secondary monitor at the same scaling. The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.
+The Island now follows the main window to a secondary monitor at the same scaling. Redesign round 1 added press compression, hover light, a gooey stop bubble with real elapsed time, and spring eye reactions tied to real states. Round 2 is the design system, Thai word breaking, and the shell, dashboard and chat. The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.
 
 Retest the wake-word changes with the user's microphone and spoken “แฟรี่”, then evaluate whether enrollment is needed for other pronunciations.
 

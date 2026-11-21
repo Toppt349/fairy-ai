@@ -572,6 +572,7 @@ class MainWindow(QWidget):
             self.t("send" if self.profile.model or desktop_command(self.prompt()) else "connect")
         )
         self.submit.setEnabled(not busy and (not self.profile.model or bool(self.prompt())))
+        self.island.sync()
 
     def refresh_history(self) -> None:
         try:

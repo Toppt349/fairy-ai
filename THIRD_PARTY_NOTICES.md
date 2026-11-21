@@ -12,6 +12,12 @@ The project installs Python packages from upstream wheels. It does not vendor th
 | pywebview and LangGraph | Evaluated for the webview shell and a later agent runtime. Neither is installed as a project dependency. | [pywebview](https://github.com/r0x0r/pywebview) · [LangGraph MIT license](https://github.com/langchain-ai/langgraph/blob/main/LICENSE) |
 | Windows-MCP | Optional independent local stdio service. Version 0.8.9 tested with its own Python 3.14 environment. Fairy does not bundle its runtime. | [Windows-MCP MIT license](https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md) |
 
+## Bundled font
+
+| Component | Use and upstream terms |
+| --- | --- |
+| IBM Plex Sans Thai (Regular, Medium, SemiBold, Bold) | Bundled in `fairy/assets/fonts` for consistent Thai and Latin UI text. Copied unmodified from the [Google Fonts repository](https://github.com/google/fonts/tree/main/ofl/ibmplexsansthai) on 2026-11-21. Copyright © 2017 IBM Corp., Reserved Font Name "Plex". SIL Open Font License 1.1; the license text ships beside the fonts as `OFL.txt`. |
+
 The native welcome panel combines original procedural graphics with the user's locally installed eye image. Keep this image outside distributed packages until distribution rights are established.
 
 ## Optional local voice components

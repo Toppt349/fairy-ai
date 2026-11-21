@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-21 — Fairy Island and eye, redesign round 1
+
+- Bundled IBM Plex Sans Thai (SIL OFL 1.1) for Thai and Latin UI text.
+- Fairy Island compresses when pressed, bounces back on release and lights its rim on hover.
+- While Fairy works, a stop bubble buds from the collapsed Island with a gooey neck. The space beside it stays click-through. The expanded Island shows the task's real elapsed time, plus pause for Windows control.
+- The eye bounces on success, shakes with a red ring on errors, dilates while listening, orbits its glint while thinking and scans while working. It slows during local inference and stays still with reduced motion or Eco.
+
 ## 2026-11-21 — faster consecutive Windows commands
 
 - Keep one Windows-MCP process for two minutes after a desktop command. The next command skips the 5–7 second startup, and an app launch drops from about 10 to about 4 seconds. Fairy still releases desktop control after every command. Cancelled or failed commands close the process, as do closing Fairy and revoking Windows permissions.
