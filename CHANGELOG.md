@@ -5,6 +5,7 @@
 - Free-form screen requests ("กดเปิดช่อง … ใน YouTube", "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "คุมจอ: …") now run through a step-by-step agent that works with local and online models.
 - Fairy checks the screen after every step, stops before risky steps (delete, pay, send, passwords), and reports only the steps it really ran.
 - An online model asks for its own consent before screen text leaves the PC.
+- The agent can click a screen point, drag and hover, for apps and videos that expose no buttons.
 
 ## 2026-11-21 — direct website shortcuts
 

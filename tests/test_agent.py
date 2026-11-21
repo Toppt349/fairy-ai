@@ -6,7 +6,9 @@ from fairy import agent
 from fairy.agent import Agent, parse_action, screen_state
 from fairy.desktop_control import DesktopError
 
-SNAPSHOT = """Focused Window:
+SNAPSHOT = """Visible Displays: 0:DISPLAY1 (0,0,1920,1080) primary
+
+Focused Window:
 Name                          Depth  Status     Width  Height  Handle
 ---------------------------  ------  -------  -------  ------  ------
 Home - Google Chrome              5  Normal      1900    1000  120003
@@ -130,7 +132,7 @@ class AgentTests(unittest.TestCase):
         )
         # Each turn sees a fresh screen; older screens are dropped from the history.
         last_turn, system = model.seen[-1]
-        self.assertEqual(sum(t.startswith("Screen:\nWindow") for t in last_turn), 1)
+        self.assertEqual(sum("Window in front:" in turn for turn in last_turn), 1)
         self.assertIn("ONE JSON", system)
 
     def test_cannot_claim_success_before_doing_anything(self):
@@ -165,6 +167,47 @@ class AgentTests(unittest.TestCase):
         with self.assertRaises(DesktopError) as err:
             drive(FakeModel('{"do":"key","keys":"tab"}', '{"do":"key","keys":"enter"}'))
         self.assertEqual(err.exception.reason, "desktop_agent_limit")
+
+    def test_points_drag_and_hover_stay_on_screen_and_off_risky_controls(self):
+        desktop, (key, text) = drive(
+            FakeModel(
+                '{"do":"click","x":960,"y":540,"double":true}',
+                '{"do":"drag","from":[300,400],"to":[700,400]}',
+                '{"do":"hover","id":2}',
+                '{"do":"click","x":5000,"y":10}',
+                '{"do":"click"}',
+                '{"do":"drag","from":[10,10],"to":[5000,10]}',
+                '{"do":"done","say":"ok"}',
+            )
+        )
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(
+            desktop.actions(),
+            [
+                ("Click", {"loc": [960, 540], "clicks": 2}),
+                ("Move", {"from_loc": [300, 400], "loc": [700, 400], "drag": True}),
+                ("Move", {"loc": [1200, 115]}),
+            ],
+        )
+        self.assertIn("ลากเมาส์จาก", text)
+        for reply in (
+            '{"do":"click","x":705,"y":302}',
+            '{"do":"drag","from":[690,345],"to":[900,900]}',
+        ):
+            with self.subTest(reply):
+                desktop = FakeDesktop()
+                with self.assertRaises(DesktopError) as err:
+                    drive(FakeModel(reply), desktop)
+                self.assertEqual(err.exception.reason, "desktop_agent_risky")
+                self.assertEqual(desktop.actions(), [])
+
+    def test_model_sees_screen_size_and_element_positions(self):
+        model = FakeModel('{"do":"done","say":"x"}', '{"do":"stuck","say":"y"}')
+        with self.assertRaises(DesktopError):
+            drive(model)
+        shown = model.seen[0][0][0]
+        self.assertIn("Screen: x 0 to 1919, y 0 to 1079", shown)
+        self.assertIn('2. button "Search button" @1200,115', shown)
 
     def test_unknown_ids_are_fed_back_and_urls_are_checked(self):
         desktop, (key, _) = drive(

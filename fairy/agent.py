@@ -41,13 +41,16 @@ Actions:
 {"do":"click","id":3}                               click element 3 (add "double":true or "right":true)
 {"do":"type","id":5,"text":"hello","enter":true}    click element 5, type, optional Enter. Omit "id" to type where the cursor already is. Add "clear":true to replace old text
 {"do":"key","keys":"ctrl+l"}                        press a shortcut: ctrl+l, ctrl+t, enter, tab, esc, alt+left, win ...
+{"do":"click","x":960,"y":540}                      click a screen point when no element fits (video, game, canvas)
+{"do":"drag","from":[300,400],"to":[700,400]}       drag with the mouse between two screen points
+{"do":"hover","id":3}                               move the mouse over element 3 (or give x and y)
 {"do":"scroll","dir":"down","id":4}                 scroll up/down/left/right (id optional)
 {"do":"wait","seconds":2}                           wait for a page or app to load
 {"do":"done","say":"short message to the user"}     the goal is reached AND you can see it on screen
 {"do":"stuck","say":"why you cannot continue"}      you cannot do it or need the user's help
 
 Rules:
-- Use only ids from the latest "Elements" list. Ids change every turn.
+- Use ids from the latest "Elements" list (they change every turn). Use x,y only when nothing in the list fits; they must lie inside the Screen size shown. Each element shows its position as @x,y.
 - Do one small step, then look at the new screen. Never claim success before you see it.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
 - Never delete, buy, pay, send messages, change settings or enter passwords. Reply stuck instead.
@@ -127,14 +130,41 @@ def screen_state(snapshot):
     return front, others, elements
 
 
-def describe(front, others, elements):
-    lines = [f"Window in front: {front or '(none)'}"]
+def parse_bounds(snapshot):
+    """Screen rectangles (left, top, right, bottom) from the "Visible Displays" line."""
+    line = re.search(r"Visible Displays:(.*)", snapshot)
+    return [
+        tuple(map(int, match.groups()))
+        for match in re.finditer(r"\((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)", line[1] if line else "")
+    ]
+
+
+def on_screen(point, bounds):
+    if not (
+        isinstance(point, (list, tuple))
+        and len(point) == 2
+        and all(isinstance(v, int) and not isinstance(v, bool) for v in point)
+    ):
+        return False
+    x, y = point
+    return any(a <= x < c and b <= y < d for a, b, c, d in bounds)
+
+
+def describe(front, others, elements, bounds=()):
+    lines = []
+    if bounds:
+        left = min(b[0] for b in bounds)
+        top = min(b[1] for b in bounds)
+        lines.append(
+            f"Screen: x {left} to {max(b[2] for b in bounds) - 1}, y {top} to {max(b[3] for b in bounds) - 1}"
+        )
+    lines.append(f"Window in front: {front or '(none)'}")
     if others:
         lines.append("Other windows: " + " | ".join(others[:8]))
     lines.append("Elements:")
     for number, item in enumerate(elements, 1):
         note = f' value="{item.note}"' if item.note else ""
-        lines.append(f'{number}. {item.role} "{item.name}"{note}')
+        lines.append(f'{number}. {item.role} "{item.name}"{note} @{item.x},{item.y}')
     if not elements:
         lines.append("(none visible: use key, wait, open_app or open_url)")
     return "\n".join(lines)
@@ -181,7 +211,11 @@ def label(step, elements):
         "open_app": lambda: f"เปิดแอป “{step.get('name', '')}”",
         "open_url": lambda: f"เปิดเว็บ {step.get('url', '')}",
         "switch": lambda: f"สลับไป “{step.get('name', '')}”",
-        "click": lambda: f"คลิก {name}",
+        "click": lambda: f"คลิก {name or '(' + str(step.get('x')) + ',' + str(step.get('y')) + ')'}",
+        "drag": lambda: f"ลากเมาส์จาก {step.get('from')} ไป {step.get('to')}",
+        "hover": lambda: (
+            f"วางเมาส์บน {name or '(' + str(step.get('x')) + ',' + str(step.get('y')) + ')'}"
+        ),
         "type": lambda: f"พิมพ์ “{str(step.get('text', ''))[:40]}”" + (f" ใน {name}" if name else ""),
         "key": lambda: f"กดปุ่ม {step.get('keys', '')}",
         "scroll": lambda: f"เลื่อน{'ลง' if step.get('dir') != 'up' else 'ขึ้น'}",
@@ -208,6 +242,7 @@ class Agent:
         self.connect = connect or shared.connection
         self.launcher = launcher or launch_app
         self.log = []
+        self.bounds = []
 
     async def ask(self, messages):
         parts, size = [], 0
@@ -248,11 +283,13 @@ class Agent:
                     await mcp.call("Snapshot", use_vision=False, use_ui_tree=True)
                 )
                 front, others, elements = screen_state(snapshot)
-                state = describe(front, others, elements)
+                self.bounds = parse_bounds(snapshot)
+                state = describe(front, others, elements, self.bounds)
                 # Only the newest screen is kept in full; older ones would crowd a small model.
                 for turn in history:
-                    if turn[0] == "user" and turn[1].startswith("Screen:"):
-                        turn[1] = "Screen: (earlier, omitted)"
+                    if turn[0] == "user" and turn[1].startswith(("Screen:", "Goal:")):
+                        head = f"Goal: {self.goal}\n\n" if turn[1].startswith("Goal:") else ""
+                        turn[1] = head + "Screen: (earlier, omitted)"
                 prompt = (
                     f"Goal: {self.goal}\n\nScreen:\n{state}\n\nReply with one JSON action."
                     if not history
@@ -309,6 +346,19 @@ class Agent:
                 await asyncio.sleep(SETTLE)
             raise DesktopError("desktop_agent_limit", self.report())
 
+    def check_target(self, where, elements, item):
+        """Stop before a click or drag that lands on a risky or secret control."""
+        near = (
+            [item]
+            if item
+            else [e for e in elements if abs(e.x - where[0]) <= 30 and abs(e.y - where[1]) <= 30]
+        )
+        for element in near:
+            if RISKY.search(element.name) or SECRET.search(element.name):
+                raise DesktopError(
+                    "desktop_agent_risky", self.report(f"ขั้นที่หยุด: คลิก “{element.name}”")
+                )
+
     async def guard(self, mcp):
         if self.pause:
             await self.pause(mcp)
@@ -362,16 +412,29 @@ class Agent:
                 raise DesktopError("desktop_agent_risky", self.report(f"ปุ่มที่โมเดลต้องการกด: {keys}"))
             await mcp.call("Shortcut", shortcut=keys)
             return f"Pressed {keys}"
-        if kind in {"click", "type", "scroll"} and "id" in step and item is None:
+        if kind in {"click", "type", "scroll", "hover"} and "id" in step and item is None:
             return "No such id; use an id from the latest Elements list"
-        if kind == "click":
-            if RISKY.search(item.name) or SECRET.search(item.name):
-                raise DesktopError("desktop_agent_risky", self.report(f"ขั้นที่หยุด: คลิก “{item.name}”"))
-            args = {"loc": [item.x, item.y], "clicks": 2 if step.get("double") is True else 1}
+        if kind in {"click", "hover"}:
+            point = [step.get("x"), step.get("y")]
+            if item is None and not on_screen(point, self.bounds):
+                return "Give an id from Elements, or x and y inside the Screen size"
+            where = [item.x, item.y] if item else point
+            self.check_target(where, elements, item)
+            if kind == "hover":
+                await mcp.call("Move", loc=where)
+                return f"Moved the mouse to {where}"
+            args = {"loc": where, "clicks": 2 if step.get("double") is True else 1}
             if step.get("right") is True:
                 args["button"] = "right"
             await mcp.call("Click", **args)
-            return f"Clicked {item.name}"
+            return f"Clicked {item.name if item else where}"
+        if kind == "drag":
+            start, end = step.get("from"), step.get("to")
+            if not (on_screen(start, self.bounds) and on_screen(end, self.bounds)):
+                return "Give from and to as [x,y] inside the Screen size"
+            self.check_target(start, elements, None)
+            await mcp.call("Move", from_loc=list(start), loc=list(end), drag=True)
+            return f"Dragged from {start} to {end}"
         if kind == "type":
             text = str(step.get("text", ""))
             if not text or len(text) > 1000:

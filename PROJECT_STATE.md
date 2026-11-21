@@ -9,7 +9,7 @@ Updated 2026-11-21. The native chat app, Island and mascot support optional on-d
 **What changed**
 - `fairy/agent.py` runs a loop that any chat model can drive, local or online, with no native tool calling.
   1. Fairy reads the screen through Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements.
-  2. The model answers with one JSON action: `open_app`, `open_url`, `switch`, `click`, `type`, `key`, `scroll`, `wait`, `done` or `stuck`.
+  2. The model answers with one JSON action: `open_app`, `open_url`, `switch`, `click`, `type`, `key`, `scroll`, `wait`, `done` or `stuck`. Click, drag and hover also accept screen points (`x`,`y`) for video, games and canvases that expose no controls. Points must lie inside the visible displays, and a point within 30 px of a risky or secret control stops for the user.
   3. Fairy runs it through Windows-MCP and reads the screen again.
 - The prompt has the action list, rules and one worked example. The parser accepts code fences, extra words and trailing commas.
 - Routing: a request that starts with a control verb and names a screen target (a UI word, an installed app or a known site) goes to the agent. Examples: "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "play something on Spotify". So does "คุมจอ: …". Questions ("…ได้ยังไง") and plain chat ("เปิดใจ", "หาวิธีทำอาหาร") stay in chat.
@@ -25,7 +25,8 @@ Updated 2026-11-21. The native chat app, Island and mascot support optional on-d
 - Pause, stop and physical takeover work as before. Windows-MCP ownership is checked before every action.
 
 **Controlled tests.** A fake model and fake Windows-MCP cover:
-- JSON parsing, screen numbering and the checked loop
+- JSON parsing, screen numbering, screen bounds and the checked loop
+- Point clicks, drag, hover, off-screen points and risky controls near a point
 - The no-early-success rule, risky stops, bad replies, repeats and the step limit
 - Unknown ids and non-https URLs
 - A real Qt chat: the request reaches the agent, never chat; it is refused without the permission; the online-model consent appears
