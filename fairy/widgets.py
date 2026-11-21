@@ -674,6 +674,25 @@ class Hero(QWidget):
 
 class ChatInput(QTextEdit):
     submitted = Signal()
+    files_dropped = Signal(list)
+
+    def canInsertFromMimeData(self, source):
+        return self.local_files(source) or super().canInsertFromMimeData(source)
+
+    def insertFromMimeData(self, source):
+        if files := self.local_files(source):
+            self.files_dropped.emit(files)
+            return
+        super().insertFromMimeData(source)
+
+    @staticmethod
+    def local_files(source):
+        """The local file paths in a drop or paste, or an empty list."""
+        return (
+            [url.toLocalFile() for url in source.urls() if url.isLocalFile()]
+            if source.hasUrls()
+            else []
+        )
 
     def __init__(self):
         super().__init__()

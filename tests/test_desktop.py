@@ -1096,6 +1096,260 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.island.attention, "risky")
         self.assertEqual(window.island.live, "")
 
+    # --- files dropped on Fairy -------------------------------------------------------------
+
+    def files(self, **named):
+        folder = Path(self.folder.name)
+        paths = []
+        for name, text in named.items():
+            path = folder / name.replace("__", ".")
+            path.write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+            paths.append(str(path))
+        return paths
+
+    def mime(self, paths):
+        from PySide6.QtCore import QMimeData, QUrl
+
+        data = QMimeData()
+        data.setUrls([QUrl.fromLocalFile(path) for path in paths])
+        self.mimes = [*getattr(self, "mimes", []), data]  # Qt does not keep the data alive
+        return data
+
+    def drag(self, kind, widget, paths, point=(60, 20)):
+        from PySide6.QtCore import QPoint, QPointF, Qt
+        from PySide6.QtGui import QDragEnterEvent, QDropEvent
+
+        args = (
+            Qt.DropAction.CopyAction,
+            self.mime(paths),
+            Qt.MouseButton.LeftButton,
+            Qt.KeyboardModifier.NoModifier,
+        )
+        if kind == "enter":
+            event = QDragEnterEvent(QPoint(*point), *args)
+            widget.dragEnterEvent(event)
+        else:
+            event = QDropEvent(QPointF(*point), *args)
+            widget.dropEvent(event)
+        return event
+
+    def test_dropped_files_become_chips_and_go_with_the_next_message(self):
+        from fairy.providers import ChatProvider
+
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        window = self.window()
+        paths = self.files(notes__txt="บรรทัดหนึ่ง", app__py="print(1)", pic__png=b"\x89PNG")
+        sent = []
+
+        async def fake_stream(self, messages, *, system=None):
+            sent.append(messages[-1].content)
+            yield "รับทราบ"
+
+        self.drag("drop", window, paths)
+        self.assertEqual([item.name for item in window.attachments], ["notes.txt", "app.py"])
+        self.assertEqual(window.attached_bar.layout().count(), 3)  # Two chips and the spacer
+        self.assertTrue(window.attached_bar.isVisible() or not window.isVisible())
+        self.assertIn("pic.png", window.status.text())  # The png was refused, and the user is told
+        window.input.setPlainText("สรุปให้หน่อย")
+        with patch.object(ChatProvider, "stream", fake_stream):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(sent, ["สรุปให้หน่อย\n[notes.txt]\nบรรทัดหนึ่ง\n[app.py]\nprint(1)"])
+        self.assertEqual(window.attachments, [])
+        self.assertFalse(window.attached_bar.isVisible())
+
+    def test_chips_remove_files_and_the_limits_hold(self):
+        window = self.window()
+        many = self.files(**{f"f{i}__txt": "x" for i in range(7)})
+        added, errors = window.add_attachments(many)
+        self.assertEqual(len(added), 5)
+        self.assertEqual([error.code for error in errors], ["limit", "limit"])
+        window.remove_attachment(0)
+        self.assertEqual(len(window.attachments), 4)
+        self.assertEqual(window.attachments[0].name, "f1.txt")
+        window.attachments.clear()
+        window.refresh_attachments()
+        huge = self.files(a__txt="x" * 6000, b__txt="y" * 6000)
+        added, errors = window.add_attachments(huge)
+        self.assertEqual([item.name for item in added], ["a.txt"])
+        self.assertEqual([error.code for error in errors], ["budget"])
+
+    def test_files_alone_can_be_sent_and_a_screen_command_keeps_them(self):
+        from fairy.providers import ChatProvider
+
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        window = self.window()
+        window.add_attachments(self.files(notes__txt="ข้อมูล"))
+        self.assertTrue(window.submit.isEnabled())  # No typed text needed
+        with (
+            patch(
+                "fairy.worker.execute",
+                new=AsyncMock(return_value=("desktop_opened_result", "Notepad")),
+            ),
+            patch.object(window, "confirm", return_value=True),
+        ):
+            self.store.set_preference("desktop_launch", "1")
+            self.assertTrue(window.send(quick_prompt="เปิด Notepad"))
+            until(lambda: window.worker is None)
+        self.assertEqual(len(window.attachments), 1)  # A screen command is not a chat message
+        sent = []
+
+        async def fake_stream(self, messages, *, system=None):
+            sent.append(messages[-1].content)
+            yield "ok"
+
+        with patch.object(ChatProvider, "stream", fake_stream):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(sent, ["\n[notes.txt]\nข้อมูล"])
+
+    def test_an_online_model_needs_a_yes_before_files_leave_the_pc(self):
+        self.store.save_settings(
+            Profile.checked(Provider.NVIDIA, "https://integrate.api.nvidia.com/v1", "big"),
+            "th",
+            "dark",
+        )
+        window = self.window()
+        window.add_attachments(self.files(secrets__txt="รหัส"))
+        window.input.setPlainText("อ่านให้หน่อย")
+        asked = []
+        with (
+            patch.object(window.credentials, "read", return_value="key"),
+            patch.object(window, "confirm", side_effect=lambda *a: asked.append(a[0]) or False),
+        ):
+            self.assertFalse(window.send())
+        # The first question is the usual online-model consent; refusing it keeps the files too.
+        self.assertTrue(asked)
+        self.assertEqual(len(window.attachments), 1)
+        self.assertTrue(window.attachments[0].secret)
+        window.cloud_consents.add((window.conversation, window.profile.endpoint))
+        asked.clear()
+        with (
+            patch.object(window.credentials, "read", return_value="key"),
+            patch.object(window, "confirm", side_effect=lambda *a: asked.append(a[0]) or False),
+        ):
+            self.assertFalse(window.send())
+        self.assertEqual(asked, [window.t("attach_cloud_title")])
+
+    def test_the_message_box_takes_dropped_files_instead_of_their_paths(self):
+        window = self.window()
+        got = []
+        window.input.files_dropped.connect(got.append)
+        paths = self.files(notes__txt="x")
+        window.input.insertFromMimeData(self.mime(paths))
+        self.assertEqual([[str(Path(p)) for p in group] for group in got], [paths])
+        self.assertEqual(window.input.toPlainText(), "")
+
+    def test_the_island_stretches_for_a_file_and_confirms_the_drop(self):
+        window = self.window()
+        island = window.island
+        island.entry.clearFocus()
+        paths = self.files(notes__txt="x")
+        self.assertEqual(island.drop.target, 0.0)
+        self.drag("enter", island, paths)
+        self.assertEqual(island.drop.target, 1.0)
+        self.assertTrue(island.drop_over)
+        until(lambda: island.drop.value > 0.9)
+        until(lambda: island.width() > 300)
+        self.assertFalse(island.summary.isVisible())
+        island.dragLeaveEvent(None)
+        self.assertEqual(island.drop.target, 0.0)
+        until(lambda: island.width() <= 215)
+        self.drag("enter", island, paths)
+        self.drag("drop", island, paths)
+        self.assertEqual(island.drop.target, 0.0)
+        self.assertEqual([item.name for item in window.attachments], ["notes.txt"])
+        self.assertEqual(island.notice, window.t("attached_one", name="notes.txt"))
+        self.assertEqual(island.summary.text(), island.notice)
+        self.assertEqual(island.ripple.state().name, "Running")
+        island.clear_notice()
+        self.assertNotEqual(island.summary.text(), window.t("attached_one", name="notes.txt"))
+
+    def test_the_island_explains_a_refused_file_and_ignores_other_drags(self):
+        from PySide6.QtCore import QMimeData
+
+        window = self.window()
+        island = window.island
+        with patch.object(island.eye, "react") as react:
+            self.drag("drop", island, self.files(pic__png=b"\x89PNG"))
+            react.assert_called_with("error")
+        self.assertEqual(island.notice, window.t("attach_unsupported", name="pic.png"))
+        self.assertEqual(window.attachments, [])
+        text_only = QMimeData()
+        text_only.setText("hello")
+        self.mimes = [*getattr(self, "mimes", []), text_only]
+        self.assertEqual(island.dropped_files(text_only), [])
+
+    def test_the_island_grows_a_row_for_attached_files_and_chips_remove_them(self):
+        window = self.window()
+        island = window.island
+        island.expand(True)
+        until(lambda: island.phase == 1)
+        before = island.height()
+        window.add_attachments(self.files(a__txt="x", secrets__txt="y"))
+        until(lambda: island.files_open.value > 0.99)
+        until(lambda: island.height() > before + 20)
+        chips = [
+            island.file_bar.layout().itemAt(i).widget()
+            for i in range(island.file_bar.layout().count())
+            if island.file_bar.layout().itemAt(i).widget()
+        ]
+        self.assertEqual(len(chips), 2)
+        self.assertTrue(chips[1].property("warn"))
+        chips[0].click()
+        self.assertEqual([item.name for item in window.attachments], ["secrets.txt"])
+        window.remove_attachment(0)
+        until(lambda: island.files_open.value < 0.01)
+        self.assertFalse(island.file_bar.isVisible())
+
+    def test_an_island_near_a_held_and_moved_pointer_opens_early_and_relaxes(self):
+        from PySide6.QtCore import QPoint
+
+        window = self.window()
+        island = window.island
+        spot = island.geometry().center() + QPoint(100, 90)
+        down = {"held": True}
+        with (
+            patch(
+                "fairy.island.ctypes.windll.user32.GetAsyncKeyState",
+                side_effect=lambda key: 0x8000 if down["held"] else 0,
+            ),
+            patch("fairy.island.QCursor.pos") as pointer,
+        ):
+            pointer.return_value = spot
+            island.poll_magnet()  # Remembers where the press began
+            self.assertFalse(island.drop_hint)
+            pointer.return_value = spot + QPoint(60, 0)
+            island.drop_clock.start()
+            island.press_origin = (spot, -1000)
+            island.poll_magnet()
+            self.assertTrue(island.drop_hint)
+            self.assertEqual(island.drop.target, 0.55)
+            pointer.return_value = QPoint(-2000, -2000)
+            island.poll_magnet()
+            self.assertFalse(island.drop_hint)
+            pointer.return_value = spot + QPoint(60, 0)
+            island.poll_magnet()
+            self.assertTrue(island.drop_hint)
+            down["held"] = False
+            island.poll_magnet()
+            self.assertFalse(island.drop_hint)
+            self.assertEqual(island.drop.target, 0.0)
+            # A plain click near the island, with no movement, never opens it.
+            down["held"] = True
+            pointer.return_value = spot
+            island.poll_magnet()
+            island.poll_magnet()
+            self.assertFalse(island.drop_hint)
+        self.store.set_preference("island_magnet", "0")
+        with patch("fairy.island.ctypes.windll.user32.GetAsyncKeyState") as keys:
+            island.poll_magnet()
+            keys.assert_not_called()
+
     def test_free_form_screen_request_goes_to_the_agent_not_to_chat(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

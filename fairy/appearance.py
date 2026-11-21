@@ -118,6 +118,7 @@ def stylesheet(p: Palette) -> str:
         QPushButton[quick="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; color: {p.text}; }}
         QPushButton[quick="true"]:checked {{ color: {p.text}; border-color: {rgba(p.accent, 0.7)};
             background: {rgba(p.accent, 0.18)}; }}
+        QPushButton[quick="true"][warn="true"] {{ border-color: {rgba(p.danger, 0.7)}; color: {p.danger}; }}
         QPushButton[quick="true"]:disabled {{ color: {rgba(p.muted, 0.5)}; }}
         QPushButton[quick="true"]:focus {{ border: 1px solid {p.accent}; }}
         QPushButton[chip="true"]:focus, QPushButton[pill="true"]:focus {{ border: 1px solid {p.accent}; }}

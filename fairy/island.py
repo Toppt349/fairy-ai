@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from . import desktop_control as control
 from .appearance import stylesheet
+from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
 from .spring import Spring
@@ -56,6 +57,10 @@ ENTRY_HEIGHT = 38
 QUICK_HEIGHT = 28
 QUICK_ROW = QUICK_HEIGHT + 7  # Height of the quick-action chips plus the gap above them
 LIVE_EXTRA = 64  # Extra pill width while Fairy shows what it is doing
+DROP_WIDTH = 132  # How much wider and taller the pill stretches to take a dropped file
+DROP_HEIGHT = 30
+MAGNET_RANGE = 140  # Pixels around the island where a dragged file makes it open early
+NOTICE_SECONDS = 2600
 HEADER_HEIGHT = 44
 CORNER_RADIUS = 21
 HOVER_MARGIN = 8
@@ -332,6 +337,8 @@ class FairyIsland(QWidget):
         self.squish = Spring(720, 25, tolerance=0.002)
         self.glow = Spring(260, 27, tolerance=0.004)
         self.wide = Spring(380, 30, tolerance=0.09)
+        self.drop = Spring(420, 24, tolerance=0.003)
+        self.files_open = Spring(380, 30, tolerance=0.003)
         self.bud = Spring(330, 19, tolerance=0.003)
         self.springs = (
             self.opening,
@@ -341,6 +348,8 @@ class FairyIsland(QWidget):
             self.glow,
             self.bud,
             self.wide,
+            self.drop,
+            self.files_open,
         )
         self.align = 1
         self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
@@ -359,6 +368,26 @@ class FairyIsland(QWidget):
         self.attention = ""
         self.mic_tick = QTimer(self, interval=500)
         self.mic_tick.timeout.connect(self.sync)
+        # Dropping files: the pill stretches into a drop zone while a file is dragged over it.
+        self.setAcceptDrops(True)
+        self.drop_over = False
+        self.drop_hint = False
+        self.press_origin = None
+        self.notice = ""
+        self.notice_timer = QTimer(self, singleShot=True, interval=NOTICE_SECONDS)
+        self.notice_timer.timeout.connect(self.clear_notice)
+        self.ripple_at = QPointF()
+        self.ripple = QVariantAnimation(self, duration=560)
+        self.ripple.setStartValue(0.0)
+        self.ripple.setEndValue(1.0)
+        self.ripple.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.ripple.valueChanged.connect(lambda _: self.update())
+        self.drop_clock = QElapsedTimer()
+        self.drop_clock.start()
+        self.drop_tick = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
+        self.drop_tick.timeout.connect(self.update)
+        self.magnet = QTimer(self, interval=60)
+        self.magnet.timeout.connect(self.poll_magnet)
         self.motion = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self.clock = QElapsedTimer()
         self.motion.timeout.connect(self.advance_motion)
@@ -454,6 +483,12 @@ class FairyIsland(QWidget):
             quick.addWidget(chip)
         quick.addStretch()
         details.addLayout(quick)
+        self.file_bar = QWidget()
+        QHBoxLayout(self.file_bar).setContentsMargins(0, 0, 0, 0)
+        self.file_bar.layout().setSpacing(6)
+        self.file_bar.setFixedHeight(QUICK_HEIGHT)
+        self.file_bar.hide()
+        details.addWidget(self.file_bar)
         self.reply_card = ReplyCard(main)
         reply_layout = QVBoxLayout(self.reply_card)
         reply_layout.setContentsMargins(14, 10, 11, 11)
@@ -485,6 +520,9 @@ class FairyIsland(QWidget):
         self.reply_card.hide()
         details.addWidget(self.reply_card)
         self.details.hide()
+        # Drops reach the island itself, not the text fields inside it.
+        for inner in (self.entry, self.reply, self.reply.viewport()):
+            inner.setAcceptDrops(False)
         for tracked in (
             self.mic,
             self.entry,
@@ -583,6 +621,8 @@ class FairyIsland(QWidget):
             done, total = self.step
             # The count comes first so a long step name is the part that gets shortened.
             status = (f"{done}/{total} · " if total else "") + self.live
+        if self.notice:
+            status = self.notice
         if self.attention:
             status = t("island_attention_" + self.attention)
         # The mic window counts down in whole seconds, so refresh twice a second while it runs.
@@ -590,7 +630,8 @@ class FairyIsland(QWidget):
             self.mic_tick.start()
         else:
             self.mic_tick.stop()
-        self.set_wide(LIVE_EXTRA if (self.main.worker and self.live) or self.attention else 0)
+        shows_more = (self.main.worker and self.live) or self.attention or self.notice
+        self.set_wide(LIVE_EXTRA if shows_more else 0)
         self.activity_dots.sync(
             self.state
             in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
@@ -641,11 +682,10 @@ class FairyIsland(QWidget):
         self.mic.setAccessibleName(t("voice_talk") + " · " + mic_state)
         self.mic.setEnabled(self.main.worker is None)
         idle = self.main.worker is None
-        store = self.main.store
         for chip, text, checked in (
             (self.q_mic, "island_q_mic", mic_on),
-            (self.q_control, "island_q_control", store.preference("desktop_control") == "1"),
-            (self.q_web, "island_q_web", store.preference("web_mode", "auto") != "offline"),
+            (self.q_control, "island_q_control", self.pref("desktop_control") == "1"),
+            (self.q_web, "island_q_web", self.pref("web_mode", "auto") != "offline"),
             (self.q_models, "island_q_models", False),
         ):
             chip.setText(t(text))
@@ -688,6 +728,241 @@ class FairyIsland(QWidget):
         self.reply_title.setText(t("island_latest_reply"))
         self.reply.setAccessibleName(t("island_latest_reply"))
         self.update()
+
+    def paint_drop(self, p, shape):
+        """A glowing dashed zone with a bobbing file arrow and "Drop files here"."""
+        colors = self.main.colors
+        strength = max(0.0, min(1.0, self.drop.value))
+        time = self.drop_clock.elapsed() / 1000
+        p.save()
+        p.setClipPath(shape)
+        if self.phase > 0.2:
+            cover = QColor(colors.sidebar)
+            cover.setAlpha(round(215 * strength))
+            p.fillPath(shape, cover)
+        glow = QColor(colors.accent)
+        glow.setAlpha(round((26 + 20 * sin(time * 4)) * strength * (1.5 if self.drop_over else 1)))
+        p.fillPath(shape, glow)
+        pen = QPen(QColor(colors.accent), 1.6, Qt.PenStyle.CustomDashLine)
+        pen.setDashPattern([3.2, 3.2])
+        pen.setDashOffset(-time * 6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        edge = QColor(colors.accent)
+        edge.setAlpha(round(235 * strength))
+        pen.setColor(edge)
+        p.setPen(pen)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        zone = self.pill.adjusted(6, 6, -6, -6)
+        p.drawRoundedRect(zone, CORNER_RADIUS - 6, CORNER_RADIUS - 6)
+        p.restore()
+        # A page with an arrow that bobs down, so the target reads as "put it here".
+        bob = 2.2 * sin(time * 6) * strength
+        centre = QPointF(
+            self.pill.center().x() - (46 if self.phase < 0.2 else 62), self.pill.center().y()
+        )
+        if self.phase > 0.2:
+            centre.setY(self.pill.top() + 46)
+        ink = QColor(colors.text)
+        ink.setAlpha(round(235 * strength))
+        p.setPen(
+            QPen(
+                ink, 1.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin
+            )
+        )
+        page = QPainterPath()
+        page.moveTo(centre.x() - 6, centre.y() - 9)
+        page.lineTo(centre.x() + 2, centre.y() - 9)
+        page.lineTo(centre.x() + 6, centre.y() - 5)
+        page.lineTo(centre.x() + 6, centre.y() + 9)
+        page.lineTo(centre.x() - 6, centre.y() + 9)
+        page.closeSubpath()
+        p.drawPath(page)
+        p.drawLine(
+            QPointF(centre.x(), centre.y() - 3 + bob), QPointF(centre.x(), centre.y() + 5 + bob)
+        )
+        p.drawLine(
+            QPointF(centre.x() - 3, centre.y() + 2 + bob), QPointF(centre.x(), centre.y() + 5 + bob)
+        )
+        p.drawLine(
+            QPointF(centre.x() + 3, centre.y() + 2 + bob), QPointF(centre.x(), centre.y() + 5 + bob)
+        )
+        font = p.font()
+        font.setPixelSize(13)
+        font.setBold(True)
+        p.setFont(font)
+        message = self.main.t("drop_release" if self.drop_over else "drop_hint")
+        box = QRectF(centre.x() + 14, centre.y() - 12, self.pill.width() - 80, 24)
+        p.drawText(box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, message)
+
+    def paint_ripple(self, p, shape):
+        """Two rings that spread from the place the file was dropped."""
+        t = self.ripple.currentValue()
+        p.save()
+        p.setClipPath(shape)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for lag, tone, width in (
+            (0.0, self.main.colors.accent, 2.6),
+            (0.18, self.main.colors.violet, 1.8),
+        ):
+            step = max(0.0, min(1.0, (t - lag) / (1 - lag)))
+            if step <= 0:
+                continue
+            ring = QColor(tone)
+            ring.setAlpha(round(210 * (1 - step)))
+            p.setPen(QPen(ring, width))
+            radius = 8 + 130 * step
+            p.drawEllipse(self.ripple_at, radius, radius * 0.7)
+        p.restore()
+
+    def set_drop(self, target):
+        """Stretch the pill into a drop zone (1.0), a hint that one is near (0.55), or relax it."""
+        self.drop.target = float(target)
+        active = target > 0 or self.drop.value > 0.01
+        if active:
+            self.drop_tick.start()
+        else:
+            self.drop_tick.stop()
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.drop.snap(float(target))
+            self.place(self.phase)
+        if target == 0:
+            QTimer.singleShot(420, self.finish_drop)
+
+    def finish_drop(self):
+        if self.drop.target == 0 and self.drop.value < 0.02:
+            self.drop_tick.stop()
+            self.sync()
+
+    @staticmethod
+    def dropped_files(mime):
+        return (
+            [url.toLocalFile() for url in mime.urls() if url.isLocalFile()]
+            if mime.hasUrls()
+            else []
+        )
+
+    def dragEnterEvent(self, event):
+        if self.dropped_files(event.mimeData()):
+            event.acceptProposedAction()
+            if not self.drop_over:
+                self.drop_over = True
+                self.eye.react("wake")
+            self.set_drop(1.0)
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if self.dropped_files(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dragLeaveEvent(self, event):
+        self.drop_over = False
+        self.set_drop(0.55 if self.drop_hint else 0.0)
+
+    def dropEvent(self, event):
+        files = self.dropped_files(event.mimeData())
+        if not files:
+            event.ignore()
+            return
+        event.acceptProposedAction()
+        self.drop_over = self.drop_hint = False
+        self.ripple_at = QPointF(event.position())
+        self.ripple.stop()
+        self.ripple.start()
+        self.set_drop(0.0)
+        self.main.take_files(files)
+
+    def pref(self, key, default=""):
+        """A saved setting, or the default while the app is shutting down and storage is closed."""
+        try:
+            return self.main.store.preference(key, default)
+        except FairyError:
+            return default
+
+    def poll_magnet(self):
+        """Open the drop zone early when something is dragged near the island.
+
+        Windows does not say that a file is being dragged until the pointer is over a window,
+        so this watches for a held left button that has moved and is close to the island.
+        """
+        if self.pref("island_magnet", "1") != "1":
+            return
+        busy = self.main.worker is not None or self.drop_over or self.press_at is not None
+        if busy or not self.isVisible() or self.expanded:
+            return
+        held = bool(ctypes.windll.user32.GetAsyncKeyState(0x01) & 0x8000)
+        cursor = QCursor.pos()
+        if not held:
+            self.press_origin = None
+            if self.drop_hint:
+                self.drop_hint = False
+                self.set_drop(0.0)
+            return
+        if self.press_origin is None:
+            self.press_origin = (cursor, self.drop_clock.elapsed())
+            return
+        origin, since = self.press_origin
+        dragged = (
+            cursor - origin
+        ).manhattanLength() > 28 and self.drop_clock.elapsed() - since > 150
+        reach = self.geometry().adjusted(
+            -MAGNET_RANGE, -MAGNET_RANGE // 2, MAGNET_RANGE, MAGNET_RANGE
+        )
+        if dragged and reach.contains(cursor) and not self.drop_hint:
+            self.drop_hint = True
+            self.set_drop(0.55)
+        elif self.drop_hint and not reach.contains(cursor):
+            self.drop_hint = False
+            self.set_drop(0.0)
+
+    def show_attached(self, added, errors):
+        """Say what was attached, or why a file was not, on the pill for a moment."""
+        t = self.main.t
+        if errors:
+            self.notice = self.main.error_text(errors[0])
+            self.eye.react("error")
+        elif added:
+            self.notice = (
+                t("attached_one", name=added[0].name)
+                if len(added) == 1
+                else t("attached_many", count=len(added))
+            )
+            self.eye.react("success")
+        else:
+            return
+        self.notice_timer.start()
+        self.sync()
+
+    def clear_notice(self):
+        self.notice = ""
+        self.sync()
+
+    def sync_files(self):
+        """Chips for the attached files inside the expanded island; the island grows to fit."""
+        layout = self.file_bar.layout()
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        for index, item in enumerate(self.main.attachments):
+            shown = item.name if len(item.name) <= 18 else item.name[:15] + "…"
+            chip = button(f"{shown}  ✕", quick=True)
+            chip.setProperty("warn", item.secret)
+            chip.setToolTip(self.main.t("attach_remove", name=item.name))
+            chip.setAccessibleName(self.main.t("attach_remove", name=item.name))
+            chip.clicked.connect(lambda _=False, i=index: self.main.remove_attachment(i))
+            layout.addWidget(chip)
+        layout.addStretch()
+        has_files = bool(self.main.attachments)
+        self.file_bar.setVisible(has_files)
+        self.files_open.target = 1.0 if has_files else 0.0
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.files_open.snap(self.files_open.target)
+            self.place(self.phase)
 
     def set_progress(self, text, number, total):
         """What Fairy is about to do on the PC, with the step number out of the allowed steps."""
@@ -961,14 +1236,22 @@ class FairyIsland(QWidget):
         stretch = abs(self.offset_x.value) * 0.17 - pull * 0.16
         base_height = (
             HEADER_HEIGHT
-            + phase * (ENTRY_HEIGHT + QUICK_ROW + 30 + self.reply_motion.currentValue())
+            + phase
+            * (
+                ENTRY_HEIGHT
+                + QUICK_ROW
+                + 30
+                + self.reply_motion.currentValue()
+                + self.files_open.value * QUICK_ROW
+            )
+            + self.drop.value * DROP_HEIGHT * (1 - phase)
             + pull * 0.20
         )
         press = self.squish.value
         width = round(
             (
                 COLLAPSED_WIDTH
-                + self.wide.value * (1 - phase)
+                + (self.wide.value + self.drop.value * DROP_WIDTH) * (1 - phase)
                 + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)
             )
             * self.scale
@@ -1002,6 +1285,10 @@ class FairyIsland(QWidget):
             self.setGeometry(x, y, total, height)
         header_open = phase >= 0.78
         self.summary.setGeometry(left + 7, 3, width - (58 if header_open else 14), 32)
+        stretching = self.drop.value > 0.35 and not header_open
+        self.summary.setVisible(not stretching)
+        if stretching:
+            self.activity_dots.hide()
         self.model_name.setGeometry(left + 54, 31, width - 130, 20)
         self.fit_model()
         self.model_name.setVisible(header_open)
@@ -1022,6 +1309,7 @@ class FairyIsland(QWidget):
             final_width - 32,
             ENTRY_HEIGHT
             + QUICK_ROW
+            + round(self.files_open.value * QUICK_ROW)
             + (
                 0
                 if self.reply_card.isHidden()
@@ -1209,6 +1497,9 @@ class FairyIsland(QWidget):
         self.expand(False)
 
     def hideEvent(self, event):
+        self.magnet.stop()
+        self.drop_hint = self.drop_over = False
+        self.press_origin = None
         self.press_at = None
         self.dragging = False
         self.summary.setDown(False)
@@ -1225,6 +1516,7 @@ class FairyIsland(QWidget):
         super().hideEvent(event)
 
     def showEvent(self, event):
+        self.magnet.start()
         super().showEvent(event)
         self.sync()
 
@@ -1273,6 +1565,10 @@ class FairyIsland(QWidget):
                 p.restore()
         p.setPen(QPen(edge, 1))
         p.drawPath(shape)
+        if self.drop.value > 0.02:
+            self.paint_drop(p, shape)
+        if self.ripple.state() == QVariantAnimation.State.Running:
+            self.paint_ripple(p, shape)
         done, total = self.step
         if total and self.main.worker is not None and self.phase < 0.78:
             y = self.pill.top() + min(self.pill.height(), HEADER_HEIGHT) - 4

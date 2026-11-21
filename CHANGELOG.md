@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-22 — drop files on the island
+
+- Drag text or code files onto the island or the chat window. The island stretches into a drop zone with a smooth animation, confirms the drop, and shows each file as a chip you can remove before you ask your question.
+- The island can open early when a file is dragged close to it (switch in Settings).
+- The attach button takes several files; files for an online model ask for your confirmation first.
+
 ## 2026-11-22 — wake blip and the name as Fairy
 
 - A soft pixel blip plays when Fairy hears its name, so you know it is listening. It can be turned off in Settings.

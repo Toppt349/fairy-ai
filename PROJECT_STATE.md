@@ -2,6 +2,22 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Drop files on the island (2026-11-22, Claude Code)
+
+**Planned with the user first, then built as agreed:** text and code files only, an early-opening "magnet", and files attached as chips that wait for the user's question.
+
+**What it does**
+- Drag a file over the island and the pill stretches on a spring into a glowing dashed drop zone with a bobbing file arrow, reading "ลากไฟล์มาวางที่นี่" and, once the pointer is over it, "ปล่อยเพื่อแนบ". The eye lifts. Dragging away relaxes it. Dropping sends two rings across the pill, the eye pops, and the pill says "แนบแล้ว: notes.txt" (or "แนบแล้ว 2 ไฟล์") for 2.6 s. A refused file shakes the eye and says why, for example "ยังไม่รองรับไฟล์นี้: pic.png".
+- *Magnet:* while the left button is held, has moved more than 28 px, and the pointer is within 140 px of the island, the island opens to a half-stretched drop zone early, so a small target is easy to hit. It relaxes when the button is released or the pointer leaves. A plain click near the island does nothing. A Settings switch turns the magnet off. It cannot tell a file drag from any other drag, so dragging a window near the island can open it for a moment.
+- The main window, and its message box, accept dropped files too. The attach button now takes several files.
+- Files become chips above the message box and in the expanded island (the island grows a row on a spring). Click a chip to take the file off. Up to 5 files, 32 KB each, and the whole message stays under the existing size limit. When the user sends, the files go with the message as `[name]` blocks, exactly as the old attach button did, and the chips clear. Files alone can be sent. A screen command ignores the chips and keeps them.
+- Supported: .txt .md .csv .json .log .py .js .html .yaml and other common text and code suffixes. UTF-8 (with or without a BOM) and Thai Windows cp874 are read; binary data, empty files, folders and files over 32 KB are refused with a reason. Key and environment files such as `.env`, `id_rsa` and `.pem` have no text suffix, so they cannot be attached at all; names like `passwords.csv` can, but their chip turns red with a warning.
+- Privacy: with an online model, Fairy asks before sending the attached files and names them and the host. Web search never sees file text (the message is too long for the search check).
+
+**Verified.** Tests cover the loader (types, encodings, limits, secret names), the chips and limits, composing and clearing on send, files-only sending, a screen command keeping the chips, the online-model confirmation, the message box taking files instead of their paths, the island's stretch, drop, error and relax, the growing chip row, and the magnet's rules (hold, move, range, click, switch). Rendered frames of the whole sequence were checked by eye.
+
+**Not done / not seen.** Real Explorer drags were not performed: the tests build the same drag events by hand. Images and PDF or Word files are not supported yet. The magnet's behaviour with real window dragging near the top of the screen is unobserved.
+
 ## Wake blip and the name shown as "Fairy" (2026-11-22, Claude Code)
 
 - While the microphone waits for the name, the island now shows just "Fairy" (both languages).

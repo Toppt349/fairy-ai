@@ -45,6 +45,7 @@ from . import desktop_control
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
+from .attachments import MAX_FILES, TEXT_SUFFIXES, AttachError, load, total_length
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import command as desktop_command
@@ -110,6 +111,7 @@ class MainWindow(QWidget):
         self.research_state = ""
         self.events = deque(maxlen=80)
         self.recent_files = deque(maxlen=6)
+        self.attachments = []
         self.seen_endpoints = set()
         self.update_stream = QTimer(self, interval=45, singleShot=True)
         self.update_stream.timeout.connect(self.flush_stream)
@@ -124,6 +126,7 @@ class MainWindow(QWidget):
         self.setWindowIcon(QIcon(eye_image()))
         self.load_preferences()
         self.island = FairyIsland(self)
+        self.setAcceptDrops(True)
         self.voice = Voice(self)
         self.build()
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
@@ -773,7 +776,14 @@ class MainWindow(QWidget):
         compose = QVBoxLayout(card)
         compose.setContentsMargins(12, 10, 12, 10)
         compose.setSpacing(6)
+        self.attached_bar = QWidget()
+        self.attached_bar.setObjectName("attachedBar")
+        QHBoxLayout(self.attached_bar).setContentsMargins(0, 0, 0, 0)
+        self.attached_bar.layout().setSpacing(6)
+        self.attached_bar.hide()
+        compose.addWidget(self.attached_bar)
         self.input = ChatInput()
+        self.input.files_dropped.connect(self.take_files)
         self.input.submitted.connect(self.send)
         self.input.setObjectName("composer")
         self.input.setAcceptRichText(False)
@@ -817,25 +827,100 @@ class MainWindow(QWidget):
         return card
 
     def attach_text(self):
-        file, _ = QFileDialog.getOpenFileName(self, self.t("attach"), "", "Text (*.txt *.md *.csv)")
-        if not file:
-            return
-        path = Path(file)
-        try:
-            with path.open("rb") as stream:
-                data = stream.read(32001)
-            addition = "\n[" + path.name + "]\n" + data.decode("utf-8-sig")
-            if len(self.input.toPlainText()) + len(addition) > 8000:
-                raise ValueError
-        except (OSError, ValueError):
-            self.status.setText(self.t("file_error"))
-            return
-        cursor = self.input.textCursor()
-        cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(addition)
-        self.recent_files.append(path.name)
-        self.refresh_dashboard()
-        self.input.setFocus()
+        patterns = " ".join("*" + suffix for suffix in sorted(TEXT_SUFFIXES))
+        files, _ = QFileDialog.getOpenFileNames(
+            self, self.t("attach"), "", f"Text and code ({patterns})"
+        )
+        if files:
+            self.take_files(files)
+
+    def error_text(self, error):
+        return self.t("attach_" + error.code, name=error.name)
+
+    def add_attachments(self, paths):
+        """Read files into attachments; returns (added, errors). Nothing is sent yet."""
+        added, errors = [], []
+        for raw in paths:
+            name = Path(raw).name
+            if len(self.attachments) >= MAX_FILES:
+                errors.append(AttachError("limit", name))
+                continue
+            try:
+                item = load(raw)
+            except AttachError as error:
+                errors.append(error)
+                continue
+            if total_length([*self.attachments, item]) + len(self.prompt()) > 7600:
+                errors.append(AttachError("budget", item.name))
+                continue
+            self.attachments.append(item)
+            self.recent_files.append(item.name)
+            added.append(item)
+        self.refresh_attachments()
+        return added, errors
+
+    def take_files(self, paths):
+        """Files dropped on Fairy or chosen with the button: attach them and tell the user."""
+        added, errors = self.add_attachments(paths)
+        if errors:
+            self.status.setText(self.error_text(errors[0]))
+        elif added:
+            self.status.setText(
+                self.t("attach_secret", name=added[0].name) if added[0].secret else ""
+            )
+        self.island.show_attached(added, errors)
+        if added:
+            self.refresh_dashboard()
+            self.input.setFocus()
+
+    def remove_attachment(self, index):
+        if 0 <= index < len(self.attachments):
+            del self.attachments[index]
+            self.refresh_attachments()
+
+    def refresh_attachments(self):
+        """One chip per attached file, above the message box; click one to take it off."""
+        bar = self.attached_bar
+        layout = bar.layout()
+        while layout.count():
+            item = layout.takeAt(0)
+            if item.widget() is not None:
+                item.widget().deleteLater()
+        for index, item in enumerate(self.attachments):
+            shown = item.name if len(item.name) <= 22 else item.name[:19] + "…"
+            chip = button(f"{shown}  ✕", quick=True)
+            chip.setProperty("warn", item.secret)
+            chip.setToolTip(self.t("attach_remove", name=item.name))
+            chip.setAccessibleName(self.t("attach_remove", name=item.name))
+            chip.clicked.connect(lambda _=False, i=index: self.remove_attachment(i))
+            layout.addWidget(chip)
+        layout.addStretch()
+        bar.setVisible(bool(self.attachments))
+        self.refresh_controls()
+        self.island.sync_files()
+
+    def attachment_text(self):
+        return "".join(item.block for item in self.attachments)
+
+    def droppable(self, mime):
+        return mime.hasUrls() and any(url.isLocalFile() for url in mime.urls())
+
+    def dragEnterEvent(self, event):
+        if self.droppable(event.mimeData()):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if self.droppable(event.mimeData()):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        if self.droppable(event.mimeData()):
+            event.acceptProposedAction()
+            self.take_files(
+                [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+            )
 
     def refresh_language(self) -> None:
         for item, key in (
@@ -928,7 +1013,9 @@ class MainWindow(QWidget):
         self.submit.setText(
             self.t("send" if self.profile.model or desktop_command(self.prompt()) else "connect")
         )
-        self.submit.setEnabled(not busy and (not self.profile.model or bool(self.prompt())))
+        self.submit.setEnabled(
+            not busy and (not self.profile.model or bool(self.prompt()) or bool(self.attachments))
+        )
         self.island.sync()
 
     def refresh_history(self) -> None:
@@ -1117,6 +1204,10 @@ class MainWindow(QWidget):
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         plan = desktop_command(prompt)
+        # Attached files belong to a chat message; a screen command ignores them (and keeps them).
+        attached = self.attachment_text() if plan is None or plan.action == "maybe" else ""
+        if attached and (plan is None or plan.action == "maybe"):
+            prompt += attached
         if plan is not None and plan.action == "maybe":
             # Unclear wording: the chat model decides while it answers. Only when screen control is
             # allowed; otherwise this is just a chat message.
@@ -1186,7 +1277,22 @@ class MainWindow(QWidget):
                 if prepared is None:
                     return
                 profile, api, context, research = prepared
+                if attached and not profile.local:
+                    names = ", ".join(item.name for item in self.attachments)
+                    if not self.confirm(
+                        self.t("attach_cloud_title"),
+                        self.t(
+                            "attach_cloud_body",
+                            names=names,
+                            host=urlsplit(profile.endpoint).netloc,
+                        ),
+                        self.t("allow"),
+                    ):
+                        return
             self.conversation, self.response_id = self.store.begin_turn(self.conversation, prompt)
+            if attached:
+                self.attachments.clear()
+                self.refresh_attachments()
         except FairyError as error:
             self.say_error(error)
             return
