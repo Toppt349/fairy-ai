@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — desktop tool awareness
+
+- Give chat models the current Windows permissions and Windows-MCP installation status. Route natural capability questions to the actual service.
+- Wait briefly for idle before the first input, distinguish takeover from tool interruption, and recheck ownership and the Notepad window before retrying a zero-input shortcut once.
+
 ## 2026-11-21 — open any installed app
 
 - "เปิด" or "open" followed by an app name opens any app in the Start menu, not only five fixed ones. Thai names and speech slips such as "เปิดโน้ตแพท" or "กูเกิลโคลม" work.

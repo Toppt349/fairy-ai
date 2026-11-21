@@ -36,11 +36,13 @@ class ChatProvider:
         transport: httpx.AsyncBaseTransport | None = None,
         *,
         persona: Persona = Persona(),
+        desktop_context: str = "",
     ) -> None:
         self.profile = Profile.checked(profile.provider, profile.endpoint, profile.model)
         self.secret = secret
         self.transport = transport
         self.persona = persona
+        self.desktop_context = desktop_context
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
 
@@ -122,6 +124,8 @@ class ChatProvider:
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
         system = self.persona.instructions()
+        if self.desktop_context:
+            system += "\n\n" + self.desktop_context
         turns = [{"role": item.role, "content": item.content} for item in messages]
         payload = {"model": self.profile.model, "stream": True, "messages": turns}
         claude = self.profile.provider is Provider.CLAUDE

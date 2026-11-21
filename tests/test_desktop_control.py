@@ -11,11 +11,14 @@ from fairy.apps import App
 from fairy.desktop_control import (
     MCP,
     Command,
+    ControlError,
     DesktopError,
     DesktopHost,
     command,
+    control_error,
     execute,
     focused_window,
+    initial_control,
     start_menu_names,
     target_coordinate,
 )
@@ -78,6 +81,8 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan("open Notepad and type notes"), Command("launch", "Notepad", "notes"))
         self.assertIsNone(plan("How can I open an app?"))
         self.assertIsNone(plan("Translate the word click"))
+        self.assertEqual(plan("แฟรี่ช่วยดูหน้าจอให้หน่อยค่ะ"), Command("screen"))
+        self.assertEqual(plan("ควบคุมหน้าจอได้ไหม?"), Command("status"))
         self.assertEqual(focused_window(SNAPSHOT), "Untitled - Notepad")
 
     def test_any_installed_app_from_real_spoken_requests(self):
@@ -113,7 +118,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(target_coordinate(SNAPSHOT, {"view"}), [120, 132])
 
     @staticmethod
-    def notepad(history):
+    def notepad(history, *, shortcut_error=None):
         class Desktop:
             async def status(self):
                 history.append(("health", {}))
@@ -122,6 +127,12 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
                 history.append((tool, args))
                 if tool == "Snapshot":
                     return content(SNAPSHOT)
+                if (
+                    tool == "Shortcut"
+                    and shortcut_error
+                    and sum(name == "Shortcut" for name, _ in history) == 1
+                ):
+                    raise shortcut_error
                 return content("Notepad launched." if tool == "App" else "OK")
 
         @asynccontextmanager
@@ -159,6 +170,44 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("WaitFor", [tool for tool, _ in history])
         self.assertEqual(handles, [120003] * 3)
         self.assertIn("desktop_verifying", progress)
+
+    async def test_only_idle_notepad_shortcut_with_zero_steps_can_retry(self):
+        for owner, steps, attempts in (("ai", 0, 2), ("user", 0, 1), ("ai", 1, 1)):
+            with self.subTest(owner=owner, steps=steps):
+                result = content(
+                    f'{{"code":"CONTROL_PREEMPTED","status":{{"state":"{owner}","executed_steps":{steps}}}}}'
+                )
+                error = control_error(result)
+                history = []
+                read, _ = self.editor((3, ["earlier"]), (4, [""]), (4, ["test"]))
+                options = dict(
+                    connect=self.notepad(history, shortcut_error=error),
+                    apps=start_menu,
+                    read_editor=read,
+                )
+                if attempts == 2:
+                    self.assertEqual(
+                        await execute(plan("เปิด Notepad แล้วพิมพ์ test"), lambda _: None, **options),
+                        ("desktop_type_result", "Notepad"),
+                    )
+                    self.assertIn(("ControlStatus", {"release": True}), history)
+                else:
+                    with self.assertRaises(ControlError):
+                        await execute(plan("เปิด Notepad แล้วพิมพ์ test"), lambda _: None, **options)
+                    self.assertNotIn("Type", [name for name, _ in history])
+                self.assertEqual([name for name, _ in history].count("Shortcut"), attempts)
+
+    async def test_first_input_waits_for_reported_idle_but_status_query_returns_promptly(self):
+        busy = ControlError("desktop_takeover", waiting_for_idle=True)
+        mcp = SimpleNamespace(status=AsyncMock(side_effect=[busy, None]))
+        steps = []
+        await initial_control(mcp, steps.append, wait=True)
+        self.assertEqual(steps, ["desktop_wait_idle"])
+        self.assertEqual(mcp.status.await_count, 2)
+        mcp.status = AsyncMock(side_effect=busy)
+        with self.assertRaises(ControlError):
+            await initial_control(mcp, steps.append, wait=False)
+        mcp.status.assert_awaited_once()
 
     async def test_notepad_typing_needs_a_fresh_tab_and_exact_editor_text(self):
         # Text elsewhere on screen, such as Fairy's own chat bubble, must not count as success.

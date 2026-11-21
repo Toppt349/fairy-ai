@@ -47,6 +47,7 @@ from .apps import installed as installed_apps
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import command as desktop_command
+from .desktop_control import model_capabilities
 from .desktop_control import shared as desktop_host
 from .icons import icon
 from .island import FairyIsland
@@ -1173,7 +1174,15 @@ class MainWindow(QWidget):
         if mode == "offline" and not profile.local:
             self.status.setText(self.t("web_local_only"))
             return
-        api = ChatProvider(profile, self.credentials.read(profile), persona=self.persona)
+        api = ChatProvider(
+            profile,
+            self.credentials.read(profile),
+            persona=self.persona,
+            desktop_context=model_capabilities(
+                control=self.store.preference("desktop_control") == "1",
+                launch=self.store.preference("desktop_launch") == "1",
+            ),
+        )
         if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
             if quick_prompt is not None:
                 self.island.open_chat()

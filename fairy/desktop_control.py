@@ -65,7 +65,12 @@ SCREEN_COMMAND = re.compile(
     re.I,
 )
 SCREENSHOT_COMMAND = re.compile(r"^(?:แคปหน้าจอ|จับภาพหน้าจอ|(?:take )?(?:a )?screenshot)[.!]?$", re.I)
-STATUS_COMMAND = re.compile(r"^(?:สถานะ(?:การ)?ควบคุม windows|windows control status)[?？]?$", re.I)
+STATUS_COMMAND = re.compile(
+    r"^(?:สถานะ(?:การ)?ควบคุม\s*(?:windows|หน้าจอ|เครื่อง|คอม(?:พิวเตอร์)?)|"
+    r"(?:มีเครื่องมือ)?ควบคุม(?:หน้าจอ|เครื่อง|คอม(?:พิวเตอร์)?)(?:ได้ไหม|ได้มั้ย|ไหม|มั้ย)?|"
+    r"windows control status|can you control (?:my |the )?(?:screen|computer|desktop))$",
+    re.I,
+)
 RESIZE_COMMAND = re.compile(
     r"^(?:ปรับขนาด(?:หน้าต่าง)?|resize\s+)\s*(.+?)\s+(\d{3,4})\s*[x×]\s*(\d{3,4})$", re.I
 )
@@ -155,11 +160,11 @@ def command(text, apps=None):
         plan = app_command(text, installed.get() if apps is None else apps)
         if plan is not None:
             return plan
-    if SCREEN_COMMAND.fullmatch(text):
+    if SCREEN_COMMAND.fullmatch(POLITE.sub("", text)):
         return Command("screen")
-    if SCREENSHOT_COMMAND.fullmatch(text):
+    if SCREENSHOT_COMMAND.fullmatch(POLITE.sub("", text)):
         return Command("screenshot")
-    if STATUS_COMMAND.fullmatch(text):
+    if STATUS_COMMAND.fullmatch(POLITE.sub("", text)):
         return Command("status")
     if match := SCROLL_COMMAND.fullmatch(text):
         thai, english, count = match.groups()
@@ -280,6 +285,29 @@ def launcher():
     return str(path) if path.is_file() else None
 
 
+def model_capabilities(*, control, launch):
+    app_access = "allowed" if control or launch else "requires user permission"
+    input_access = (
+        "disabled in Fairy settings"
+        if not control
+        else "enabled in Fairy settings; Windows-MCP is installed and checks live control before acting"
+        if launcher()
+        else "enabled in Fairy settings; Windows-MCP installation was not found"
+    )
+    return (
+        f"Runtime desktop configuration. Opening installed apps: {app_access}. "
+        f"Windows-MCP input, screen capture and inspection: {input_access}. "
+        "Fairy's app routes supported desktop commands to real tools outside this chat model. "
+        "Supported operations include opening installed apps, identifying or capturing the screen, "
+        "switching supported windows, and verified typing in a new Notepad tab. "
+        "If the user asks about capability, describe these specific functions and limits. "
+        "For an ambiguous desktop request, ask for the exact app or action. Never claim an action "
+        "was executed unless Fairy reports the result. Never infer that Fairy lacks tools just "
+        "because you do not directly invoke them. To check the live connection, the user can ask "
+        "«สถานะควบคุมหน้าจอ»."
+    )
+
+
 def start_tool_log():
     if LOG.handlers or not (local_app_data := os.environ.get("LOCALAPPDATA")):
         return
@@ -393,7 +421,7 @@ class MCP:
         )
         LOG.info("Windows-MCP %s %s", tool, "error" if result.get("isError") else "returned")
         if result.get("isError"):
-            raise DesktopError("desktop_tool_error")
+            raise control_error(result)
         return result
 
     async def status(self, *, launching=False):
@@ -404,8 +432,69 @@ class MCP:
         allowed = state.get("state") in {"ready", "ai"} or (
             launching and state.get("policy") == "relaxed" and state.get("state") == "user"
         )
-        if not state.get("enabled") or not allowed:
-            raise DesktopError("desktop_takeover")
+        if not state.get("enabled"):
+            raise DesktopError("desktop_mcp_disabled")
+        if not allowed:
+            if state.get("state") in {"user", "takeover_pending"}:
+                wait = state.get("wait_seconds")
+                raise ControlError(
+                    "desktop_takeover",
+                    waiting_for_idle=state.get("state") == "user"
+                    and isinstance(wait, (float, int))
+                    and 0 < wait <= 12,
+                )
+            raise ControlError("desktop_control_interrupted")
+
+
+class ControlError(DesktopError):
+    def __init__(self, reason, *, idle_preempted=False, waiting_for_idle=False):
+        super().__init__(reason)
+        self.idle_preempted = idle_preempted
+        self.waiting_for_idle = waiting_for_idle
+
+
+def control_error(result):
+    try:
+        error = json.loads(text_content(result))
+    except (ValueError, TypeError):
+        return DesktopError("desktop_tool_error")
+    if not isinstance(error, dict):
+        return DesktopError("desktop_tool_error")
+    code = error.get("code")
+    status = error.get("status")
+    if not isinstance(status, dict):
+        status = {}
+    if code in ("USER_CONTROL", "TAKEOVER_PENDING", "PHYSICAL_INPUT_HELD") or status.get(
+        "state"
+    ) in ("user", "takeover_pending"):
+        return ControlError("desktop_takeover")
+    if code == "CONTROL_PREEMPTED":
+        return ControlError(
+            "desktop_control_interrupted",
+            idle_preempted=status.get("state") == "ai" and status.get("executed_steps") == 0,
+        )
+    if code == "CONTROL_UNAVAILABLE":
+        return ControlError("desktop_control_interrupted")
+    return DesktopError("desktop_tool_error")
+
+
+async def initial_control(mcp, notify, *, wait):
+    try:
+        await mcp.status()
+    except ControlError as error:
+        if not wait or not error.waiting_for_idle:
+            raise
+        notify("desktop_wait_idle")
+        deadline = asyncio.get_running_loop().time() + 12
+        while asyncio.get_running_loop().time() < deadline:
+            await asyncio.sleep(1)
+            try:
+                await mcp.status()
+                return
+            except ControlError as pending:
+                if not pending.waiting_for_idle:
+                    raise
+        raise error
 
 
 async def open_session():
@@ -727,8 +816,10 @@ async def execute(
             return False
 
     try:
-        async with asyncio.timeout(60 if typing else 39), connect() as mcp:
-            await mcp.status()
+        async with asyncio.timeout(72 if typing else 51), connect() as mcp:
+            await initial_control(
+                mcp, notify, wait=plan.action not in {"status", "screen", "screenshot"}
+            )
             if plan.action == "status":
                 return "desktop_ready", ", ".join(sorted(mcp.tools))
             notify("desktop_observing")
@@ -747,7 +838,25 @@ async def execute(
                         raise DesktopError("desktop_resume_check")
                 await mcp.status()
                 notify("desktop_acting")
-                return await mcp.call(tool, **kwargs)
+                try:
+                    return await mcp.call(tool, **kwargs)
+                except ControlError as error:
+                    if tool != "Shortcut" or not error.idle_preempted:
+                        raise
+                    # Only replay a shortcut that sent zero inputs. Recheck the lease and
+                    # the exact target after Windows-MCP has processed any pending takeover.
+                    await mcp.status()
+                    await mcp.call("ControlStatus", release=True)
+                    await asyncio.sleep(0.45)
+                    await mcp.status()
+                    before = focused_row(snapshot)
+                    current = focused_row(await inspect())
+                    if before is None or current is None or before.groups() != current.groups():
+                        raise DesktopError("desktop_target") from None
+                    if pause and await pause(mcp):
+                        raise DesktopError("desktop_resume_check") from None
+                    await mcp.status()
+                    return await mcp.call(tool, **kwargs)
 
             async def check_window(app):
                 # One UI tree read per check; WaitFor rebuilds the whole tree on every attempt.

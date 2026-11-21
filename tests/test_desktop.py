@@ -148,6 +148,9 @@ class DesktopTests(unittest.TestCase):
         with patch("fairy.window.ChatProvider", side_effect=FairyError(Failure.MODEL)) as api:
             window.send(quick_prompt="ช่วยดู API ของ Python")
             self.assertEqual(api.call_args.kwargs["persona"], window.persona)
+            context = api.call_args.kwargs["desktop_context"]
+            self.assertIn("Windows-MCP", context)
+            self.assertIn("disabled in Fairy settings", context)
 
     def test_reversing_island_preserves_progress_and_draft(self):
         window = self.window()

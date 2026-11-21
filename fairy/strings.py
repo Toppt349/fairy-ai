@@ -117,6 +117,10 @@ STRINGS = {
         "Windows-MCP is ready. Discovered tools: {value}",
     ),
     "desktop_observing": ("กำลังดูหน้าต่าง…", "Inspecting the desktop…"),
+    "desktop_wait_idle": (
+        "รอให้คุณพักเมาส์และคีย์บอร์ด…",
+        "Waiting for your mouse and keyboard to be idle…",
+    ),
     "desktop_acting": ("กำลังควบคุม Windows…", "Controlling Windows…"),
     "desktop_verifying": ("กำลังตรวจผลบนหน้าจอ…", "Checking the desktop result…"),
     "desktop_stop": ("หยุดควบคุม", "Stop control"),
@@ -125,12 +129,20 @@ STRINGS = {
         "Windows-MCP did not connect or timed out.",
     ),
     "desktop_takeover": (
-        "Windows-MCP รายงานว่าคุณกำลังใช้เครื่องหรือปิดการควบคุมอยู่ค่ะ",
-        "Windows-MCP reports user takeover or disabled control.",
+        "Windows-MCP รายงานว่าเมาส์และคีย์บอร์ดยังอยู่ในการควบคุมของคุณค่ะ",
+        "Windows-MCP reports that keyboard and mouse control belongs to you.",
+    ),
+    "desktop_mcp_disabled": (
+        "ตัวบริการ Windows-MCP ปิดการควบคุมเดสก์ท็อปไว้ค่ะ",
+        "Desktop control is disabled in the Windows-MCP service.",
     ),
     "desktop_tool_error": (
         "เครื่องมือ Windows รายงานข้อผิดพลาดค่ะ",
         "The Windows tool reported a failure.",
+    ),
+    "desktop_control_interrupted": (
+        "Windows-MCP หยุดการส่งคีย์หรือเมาส์ระหว่างตรวจสิทธิ์ควบคุมค่ะ ตรวจหน้าต่างเป้าหมายก่อนส่งคำสั่งอีกครั้ง",
+        "Windows-MCP interrupted keyboard or mouse control. Check the target window before retrying.",
     ),
     "desktop_unverified": (
         "Fairy ยังตรวจยืนยันผลบนหน้าจอไม่ได้ค่ะ",

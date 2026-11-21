@@ -2,6 +2,14 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Desktop capability context and Windows-MCP interruption handling
+
+Chat requests now supply the model with Fairy's current launch permission, desktop-control permission and whether the Windows-MCP launcher is installed. Natural questions such as “ควบคุมหน้าจอได้ไหม” are routed directly to the live service. This path works without a selected chat model.
+
+The adapter recognizes Windows-MCP's structured ownership and interruption responses. A new input request may wait up to 12 seconds for an already active user's input to become idle. Any ownership change during a task stops further input. If the Notepad new-tab shortcut reports zero steps while the ownership snapshot is still AI, Fairy can retry once after a fresh ownership check and verification of the same focused window. A user takeover or any recorded input prevents replay.
+
+The standard suite passed 72 tests with five opt-in checks skipped. Tests cover the permission context, natural status routing, waiting before the first input, one zero-step retry and stopping on takeover or partial execution. A real Qt chat without a selected model returned the live Windows-MCP tool list. The follow-up Notepad turn opened the app and reached the keyboard boundary, where the service returned ownership to the user. Typing and the zero-step recovery have not been confirmed on a new idle-desktop run. Next, repeat the same sequence in an idle desktop session and check the exact text in the new tab.
+
 ## Latest handoff — open any installed app (2026-11-21, Claude Code)
 
 **What was wrong.** The user reported that desktop control did nothing. The saved conversations show why:
