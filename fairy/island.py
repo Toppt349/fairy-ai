@@ -8,12 +8,15 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QKeySequence,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QRegion,
     QShortcut,
+    QTextBlockFormat,
     QTextCursor,
     QTextDocument,
+    QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -36,11 +39,70 @@ HEADER_HEIGHT = 44
 CORNER_RADIUS = 21
 HOVER_MARGIN = 8
 HOVER_DELAY = 55
+REPLY_MAX_HEIGHT = 132
+
+
+class ReplyCard(QWidget):
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self.highlight = 0.0
+
+    def paintEvent(self, event):
+        colors = self.main.colors
+        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        shape = QPainterPath()
+        shape.addRoundedRect(rect, 15, 15)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        surface = QColor(colors.hover)
+        surface.setAlpha(225)
+        fill.setColorAt(0, surface)
+        fill.setColorAt(1, QColor(colors.surface))
+        painter.fillPath(shape, fill)
+        painter.setPen(QColor(colors.line))
+        painter.drawPath(shape)
+        painter.setClipPath(shape)
+        edge = QLinearGradient(rect.left(), 0, rect.right(), 0)
+        for stop, color, alpha in (
+            (0, colors.accent, 0),
+            (0.26, colors.accent, 160),
+            (0.70, colors.violet, 130),
+            (1, colors.violet, 0),
+        ):
+            ink = QColor(color)
+            ink.setAlpha(min(255, round(alpha * (1 + 0.55 * self.highlight))))
+            edge.setColorAt(stop, ink)
+        painter.fillRect(QRectF(0, 0, rect.width() + 1, 2), edge)
 
 
 class ReplyBrowser(QTextBrowser):
+    veil = 0.0
+
     def loadResource(self, type_, name):
         return None
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self.veil:
+            tint = QColor(self.window().main.colors.surface)
+            tint.setAlpha(round(55 * self.veil))
+            QPainter(self.viewport()).fillRect(event.rect(), tint)
+
+    def finish_markdown(self):
+        document = self.document()
+        features = QTextDocument.MarkdownFeature
+        document.setMarkdown(
+            self.toPlainText(), features.MarkdownDialectGitHub | features.MarkdownNoHTML
+        )
+        spacing = QTextBlockFormat()
+        spacing.setLineHeight(120, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+        spacing.setNonBreakableLines(False)
+        block = document.begin()
+        while block.isValid():
+            QTextCursor(block).mergeBlockFormat(spacing)
+            block = block.next()
 
 
 class FairyIsland(QWidget):
@@ -81,6 +143,11 @@ class FairyIsland(QWidget):
         self.reply_motion.setEndValue(0.0)
         self.reply_motion.setEasingCurve(QEasingCurve.Type.InOutSine)
         self.reply_motion.valueChanged.connect(lambda _: self.place(self.phase))
+        self.reply_finish = QVariantAnimation(self, duration=280)
+        self.reply_finish.setStartValue(1.0)
+        self.reply_finish.setEndValue(0.0)
+        self.reply_finish.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.reply_finish.valueChanged.connect(self.paint_reply_finish)
 
         self.summary = button("", flat=True)
         self.summary.setFixedHeight(32)
@@ -107,19 +174,19 @@ class FairyIsland(QWidget):
         self.open_main.clicked.connect(self.open_chat)
         row.addWidget(self.open_main)
         details.addLayout(row)
-        self.reply_card = QWidget()
-        self.reply_card.setObjectName("islandReply")
+        self.reply_card = ReplyCard(main)
         reply_layout = QVBoxLayout(self.reply_card)
-        reply_layout.setContentsMargins(12, 9, 11, 10)
-        reply_layout.setSpacing(5)
-        self.reply_title = label("", accent=True)
+        reply_layout.setContentsMargins(14, 10, 11, 11)
+        reply_layout.setSpacing(4)
+        self.reply_title = label("")
         self.reply_title.setObjectName("islandReplyTitle")
         reply_layout.addWidget(self.reply_title)
         self.reply = ReplyBrowser()
         self.reply.setObjectName("islandReplyBody")
         self.reply.setOpenLinks(False)
         self.reply.setOpenExternalLinks(False)
-        self.reply.document().setDocumentMargin(2)
+        self.reply.document().setDocumentMargin(1)
+        self.reply.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.reply.setTabChangesFocus(True)
         self.reply.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         reply_layout.addWidget(self.reply)
@@ -214,6 +281,7 @@ class FairyIsland(QWidget):
         self.update()
 
     def begin_reply(self):
+        self.stop_reply_finish()
         self.expand(False)
         self.reply.clear()
         self.reply_card.hide()
@@ -221,7 +289,7 @@ class FairyIsland(QWidget):
 
     def fit_reply(self):
         text_height = self.reply.document().size().height()
-        self.reply.setFixedHeight(max(36, min(104, round(text_height) + 3)))
+        self.reply.setFixedHeight(max(26, min(REPLY_MAX_HEIGHT, round(text_height) + 3)))
         card_height = self.reply_card.layout().sizeHint().height()
         self.reply_card.setFixedHeight(card_height)
         self.resize_reply_extent(card_height + self.details.layout().spacing())
@@ -262,16 +330,24 @@ class FairyIsland(QWidget):
     def finish_reply(self, state, *, tail):
         self.append_reply(tail)
         if state == "complete":
-            markdown = self.reply.toPlainText()
-            features = QTextDocument.MarkdownFeature
-            self.reply.document().setMarkdown(
-                markdown, features.MarkdownDialectGitHub | features.MarkdownNoHTML
-            )
+            self.reply.finish_markdown()
             self.fit_reply()
             self.reply.verticalScrollBar().setValue(0)
+            if self.reply_card.isVisible() and self.expanded and self.main.motion_enabled:
+                self.paint_reply_finish(1.0)
+                self.reply_finish.start()
         self.reply.setPlaceholderText(self.main.t(state))
         if self.reply_peek:
             self.reply_timer.start()
+
+    def paint_reply_finish(self, strength):
+        self.reply_card.highlight = self.reply.veil = strength
+        self.reply_card.update()
+        self.reply.viewport().update()
+
+    def stop_reply_finish(self):
+        self.reply_finish.stop()
+        self.paint_reply_finish(0.0)
 
     def end_reply_peek(self):
         self.reply_peek = False
@@ -420,6 +496,7 @@ class FairyIsland(QWidget):
         self.expand(False)
 
     def hideEvent(self, event):
+        self.stop_reply_finish()
         self.motion.stop()
         if self.reply_motion.state() == self.reply_motion.State.Running:
             self.reply_motion.stop()

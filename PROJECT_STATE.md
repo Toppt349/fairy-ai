@@ -118,3 +118,11 @@ Opening from the compact pill validates the pointer after a 55 ms dwell. When th
 On Windows, the hover probe exercised all three anchor positions with the main window sized for 1366×768 and 1920×1080 at Qt scale factors 1.0 and 1.5. Inspected rendered compact and expanded reply captures at both sizes and scales. The desktop regression exercises edge retention, departure, mid-collapse reentry and dismissal. Next, use two physical monitors at distinct Windows scales to repeat the edge and reentry checks after moving the main window, and verify the fullscreen setting on each monitor.
 
 The Windows suite passed 24 tests, including live LM Studio. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.
+
+## Latest-reply card refinement
+
+The latest Fairy Island reply uses a translucent gradient, a cyan-to-violet top edge and looser Thai line spacing after completion. A 280 ms highlight and text reveal run when animations are enabled and the card is visible. The card sizes to short replies and caps its body at 132 logical pixels. Long text and code wrap within the scrollable body.
+
+Inspected rendered Thai one-line replies and longer Markdown replies with code at 1366×768 and 1920×1080 using Qt scales of 100% and 150%. The sample short body measured 33 logical pixels without scrolling. The long body reached the 132-pixel cap and scrolled. Next, check a long code reply with keyboard-only reading and Windows Narrator at 150% scaling.
+
+The Windows suite passed 25 tests, including live LM Studio and the Island hover regression. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.

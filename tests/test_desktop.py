@@ -187,6 +187,36 @@ class DesktopTests(unittest.TestCase):
         until(lambda: island.phase == 1)
         QCursor.setPos(away)
 
+    def test_island_finished_reply_fits_and_preserves_code(self):
+        window = self.window()
+        island = window.island
+        QCursor.setPos(window.input.mapToGlobal(window.input.rect().center()))
+        island.begin_reply()
+        island.append_reply("**ได้เลยค่ะ**")
+        until(lambda: island.phase == 1)
+        island.finish_reply("complete", tail="")
+        self.assertEqual(island.reply.toPlainText(), "ได้เลยค่ะ")
+        self.assertGreater(island.reply_card.highlight, 0)
+        until(lambda: island.reply_card.highlight == 0)
+        short_height = island.reply.height()
+        self.assertEqual(island.reply.verticalScrollBar().maximum(), 0)
+
+        island.begin_reply()
+        self.assertTrue(island.reply_card.isHidden())
+        window.motion_enabled = False
+        code = "value_" + "x" * 140
+        island.append_reply(f"ตัวอย่าง Python\n\n```python\n{code}\n```\n\n" + "รายละเอียด\n\n" * 12)
+        island.finish_reply("complete", tail="")
+        self.assertIn(code, island.reply.toPlainText())
+        self.assertNotIn("ได้เลยค่ะ", island.reply.toPlainText())
+        self.assertGreater(island.reply.height(), short_height)
+        self.assertEqual(island.reply.height(), 132)
+        self.assertGreater(island.reply.verticalScrollBar().maximum(), 0)
+        self.assertEqual(island.reply.verticalScrollBar().value(), 0)
+        self.assertEqual(island.reply.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(island.reply_card.highlight, 0)
+        self.assertTrue(island.reply_timer.isActive())
+
     def test_desktop_setup_chat_switch_cancel_and_history(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), ChatServer)
         server.requests = []

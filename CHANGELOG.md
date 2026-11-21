@@ -7,6 +7,7 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Restyled the latest Fairy Island reply with a translucent surface, cyan-to-violet top edge, roomier Thai text and a brief completion highlight. Long replies and code wrap and scroll in the card.
 - Smooth Fairy Island hover at the edges. Recheck the pointer before opening, tolerate small excursions past the rounded outline, and reverse an in-flight collapse when the pointer returns.
 - Keep Fairy Island compact while thinking and open a smaller, scrollable reply card when answer text arrives.
 - Send from the main chat with Enter and add a line with Shift+Enter.

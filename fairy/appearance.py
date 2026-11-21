@@ -62,12 +62,9 @@ def stylesheet(p: Palette) -> str:
         QWidget#titlebar {{ border-bottom: 1px solid {p.line}; }}
         QWidget#sidebar {{ background: {p.sidebar}; border-right: 1px solid {p.line}; }}
         QWidget#settingsFields {{ background: {p.shell}; }}
-        QWidget#islandReply {{
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.hero_start},stop:1 {p.surface});
-            border: 1px solid {p.line}; border-left: 2px solid {p.violet}; border-radius: 14px;
-        }}
-        QLabel#islandReplyTitle {{ color: {p.accent}; font-size: 13px; font-weight: 700; }}
-        QTextEdit#islandReplyBody {{ background: transparent; border: none; }}
+        QLabel#islandReplyTitle {{ color: {p.muted}; font-size: 12px; font-weight: 700; }}
+        QTextBrowser#islandReplyBody {{ background: transparent; border: 0; font-size: 15px; }}
+        QTextBrowser#islandReplyBody QScrollBar::handle:vertical {{ background: {p.muted}; }}
         QLineEdit#islandPrompt {{ background: {p.shell}; border-radius: 12px; }}
         QLineEdit#islandPrompt:focus {{ border-color: {p.accent}; }}
         QMenu {{ background: {p.surface}; border: 1px solid {p.line}; padding: 6px; }}
