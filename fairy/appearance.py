@@ -211,6 +211,7 @@ def stylesheet(p: Palette) -> str:
         QPushButton[flat="true"]:focus {{ border-color: {p.accent}; }}
         QPushButton#islandHeader {{ text-align: left; padding: 0px 0px 0px 46px;
             background: transparent; font-weight: 600; min-height: 0px; }}
+        QPushButton#islandHeader[centered="true"] {{ text-align: center; padding: 0px 46px 0px 46px; }}
         QLabel#islandModel {{ font-size: 12px; color: {p.muted}; }}
         QPushButton#islandMic {{ border-radius: 16px; padding: 0px; min-height: 0px; }}
         QPushButton#islandBud {{ border-radius: 13px; padding: 0px; min-height: 0px;

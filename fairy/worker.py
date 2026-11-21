@@ -1,16 +1,20 @@
 import asyncio
-from collections.abc import Coroutine
+from collections.abc import Callable, Coroutine
 from contextlib import aclosing
+from dataclasses import dataclass, replace
 from threading import Lock
 from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
 from .agent import run_agent
+from .attachments import AttachError
 from .core import Failure, FairyError, Message
 from .desktop_control import Command, DesktopError, execute
+from .documents import DocumentError, image_jpeg
 from .providers import ChatProvider
 from .research import evidence_prompt
+from .summarize import final_prompt, summarize_files
 
 
 class RequestWorker(QThread):
@@ -85,6 +89,16 @@ ALERTS = {
 }
 
 
+@dataclass(frozen=True)
+class Files:
+    """Attached files that are read when the message is sent: documents to summarise, images."""
+
+    documents: tuple
+    images: tuple
+    strings: Callable
+    local: bool
+
+
 class ChatWorker(RequestWorker):
     delta = Signal(str)
     research_step = Signal(str)
@@ -104,7 +118,9 @@ class ChatWorker(RequestWorker):
         displays=None,
         pointer=False,
         screen_ok=True,
+        files=None,
     ) -> None:
+        self.files = files
         self.screen_ok = screen_ok
         # Set when a screen-control turn stopped and needs the user: "risky" or "stuck".
         self.alert = ""
@@ -163,6 +179,17 @@ class ChatWorker(RequestWorker):
             self.parts.append(text)
             self.delta.emit(text)
             return
+        if self.files and (self.files.documents or self.files.images):
+            # The message now carries file notes or pictures; searching the web for it makes no sense.
+            self.research = None
+            try:
+                context = await self.attach_context(provider, context)
+            except (DocumentError, AttachError) as error:
+                prefix = "attach_" if isinstance(error, AttachError) else "doc_"
+                text = self.files.strings(prefix + error.code, name=error.name)
+                self.parts.append(text)
+                self.delta.emit(text)
+                return
         if self.research:
             context = await self.gather_evidence(provider, context)
             if self.research_failed:
@@ -170,6 +197,18 @@ class ChatWorker(RequestWorker):
                 self.parts.append(notice)
                 self.delta.emit(notice)
                 return
+        try:
+            await self.stream_answer(provider, context)
+        except FairyError:
+            if self.parts or not any(message.images for message in context):
+                raise
+            # The model or its server refused the picture: say so and answer without it.
+            notice = self.files.strings("doc_blind") + "\n\n"
+            self.parts.append(notice)
+            self.delta.emit(notice)
+            await self.stream_answer(provider, [replace(m, images=()) for m in context])
+
+    async def stream_answer(self, provider, context):
         size = 0
         async with aclosing(provider.stream(context)) as stream:
             async for text in stream:
@@ -180,6 +219,23 @@ class ChatWorker(RequestWorker):
                     raise FairyError(Failure.INCOMPLETE)
                 self.parts.append(text)
                 self.delta.emit(text)
+
+    async def attach_context(self, provider, context):
+        """Read the attached files: notes for documents, reduced pictures for images."""
+        files, last = self.files, context[-1]
+        text, pictures = last.content, ()
+        if files.documents:
+            self.research_step.emit("doc_reading")
+            notes, coverage = await summarize_files(
+                provider, files.documents, self.progress.emit, local_model=files.local
+            )
+            text = final_prompt(last.content, notes, coverage)
+        if files.images:
+            self.research_step.emit("doc_looking")
+            pictures = await asyncio.to_thread(
+                lambda: tuple(image_jpeg(item.path, item.name) for item in files.images)
+            )
+        return [*context[:-1], Message("user", text, images=pictures)]
 
     @staticmethod
     async def control_intent(provider, text):

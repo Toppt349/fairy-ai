@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
 
 from . import desktop_control as control
 from .appearance import stylesheet
+from .attachments import chip_text
 from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
@@ -641,7 +642,14 @@ class FairyIsland(QWidget):
         )
         self.summary.setText(
             self.summary.fontMetrics().elidedText(
-                status, Qt.TextElideMode.ElideRight, max(40, self.summary.width() - 62)
+                status,
+                Qt.TextElideMode.ElideRight,
+                max(
+                    40,
+                    self.summary.width()
+                    + int(self.wide.target)
+                    - (92 if self.summary.property("centered") else 62),
+                ),
             )
         )
         self.summary.setAccessibleName("Fairy Island · " + status)
@@ -947,8 +955,7 @@ class FairyIsland(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         for index, item in enumerate(self.main.attachments):
-            shown = item.name if len(item.name) <= 18 else item.name[:15] + "…"
-            chip = button(f"{shown}  ✕", quick=True)
+            chip = button(f"{chip_text(item, 18)}  ✕", quick=True)
             chip.setProperty("warn", item.secret)
             chip.setToolTip(self.main.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.main.t("attach_remove", name=item.name))
@@ -1285,6 +1292,11 @@ class FairyIsland(QWidget):
             self.setGeometry(x, y, total, height)
         header_open = phase >= 0.78
         self.summary.setGeometry(left + 7, 3, width - (58 if header_open else 14), 32)
+        centered = not header_open  # Collapsed, the text sits in the middle of the pill
+        if self.summary.property("centered") != centered:
+            self.summary.setProperty("centered", centered)
+            self.summary.style().unpolish(self.summary)
+            self.summary.style().polish(self.summary)
         stretching = self.drop.value > 0.35 and not header_open
         self.summary.setVisible(not stretching)
         if stretching:

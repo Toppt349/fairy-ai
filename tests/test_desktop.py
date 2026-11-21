@@ -1140,7 +1140,7 @@ class DesktopTests(unittest.TestCase):
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
         )
         window = self.window()
-        paths = self.files(notes__txt="บรรทัดหนึ่ง", app__py="print(1)", pic__png=b"\x89PNG")
+        paths = self.files(notes__txt="บรรทัดหนึ่ง", app__py="print(1)", old__doc=b"x")
         sent = []
 
         async def fake_stream(self, messages, *, system=None):
@@ -1151,7 +1151,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([item.name for item in window.attachments], ["notes.txt", "app.py"])
         self.assertEqual(window.attached_bar.layout().count(), 3)  # Two chips and the spacer
         self.assertTrue(window.attached_bar.isVisible() or not window.isVisible())
-        self.assertIn("pic.png", window.status.text())  # The png was refused, and the user is told
+        self.assertIn(
+            "old.doc", window.status.text()
+        )  # The old .doc was refused, and the user is told
         window.input.setPlainText("สรุปให้หน่อย")
         with patch.object(ChatProvider, "stream", fake_stream):
             self.assertTrue(window.send())
@@ -1235,6 +1237,145 @@ class DesktopTests(unittest.TestCase):
             self.assertFalse(window.send())
         self.assertEqual(asked, [window.t("attach_cloud_title")])
 
+    def chat_model(self):
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+
+    def test_a_big_file_is_summarised_in_pieces_and_the_answer_comes_from_the_notes(self):
+        from fairy import summarize
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        big = Path(self.files(big__log="x")[0])
+        big.write_text("\n".join(f"2026-11-22 บรรทัด {i}" for i in range(20000)), encoding="utf-8")
+        window.add_attachments([str(big)])
+        self.assertTrue(window.attachments[0].deferred)
+        asked, progress = [], []
+
+        async def fake_stream(self, messages, *, system=None):
+            if system == summarize.MAP_SYSTEM:
+                yield "- พบข้อมูลบันทึก"
+            else:
+                asked.append(messages[-1].content)
+                yield "สรุป: มีบันทึกจำนวนมาก"
+
+        window.input.setPlainText("ไฟล์นี้เกี่ยวกับอะไร")
+        with (
+            patch.object(ChatProvider, "stream", fake_stream),
+            patch.object(window.island, "set_progress", side_effect=lambda *a: progress.append(a)),
+            patch(
+                "fairy.worker.ChatWorker.gather_evidence", side_effect=AssertionError("no search")
+            ),
+        ):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None, timeout=30)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("ไฟล์นี้เกี่ยวกับอะไร", asked[0])
+        self.assertIn("- พบข้อมูลบันทึก", asked[0])
+        self.assertIn("big.log: อ่าน 12/12 ส่วน", asked[0])
+        self.assertIn("only part of the file", asked[0])
+        self.assertEqual(progress[0], ("big.log", 0, 12))
+        self.assertEqual(progress[-1], ("big.log", 12, 12))
+        messages = self.store.messages(window.conversation)
+        self.assertIn("big.log ·", messages[-2].content)  # The question and a marker, not the file
+        self.assertNotIn("บรรทัด 1000", messages[-2].content)
+        self.assertEqual(messages[-1].content, "สรุป: มีบันทึกจำนวนมาก")
+        self.assertEqual(window.attachments, [])
+
+    def test_with_no_question_typed_the_default_is_to_summarise(self):
+        from fairy import summarize
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        path = Path(self.files(notes__md="x")[0])
+        path.write_text("หัวข้อ\n" + "เนื้อหา " * 6000, encoding="utf-8")
+        window.add_attachments([str(path)])
+        asked = []
+
+        async def fake_stream(self, messages, *, system=None):
+            if system != summarize.MAP_SYSTEM:
+                asked.append(messages[-1].content)
+            yield "โน้ต"
+
+        with patch.object(ChatProvider, "stream", fake_stream):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertTrue(asked[0].startswith(window.t("doc_default_question")))
+
+    def test_pictures_go_to_the_model_and_a_model_that_cannot_see_them_is_told_so(self):
+        from PySide6.QtGui import QColor, QImage
+
+        from fairy.core import Failure, FairyError
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        picture = Path(self.files(pic__txt="x")[0]).with_suffix(".png")
+        image = QImage(2400, 1200, QImage.Format.Format_RGB32)
+        image.fill(QColor("#cc3333"))
+        image.save(str(picture), "PNG")
+        window.add_attachments([str(picture)])
+        self.assertEqual(window.attachments[0].kind, "image")
+        seen = []
+
+        async def sighted(self, messages, *, system=None):
+            seen.append(len(messages[-1].images))
+            yield "เห็นภาพสีแดง"
+
+        window.input.setPlainText("ในรูปมีอะไร")
+        with patch.object(ChatProvider, "stream", sighted):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(seen, [1])
+        self.assertEqual(self.store.messages(window.conversation)[-1].content, "เห็นภาพสีแดง")
+        window.add_attachments([str(picture)])
+        calls = []
+
+        async def blind(self, messages, *, system=None):
+            calls.append(len(messages[-1].images))
+            if messages[-1].images:
+                raise FairyError(Failure.UNAVAILABLE)
+            yield "ตอบโดยไม่เห็นรูป"
+            return
+
+        window.input.setPlainText("ดูรูปนี้")
+        with patch.object(ChatProvider, "stream", blind):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(calls, [1, 0])
+        answer = self.store.messages(window.conversation)[-1].content
+        self.assertTrue(answer.startswith(window.t("doc_blind")))
+        self.assertTrue(answer.endswith("ตอบโดยไม่เห็นรูป"))
+
+    def test_an_unreadable_document_is_explained_without_asking_the_model(self):
+        import sys
+
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        pdf = Path(self.files(paper__txt="x")[0]).with_suffix(".pdf")
+        pdf.write_bytes(b"%PDF-1.4\n%%EOF")
+        window.add_attachments([str(pdf)])
+        calls = []
+
+        async def fake_stream(self, messages, *, system=None):
+            calls.append(system)
+            yield "no"
+
+        with (
+            patch.object(ChatProvider, "stream", fake_stream),
+            patch.dict(sys.modules, {"pypdf": None}),
+        ):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(calls, [])
+        answer = self.store.messages(window.conversation)[-1].content
+        self.assertEqual(answer, window.t("doc_no_pdf_reader", name="paper.pdf"))
+
     def test_the_message_box_takes_dropped_files_instead_of_their_paths(self):
         window = self.window()
         got = []
@@ -1275,9 +1416,9 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         island = window.island
         with patch.object(island.eye, "react") as react:
-            self.drag("drop", island, self.files(pic__png=b"\x89PNG"))
+            self.drag("drop", island, self.files(clip__mp4=b"\x00\x00"))
             react.assert_called_with("error")
-        self.assertEqual(island.notice, window.t("attach_unsupported", name="pic.png"))
+        self.assertEqual(island.notice, window.t("attach_unsupported", name="clip.mp4"))
         self.assertEqual(window.attachments, [])
         text_only = QMimeData()
         text_only.setText("hello")

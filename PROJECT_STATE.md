@@ -1,6 +1,21 @@
 # Project state
 
-Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
+Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
+
+## Files up to 1 GB, Office, PDF and pictures; louder blip; centred name (2026-11-22, Claude Code)
+
+**What it does**
+- The island and the chat accept files up to 1 GB of these kinds: text and code, .docx .xlsx .pptx .odt .ods .odp .rtf, .pdf, and pictures (.png .jpg .jpeg .gif .bmp .webp). Up to 5 files. Small text files (32 KB or less) are still pasted into the message as before. Everything larger is checked at once (type, magic bytes, size) and read only when the user sends: its chip shows the size, and the island shows "กำลังอ่าน file · 3/12" while it works.
+- Big documents are summarised in pieces (map, then fold). Local models read 12 pieces of about 3,500 characters, online models up to 24 pieces of 12,000, spread evenly over the file, within a 25 s reading budget. The final answer is asked from those notes and the user's question, and says how much of the file was covered. With no question typed, the default is "summarise".
+- Office files are streamed with the standard library only (no new dependency). PDF needs the optional `pypdf` (`pip install -e .[files]`), which is **not installed**: without it a PDF gets a clear message and no model call is made. Pictures are shrunk to JPEG (longest side 1600 px, under 4 MB) and sent to a model that can see; if the model rejects images Fairy retries without them and says so.
+- Web search never runs on a message with files. Online models still ask for confirmation first.
+- The wake blip is now at half of full scale (peak 0.5, was about 0.1), clearly audible, still without clicks. The island's collapsed text ("Fairy", "พร้อมสนทนา", the listening countdown) is centred in the pill; the expanded header stays left-aligned.
+
+**Verified, controlled.** Unit tests: loader limits and kinds, one-gigabyte cap, chip labels, documents (docx, xlsx, pptx, odf, rtf, text sampling, unzip cap, PDF through a fake reader, errors), the sound's peak and edges. Offscreen GUI tests: big file summarised in pieces with progress and a stored marker instead of the file, default question, pictures with and without a sighted model, unreadable PDF. A rendered island confirmed the text centre equals the pill centre (104 px).
+
+**Verified, live (local `gemma-3-4b-it`).** A .docx was summarised correctly in 87 s. A 27.5 MB log took 155 s and the answer said only part was covered.
+
+**Not verified / limits.** No real PDF has been read (`pypdf` not installed, needs the user's OK). Scanned PDFs and images inside documents have no OCR. Old .doc .xls .ppt are refused. Sampling means details between sampled pieces can be missed; the answer says so. The louder blip was measured, not heard on the user's speakers. One offscreen hover test (`test_island_hit_region_focus_keyboard_and_persistence`) fails even without these changes. Fairy must be restarted to load all of this.
 
 ## Drop files on the island (2026-11-22, Claude Code)
 

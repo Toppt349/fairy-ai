@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — big files, Office, PDF and pictures; louder blip
+
+- Attach files up to 1 GB: documents (Word, Excel, PowerPoint, OpenDocument, RTF), PDF (needs the optional `pypdf`), pictures and text. Fairy reads them in pieces, shows progress on the island and summarises, saying how much it covered.
+- The wake blip is much louder, and the island's “Fairy” text is centred.
+
 ## 2026-11-22 — drop files on the island
 
 - Drag text or code files onto the island or the chat window. The island stretches into a drop zone with a smooth animation, confirms the drop, and shows each file as a chip you can remove before you ask your question.

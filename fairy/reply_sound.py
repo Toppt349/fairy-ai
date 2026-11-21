@@ -47,6 +47,9 @@ def play_reply_sound():
     Thread(target=play, name="Fairy reply chime", daemon=True).start()
 
 
+WAKE_PEAK = 0.5  # Fraction of full scale; the reply chime peaks near 0.1
+
+
 @lru_cache(maxsize=1)
 def wake_wave() -> bytes:
     """A soft two-note pixel blip, lower and rounder than the reply chime, so it is easy on the ears."""
@@ -67,7 +70,10 @@ def wake_wave() -> bytes:
             # Almost a sine with a hint of the third harmonic: pixel character without the buzz.
             tone = 0.9 * sin(phase) + 0.09 * sin(3 * phase) + 0.01 * sin(5 * phase)
             signal += level * exp(-17 * age) * contour * tone
-        samples.append(round(32767 * signal))
+        samples.append(signal)
+    # Scaled so the loudest point sits at a fixed, clearly audible level (about -6 dBFS).
+    scale = WAKE_PEAK * 32767 / max(abs(value) for value in samples)
+    samples = [round(value * scale) for value in samples]
     data = io.BytesIO()
     with wave.open(data, "wb") as wav:
         wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))

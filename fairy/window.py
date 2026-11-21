@@ -45,7 +45,7 @@ from . import desktop_control
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
-from .attachments import MAX_FILES, TEXT_SUFFIXES, AttachError, load, total_length
+from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import command as desktop_command
@@ -85,7 +85,7 @@ from .widgets import (
     label,
     reveal_label,
 )
-from .worker import ChatWorker
+from .worker import ChatWorker, Files
 from .workspace import Hardware, memory
 
 
@@ -827,10 +827,8 @@ class MainWindow(QWidget):
         return card
 
     def attach_text(self):
-        patterns = " ".join("*" + suffix for suffix in sorted(TEXT_SUFFIXES))
-        files, _ = QFileDialog.getOpenFileNames(
-            self, self.t("attach"), "", f"Text and code ({patterns})"
-        )
+        patterns = " ".join("*" + suffix for suffix in sorted(SUPPORTED))
+        files, _ = QFileDialog.getOpenFileNames(self, self.t("attach"), "", f"Files ({patterns})")
         if files:
             self.take_files(files)
 
@@ -887,8 +885,7 @@ class MainWindow(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         for index, item in enumerate(self.attachments):
-            shown = item.name if len(item.name) <= 22 else item.name[:19] + "…"
-            chip = button(f"{shown}  ✕", quick=True)
+            chip = button(f"{chip_text(item)}  ✕", quick=True)
             chip.setProperty("warn", item.secret)
             chip.setToolTip(self.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.t("attach_remove", name=item.name))
@@ -1205,8 +1202,15 @@ class MainWindow(QWidget):
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         plan = desktop_command(prompt)
         # Attached files belong to a chat message; a screen command ignores them (and keeps them).
-        attached = self.attachment_text() if plan is None or plan.action == "maybe" else ""
-        if attached and (plan is None or plan.action == "maybe"):
+        chat_route = plan is None or plan.action == "maybe"
+        attached = self.attachment_text() if chat_route else ""
+        documents = tuple(i for i in self.attachments if i.deferred and i.kind != "image")
+        images = tuple(i for i in self.attachments if i.kind == "image")
+        if not chat_route:
+            documents = images = ()
+        if (documents or images) and not prompt.strip():
+            prompt = self.t("doc_default_question" if documents else "doc_default_image")
+        if attached:
             prompt += attached
         if plan is not None and plan.action == "maybe":
             # Unclear wording: the chat model decides while it answers. Only when screen control is
@@ -1310,6 +1314,9 @@ class MainWindow(QWidget):
             displays=display_choice(self.store.preference("desktop_displays", "all")),
             screen_ok=profile is None or profile.local or profile.endpoint in self.screen_consents,
             pointer=self.store.preference("desktop_cursor", "1") == "1",
+            files=Files(documents, images, self.t, bool(profile and profile.local))
+            if documents or images
+            else None,
         )
         self.worker.progress.connect(self.island.set_progress)
         self.worker.detail.connect(self.island.set_detail)

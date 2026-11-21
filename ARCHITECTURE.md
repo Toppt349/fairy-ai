@@ -41,6 +41,10 @@ The Island silhouette is the union of the capsule, an optional stop bubble and a
 
 Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn in `icons.py` and cached per colour, size and device pixel ratio. Dashboard cards paint their content from live state, so there are no placeholder values. Dialogs are composed from `dialog_header`, `section_card` and `Toggle` in `widgets.py`; `material.style_titlebar` colours the native caption. Thai wrapping relies on zero-width spaces from Windows ICU word boundaries. They exist only in rendered documents; persistence and copy paths use the original text.
 
+## Attached files
+
+`attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
+
 ## Web research
 
 `research.py` owns the question policy, provider registry, HTTPS reader, evidence budget and short in-memory cache. The ordinary cancellable chat worker handles optional model classification and research before invoking the selected provider for synthesis. No model-generated URL or tool call is executed. The website reader validates the resolved public address, pins the TLS connection, honors robots rules and rejects redirects, compressed responses and non-HTML content. It does not load subresources or execute scripts. Only titles, URLs and known dates from retrieved evidence are written with the final response. The Qt view accepts link clicks by checking that response's retrieved URLs.

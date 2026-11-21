@@ -17,11 +17,14 @@ def samples(data):
 
 
 class WakeSoundTests(unittest.TestCase):
-    def test_the_blip_is_short_soft_and_starts_and_ends_without_a_click(self):
+    def test_the_blip_is_short_clearly_audible_and_starts_and_ends_without_a_click(self):
         audio = samples(wake_wave())
         self.assertAlmostEqual(len(audio) / 24_000, 0.2, delta=0.01)
         peak = np.abs(audio).max() / 32767
-        self.assertTrue(0.06 < peak < 0.2, peak)  # Audible but gentle
+        self.assertTrue(0.45 < peak < 0.55, peak)  # Clearly audible, well below clipping
+        self.assertGreater(
+            peak, 4 * np.abs(samples(chime_wave())).max() / 32767
+        )  # Louder than the chime
         self.assertLess(np.abs(audio[:8]).max(), 600)
         self.assertLess(np.abs(audio[-8:]).max(), 600)
 
