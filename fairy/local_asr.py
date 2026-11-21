@@ -1,0 +1,223 @@
+"""Use the installed Qwen speech engine over an authenticated loopback connection."""
+
+import base64
+import ctypes
+import io
+import secrets
+import socket
+import subprocess
+import wave
+from ctypes import wintypes
+from pathlib import Path
+from time import monotonic, sleep
+
+import httpx
+
+from .voice_audio import RATE
+
+
+class JobLimits(ctypes.Structure):
+    _fields_ = [
+        ("process_time", ctypes.c_int64),
+        ("job_time", ctypes.c_int64),
+        ("flags", wintypes.DWORD),
+        ("min_working_set", ctypes.c_size_t),
+        ("max_working_set", ctypes.c_size_t),
+        ("processes", wintypes.DWORD),
+        ("affinity", ctypes.c_size_t),
+        ("priority", wintypes.DWORD),
+        ("scheduling", wintypes.DWORD),
+        ("io", ctypes.c_uint64 * 6),
+        ("memory", ctypes.c_size_t * 4),
+    ]
+
+
+class ProcessJob:
+    """Terminate the engine even when Fairy's voice worker is forcibly stopped."""
+
+    def __init__(self):
+        self.api = api = ctypes.WinDLL("kernel32", use_last_error=True)
+        api.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
+        api.CreateJobObjectW.restype = wintypes.HANDLE
+        api.SetInformationJobObject.argtypes = (
+            wintypes.HANDLE,
+            ctypes.c_int,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+        )
+        api.AssignProcessToJobObject.argtypes = (wintypes.HANDLE, wintypes.HANDLE)
+        api.CloseHandle.argtypes = (wintypes.HANDLE,)
+        self.handle = api.CreateJobObjectW(None, None)
+        if not self.handle:
+            raise ctypes.WinError(ctypes.get_last_error())
+        limits = JobLimits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not api.SetInformationJobObject(
+            self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)
+        ):
+            error = ctypes.WinError(ctypes.get_last_error())
+            self.close()
+            raise error
+
+    def attach(self, process):
+        if not self.api.AssignProcessToJobObject(self.handle, int(process._handle)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+    def close(self):
+        self.api.CloseHandle(self.handle)
+
+
+def wav_payload(pcm):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as audio:
+        audio.setparams((1, 2, RATE, 0, "NONE", "not compressed"))
+        audio.writeframes(pcm)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def transcript_text(raw):
+    if not isinstance(raw, str):
+        raise ValueError("invalid transcription")
+    if not raw.strip() or raw.strip() == "language None":
+        return ""
+    language, marker, text = raw.partition("<asr_text>")
+    if not marker or not language.startswith("language "):
+        raise ValueError("missing transcription marker")
+    return text.removesuffix("<|im_end|>").strip()
+
+
+class LocalASR:
+    @classmethod
+    def installed(cls, root):
+        assets = Path(root).expanduser().resolve() / "assets"
+        engine = assets / "engine-b11669" / "llama-server.exe"
+        models = assets / "asr-code-switch"
+        model = models / "Qwen3-ASR-0.6B-Q8_0.gguf"
+        audio = models / "mmproj-Qwen3-ASR-0.6B-Q8_0.gguf"
+        if engine.is_file() and model.is_file() and audio.is_file():
+            return cls(engine, model, audio)
+        return None
+
+    def __init__(self, engine, model, audio):
+        self.engine, self.model, self.audio = engine, model, audio
+        self.client = self.process = self.job = None
+
+    def start(self):
+        if self.process is not None and self.process.poll() is None:
+            return
+        self.close()
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+        key = secrets.token_urlsafe(24)
+        self.job = ProcessJob()
+        args = [
+            str(self.engine),
+            "-m",
+            str(self.model),
+            "--mmproj",
+            str(self.audio),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(port),
+            "--api-key",
+            key,
+            "--device",
+            "none",
+            "-ngl",
+            "0",
+            "--no-mmproj-offload",
+            "-c",
+            "2048",
+            "-np",
+            "1",
+            "-a",
+            "fairy-asr",
+            "--jinja",
+            "--reasoning",
+            "off",
+            "--no-webui",
+            "-t",
+            "4",
+            "-tb",
+            "4",
+            "-b",
+            "128",
+            "-ub",
+            "128",
+            "--poll",
+            "0",
+            "--poll-batch",
+            "0",
+            "--log-verbosity",
+            "0",
+        ]
+        try:
+            self.process = subprocess.Popen(
+                args,
+                cwd=self.engine.parent,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS,
+            )
+            self.job.attach(self.process)
+            self.client = httpx.Client(
+                base_url=f"http://127.0.0.1:{port}",
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=20,
+                trust_env=False,
+                follow_redirects=False,
+            )
+            deadline = monotonic() + 18
+            while self.process.poll() is None and monotonic() < deadline:
+                try:
+                    if self.client.get("/health", timeout=0.5).is_success:
+                        return
+                except httpx.TransportError:
+                    pass
+                sleep(0.1)
+            raise OSError("speech engine did not start")
+        except Exception:
+            self.close()
+            raise
+
+    def transcribe(self, pcm, partial=False):
+        if len(pcm) < RATE // 5:
+            return ""
+        self.start()
+        audio = {"data": wav_payload(pcm), "format": "wav"}
+        response = self.client.post(
+            "/v1/chat/completions",
+            json={
+                "model": "fairy-asr",
+                "messages": [
+                    {"role": "system", "content": ""},
+                    {"role": "user", "content": [{"type": "input_audio", "input_audio": audio}]},
+                ],
+                "max_tokens": 128 if partial else 384,
+                "temperature": 0,
+                "stream": False,
+            },
+        )
+        response.raise_for_status()
+        try:
+            choice = response.json()["choices"][0]
+            if choice["finish_reason"] == "length":
+                raise ValueError("transcription truncated")
+            return transcript_text(choice["message"]["content"])
+        except (KeyError, IndexError, TypeError) as exc:
+            raise ValueError("invalid speech engine response") from exc
+
+    def close(self):
+        if self.client:
+            self.client.close()
+            self.client = None
+        if self.job:
+            self.job.close()
+            self.job = None
+        if self.process:
+            if self.process.poll() is None:
+                self.process.kill()
+            self.process.wait()
+            self.process = None

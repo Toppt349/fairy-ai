@@ -7,6 +7,7 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Use the installed Qwen3-ASR speech assets from `D:\FAIRY` for local dictation with Whisper as a fallback.
 - Give Fairy a shared Thai-first personality for chat and voice, with saved preferences for form of address, humor and reply length. The mascot reacts to actual chat outcomes.
 - Add Anthropic Claude model discovery and message streaming through the existing cloud consent flow.
 - Keep wake-word standby out of the Island label. Add animated activity dots while listening, transcribing, thinking and receiving a reply.

@@ -8,6 +8,10 @@ from queue import Empty, Full, Queue
 from threading import Event, Thread
 from time import monotonic
 
+import httpx
+
+from .local_asr import LocalASR
+
 
 def emit(event, value=""):
     print(json.dumps([event, value]), flush=True)
@@ -25,6 +29,8 @@ class Conversation:
         self.partial_job = None
         self.generation = 0
         self.model = None
+        root = os.getenv("FAIRY_ASR_ROOT", "D:/FAIRY")
+        self.local_asr = LocalASR.installed(root) if root and root.lower() != "off" else None
         self.deadline = 0
         self.audio = bytearray()
         self.interrupt = Event()
@@ -124,10 +130,22 @@ class Conversation:
     def decode(self, pcm, generation, partial):
         from .voice_audio import speech_model, transcript
 
+        self.used_stt = True
+        if self.local_asr is not None:
+            try:
+                return generation, self.local_asr.transcribe(pcm, partial)
+            except (OSError, ValueError, httpx.HTTPError):
+                self.local_asr.close()
+                self.local_asr = None
         if self.model is None:
-            self.used_stt = True
             self.model = speech_model()
         return generation, transcript(self.model, pcm, partial)
+
+    def close(self):
+        self.interrupt.set()
+        self.executor.shutdown(cancel_futures=True)
+        if self.local_asr is not None:
+            self.local_asr.close()
 
     def feed(self, block, partial=True):
         if self.mode not in ("armed", "speaking", "listening") or monotonic() < self.mute_until:
@@ -180,6 +198,7 @@ class Conversation:
 
 
 def main():
+    session = None
     try:
         from .voice_audio import inputs, open_input
 
@@ -251,7 +270,6 @@ def main():
                         raise OSError("microphone disconnected")
                     continue
                 session.feed(block, partial=frames.qsize() < 6)
-            session.interrupt.set()
     except (ImportError, FileNotFoundError):
         emit("error", "voice_setup")
     except Exception as exc:
@@ -262,6 +280,9 @@ def main():
             else "voice_device_error"
         )
         emit("error", code)
+    finally:
+        if session is not None:
+            session.close()
 
 
 if __name__ == "__main__":

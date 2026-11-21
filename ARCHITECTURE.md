@@ -37,6 +37,8 @@ MainWindow owns a separate top-level Qt tool window. Showing or hovering the Isl
 
 ## Local voice
 
+If a supported `D:\FAIRY\assets` installation is present, the dictation decoder starts Qwen3-ASR with the installed llama.cpp engine on CPU. It uses an authenticated loopback-only endpoint with audio encoded from memory. A Windows job object ties the engine process to the lifetime of the voice worker. The engine stays loaded during active follow-ups. Whisper takes over if the installed engine cannot decode or start. The wake word and endpoints of speech still use the existing capture path.
+
 The Qt shell owns the optional voice process through QProcess. The process opens one input stream, runs the PocketSphinx endpointer on 30 ms PCM frames and checks short candidate utterances against a keyword and an unrestricted decoder. Accepted calls activate a bounded conversational listening window. Whisper multilingual INT8 and Silero VAD load on demand. A single background decoder produces provisional and final text while the audio loop continues to capture and accept interruptions. Final decoding reuses the encoder output for language detection and transcription.
 
 Only state and recognized text cross the local pipe. The UI protects edited drafts, routes sending through the regular chat consent path and pauses recognition during the model response. Readback uses Windows speech synthesis or a separately installed offline Thai voice. Standalone readback opens only the output device. Disabling voice terminates the interpreter that owns the audio handles. The wake setting always starts off in a new application session.

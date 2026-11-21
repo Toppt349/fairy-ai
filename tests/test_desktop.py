@@ -483,7 +483,7 @@ class DesktopTests(unittest.TestCase):
             window.voice.handle_event(event, value)
 
         session = Conversation({"armed": True, "sensitivity": "normal"}, deliver)
-        self.addCleanup(session.executor.shutdown)
+        self.addCleanup(session.close)
         for clip in ("wake_en", "mixed"):
             path = Path(os.environ["FAIRY_VOICE_FIXTURES"]) / f"fairy_fixture_{clip}.pcm"
             data = path.read_bytes() + bytes(32000)

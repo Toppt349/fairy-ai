@@ -6,6 +6,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import patch
 
+from fairy.local_asr import LocalASR, transcript_text, wav_payload
 from fairy.voice_worker import Conversation
 
 
@@ -16,7 +17,7 @@ class VoiceTests(unittest.TestCase):
         session = Conversation(
             {"armed": armed, "sensitivity": "normal"}, lambda *event: self.events.append(event)
         )
-        self.addCleanup(session.executor.shutdown)
+        self.addCleanup(session.close)
         return session
 
     def test_late_transcript_and_interrupted_playback_are_discarded(self):
@@ -63,6 +64,22 @@ class VoiceTests(unittest.TestCase):
         self.assertIsNone(session.model)
         self.assertNotIn(("wake",), self.events)
 
+    def test_local_asr_falls_back_to_whisper_after_engine_failure(self):
+        session = self.session()
+        with (
+            patch.object(LocalASR, "transcribe", side_effect=OSError) as decode,
+            patch.object(LocalASR, "close") as close,
+            patch("fairy.voice_audio.speech_model", return_value=object()) as load,
+            patch("fairy.voice_audio.transcript", return_value="ช่วยอธิบาย Python"),
+        ):
+            session.local_asr = LocalASR(None, None, None)
+            self.assertEqual(session.decode(b"audio", 2, False), (2, "ช่วยอธิบาย Python"))
+            self.assertIsNone(session.local_asr)
+            session.decode(b"audio", 3, False)
+            decode.assert_called_once()
+            close.assert_called_once()
+            load.assert_called_once()
+
     @unittest.skipUnless(os.environ.get("FAIRY_VOICE_FIXTURES"), "Supply controlled PCM fixtures")
     def test_real_keyword_and_background(self):
         base = Path(os.environ["FAIRY_VOICE_FIXTURES"])
@@ -82,3 +99,39 @@ class VoiceTests(unittest.TestCase):
                     session.feed(pcm[i : i + 960], partial=False)
                 self.assertEqual(("wake",) in self.events, expected)
                 self.assertIsNone(session.model)
+
+
+class LocalASRTests(unittest.TestCase):
+    def test_wav_and_transcript_format(self):
+        import base64
+        import io
+        import wave
+
+        pcm = b"\x40\x00" * 160
+        with wave.open(io.BytesIO(base64.b64decode(wav_payload(pcm)))) as audio:
+            self.assertEqual((audio.getframerate(), audio.getnchannels()), (16000, 1))
+            self.assertEqual(audio.readframes(160), pcm)
+        self.assertEqual(
+            transcript_text("language Thai<asr_text>ช่วยอธิบาย Python<|im_end|>"),
+            "ช่วยอธิบาย Python",
+        )
+        self.assertEqual(transcript_text("language None<asr_text>"), "")
+        with self.assertRaises(ValueError):
+            transcript_text("unexpected reply")
+
+    @unittest.skipUnless(os.environ.get("FAIRY_TEST_ASR_ROOT"), "Supply the local ASR installation")
+    def test_local_engine_recognizes_mixed_speech_and_releases_process(self):
+        root = os.environ["FAIRY_TEST_ASR_ROOT"]
+        model = LocalASR.installed(root)
+        self.assertIsNotNone(model)
+        self.addCleanup(model.close)
+        fixtures = Path(os.environ["FAIRY_VOICE_FIXTURES"])
+        speech = (fixtures / "fairy_fixture_mixed.pcm").read_bytes()
+        answer = model.transcribe(speech)
+        self.assertIn("Python", answer)
+        self.assertIn("ช่วยอธิบาย", answer)
+        noise = (fixtures / "fairy_fixture_noise.pcm").read_bytes()
+        self.assertEqual(model.transcribe(noise), "")
+        child = model.process
+        model.close()
+        self.assertIsNotNone(child.poll())

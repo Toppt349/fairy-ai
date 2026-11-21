@@ -144,3 +144,11 @@ Inspected all three settings at 1366×768 and 1920×1080 at 100% and 150%. Gener
 Claude catalog pagination, credentials, system instructions, text streaming and unsuccessful stop reasons were verified with controlled HTTP fixtures. Next, verify a Thai chat with an authorized Claude API key and attach the same persona reporting rules when the permissioned workflow runtime is implemented.
 
 The Windows suite passed 32 tests, including the native microphone and live LM Studio voice-to-chat checks. Reran the nine provider tests after refining the instructions for forms of address. Live LM Studio samples then used Fairy's name and both configured titles correctly. Ruff, dependency validation and diff whitespace checks passed.
+
+## Local Qwen3-ASR from the installed Fairy
+
+The Qt app now prefers the installed Llama.cpp b11669 runtime and Qwen3-ASR-0.6B Q8 speech weights under `D:\FAIRY\assets`. An override is available through `FAIRY_ASR_ROOT`. The engine runs on CPU over a private loopback connection and reads audio from memory. Whisper remains the fallback. Inspected the installed source and verified that the speech model hashes match the installation manifest. The installed `FAIRY.exe` hash remains identical to its build record.
+
+With preloaded engines on this host, the same synthetic Thai-English clip took 2.30 s with Qwen and 15.61 s with Whisper in the comparison run. Qwen transcribed “ช่วยอธิบาย Python ให้หน่อยค่ะ” with the expected spelling. Across the same three FLEURS recordings, Qwen made 38 character edits out of 355 (10.7%) while Whisper made 63 (17.7%), ignoring spaces, punctuation and capitalization. Timing excludes endpointing, queueing and chat generation. Qwen still misrecognized proper names and some Thai words. Next, record the time from end of speech to editable text across first and follow-up turns with the user's microphone.
+
+All 35 tests passed with live LM Studio, hardware microphone checks and the installed Qwen engine. The dedicated voice checks also passed after validating path overrides. A process-lifetime smoke check confirmed that forcible worker termination also stops the Qwen server. Ruff, dependency validation and diff whitespace checks passed.

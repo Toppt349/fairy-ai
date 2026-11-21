@@ -15,6 +15,8 @@ The native welcome panel combines original procedural graphics with the user's l
 
 ## Optional local voice components
 
+Fairy can use the existing `D:\FAIRY\assets\asr-code-switch` Qwen3-ASR-0.6B GGUF and the `engine-b11669` llama.cpp runtime. No runtime or weights are copied into this checkout. Model source and verification hashes are in the installed `asr-code-switch\PROVENANCE.json`. The installed runtime includes llama.cpp and OpenMP license notices. [Qwen3-ASR and Apache-2.0 license](https://github.com/QwenLM/Qwen3-ASR) · [llama.cpp and MIT license](https://github.com/ggml-org/llama.cpp).
+
 The voice extra and downloaded models are installed separately. This checkout contains no model weights, recordings or redistributed voices.
 
 | Component | Use and upstream terms |
