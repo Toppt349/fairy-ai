@@ -1,6 +1,74 @@
 from .core import Failure
 
 STRINGS = {
+    "desktop_pause": ("พักควบคุม", "Pause control"),
+    "desktop_resume": ("ทำต่อ", "Resume"),
+    "desktop_paused": ("พักการควบคุมแล้ว", "Desktop control paused"),
+    "desktop_screenshot_result": (
+        "จับภาพหน้าจอแล้วค่ะ ภาพแสดงในแชตนี้ระหว่างเปิดแอป",
+        "Screenshot captured for this open chat view.",
+    ),
+    "desktop_resume_check": (
+        "หน้าจอเปลี่ยนระหว่างพักค่ะ ตรวจตำแหน่งแล้วส่งคำสั่งใหม่ได้",
+        "The screen changed while paused. Check the target and send the command again.",
+    ),
+    "desktop_consent": (
+        "อนุญาตให้ Fairy ควบคุม Windows เมื่อฉันสั่ง",
+        "Allow Fairy to control Windows when I ask",
+    ),
+    "desktop_disabled": (
+        "เปิดสิทธิ์ควบคุม Windows ในหน้าตั้งค่าก่อนค่ะ",
+        "Enable Windows control in settings first.",
+    ),
+    "desktop_unsupported": (
+        "คำสั่งนี้ยังอยู่นอกขอบเขตการควบคุม Windows ของ Fairy ค่ะ",
+        "This action is outside Fairy's Windows control scope.",
+    ),
+    "desktop_offline_browser": (
+        "โหมดออฟไลน์จะไม่เปิดเบราว์เซอร์ค่ะ",
+        "Offline mode does not launch browsers.",
+    ),
+    "desktop_connecting": ("กำลังเชื่อมต่อ Windows…", "Connecting to Windows…"),
+    "desktop_ready": (
+        "Windows-MCP พร้อมใช้งานค่ะ พบเครื่องมือ {value}",
+        "Windows-MCP is ready. Discovered tools: {value}",
+    ),
+    "desktop_observing": ("กำลังดูหน้าต่าง…", "Inspecting the desktop…"),
+    "desktop_acting": ("กำลังควบคุม Windows…", "Controlling Windows…"),
+    "desktop_verifying": ("กำลังตรวจผลบนหน้าจอ…", "Checking the desktop result…"),
+    "desktop_stop": ("หยุดควบคุม", "Stop control"),
+    "desktop_missing": (
+        "เชื่อมต่อ Windows-MCP ไม่สำเร็จหรือหมดเวลาค่ะ",
+        "Windows-MCP did not connect or timed out.",
+    ),
+    "desktop_takeover": (
+        "Windows-MCP รายงานว่าคุณกำลังใช้เครื่องหรือปิดการควบคุมอยู่ค่ะ",
+        "Windows-MCP reports user takeover or disabled control.",
+    ),
+    "desktop_tool_error": (
+        "เครื่องมือ Windows รายงานข้อผิดพลาดค่ะ",
+        "The Windows tool reported a failure.",
+    ),
+    "desktop_unverified": (
+        "Fairy ยังตรวจยืนยันผลบนหน้าจอไม่ได้ค่ะ",
+        "Fairy could not verify the result on screen.",
+    ),
+    "desktop_capability": (
+        "Windows-MCP รุ่นนี้ไม่รองรับเครื่องมือที่จำเป็นค่ะ",
+        "This Windows-MCP version lacks a required capability.",
+    ),
+    "desktop_target": (
+        "ใช้คำสั่งนี้ได้เฉพาะกับเป้าหมายที่ Fairy ยืนยันได้ค่ะ",
+        "This action requires a verified target.",
+    ),
+    "desktop_screen_result": ("หน้าต่างที่กำลังใช้งานคือ {value} ค่ะ", "The active window is {value}."),
+    "desktop_window_result": ("ยืนยันว่าเปิดหน้าต่าง {value} อยู่ค่ะ", "Verified that {value} is active."),
+    "desktop_size_result": ("เปลี่ยนขนาดหน้าต่าง {value} แล้วค่ะ", "Resized the {value} window."),
+    "desktop_type_result": (
+        "พิมพ์ข้อความในแท็บใหม่ของ {value} และตรวจพบข้อความแล้วค่ะ",
+        "Typed the text into a new {value} tab and verified it.",
+    ),
+    "desktop_input_result": ("ส่งคำสั่งเมาส์แล้วค่ะ", "Sent the mouse action."),
     "web_settings": ("ค้นข้อมูลออนไลน์", "Web research"),
     "web_auto": ("อัตโนมัติ", "Auto"),
     "web_verify": ("ตรวจสอบคำถามข้อเท็จจริง", "Always verify"),

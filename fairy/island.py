@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import stylesheet
+from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
 from .spring import Spring
 from .widgets import append_sources, button, enable_source_links, label
@@ -361,12 +362,17 @@ class FairyIsland(QWidget):
         self.activity_dots.sync(
             self.state
             in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
+            or self.state.startswith("desktop_")
             or (voice is not None and voice.state in ("listening", "transcribing"))
         )
         self.summary.setText(status)
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
-        model = self.main.profile.model or t("unconfigured")
+        model = (
+            "Windows-MCP"
+            if self.main.worker and self.main.worker.desktop
+            else self.main.profile.model or t("unconfigured")
+        )
         self.model_name.setToolTip(model)
         self.model_name.setAccessibleName(model)
         self.fit_model()
@@ -396,7 +402,13 @@ class FairyIsland(QWidget):
         self.entry.setEnabled(not busy)
         action = "island_send" if self.main.profile.model else "connect"
         if busy:
-            action = "web_stop" if self.main.research_state else "stop"
+            action = (
+                "desktop_stop"
+                if self.main.worker.desktop
+                else "web_stop"
+                if self.main.research_state
+                else "stop"
+            )
         self.action.setText(t(action))
         self.open_main.setToolTip(t("chat"))
         self.open_main.setAccessibleName(t("chat"))
@@ -500,7 +512,7 @@ class FairyIsland(QWidget):
     def submit(self):
         if self.main.worker is not None:
             self.main.stop_response()
-        elif not self.main.profile.model:
+        elif not self.main.profile.model and not desktop_command(self.entry.text()):
             self.open_chat()
             self.main.open_settings()
         elif self.entry.text().strip():

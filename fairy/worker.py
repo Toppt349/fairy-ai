@@ -7,6 +7,7 @@ from typing import Any
 from PySide6.QtCore import QThread, Signal
 
 from .core import Failure, FairyError, Message
+from .desktop_control import DesktopError, execute
 from .providers import ChatProvider
 from .research import evidence_prompt
 
@@ -62,15 +63,41 @@ class ChatWorker(RequestWorker):
     research_step = Signal(str)
 
     def __init__(
-        self, provider: ChatProvider, context: list[Message], parent=None, *, research=None
+        self,
+        provider: ChatProvider | None,
+        context: list[Message],
+        parent=None,
+        *,
+        research=None,
+        desktop=None,
     ) -> None:
         self.parts: list[str] = []
         self.sources = ()
         self.research_failed = False
         self.research = research
+        self.desktop = desktop
+        self.desktop_image = b""
+        self.desktop_paused = False
+        self.resume_signal = None
         super().__init__(self.collect(provider, context), parent)
 
     async def collect(self, provider: ChatProvider, context: list[Message]) -> None:
+        if self.desktop:
+            plan, strings = self.desktop
+            self.resume_signal = asyncio.Event()
+            try:
+                key, value = await execute(
+                    plan, self.research_step.emit, pause=self.pause_desktop_step
+                )
+                if isinstance(value, bytes):
+                    self.desktop_image = value
+                    value = ""
+                text = strings(key, value=value)
+            except DesktopError as error:
+                text = strings(error.reason)
+            self.parts.append(text)
+            self.delta.emit(text)
+            return
         if self.research:
             context = await self.gather_evidence(provider, context)
             if self.research_failed:
@@ -131,3 +158,20 @@ class ChatWorker(RequestWorker):
 
     def answer(self) -> str:
         return "".join(self.parts)
+
+    def toggle_desktop_pause(self):
+        self.desktop_paused = not self.desktop_paused
+        with self.guard:
+            if self.loop is not None and self.resume_signal is not None:
+                self.loop.call_soon_threadsafe(self.resume_signal.set)
+
+    async def pause_desktop_step(self, mcp):
+        if not self.desktop_paused:
+            return False
+        await mcp.call("ControlStatus", release=True)
+        self.research_step.emit("desktop_paused")
+        while self.desktop_paused:
+            self.resume_signal.clear()
+            if self.desktop_paused:
+                await self.resume_signal.wait()
+        return True

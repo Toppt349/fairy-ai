@@ -43,6 +43,12 @@ The Island uses three elapsed-time springs in `spring.py` for opening and resist
 
 The settings consent covers the current eligible question sent to search services. Existing remote-model consent covers sending chat context and retrieved evidence to the selected inference endpoint. Offline mode permits loopback inference and disables remote discovery and requests.
 
+## Scoped Windows control
+
+`desktop_control.py` recognizes explicit supported commands before the model or web paths. The Qt worker runs a local Windows-MCP subprocess on demand. It negotiates MCP, discovers the tool schemas and checks ownership before issuing input. The deterministic plan uses app and UI observation as verification gates. Notepad typing targets the observed editor in a fresh tab. Screenshots remain in the open chat view. Window titles and desktop turns are excluded from subsequent inference context.
+
+Only named tools and app targets in the adapter can be called. Web evidence and model output cannot submit actions. The transport closes the session, attempts to release ownership and stops the subprocess at the end of the turn. The separate Windows-MCP environment uses Python 3.14 while the Qt app stays on Python 3.12.
+
 ## Local voice
 
 Dictation keeps one draft owner per utterance. Pressing either microphone selects that editor. A wake event selects the visible Island when the main draft is empty. Partial recognition, user edits, final submission and optional readback retain that choice.

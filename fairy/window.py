@@ -3,15 +3,18 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import (
     QColor,
     QIcon,
+    QImage,
     QKeySequence,
     QLinearGradient,
     QPainter,
     QShortcut,
     QTextCursor,
+    QTextDocument,
+    QTextImageFormat,
 )
 from PySide6.QtWidgets import (
     QApplication,
@@ -34,6 +37,7 @@ from PySide6.QtWidgets import (
 from .appearance import DARK, LIGHT, stylesheet
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
+from .desktop_control import command as desktop_command
 from .island import FairyIsland
 from .mascot import eye_image
 from .material import apply_backdrop
@@ -454,6 +458,9 @@ class MainWindow(QWidget):
         actions.addWidget(self.status, 1)
         self.stop = button("")
         self.stop.clicked.connect(self.stop_response)
+        self.pause = button("")
+        self.pause.clicked.connect(self.pause_desktop)
+        actions.addWidget(self.pause)
         actions.addWidget(self.stop)
         self.submit = button("", primary=True)
         self.submit.clicked.connect(self.send)
@@ -537,9 +544,23 @@ class MainWindow(QWidget):
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
         self.stop.setVisible(busy)
-        self.stop.setText(self.t("web_stop" if self.research_state else "stop"))
+        desktop = busy and self.worker.desktop is not None
+        self.pause.setVisible(desktop)
+        self.pause.setText(
+            self.t("desktop_resume" if desktop and self.worker.desktop_paused else "desktop_pause")
+        )
+        stop = (
+            "desktop_stop"
+            if self.worker and self.worker.desktop
+            else "web_stop"
+            if self.research_state
+            else "stop"
+        )
+        self.stop.setText(self.t(stop))
         self.submit.setVisible(not busy)
-        self.submit.setText(self.t("send" if self.profile.model else "connect"))
+        self.submit.setText(
+            self.t("send" if self.profile.model or desktop_command(self.prompt()) else "connect")
+        )
         self.submit.setEnabled(not busy and (not self.profile.model or bool(self.prompt())))
 
     def refresh_history(self) -> None:
@@ -689,59 +710,46 @@ class MainWindow(QWidget):
     def send(self, checked=False, *, quick_prompt=None):
         if self.worker is not None:
             return
-        if not self.profile.model:
+        prompt = self.prompt() if quick_prompt is None else quick_prompt
+        plan = desktop_command(prompt)
+        if plan is None and not self.profile.model:
             self.open_settings()
             return
-        prompt = self.prompt() if quick_prompt is None else quick_prompt
         if not prompt:
             return
         if len(prompt) > 8000:
             self.status.setText(self.t("limit"))
             return
         try:
-            profile = Profile.checked(
-                self.profile.provider, self.profile.endpoint, self.profile.model
-            )
             mode = self.store.preference("web_mode", "auto")
-            if mode == "offline" and not profile.local:
-                self.status.setText(self.t("web_local_only"))
-                return
-            api = ChatProvider(profile, self.credentials.read(profile), persona=self.persona)
-            if (
-                not profile.local
-                and (self.conversation, profile.endpoint) not in self.cloud_consents
-            ):
-                if quick_prompt is not None:
-                    self.island.open_chat()
-                if not self.confirm(
-                    self.t("allow_title"),
-                    self.t("allow_body", host=urlsplit(profile.endpoint).netloc),
-                    self.t("allow"),
-                ):
+            if plan is not None:
+                if self.store.preference("desktop_control") != "1":
+                    self.status.setText(self.t("desktop_disabled"))
                     return
-            research = None
-            decision = decide(prompt, mode)
-            if decision != "skip" and self.store.preference("web_consent", "0") == "1":
-                keys = {
-                    name: token
-                    for name, key in KEY_PROFILES.items()
-                    if (token := self.credentials.read(key))
-                }
-                searx = self.store.preference("web_searx")
-                if self.research.keys != keys or self.research.searx != searx:
-                    self.research = Research(keys, searx)
-                budget = int(self.store.preference("web_budget", "16"))
-                research = (self.research, mode, decision, budget, self.t("web_no_evidence"))
-            context = chat_context(self.store.messages(self.conversation, limit=30), prompt)
+                if plan.action == "unsupported":
+                    self.status.setText(self.t("desktop_unsupported"))
+                    return
+                if mode == "offline" and plan.target in ("Google Chrome", "Microsoft Edge"):
+                    self.status.setText(self.t("desktop_offline_browser"))
+                    return
+                profile = None
+                api, context, research = None, [], None
+            else:
+                prepared = self.prepare_chat(prompt, mode, quick_prompt)
+                if prepared is None:
+                    return
+                profile, api, context, research = prepared
             self.conversation, self.response_id = self.store.begin_turn(self.conversation, prompt)
         except FairyError as error:
             self.say_error(error)
             return
-        if not profile.local:
+        if profile is not None and not profile.local:
             self.cloud_consents.add((self.conversation, profile.endpoint))
         self.voice.submitted(quick_prompt is None)
         self.parts.clear()
-        self.worker = ChatWorker(api, context, self, research=research)
+        self.worker = ChatWorker(
+            api, context, self, research=research, desktop=(plan, self.t) if plan else None
+        )
         self.worker.delta.connect(self.show_delta)
         self.worker.research_step.connect(self.show_research_step)
         self.worker.outcome.connect(self.finalize)
@@ -764,6 +772,44 @@ class MainWindow(QWidget):
         self.scroll_to_end()
         self.worker.start()
         return True
+
+    def prepare_chat(self, prompt, mode, quick_prompt):
+        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+        if mode == "offline" and not profile.local:
+            self.status.setText(self.t("web_local_only"))
+            return
+        api = ChatProvider(profile, self.credentials.read(profile), persona=self.persona)
+        if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if not self.confirm(
+                self.t("allow_title"),
+                self.t("allow_body", host=urlsplit(profile.endpoint).netloc),
+                self.t("allow"),
+            ):
+                return
+        research = None
+        decision = decide(prompt, mode)
+        if decision != "skip" and self.store.preference("web_consent", "0") == "1":
+            keys = {
+                name: token
+                for name, key in KEY_PROFILES.items()
+                if (token := self.credentials.read(key))
+            }
+            searx = self.store.preference("web_searx")
+            if self.research.keys != keys or self.research.searx != searx:
+                self.research = Research(keys, searx)
+            budget = int(self.store.preference("web_budget", "16"))
+            research = (self.research, mode, decision, budget, self.t("web_no_evidence"))
+        ordinary_turns = []
+        desktop_turn = False
+        for message in self.store.messages(self.conversation, limit=30):
+            if message.role == "user":
+                desktop_turn = desktop_command(message.content) is not None
+            if not desktop_turn:
+                ordinary_turns.append(message)
+        context = chat_context(ordinary_turns, prompt)
+        return profile, api, context, research
 
     def show_research_step(self, step):
         if self.closing:
@@ -821,12 +867,14 @@ class MainWindow(QWidget):
                 content += ("\n\n" if content else "") + self.t(state)
             self.active_message.display(content, markdown=state == "complete")
             append_sources(self.active_message, sources, self.t)
+            if self.worker.desktop_image:
+                self.show_desktop_image(self.active_message, self.worker.desktop_image)
             self.active_message = None
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
         self.island.finish_reply(state, tail="".join(self.parts), sources=sources)
         self.island.set_state(state)
         self.voice.turn_result = content if state == "complete" else None
-        if state == "complete" and not self.worker.research_failed:
+        if state == "complete" and not (self.worker.research_failed or self.worker.desktop):
             self.seen_endpoints.add(self.profile.endpoint)
         self.refresh_dashboard()
         self.response_id = None
@@ -846,9 +894,29 @@ class MainWindow(QWidget):
         self.island.eye.start_motion()
         self.refresh_controls()
 
+    def show_desktop_image(self, browser, data):
+        source = QImage.fromData(data)
+        if source.isNull():
+            return
+        width = min(840, max(200, browser.viewport().width() - 12))
+        image = source.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation)
+        picture = QTextImageFormat()
+        picture.setName("fairy-desktop:/screenshot")
+        document = browser.document()
+        document.addResource(QTextDocument.ResourceType.ImageResource, QUrl(picture.name()), image)
+        cursor = QTextCursor(document)
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        cursor.insertBlock()
+        cursor.insertImage(picture)
+
     def stop_response(self) -> None:
         if self.worker is not None:
             self.worker.cancel()
+
+    def pause_desktop(self):
+        if self.worker and self.worker.desktop:
+            self.worker.toggle_desktop_pause()
+            self.refresh_controls()
 
     def say_error(self, error: FairyError) -> None:
         self.status.setText(self.t.error(error.code))

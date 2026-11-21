@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — scoped Windows control
+
+- Added an opt-in, deterministic Thai and English desktop-command route using the local Windows-MCP stdio protocol.
+- Added tool discovery, argument validation, a takeover check, task status, pause between actions and cancellation. Desktop task results stay in local chat history outside model context.
+- Supported bounded app launching and switching, Notepad typing, safe menu targeting, scroll, pointer actions, display inspection and a temporary capture view.
+
 ## 2026-11-21 — automatic web research
 
 - Added automatic, verify, deep and offline research modes with separate search consent and a time limit.

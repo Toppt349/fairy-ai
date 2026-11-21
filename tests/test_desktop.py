@@ -593,6 +593,27 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.status.text(), window.t("web_local_only"))
         self.assertFalse(self.store.conversations())
 
+    def test_windows_command_requires_opt_in_and_runs_without_provider(self):
+        window = self.window()
+        with (
+            patch("fairy.window.ChatProvider") as provider,
+            patch(
+                "fairy.worker.execute",
+                new=AsyncMock(return_value=("desktop_window_result", "Notepad")),
+            ) as run,
+        ):
+            self.assertFalse(window.send(quick_prompt="เปิด Notepad"))
+            self.assertEqual(window.status.text(), window.t("desktop_disabled"))
+            run.assert_not_called()
+            self.store.set_preference("desktop_control", "1")
+            self.assertTrue(window.send(quick_prompt="เปิด Notepad"))
+            until(lambda: window.worker is None)
+            run.assert_awaited_once()
+            provider.assert_not_called()
+        answer = self.store.messages(window.conversation)[-1]
+        self.assertIn("Notepad", answer.content)
+        self.assertEqual(answer.status, "complete")
+
     @unittest.skipUnless(
         os.environ.get("FAIRY_LM_MODEL") and os.environ.get("FAIRY_VOICE_FIXTURES"),
         "Supply controlled PCM and a live local chat model",

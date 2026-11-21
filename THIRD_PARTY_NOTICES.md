@@ -10,6 +10,7 @@ The project installs Python packages from upstream wheels. It does not vendor th
 | Ruff | Development-only formatter and lint tool. Windows x64 wheel tested. [PyPI](https://pypi.org/project/ruff/) | [MIT, Astral Software Inc.](https://github.com/astral-sh/ruff/blob/main/LICENSE) |
 | LM Studio, Ollama and llama.cpp | Run separately and communicate through documented HTTP interfaces. The app ships no model weights. [LM Studio endpoints](https://lmstudio.ai/docs/developer/openai-compat) · [Ollama streaming](https://docs.ollama.com/api/streaming) · [llama.cpp](https://github.com/ggml-org/llama.cpp) | Refer to each installed server and model's upstream terms. |
 | pywebview and LangGraph | Evaluated for the webview shell and a later agent runtime. Neither is installed as a project dependency. | [pywebview](https://github.com/r0x0r/pywebview) · [LangGraph MIT license](https://github.com/langchain-ai/langgraph/blob/main/LICENSE) |
+| Windows-MCP | Optional independent local stdio service. Version 0.8.9 tested with its own Python 3.14 environment. Fairy does not bundle its runtime. | [Windows-MCP MIT license](https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md) |
 
 The native welcome panel combines original procedural graphics with the user's locally installed eye image. Keep this image outside distributed packages until distribution rights are established.
 

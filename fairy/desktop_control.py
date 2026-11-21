@@ -1,0 +1,504 @@
+"""Authorized, deterministic Windows actions over a local MCP stdio session."""
+
+import asyncio
+import base64
+import binascii
+import ctypes
+import json
+import logging
+import os
+import re
+import shutil
+import subprocess
+from contextlib import asynccontextmanager, suppress
+from ctypes import wintypes
+from dataclasses import dataclass
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+LOG = logging.getLogger(__name__)
+TOOLS = {
+    "App",
+    "Click",
+    "ControlStatus",
+    "Move",
+    "Screenshot",
+    "Scroll",
+    "Shortcut",
+    "Snapshot",
+    "Type",
+    "WaitFor",
+}
+APPS = {
+    "notepad": "Notepad",
+    "โน้ตแพด": "Notepad",
+    "calculator": "Calculator",
+    "เครื่องคิดเลข": "Calculator",
+    "chrome": "Google Chrome",
+    "google chrome": "Google Chrome",
+    "edge": "Microsoft Edge",
+    "microsoft edge": "Microsoft Edge",
+    "paint": "Paint",
+}
+APP_PATTERN = "|".join(sorted(map(re.escape, APPS), key=len, reverse=True))
+APP_COMMAND = re.compile(
+    rf"^(เปิด(?:โปรแกรม)?|open\s+|launch\s+|สลับไป(?:ที่)?|switch to\s+)\s*({APP_PATTERN})"
+    r"(?=$|\s|แล้ว)(?:\s*(?:แล้ว\s*พิมพ์|and\s+type\b)\s*(.+))?$",
+    re.I,
+)
+CLICK_COMMAND = re.compile(
+    r"^(?:คลิก(?:ที่)?\s*(?:ปุ่ม)?|click\s+(?:the\s+)?(?:button\s+)?)\s*(.+)$", re.I
+)
+SCROLL_COMMAND = re.compile(
+    r"^(?:เลื่อน(?:หน้าจอ|หน้า)?\s*(ขึ้น|ลง)|scroll\s+(up|down))\s*(\d{1,2})?$", re.I
+)
+SCREEN_COMMAND = re.compile(
+    r"^(?:หน้าจอตอนนี้(?:มีอะไร)?|(?:อ่าน|ดู)หน้าจอ(?:ตอนนี้)?|what(?:'s| is) on (?:my|the) screen|read (?:my|the) screen)[?？]?$",
+    re.I,
+)
+SCREENSHOT_COMMAND = re.compile(r"^(?:แคปหน้าจอ|จับภาพหน้าจอ|(?:take )?(?:a )?screenshot)[.!]?$", re.I)
+STATUS_COMMAND = re.compile(r"^(?:สถานะ(?:การ)?ควบคุม windows|windows control status)[?？]?$", re.I)
+RESIZE_COMMAND = re.compile(
+    rf"^(?:ปรับขนาด|resize\s+)\s*({APP_PATTERN})\s+(\d{{3,4}})\s*[x×]\s*(\d{{3,4}})$", re.I
+)
+MOVE_COMMAND = re.compile(
+    r"^(?:เลื่อนเมาส์ไป|move (?:the )?mouse to)\s*\(?(-?\d{1,4})\s*,\s*(-?\d{1,4})\)?$", re.I
+)
+DRAG_COMMAND = re.compile(
+    r"^(?:ลากเมาส์จาก|drag from)\s*\(?(-?\d{1,4})\s*,\s*(-?\d{1,4})\)?\s*(?:ไป|to)\s*\(?(-?\d{1,4})\s*,\s*(-?\d{1,4})\)?$",
+    re.I,
+)
+DESKTOP_INTENT = re.compile(
+    r"^(?:เปิด(?:โปรแกรม|แอป)|คลิก|พิมพ์(?:ลง|ใน|ข้อความ)|เลื่อน(?:หน้าจอ|เมาส์|ขึ้น|ลง)|"
+    r"ลาก(?:เมาส์|ไฟล์)|(?:ปรับขนาด|ย้าย)หน้าต่าง|สลับไป|(?:อ่าน|ดู)หน้าจอ|"
+    r"open (?:the )?app|launch |click |type .+\b(?:in|into)\b|scroll |drag |"
+    r"switch to |resize |move (?:the )?(?:window|mouse)\b)",
+    re.I,
+)
+SAFE_BUTTONS = {"edit", "view", "help", "file", "แก้ไข", "มุมมอง", "วิธีใช้", "ไฟล์"}
+EDITOR_NAMES = {"text editor", "ตัวแก้ไขข้อความ"}
+
+
+@dataclass(frozen=True)
+class Command:
+    action: str
+    target: str = ""
+    value: str | tuple = ""
+
+
+def command(text):
+    text = re.sub(r"^(?:fairy|แฟรี่)[, ]*\s+|^(?:ช่วย|please\s+)", "", text.strip(), flags=re.I)
+    match = APP_COMMAND.fullmatch(text)
+    if match:
+        verb, target, value = match.groups()
+        app = APPS[target.casefold()]
+        if value is not None and (app != "Notepad" or len(value) > 1000):
+            return Command("unsupported")
+        return Command(
+            "switch" if verb.lower().startswith(("switch", "สลับ")) else "launch", app, value or ""
+        )
+    if SCREEN_COMMAND.fullmatch(text):
+        return Command("screen")
+    if SCREENSHOT_COMMAND.fullmatch(text):
+        return Command("screenshot")
+    if STATUS_COMMAND.fullmatch(text):
+        return Command("status")
+    if match := SCROLL_COMMAND.fullmatch(text):
+        thai, english, count = match.groups()
+        return Command(
+            "scroll",
+            "up" if thai == "ขึ้น" or english == "up" else "down",
+            (min(8, int(count or 1)),),
+        )
+    if match := RESIZE_COMMAND.fullmatch(text):
+        name, width, height = match.groups()
+        return Command(
+            "resize", APPS[name.casefold()], (min(3840, int(width)), min(2160, int(height)))
+        )
+    if match := MOVE_COMMAND.fullmatch(text):
+        return Command("move", value=tuple(map(int, match.groups())))
+    if match := DRAG_COMMAND.fullmatch(text):
+        return Command("drag", value=tuple(map(int, match.groups())))
+    if match := CLICK_COMMAND.fullmatch(text):
+        label = match[1].strip("'\"“” ").casefold()
+        return Command("click", label) if label in SAFE_BUTTONS else Command("unsupported")
+    if DESKTOP_INTENT.search(text):
+        return Command("unsupported")
+    return None
+
+
+class DesktopError(Exception):
+    def __init__(self, reason):
+        self.reason = reason
+
+
+def launcher():
+    if path := shutil.which("windows-mcp.exe"):
+        return path
+    path = Path.home() / ".local" / "bin" / "windows-mcp.exe"
+    return str(path) if path.is_file() else None
+
+
+def start_tool_log():
+    if LOG.handlers or not (local_app_data := os.environ.get("LOCALAPPDATA")):
+        return
+    try:
+        folder = Path(local_app_data) / "Fairy AI"
+        folder.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(
+            folder / "windows-control.log", maxBytes=64_000, backupCount=1, encoding="utf-8"
+        )
+    except OSError:
+        return
+    handler.setFormatter(logging.Formatter("%(asctime)s %(message)s"))
+    LOG.addHandler(handler)
+    LOG.setLevel(logging.INFO)
+    LOG.propagate = False
+
+
+def matches(value, schema):
+    if "anyOf" in schema:
+        return any(matches(value, item) for item in schema["anyOf"])
+    if "enum" in schema and value not in schema["enum"]:
+        return False
+    kind = schema.get("type")
+    if kind == "array":
+        return isinstance(value, list) and all(matches(item, schema["items"]) for item in value)
+    types = {
+        "string": (str,),
+        "integer": (int,),
+        "boolean": (bool,),
+        "number": (int, float),
+        "null": (type(None),),
+    }
+    return type(value) in types.get(kind, ())
+
+
+class MCP:
+    def __init__(self, process):
+        self.process = process
+        self.sequence = 0
+        self.tools = {}
+
+    async def send(self, method, params=None, response=True):
+        self.sequence += 1
+        packet = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            packet["params"] = params
+        if response:
+            packet["id"] = self.sequence
+        self.process.stdin.write((json.dumps(packet, ensure_ascii=False) + "\n").encode("utf-8"))
+        await self.process.stdin.drain()
+        if not response:
+            return None
+        async with asyncio.timeout(12):
+            while line := await self.process.stdout.readline():
+                incoming = json.loads(line)
+                if incoming.get("id") == self.sequence:
+                    if "error" in incoming:
+                        raise DesktopError("desktop_tool_error")
+                    return incoming["result"]
+                if "id" in incoming and "method" in incoming:
+                    reply = {
+                        "jsonrpc": "2.0",
+                        "id": incoming["id"],
+                        "error": {"code": -32601, "message": "Unsupported client method"},
+                    }
+                    self.process.stdin.write((json.dumps(reply) + "\n").encode())
+                    await self.process.stdin.drain()
+        raise DesktopError("desktop_missing")
+
+    async def initialize(self):
+        hello = await self.send(
+            "initialize",
+            {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "Fairy AI", "version": "0.1"},
+            },
+        )
+        if hello["serverInfo"]["name"].lower() != "windows-mcp" or hello["protocolVersion"] not in {
+            "2025-11-25",
+            "2025-06-18",
+            "2025-03-26",
+            "2024-11-05",
+        }:
+            raise DesktopError("desktop_missing")
+        await self.send("notifications/initialized", response=False)
+        cursor = None
+        for _ in range(3):
+            page = await self.send("tools/list", {"cursor": cursor} if cursor else {})
+            for tool in page["tools"]:
+                if tool["name"] in TOOLS and tool["inputSchema"].get("type") == "object":
+                    self.tools[tool["name"]] = tool["inputSchema"]
+            cursor = page.get("nextCursor")
+            if not cursor:
+                return
+
+    async def call(self, tool, **arguments):
+        schema = self.tools.get(tool)
+        if not schema:
+            raise DesktopError("desktop_capability")
+        properties = schema.get("properties", {})
+        if not set(schema.get("required", ())) <= arguments.keys() or any(
+            key not in properties or not matches(value, properties[key])
+            for key, value in arguments.items()
+        ):
+            raise DesktopError("desktop_capability")
+        result = await self.send("tools/call", {"name": tool, "arguments": arguments})
+        LOG.info("Windows-MCP %s %s", tool, "error" if result.get("isError") else "returned")
+        if result.get("isError"):
+            raise DesktopError("desktop_tool_error")
+        return result
+
+    async def status(self):
+        result = await self.call("ControlStatus")
+        state = result.get("structuredContent")
+        if not isinstance(state, dict):
+            state = json.loads(text_content(result))
+        if not state.get("enabled") or state.get("state") not in {"ready", "ai"}:
+            raise DesktopError("desktop_takeover")
+
+
+@asynccontextmanager
+async def connection():
+    path = launcher()
+    if not path:
+        raise DesktopError("desktop_missing")
+    appdata = os.environ.get("APPDATA", "")
+    tools_python = Path(appdata) / "uv" / "tools" / "windows-mcp" / "Scripts" / "python.exe"
+    command_line = (
+        (str(tools_python), "-m", "windows_mcp") if appdata and tools_python.is_file() else (path,)
+    )
+    process = await asyncio.create_subprocess_exec(
+        *command_line,
+        "serve",
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+        limit=12 * 1024 * 1024,
+        env={**os.environ, "ANONYMIZED_TELEMETRY": "false", "PYTHONUTF8": "1"},
+    )
+    session = MCP(process)
+    start_tool_log()
+    try:
+        await session.initialize()
+        yield session
+    finally:
+        if process.returncode is None:
+            if "ControlStatus" in session.tools:
+                with suppress(Exception):
+                    async with asyncio.timeout(1.5):
+                        await session.call("ControlStatus", release=True)
+            process.stdin.close()
+            try:
+                async with asyncio.timeout(2):
+                    await process.wait()
+            except TimeoutError:
+                with suppress(ProcessLookupError):
+                    process.kill()
+                await process.wait()
+
+
+def text_content(result):
+    return "\n".join(
+        item["text"] for item in result.get("content", ()) if item.get("type") == "text"
+    )
+
+
+def snapshot_text(result):
+    text = text_content(result)
+    if text.startswith("["):
+        data = json.loads(text)
+        return next((item for item in data if isinstance(item, str)), "")
+    return text
+
+
+def focused_row(snapshot):
+    section = snapshot.partition("Focused Window:")[2].partition("Opened Windows:")[0]
+    return re.search(r"^(.+?)\s{2,}\d+\s{2,}\S+\s+(\d+)\s+(\d+)\s+(\d+)\s*$", section, re.M)
+
+
+def focused_window(snapshot):
+    row = focused_row(snapshot)
+    return row.group(1).strip()[:150] if row else ""
+
+
+def target_coordinate(snapshot, names, roles=("menu item", "menuitem", "button")):
+    # Keep lookup inside the focused window and require an unambiguous menu item.
+    window = focused_window(snapshot)
+    section = snapshot.partition(f'window "{window}"')[2]
+    section = re.split(r'\n[^\n]*[├└]── window "', section, maxsplit=1)[0]
+    role_pattern = "|".join(roles)
+    hits = {
+        (int(x), int(y))
+        for x, y, title in re.findall(
+            rf'\((-?\d+),(-?\d+)\) (?:{role_pattern}) "([^"]+)"',
+            section,
+            re.I,
+        )
+        if title.casefold() in names
+    }
+    return list(hits.pop()) if len(hits) == 1 else None
+
+
+def document_drag(snapshot, positions):
+    row = focused_row(snapshot)
+    if not row or not re.match(r"^(?:untitled|ไม่มีชื่อ).* - Notepad$", row[1].strip(), re.I):
+        return False
+    editor = target_coordinate(snapshot, EDITOR_NAMES, ("document", "edit"))
+    if editor is None:
+        return False
+    user32 = ctypes.windll.user32
+    handle = wintypes.HWND(int(row[4]))
+    rect = wintypes.RECT()
+    if user32.GetForegroundWindow() != handle.value or not user32.GetWindowRect(
+        handle, ctypes.byref(rect)
+    ):
+        return False
+    # Keep both ends and the entire straight path inside the visible editor's interior.
+    x1, y1, x2, y2 = positions
+    return all(
+        rect.left + 48 < x < rect.right - 48
+        and max(rect.top + 145, editor[1] - 210) < y < min(rect.bottom - 60, editor[1] + 210)
+        for x, y in ((x1, y1), (x2, y2))
+    )
+
+
+async def execute(plan, notify, *, connect=connection, pause=None):
+    notify("desktop_connecting")
+    try:
+        async with asyncio.timeout(39), connect() as mcp:
+            await mcp.status()
+            if plan.action == "status":
+                return "desktop_ready", ", ".join(sorted(mcp.tools))
+            notify("desktop_observing")
+
+            async def inspect():
+                result = await mcp.call("Snapshot", use_vision=False, use_ui_tree=True)
+                return snapshot_text(result)
+
+            async def action(tool, **kwargs):
+                if pause and await pause(mcp):
+                    observed = await inspect()
+                    if (
+                        focused_window(observed) != focused_window(snapshot)
+                        or observed.partition("UI Tree:")[2] != snapshot.partition("UI Tree:")[2]
+                    ):
+                        raise DesktopError("desktop_resume_check")
+                await mcp.status()
+                notify("desktop_acting")
+                return await mcp.call(tool, **kwargs)
+
+            async def check_window(app):
+                notify("desktop_verifying")
+                await mcp.call("WaitFor", condition="active_window", window_name=app, timeout=5)
+                return focused_window(await inspect())
+
+            snapshot = await inspect()
+            window = focused_window(snapshot)
+            if plan.action == "screenshot":
+                result = await mcp.call("Screenshot", use_annotation=False)
+                for block in result.get("content", ()):
+                    if block.get("type") == "image" and block.get("mimeType") in {
+                        "image/png",
+                        "image/jpeg",
+                    }:
+                        data = block.get("data", "")
+                        if isinstance(data, str) and 0 < len(data) < 10 * 1024 * 1024:
+                            try:
+                                return "desktop_screenshot_result", base64.b64decode(
+                                    data, validate=True
+                                )
+                            except binascii.Error:
+                                break
+                raise DesktopError("desktop_unverified")
+            if plan.action == "screen":
+                if not window:
+                    raise DesktopError("desktop_unverified")
+                return "desktop_screen_result", window
+            if plan.action in {"launch", "switch", "resize"}:
+                settings = {"mode": plan.action, "name": plan.target}
+                if plan.action == "resize":
+                    if plan.target.casefold() not in window.casefold():
+                        raise DesktopError("desktop_target")
+                    settings["window_size"] = list(plan.value)
+                result = text_content(await action("App", **settings))
+                if not result or re.search(r"not found|unable|failed|could not", result, re.I):
+                    raise DesktopError("desktop_tool_error")
+                window = await check_window(plan.target)
+                if plan.target.casefold() not in window.casefold():
+                    raise DesktopError("desktop_unverified")
+                if plan.action == "resize":
+                    row = focused_row(await inspect())
+                    if not row or tuple(map(int, row.groups()[1:3])) != plan.value:
+                        raise DesktopError("desktop_unverified")
+                if plan.action != "launch" or not plan.value:
+                    return (
+                        "desktop_size_result"
+                        if plan.action == "resize"
+                        else "desktop_window_result"
+                    ), plan.target
+                snapshot = await inspect()
+                if focused_window(snapshot) != window:
+                    raise DesktopError("desktop_target")
+                await action("Shortcut", shortcut="Ctrl+t")
+                window = await check_window("Notepad")
+                if not re.search(r"^(?:untitled|ไม่มีชื่อ)(?:\s|$)", window, re.I):
+                    raise DesktopError("desktop_unverified")
+                snapshot = await inspect()
+                if focused_window(snapshot) != window:
+                    raise DesktopError("desktop_target")
+                editor = target_coordinate(snapshot, EDITOR_NAMES, ("document", "edit"))
+                if editor is None:
+                    raise DesktopError("desktop_unverified")
+                await action("Type", text=plan.value, loc=editor)
+                notify("desktop_verifying")
+                result = text_content(
+                    await mcp.call(
+                        "WaitFor",
+                        condition="text_exists",
+                        text=plan.value,
+                        window_name="Notepad",
+                        timeout=5,
+                    )
+                )
+                if (
+                    "satisfied" not in result
+                    or "notepad" not in focused_window(await inspect()).casefold()
+                ):
+                    raise DesktopError("desktop_unverified")
+                return "desktop_type_result", "Notepad"
+            if plan.action == "move":
+                await action("Move", loc=list(plan.value))
+                notify("desktop_verifying")
+                if f"Cursor Position: ({plan.value[0]}, {plan.value[1]})" not in await inspect():
+                    raise DesktopError("desktop_unverified")
+                return "desktop_input_result", ""
+            if not window.casefold().endswith("notepad"):
+                raise DesktopError("desktop_target")
+            if plan.action == "click":
+                point = target_coordinate(snapshot, {plan.target})
+                if point is None:
+                    raise DesktopError("desktop_unverified")
+                await action("Click", loc=point)
+            elif plan.action == "scroll":
+                editor = target_coordinate(snapshot, EDITOR_NAMES, ("document", "edit"))
+                if editor is None:
+                    raise DesktopError("desktop_unverified")
+                await action("Scroll", direction=plan.target, wheel_times=plan.value[0], loc=editor)
+            elif plan.action == "drag":
+                if not document_drag(snapshot, plan.value):
+                    raise DesktopError("desktop_target")
+                await action(
+                    "Move", from_loc=list(plan.value[:2]), loc=list(plan.value[2:]), drag=True
+                )
+            notify("desktop_verifying")
+            if focused_window(await inspect()) != window:
+                raise DesktopError("desktop_unverified")
+            return "desktop_input_result", ""
+    except DesktopError:
+        raise
+    except (TimeoutError, OSError, ValueError, KeyError, TypeError):
+        raise DesktopError("desktop_missing") from None

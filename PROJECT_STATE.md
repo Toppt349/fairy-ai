@@ -2,6 +2,16 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
 
+## Windows-MCP desktop commands
+
+The optional desktop route checks explicit Thai or English commands and authorization before contacting any model. It starts Windows-MCP 0.8.9 over stdio in an independent Python 3.14 environment. The app negotiates the protocol, discovers actual input schemas, checks desktop ownership, restricts targets and releases the session after execution. The Chat and Island use live task states. Chat offers pause/resume and stop. The upstream takeover hotkey remains available during actions. The local rotating log records tool names and coarse outcomes without inputs or screen contents.
+
+The real Windows 11 probe negotiated MCP 2025-11-25, retrieved tool schemas, opened and focused Notepad and identified its active editor using UI Automation. It also exercised user takeover, which blocked later input while physical activity continued. The regression suite verified the complete deterministic Thai Notepad sequence with controlled responses, cancellation, schema mismatch, resume after a target change and dispatch with no model configured. The live typing, browser, drag and other input acceptance checks still need an idle desktop window.
+
+The 51-test suite passed in 82.95 seconds with live LM Studio, the voice fixture and two physical microphones. The added resume guard and desktop-route regression passed in targeted follow-up checks. Inspected native layouts and Island states at 1366×768 and 1920×1080 with 100% and 150% Qt scaling. Ruff, pip dependency checks and diff whitespace validation passed.
+
+For Codex, start in `fairy/desktop_control.py` for command routing, schema validation and the observation loop, and `fairy/worker.py` for pause and cancellation. The next exact acceptance check is a clean Notepad tab on an idle desktop: ask Fairy in Thai to open Notepad and type a distinctive string, then compare the observed editor content, test Chrome launch and switching, and verify the lease releases on Cancel and the takeover hotkey.
+
 ## Automatic web research
 
 Auto is the default decision mode. A separate, explicit settings opt-in enables external research. Verify, Deep and Offline are also available. The pipeline checks freshness and question type, can ask the selected model for a bounded uncertainty classification, retrieves pages and passes labeled evidence to the selected model. Fairy implements the search/fetch separation described by [Open WebUI](https://docs.openwebui.com/features/chat-conversations/web-search/agentic-search/) in its existing Python and Qt runtime. Open WebUI's hosted chat API would add a server and a second orchestration layer. This milestone uses no upstream Open WebUI code.

@@ -275,8 +275,10 @@ class AnimatedEye(QWidget):
             glow_strength = 0.48 + 0.28 * sin(4 * pi * t)
         elif task == "waiting":
             turn = 3.5 * envelope
-        elif task in ("streaming", "web_classify", "web_search", "web_read", "web_compare") or (
-            voice and voice.state == "transcribing"
+        elif (
+            task.startswith("desktop_")
+            or task in ("streaming", "web_classify", "web_search", "web_read", "web_compare")
+            or (voice and voice.state == "transcribing")
         ):
             turn = -3.2 * envelope
             glow_strength = 0.6

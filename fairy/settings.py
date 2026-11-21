@@ -82,6 +82,9 @@ class Settings(QDialog):
         self.web_consent = QCheckBox(t("web_consent"))
         self.web_consent.setChecked(store.preference("web_consent", "0") == "1")
         form.addRow(self.web_consent)
+        self.desktop_control = QCheckBox(t("desktop_consent"))
+        self.desktop_control.setChecked(store.preference("desktop_control") == "1")
+        form.addRow(self.desktop_control)
         self.web_budget = QSpinBox()
         self.web_budget.setRange(5, 30)
         self.web_budget.setValue(int(store.preference("web_budget", "16")))
@@ -304,6 +307,7 @@ class Settings(QDialog):
                 ("hide_full", int(self.full.isChecked())),
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),
+                ("desktop_control", int(self.desktop_control.isChecked())),
                 ("web_budget", self.web_budget.value()),
                 ("web_searx", searx),
             ):
