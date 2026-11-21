@@ -56,6 +56,7 @@ Launching requires an exact Start-menu name, read with `Get-StartApps` while the
 Only named tools and app targets in the adapter can be called. Web evidence and model output cannot submit actions. Every turn releases ownership at its end. A cancelled, timed-out or closed-pipe turn also stops the subprocess, because a request may still be running in the server. The idle timer, revoking both Windows permissions and closing Fairy stop it too. A kill-on-close job object covers forced exits. The separate Windows-MCP environment uses Python 3.14 while the Qt app stays on Python 3.12.
 
 Launch-only commands have a separate opt-in and do not use Windows-MCP.
+- Exact aliases such as YouTube, Gmail and Google Maps, and validated HTTPS destinations, open via the system browser. The response confirms Windows accepted the dispatch. Offline mode rejects the website route before execution.
 - `apps.py` reads `shell:AppsFolder` (names and AppUserModelIDs) in a background thread. It resolves a spoken name through exact words, a Thai alias table and strict close-spelling matching, and reports ambiguity.
 - The app is started through its AppsFolder ID, as the Start menu does. A browser search instead runs the browser's App Paths executable with a Google results URL.
 - Success needs a new or newly focused top-level window that belongs to the app by title or program file. A search needs that window's title to carry the query.

@@ -338,6 +338,32 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             (err.exception.reason, err.exception.value), ("desktop_launch_unverified", "Discord")
         )
 
+    async def test_website_shortcuts_open_directly_without_windows_mcp(self):
+        cases = (
+            ("เปิดยูทูป", "YouTube", "https://www.youtube.com/"),
+            ("แฟรี่ช่วยเปิดเว็บยูทูบให้หน่อย", "YouTube", "https://www.youtube.com/"),
+            ("open Gmail", "Gmail", "https://mail.google.com/"),
+            (
+                "เปิดยูทูปแล้วค้นหา lofi beats",
+                "YouTube",
+                "https://www.youtube.com/results?search_query=lofi+beats",
+            ),
+            ("เปิด https://example.org/about", "example.org", "https://example.org/about"),
+        )
+        for prompt, name, url in cases:
+            with self.subTest(prompt=prompt):
+                sent = []
+                command = plan(prompt)
+                self.assertTrue(command.opens_app and command.uses_browser)
+                result = await execute(
+                    command, lambda _: None, connect=self.unused(), open_website=sent.append
+                )
+                self.assertEqual(result, ("desktop_website_result", name))
+                self.assertEqual(sent, [url])
+        self.assertEqual(plan("เปิด file:///C:/Windows/test.txt"), Command("unsupported"))
+        self.assertEqual(plan("เปิด https://127.0.0.1/"), Command("unsupported"))
+        self.assertIsNone(plan("YouTube คืออะไร"))
+
     async def test_missing_or_ambiguous_names_open_nothing(self):
         async def launcher(*args, **kwargs):
             raise AssertionError("nothing should open")

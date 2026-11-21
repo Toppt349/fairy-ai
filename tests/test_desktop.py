@@ -878,6 +878,25 @@ class DesktopTests(unittest.TestCase):
         self.assertIn("Notepad", answer.content)
         self.assertEqual(answer.status, "complete")
 
+    def test_voice_website_shortcut_uses_launch_permission_and_respects_offline(self):
+        self.store.set_preference("voice_auto", "1")
+        self.store.set_preference("desktop_launch", "1")
+        window = self.window()
+        self.assertFalse(window.profile.model)
+        with (
+            patch("fairy.desktop_control.os.startfile") as launch,
+            patch("fairy.window.ChatProvider") as provider,
+        ):
+            window.voice.handle_event("begin", "")
+            window.voice.handle_event("final", "เปิดยูทูป")
+            until(lambda: window.worker is None)
+            launch.assert_called_once_with("https://www.youtube.com/")
+            provider.assert_not_called()
+            self.store.set_preference("web_mode", "offline")
+            self.assertFalse(window.send(quick_prompt="เปิดยูทูป"))
+            self.assertEqual(window.status.text(), window.t("desktop_offline_browser"))
+            launch.assert_called_once()
+
     @unittest.skipUnless(
         os.environ.get("FAIRY_LM_MODEL") and os.environ.get("FAIRY_VOICE_FIXTURES"),
         "Supply controlled PCM and a live local chat model",

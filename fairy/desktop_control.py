@@ -16,9 +16,11 @@ from ctypes import wintypes
 from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+from urllib.parse import quote_plus
 
-from .apps import BROWSERS, App, installed, known, resolve, search_url
+from .apps import BROWSERS, App, installed, key, known, resolve, search_url
 from .apps import launch as launch_app
+from .research import public_url
 
 LOG = logging.getLogger(__name__)
 SESSION_IDLE_SECONDS = 120
@@ -90,6 +92,17 @@ DESKTOP_INTENT = re.compile(
 )
 SAFE_BUTTONS = {"edit", "view", "help", "file", "แก้ไข", "มุมมอง", "วิธีใช้", "ไฟล์"}
 EDITOR_NAMES = {"text editor", "ตัวแก้ไขข้อความ"}
+WEBSITES = {
+    key(alias): (name, url)
+    for name, url, aliases in (
+        ("YouTube", "https://www.youtube.com/", ("YouTube", "youtube.com", "ยูทูป", "ยูทูบ", "ยูทู้บ")),
+        ("Google", "https://www.google.com/", ("Google", "google.com", "กูเกิล", "กูเกิ้ล")),
+        ("Gmail", "https://mail.google.com/", ("Gmail", "จีเมล")),
+        ("Google Maps", "https://maps.google.com/", ("Google Maps", "กูเกิลแมป", "กูเกิลแมพ")),
+        ("GitHub", "https://github.com/", ("GitHub", "github.com", "กิตฮับ", "กิทฮับ")),
+    )
+    for alias in aliases
+}
 
 
 @dataclass(frozen=True)
@@ -102,8 +115,35 @@ class Command:
 
     @property
     def opens_app(self):
-        """Opening an app (or a browser search) needs only the launch permission, not input control."""
-        return self.action == "search" or (self.action == "launch" and not self.value)
+        """Opening an app or website needs only launch permission."""
+        return self.action in {"search", "website"} or (self.action == "launch" and not self.value)
+
+    @property
+    def uses_browser(self):
+        return self.action == "website" or self.target.casefold() in BROWSERS
+
+
+def website_command(text):
+    verb = APP_VERB.match(text)
+    if not verb or verb["switch"] or verb["thai_app"] or verb["app"]:
+        return None
+    destination = text[verb.end() :].strip()
+    destination = re.sub(r"^(?:เว็บไซต์|เว็บ|(?:website|site)\s+)\s*", "", destination, flags=re.I)
+    if re.match(r"^[a-z][a-z0-9+.-]*:", destination, re.I):
+        url = public_url(destination)
+        return Command("website", url.host, str(url)) if url else Command("unsupported")
+    if shortcut := WEBSITES.get(key(POLITE.sub("", destination))):
+        return Command("website", *shortcut)
+    for part in FOLLOW_UP.finditer(destination):
+        if part.start() == 0 or not part["search"]:
+            continue
+        shortcut = WEBSITES.get(key(destination[: part.start()]))
+        query = POLITE.sub("", destination[part.end() :]).strip()
+        if shortcut and shortcut[0] == "YouTube" and 0 < len(query) <= 300:
+            return Command(
+                "website", "YouTube", shortcut[1] + "results?search_query=" + quote_plus(query)
+            )
+    return None
 
 
 def find_app(name, apps):
@@ -156,6 +196,8 @@ def app_command(text, apps):
 
 def command(text, apps=None):
     text = LEAD.sub("", text.strip()).strip()
+    if plan := website_command(text):
+        return plan
     if APP_VERB.match(text):
         plan = app_command(text, installed.get() if apps is None else apps)
         if plan is not None:
@@ -298,7 +340,7 @@ def model_capabilities(*, control, launch):
         f"Runtime desktop configuration. Opening installed apps: {app_access}. "
         f"Windows-MCP input, screen capture and inspection: {input_access}. "
         "Fairy's app routes supported desktop commands to real tools outside this chat model. "
-        "Supported operations include opening installed apps, identifying or capturing the screen, "
+        "Supported operations include opening installed apps and website shortcuts such as YouTube, identifying or capturing the screen, "
         "switching supported windows, and verified typing in a new Notepad tab. "
         "If the user asks about capability, describe these specific functions and limits. "
         "For an ambiguous desktop request, ask for the exact app or action. Never claim an action "
@@ -797,11 +839,22 @@ async def execute(
     apps=start_menu_names,
     read_editor=notepad_state,
     launcher=launch_app,
+    open_website=None,
 ):
     if plan.action == "choose":
         raise DesktopError("desktop_app_choices", ", ".join(plan.value))
     if plan.action == "missing":
         raise DesktopError("desktop_app_not_found", plan.target)
+    if plan.action == "website":
+        url = public_url(plan.value)
+        if url is None:
+            raise DesktopError("desktop_unsupported")
+        notify("desktop_acting")
+        try:
+            (open_website or os.startfile)(str(url))
+        except OSError:
+            raise DesktopError("desktop_launch_failed", plan.target) from None
+        return "desktop_website_result", plan.target
     if plan.opens_app:
         # Opening an app is not input: no Windows-MCP session, and the result is read from Windows.
         return await open_app(plan, notify, launcher)

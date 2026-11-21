@@ -2,12 +2,19 @@ from .core import Failure
 
 STRINGS = {
     "desktop_launch_title": ("เปิดโปรแกรมใน Windows", "Open Windows apps"),
-    "desktop_launch_enable": ("อนุญาตให้เปิดโปรแกรมเมื่อฉันสั่ง", "Allow opening apps on request"),
+    "desktop_launch_enable": (
+        "อนุญาตให้เปิดโปรแกรมและเว็บไซต์เมื่อฉันสั่ง",
+        "Allow opening apps and websites on request",
+    ),
     "desktop_launch_allow": (
-        "อนุญาตให้ Fairy เปิด {app} ตอนนี้ และเปิดแอปที่ติดตั้งในเครื่องเมื่อคุณสั่งในครั้งถัดไปไหมคะ?",
-        "Allow Fairy to open {app} now and open installed apps on future requests?",
+        "อนุญาตให้ Fairy เปิด {app} ตอนนี้ และเปิดแอปหรือเว็บไซต์เมื่อคุณสั่งในครั้งถัดไปไหมคะ?",
+        "Allow Fairy to open {app} now and open apps or websites on future requests?",
     ),
     "desktop_opened_result": ("เปิด {value} แล้วค่ะ", "Opened {value}."),
+    "desktop_website_result": (
+        "ส่งคำสั่งเปิด {value} ในเบราว์เซอร์เริ่มต้นแล้วค่ะ",
+        "Asked your default browser to open {value}.",
+    ),
     "desktop_search_result": (
         "เปิดเบราว์เซอร์และค้นหา “{value}” ใน Google แล้วค่ะ",
         "Opened the browser and searched Google for “{value}”.",

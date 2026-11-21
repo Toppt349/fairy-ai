@@ -42,7 +42,6 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
-from .apps import BROWSERS
 from .apps import installed as installed_apps
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
@@ -1108,7 +1107,7 @@ class MainWindow(QWidget):
                 if plan.action == "unsupported":
                     self.status.setText(self.t("desktop_unsupported"))
                     return
-                if mode == "offline" and plan.target.casefold() in BROWSERS:
+                if mode == "offline" and plan.uses_browser:
                     self.status.setText(self.t("desktop_offline_browser"))
                     return
                 if plan.action in {"missing", "choose"}:

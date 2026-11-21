@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from .desktop_control import command as desktop_command
 from .material import style_titlebar
 from .widgets import Select, Toggle, button, center_labels, dialog_header
 
@@ -218,7 +219,7 @@ class Voice(QObject):
                     auto
                     and not QApplication.activeModalWidget()
                     and self.main.worker is None
-                    and self.main.profile.model
+                    and (self.main.profile.model or desktop_command(self.draft_text()) is not None)
                 ):
                     if self.island_draft:
                         self.main.island.submit()

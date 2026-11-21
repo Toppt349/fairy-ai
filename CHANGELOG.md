@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — direct website shortcuts
+
+- Open named sites, explicit HTTPS links and YouTube searches in the Windows default browser directly from chat or dictation.
+- Use the existing launch permission and Offline guard. Voice auto-send accepts recognized commands without a configured chat model.
+
 ## 2026-11-21 — desktop tool awareness
 
 - Give chat models the current Windows permissions and Windows-MCP installation status. Route natural capability questions to the actual service.

@@ -2,6 +2,12 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Direct website shortcuts
+
+“เปิดยูทูป” and the other named shortcuts open their HTTPS destinations in the Windows default browser. A YouTube search goes to YouTube's own results page. Explicit HTTPS links also use the direct route. Start menu app commands continue to use the installed catalog. Website commands require the existing launch permission and respect Offline. Voice auto-send now dispatches recognized commands without a configured model.
+
+A real Qt chat opened the YouTube homepage and a YouTube search and both titles appeared in a browser window. The dispatch and chat completion took 0.39 and 0.31 seconds on this host, excluding page load. Controlled tests verified destinations, offline refusal and voice transcription dispatch without a model. The standard suite passed 74 tests with five opt-in checks skipped after rerunning separately from the browser probe. Ruff, format, pip and diff checks passed. Next, verify natural Thai spoken aliases through the physical microphone.
+
 ## Desktop capability context and Windows-MCP interruption handling
 
 Chat requests now supply the model with Fairy's current launch permission, desktop-control permission and whether the Windows-MCP launcher is installed. Natural questions such as “ควบคุมหน้าจอได้ไหม” are routed directly to the live service. This path works without a selected chat model.
