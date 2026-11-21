@@ -2,7 +2,23 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
 
-## Latest handoff — Windows-MCP acceptance on the real desktop (2026-11-21, Claude Code)
+## Latest handoff — one Windows-MCP process across desktop turns (2026-11-21, Claude Code)
+
+`DesktopHost` in `fairy/desktop_control.py` keeps one Windows-MCP process on a small background event-loop thread. Each Qt worker turn still runs in its own `asyncio.run` loop and talks to the session through a proxy. `execute`, pause and cancellation therefore stay in the worker loop unchanged. Every turn ends by releasing desktop control. After a clean turn, or a refusal or tool error that leaves the protocol in step, the process stays for 120 idle seconds. A cancelled, timed-out or closed-pipe turn closes the process, as before. Closing Fairy, the idle timer or revoking both Windows permissions in settings stops it. A kill-on-close job object ties the server tree to Fairy if Fairy is forced to exit.
+
+| Live turn in one Fairy process (real chat, isolated profile) | Before (new process per turn) | With the kept process |
+| --- | ---: | ---: |
+| Windows control status, first (cold) | — | 7.2 s (7.1 s initialize) |
+| Windows control status, second and third | ≥ 5.5 s | 0.07 s each |
+| เปิด Paint | 9.97 s | 4.54 s, then 4.10 s |
+
+The kept server interpreter measured 155 MiB working set and 156 ms CPU over 10 idle seconds (about 1.6% of one core), plus a 7 MiB console host and the 4.6 MiB uv launcher. After closing the window or calling `shutdown()`, every process in the tree had exited. The control log records `session started`, `session reused` and `session closed`. Two Paint windows from the measurement were closed afterwards.
+
+Checks: with `FAIRY_LM_MODEL`, `FAIRY_VOICE_FIXTURES`, `FAIRY_TEST_MICROPHONES` and `FAIRY_TEST_ASR_ROOT` set as below, **61 tests passed with none skipped**. The new tests cover reuse with a release per turn, discarding after cancellation or a closed pipe, keeping after a refusal, and the idle and revoke shutdowns. Each test turn runs in a fresh event loop, as in the worker. Ruff, format, `pip check` and `git diff --check` passed.
+
+**Next exact task.** With the user away from the keyboard, run "เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์". Move the physical mouse during the Ctrl+T step and confirm that Fairy stops with the takeover message and types nothing. Then send a second desktop command within two minutes and confirm that the kept session reports the user's takeover state rather than stale ownership.
+
+## Windows-MCP acceptance on the real desktop (2026-11-21, Claude Code)
 
 All live runs used the real Qt `MainWindow.send` path (main composer, plus the Island quick-chat path for Chrome), an isolated temporary profile and Windows-MCP 0.8.9 on Windows 11 build 26300 with two 1920×1080 monitors at 100%. The harness accepted the launch-only dialog on the user's behalf and recorded it. Keyboard permission (`desktop_control`) was enabled only in that temporary profile for the typing and switching turns. The user's installed profile was not modified. Separate UI Automation readouts, not Fairy's reply, confirmed each result.
 
@@ -34,7 +50,7 @@ All live runs used the real Qt `MainWindow.send` path (main composer, plus the I
 
 **Not verified here.** Takeover by physical input during an action and the Ctrl+Alt+Shift+Backspace hotkey were not exercised live in this session. The unit tests still cover lease release on cancel and the takeover block. The persona's English-question language choice, the voice items, mixed-DPI monitors (both monitors here run at 100%), Narrator, chime volume, authenticated search and hosted providers all need the user or authorized keys.
 
-**Next exact task.** With the user away from the keyboard, run "เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์" again, move the physical mouse during the Ctrl+T step and confirm that Fairy stops with the takeover message and types nothing. Then prototype one Windows-MCP process reused across consecutive desktop turns and compare it with the 5.5 s cold initialize.
+**Next task at the time.** The physical takeover check and Windows-MCP process reuse. Reuse is now done; see the latest handoff above.
 
 ## App launching (earlier handoff)
 

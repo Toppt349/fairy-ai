@@ -8,7 +8,7 @@ Work in `D:\FAIRY_AI`. Start with `git status --short --branch` and `git log -8 
 
 ### First milestone — verified 2026-11-21
 
-Launching Chrome, Calculator and Paint, rejecting the missing Edge, switching windows, and “เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์” passed through the real chat and Island with UI Automation evidence (see PROJECT_STATE.md). Remaining: interrupt a typing turn with physical input to confirm Windows-MCP takeover stops Fairy, then reuse one MCP process across turns to cut the ~5.5 s cold start. Never rely on a model's or a tool's success claim.
+Launching Chrome, Calculator and Paint, rejecting the missing Edge, switching windows, and “เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์” passed through the real chat and Island with UI Automation evidence (see PROJECT_STATE.md). One MCP process is now kept across turns for 120 idle seconds, and warm turns skip the 5–7 s start. Remaining: interrupt a typing turn with physical input to confirm Windows-MCP takeover stops Fairy, also on a kept session. Never rely on a model's or a tool's success claim.
 
 ### Continue the other work in testable milestones
 

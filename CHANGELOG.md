@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-21 — faster consecutive Windows commands
+
+- Keep one Windows-MCP process for two minutes after a desktop command. The next command skips the 5–7 second startup, and an app launch drops from about 10 to about 4 seconds. Fairy still releases desktop control after every command. Cancelled or failed commands close the process, as do closing Fairy and revoking Windows permissions.
+
 ## 2026-11-21 — verified Windows-MCP launching and Notepad typing
 
 - Launch only apps whose exact name is in the Windows Start menu. A missing app no longer fuzzy-matches another one, such as Microsoft Edge opening Microsoft Store.

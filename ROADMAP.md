@@ -14,7 +14,7 @@
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
-All supported launch targets and Notepad typing are verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. Next, interrupt a typing turn with physical input to confirm takeover, then reuse one MCP process across consecutive desktop turns.
+All supported launch targets and Notepad typing are verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. One MCP process is now kept for two idle minutes. Warm turns skip that start, and an app launch takes about 4 s. Next, interrupt a typing turn with physical input to confirm takeover, including on a kept session.
 
 The live GitHub-release route with local `gemma-3-4b-it` now answers Thai and English questions in 10–19 s with a saved, dated citation. Next for web research, run Brave and Tavily with authorized test keys and SearXNG with a configured instance on the same Thai and English corpus. Compare source relevance, duplicated reporting, publication dates, and behavior when a provider exhausts quota. Browser automation remains a separate milestone.
 

@@ -38,6 +38,7 @@ from .appearance import DARK, LIGHT, stylesheet
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import command as desktop_command
+from .desktop_control import shared as desktop_host
 from .island import FairyIsland
 from .mascot import eye_image
 from .material import apply_backdrop
@@ -384,6 +385,11 @@ class MainWindow(QWidget):
         elif route == "models" and self.worker is None:
             dialog = ModelBrowser(self)
             if dialog.exec():
+                if "1" not in (
+                    self.store.preference("desktop_control"),
+                    self.store.preference("desktop_launch"),
+                ):
+                    desktop_host.release_idle()
                 self.load_preferences()
                 self.refresh_language()
                 self.refresh_controls()
@@ -961,5 +967,6 @@ class MainWindow(QWidget):
         self.closing = True
         self.update_stream.stop()
         self.voice.stop()
+        desktop_host.shutdown()
         self.island.close()
         event.accept()

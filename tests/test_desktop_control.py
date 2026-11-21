@@ -1,13 +1,17 @@
 import asyncio
 import os
+import threading
+import time
 import unittest
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 from fairy.desktop_control import (
     MCP,
     Command,
     DesktopError,
+    DesktopHost,
     command,
     execute,
     focused_window,
@@ -262,3 +266,99 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         names = await start_menu_names()
         self.assertIsInstance(names, set)
         self.assertTrue(all(name == name.casefold() for name in names))
+
+
+class FakeSession(MCP):
+    def __init__(self, log):
+        super().__init__(SimpleNamespace(returncode=None))
+        self.tools = {"ControlStatus": {}, "App": {}}
+        self.log = log
+
+    async def call(self, tool, **arguments):
+        self.log.append((tool, arguments, threading.current_thread().name))
+        if tool == "ControlStatus":
+            return {"structuredContent": {"enabled": True, "state": "ready", "policy": "relaxed"}}
+        if tool == "App" and self.log[-1][1].get("name") == "slow":
+            await asyncio.Event().wait()
+        return content("Notepad launched.")
+
+
+class DesktopHostTests(unittest.TestCase):
+    def setUp(self):
+        self.log, self.opened, self.closed = [], [], []
+
+        async def opener():
+            self.opened.append(FakeSession(self.log))
+            return self.opened[-1]
+
+        async def closer(session):
+            session.process.returncode = 0
+            self.closed.append(session)
+
+        self.host = DesktopHost(idle=30, opener=opener, closer=closer)
+        self.addCleanup(self.host.shutdown)
+
+    def turn(self, prompt="เปิด Notepad"):
+        # The Qt worker runs every turn in a fresh event loop.
+        return asyncio.run(
+            execute(command(prompt), lambda _: None, connect=self.host.connection, apps=start_menu)
+        )
+
+    def releases(self):
+        return [entry for entry in self.log if entry[1] == {"release": True}]
+
+    def test_consecutive_turns_reuse_one_process_and_release_control_each_time(self):
+        self.assertEqual(self.turn(), ("desktop_opened_result", "Notepad"))
+        self.assertEqual(self.turn(), ("desktop_opened_result", "Notepad"))
+        self.assertEqual(len(self.opened), 1)
+        self.assertEqual(self.closed, [])
+        self.assertEqual(len(self.releases()), 2)
+        self.assertEqual({thread for *_, thread in self.log}, {"Fairy Windows-MCP"})
+        self.host.shutdown()
+        self.assertEqual(self.closed, self.opened)
+        self.assertIsNone(self.host.thread)
+
+    def test_cancelled_or_broken_turns_discard_the_process(self):
+        async def cancelled():
+            async with self.host.connection() as mcp:
+                task = asyncio.ensure_future(mcp.call("App", mode="launch", name="slow"))
+                await asyncio.sleep(0.05)
+                task.cancel()
+                await task
+
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(cancelled())
+        self.assertEqual(self.closed, self.opened[:1])
+
+        async def broken():
+            async with self.host.connection():
+                raise DesktopError("desktop_missing")
+
+        with self.assertRaises(DesktopError):
+            asyncio.run(broken())
+        self.assertEqual(self.closed, self.opened[:2])
+
+        async def refused():
+            async with self.host.connection():
+                raise DesktopError("desktop_takeover")
+
+        with self.assertRaises(DesktopError):
+            asyncio.run(refused())
+        self.turn()
+        self.assertEqual(len(self.opened), 3)
+        self.assertEqual(self.closed, self.opened[:2])
+
+    def test_idle_session_and_revoked_permission_close_the_process(self):
+        self.host.idle = 0.05
+        self.turn()
+        deadline = time.monotonic() + 2
+        while not self.closed and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.closed, self.opened)
+        self.host.idle = 30
+        self.turn()
+        self.host.release_idle()
+        deadline = time.monotonic() + 2
+        while len(self.closed) < 2 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.closed, self.opened)

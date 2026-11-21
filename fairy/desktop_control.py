@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 from contextlib import asynccontextmanager, suppress
 from ctypes import wintypes
 from dataclasses import dataclass
@@ -17,6 +18,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 LOG = logging.getLogger(__name__)
+SESSION_IDLE_SECONDS = 120
 TOOLS = {
     "App",
     "Click",
@@ -269,6 +271,7 @@ def matches(value, schema):
 class MCP:
     def __init__(self, process):
         self.process = process
+        self.job = None
         self.sequence = 0
         self.tools = {}
 
@@ -358,8 +361,7 @@ class MCP:
             raise DesktopError("desktop_takeover")
 
 
-@asynccontextmanager
-async def connection():
+async def open_session():
     path = launcher()
     if not path:
         raise DesktopError("desktop_missing")
@@ -379,24 +381,182 @@ async def connection():
         env={**os.environ, "ANONYMIZED_TELEMETRY": "false", "PYTHONUTF8": "1"},
     )
     session = MCP(process)
+    try:
+        # A kept session must not outlive Fairy, even after a forced exit.
+        from .local_asr import ProcessJob
+
+        session.job = ProcessJob()
+        session.job.attach(process._transport.get_extra_info("subprocess"))
+    except (OSError, AttributeError):
+        pass
     start_tool_log()
     try:
         await session.initialize()
+    except BaseException:
+        await close_session(session)
+        raise
+    return session
+
+
+async def close_session(session):
+    process = session.process
+    if process.returncode is None:
+        if "ControlStatus" in session.tools:
+            with suppress(Exception):
+                async with asyncio.timeout(1.5):
+                    await session.call("ControlStatus", release=True)
+        process.stdin.close()
+        try:
+            async with asyncio.timeout(2):
+                await process.wait()
+        except TimeoutError:
+            with suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+    if session.job is not None:
+        session.job.close()
+        session.job = None
+
+
+@asynccontextmanager
+async def connection():
+    session = await open_session()
+    try:
         yield session
     finally:
-        if process.returncode is None:
-            if "ControlStatus" in session.tools:
-                with suppress(Exception):
-                    async with asyncio.timeout(1.5):
-                        await session.call("ControlStatus", release=True)
-            process.stdin.close()
+        await close_session(session)
+
+
+class Remote:
+    """A turn's view of the kept session; each request runs on the session's own loop."""
+
+    def __init__(self, host, session):
+        self.host, self.session, self.tools = host, session, session.tools
+
+    async def call(self, tool, **arguments):
+        return await self.host.run(self.session.call(tool, **arguments))
+
+    async def status(self, **kwargs):
+        return await self.host.run(self.session.status(**kwargs))
+
+
+class DesktopHost:
+    """Keep one Windows-MCP process between desktop turns.
+
+    Each turn still releases desktop control when it ends. A cancelled, timed-out or broken
+    turn discards the process, as the per-turn connection did, because a request may still be
+    running in the server.
+    """
+
+    def __init__(self, idle=SESSION_IDLE_SECONDS, *, opener=open_session, closer=close_session):
+        self.idle, self.opener, self.closer = idle, opener, closer
+        self.guard = threading.Lock()
+        self.loop = self.thread = None
+        self.session = self.expiry = None
+        self.active = False
+
+    def host_loop(self):
+        with self.guard:
+            if self.loop is None:
+                self.loop = asyncio.new_event_loop()
+                self.thread = threading.Thread(
+                    target=self.loop.run_forever, name="Fairy Windows-MCP", daemon=True
+                )
+                self.thread.start()
+            return self.loop
+
+    async def run(self, coroutine):
+        return await asyncio.wrap_future(
+            asyncio.run_coroutine_threadsafe(coroutine, self.host_loop())
+        )
+
+    async def acquire(self):
+        if self.expiry is not None:
+            self.expiry.cancel()
+            self.expiry = None
+        if self.active:
+            # The app runs one desktop turn at a time; never interleave two on one pipe.
+            return await self.opener(), False
+        self.active = True
+        try:
+            if self.session is not None and self.session.process.returncode is None:
+                LOG.info("Windows-MCP session reused")
+            else:
+                self.session = None
+                self.session = await self.opener()
+                LOG.info("Windows-MCP session started")
+        except BaseException:
+            self.active = False
+            raise
+        return self.session, True
+
+    async def finish(self, session, shared, keep):
+        if not shared:
+            await self.closer(session)
+            return
+        self.active = False
+        if keep and session.process.returncode is None and "ControlStatus" in session.tools:
             try:
-                async with asyncio.timeout(2):
-                    await process.wait()
-            except TimeoutError:
-                with suppress(ProcessLookupError):
-                    process.kill()
-                await process.wait()
+                async with asyncio.timeout(1.5):
+                    await session.call("ControlStatus", release=True)
+            except Exception:
+                keep = False
+        else:
+            keep = False
+        if keep:
+            loop = asyncio.get_running_loop()
+            self.expiry = loop.call_later(self.idle, lambda: loop.create_task(self.expire()))
+        else:
+            await self.drop()
+
+    async def expire(self):
+        if not self.active:
+            await self.drop()
+
+    async def drop(self):
+        if self.expiry is not None:
+            self.expiry.cancel()
+            self.expiry = None
+        session, self.session = self.session, None
+        if session is not None:
+            await self.closer(session)
+            LOG.info("Windows-MCP session closed")
+
+    @asynccontextmanager
+    async def connection(self):
+        session, shared = await self.run(self.acquire())
+        keep = False
+        try:
+            yield Remote(self, session)
+            keep = True
+        except DesktopError as error:
+            # Refusals and tool errors leave the protocol in step; a closed pipe does not.
+            keep = error.reason != "desktop_missing"
+            raise
+        finally:
+            await self.run(self.finish(session, shared, keep))
+
+    def release_idle(self):
+        with self.guard:
+            loop = self.loop
+        if loop is not None:
+            asyncio.run_coroutine_threadsafe(self.expire(), loop)
+
+    def shutdown(self, timeout=5.0):
+        with self.guard:
+            loop, thread = self.loop, self.thread
+            self.loop = self.thread = None
+        if loop is None:
+            return
+        with suppress(Exception):
+            asyncio.run_coroutine_threadsafe(self.drop(), loop).result(timeout)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(timeout)
+        if not thread.is_alive():
+            loop.close()
+
+
+shared = DesktopHost()
 
 
 def text_content(result):
@@ -468,7 +628,7 @@ async def execute(
     plan,
     notify,
     *,
-    connect=connection,
+    connect=shared.connection,
     pause=None,
     apps=start_menu_names,
     read_editor=notepad_state,
