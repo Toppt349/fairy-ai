@@ -305,6 +305,7 @@ class Agent:
         launcher=None,
         displays=None,
         cursor=None,
+        progress=None,
     ):
         self.goal = goal
         self.provider = provider
@@ -327,6 +328,8 @@ class Agent:
         self.allowed = []
         # cursor(kind, x, y): draws Fairy's AI pointer; kinds glide, click, press, release, hide.
         self.cursor = cursor
+        # progress(text, step, total): what Fairy is about to do, for the island.
+        self.progress = progress
 
     async def ask(self, history):
         messages = [Message(role, text, images=tuple(pictures)) for role, text, pictures in history]
@@ -502,6 +505,8 @@ class Agent:
                         note = "The next screenshot shows that area enlarged, with its own grid."
                     history.append(["user", f"Result: {note}", ()])
                     continue
+                if self.progress is not None:
+                    self.progress(label(step, elements), len(self.log) + 1, MAX_STEPS)
                 outcome = await self.act(mcp, step, elements, front)
                 self.log.append(label(step, elements))
                 history.append(["user", f"Result: {outcome}", ()])
@@ -763,7 +768,7 @@ class Agent:
 
 
 async def run_agent(
-    goal, provider, notify, *, pause=None, offline=False, displays=None, cursor=None
+    goal, provider, notify, *, pause=None, offline=False, displays=None, cursor=None, progress=None
 ):
     try:
         return await Agent(
@@ -774,6 +779,7 @@ async def run_agent(
             offline=offline,
             displays=displays,
             cursor=cursor,
+            progress=progress,
         ).run()
     except ControlError:
         raise

@@ -77,10 +77,20 @@ Examples:
 "ค้นหา lofi ใน youtube ให้หน่อย" -> CONTROL"""
 
 
+ALERTS = {
+    "desktop_agent_risky": "risky",
+    "desktop_agent_stuck": "stuck",
+    "desktop_agent_limit": "stuck",
+    "desktop_agent_bad_reply": "stuck",
+}
+
+
 class ChatWorker(RequestWorker):
     delta = Signal(str)
     research_step = Signal(str)
     cursor_event = Signal(str, int, int)
+    progress = Signal(str, int, int)
+    detail = Signal(str)
 
     def __init__(
         self,
@@ -96,6 +106,8 @@ class ChatWorker(RequestWorker):
         screen_ok=True,
     ) -> None:
         self.screen_ok = screen_ok
+        # Set when a screen-control turn stopped and needs the user: "risky" or "stuck".
+        self.alert = ""
         self.offline = offline
         self.displays = displays
         self.pointer = pointer
@@ -135,6 +147,7 @@ class ChatWorker(RequestWorker):
                         offline=self.offline,
                         displays=self.displays,
                         cursor=self.cursor_event.emit if self.pointer else None,
+                        progress=self.progress.emit,
                     )
                 else:
                     key, value = await execute(
@@ -145,6 +158,7 @@ class ChatWorker(RequestWorker):
                     value = ""
                 text = strings(key, value=value)
             except DesktopError as error:
+                self.alert = ALERTS.get(error.reason, "")
                 text = strings(error.reason, value=error.value)
             self.parts.append(text)
             self.delta.emit(text)
@@ -192,7 +206,7 @@ class ChatWorker(RequestWorker):
             self.research_step.emit("web_classify")
             if not await self.needs_evidence(provider, prompt):
                 return context
-        sources = await engine.run(prompt, mode, self.research_step.emit, budget)
+        sources = await engine.run(prompt, mode, self.research_step.emit, budget, self.detail.emit)
         self.sources = tuple((item.title, item.url, item.date, item.date_kind) for item in sources)
         if sources:
             self.research_step.emit("web_compare" if len(sources) > 1 else "web_ready")

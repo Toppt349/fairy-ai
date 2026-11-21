@@ -6,7 +6,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, QPoint, Qt
@@ -250,7 +251,8 @@ class DesktopTests(unittest.TestCase):
         island = window.island
         dots = island.activity_dots
         window.voice.set_state("armed")
-        self.assertEqual(island.summary.text(), window.t("idle"))
+        # While the microphone only waits for the name, the pill says so instead of "ready".
+        self.assertEqual(island.summary.text(), window.t("mic_armed"))
         self.assertEqual(window.mic_status.text(), window.t("mic_armed"))
         self.assertFalse(dots.isVisible())
 
@@ -964,6 +966,114 @@ class DesktopTests(unittest.TestCase):
             voice.finished()
             write.assert_called_once_with("arm")
         voice.process = None
+
+    def test_island_shows_live_steps_progress_and_the_stop_key_during_screen_control(self):
+        from fairy import desktop_control
+
+        window = self.window()
+        island = window.island
+        with patch.object(desktop_control, "STOP_KEYS", "Ctrl + Alt + X"):
+            window.worker = SimpleNamespace(desktop=object(), desktop_paused=False, cancel=Mock())
+            self.addCleanup(setattr, window, "worker", None)
+            island.set_progress("คลิก “Search”", 3, 14)
+            self.assertIn("3/14", island.summary.text())
+            self.assertEqual(island.step, (3, 14))
+            self.assertEqual(island.wide.target, 64.0)
+            island.show_model_line()
+            self.assertIn("Ctrl + Alt + X", island.model_text)
+            island.update()
+            window.worker = None
+            island.clear_live()
+            self.assertEqual((island.live, island.step, island.wide.target), ("", (0, 0), 0.0))
+
+    def test_island_keeps_a_step_that_needs_the_user_open_until_they_look(self):
+        window = self.window()
+        island = window.island
+        island.set_attention("risky")
+        self.assertEqual(island.summary.text(), window.t("island_attention_risky"))
+        self.assertTrue(island.reply_peek and island.expanded)
+        self.assertFalse(island.reply_timer.isActive())
+        island.expand(False)
+        self.assertEqual(island.attention, "")
+
+    def test_island_quick_actions_change_real_settings(self):
+        window = self.window()
+        island = window.island
+        self.assertFalse(island.q_control.isChecked())
+        self.assertTrue(island.q_web.isChecked())
+        island.q_control.click()
+        self.assertEqual(self.store.preference("desktop_control"), "1")
+        self.assertTrue(island.q_control.isChecked())
+        island.q_control.click()
+        self.assertEqual(self.store.preference("desktop_control"), "0")
+        island.q_web.click()
+        self.assertEqual(self.store.preference("web_mode"), "offline")
+        self.assertFalse(island.q_web.isChecked())
+        island.q_web.click()
+        self.assertEqual(self.store.preference("web_mode"), "auto")
+        with patch.object(window.voice, "start") as start:
+            island.q_mic.click()
+            start.assert_called_once_with(True)
+        with patch.object(window, "navigate") as navigate, patch.object(island, "open_chat"):
+            island.q_models.click()
+            navigate.assert_called_once_with("models")
+        window.worker = SimpleNamespace(desktop=None, desktop_paused=False, cancel=Mock())
+        self.addCleanup(setattr, window, "worker", None)
+        island.sync()
+        self.assertFalse(any(chip.isEnabled() for chip in island.quick_buttons))
+
+    def test_island_shows_the_microphone_wait_level_and_a_wake_pulse(self):
+        window = self.window()
+        island = window.island
+        voice = window.voice
+        voice.armed = True
+        voice.set_state("listening")
+        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=12))
+        voice.listening_since -= 5
+        island.sync()
+        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=7))
+        voice.handle_event("level", "0.8")
+        self.assertAlmostEqual(island.activity_dots.level, 0.8)
+        island.activity_dots.grab()  # Paints the level bars without error
+        with patch.object(island.eye, "react") as react:
+            voice.handle_event("wake", "")
+            react.assert_called_with("wake")
+        voice.listening_since -= 20
+        self.assertEqual(voice.seconds_left(), 0)
+
+    def test_the_latest_reply_can_be_copied_from_the_island(self):
+        from PySide6.QtWidgets import QApplication
+
+        window = self.window()
+        island = window.island
+        island.append_reply("คำตอบทดสอบ")
+        island.reply_copy.click()
+        self.assertEqual(QApplication.clipboard().text(), "คำตอบทดสอบ")
+        self.assertEqual(island.reply_copy.text(), window.t("island_copied"))
+
+    def test_steps_and_alerts_from_the_agent_reach_the_island(self):
+        from fairy.desktop_control import DesktopError
+
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        self.store.set_preference("desktop_control", "1")
+        window = self.window()
+        seen = []
+
+        async def risky(goal, provider, notify, **options):
+            options["progress"]("คลิก “Pay”", 2, 14)
+            raise DesktopError("desktop_agent_risky", "ขั้นที่หยุด")
+
+        with (
+            patch("fairy.worker.run_agent", new=risky),
+            patch.object(window.island, "set_progress", side_effect=lambda *a: seen.append(a)),
+        ):
+            self.assertTrue(window.send(quick_prompt="กดเปิดช่อง Mister Beat ใน YouTube"))
+            until(lambda: window.worker is None)
+        self.assertEqual(seen, [("คลิก “Pay”", 2, 14)])
+        self.assertEqual(window.island.attention, "risky")
+        self.assertEqual(window.island.live, "")
 
     def test_free_form_screen_request_goes_to_the_agent_not_to_chat(self):
         self.store.save_settings(

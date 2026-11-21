@@ -212,6 +212,29 @@ class KeylessSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("web_search", status)
         self.assertIn("web_read", status)
 
+    async def test_progress_names_the_page_being_read(self):
+        real_client = httpx.AsyncClient
+
+        def transport(request):
+            return httpx.Response(200, text=self.PAGE, headers={"content-type": "text/html"})
+
+        def fake_client(**kwargs):
+            return real_client(transport=httpx.MockTransport(transport), **kwargs)
+
+        async def page(url):
+            return Source(url, url, "ข้อมูลเรื่องกาแฟคั่วอ่อน " + url)
+
+        reported = []
+        with (
+            patch("fairy.research.httpx.AsyncClient", fake_client),
+            patch("fairy.research.read_public", side_effect=page),
+        ):
+            await Research().run(
+                "ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย", "auto", lambda _: None, 16, reported.append
+            )
+        self.assertTrue(reported)
+        self.assertRegex(reported[-1], r"^\d+/\d+ · (example\.org|example\.net)$")
+
     def test_the_model_is_told_todays_date_so_it_need_not_search_for_it(self):
         from datetime import datetime, timedelta, timezone
 

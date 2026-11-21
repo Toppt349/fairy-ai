@@ -22,6 +22,7 @@ DEFAULT_ENDPOINTS = {
     Provider.CLAUDE: "https://api.anthropic.com/v1",
     Provider.COMPATIBLE: "",
 }
+LISTEN_WINDOW = 12  # Seconds Fairy waits for a request after hearing its name
 CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GEMINI, Provider.CLAUDE})
 LOOPBACK = {"127.0.0.1", "::1"}
 

@@ -1205,6 +1205,8 @@ class MainWindow(QWidget):
             screen_ok=profile is None or profile.local or profile.endpoint in self.screen_consents,
             pointer=self.store.preference("desktop_cursor", "1") == "1",
         )
+        self.worker.progress.connect(self.island.set_progress)
+        self.worker.detail.connect(self.island.set_detail)
         if self.worker.pointer:
             if self.ai_cursor is None:
                 self.ai_cursor = AICursor(accent=self.colors.accent, violet=self.colors.violet)
@@ -1364,11 +1366,16 @@ class MainWindow(QWidget):
     def request_finished(self) -> None:
         if self.closing:
             return
+        alert = ""
         if self.worker is not None:
+            alert = getattr(self.worker, "alert", "")
             self.worker.deleteLater()
             self.worker = None
         self.motion_enabled = self.quality != "Eco" and self.store.preference("motion", "1") == "1"
         self.voice.finished()
+        self.island.clear_live()
+        if alert:
+            self.island.set_attention(alert)
         self.island.sync()
         self.island.eye.start_motion()
         self.refresh_controls()
@@ -1387,6 +1394,33 @@ class MainWindow(QWidget):
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertBlock()
         cursor.insertImage(picture)
+
+    def toggle_mic(self) -> None:
+        """Quick action: open the microphone to wait for the name, or close it."""
+        if self.voice.process and self.voice.armed:
+            self.voice.stop()
+        else:
+            self.voice.start(True)
+        self.island.sync()
+
+    def toggle_desktop_control(self) -> None:
+        """Quick action: allow or forbid screen control without opening Settings."""
+        enabled = self.store.preference("desktop_control") != "1"
+        self.store.set_preference("desktop_control", "1" if enabled else "0")
+        if not enabled and self.store.preference("desktop_launch") != "1":
+            desktop_host.release_idle()
+        self.load_preferences()
+        self.refresh_controls()
+        self.refresh_dashboard()
+        self.island.sync()
+
+    def toggle_web(self) -> None:
+        """Quick action: switch between searching the web and staying offline."""
+        offline = self.store.preference("web_mode", "auto") != "offline"
+        self.store.set_preference("web_mode", "offline" if offline else "auto")
+        self.refresh_controls()
+        self.refresh_dashboard()
+        self.island.sync()
 
     def stop_response(self) -> None:
         if self.worker is not None:

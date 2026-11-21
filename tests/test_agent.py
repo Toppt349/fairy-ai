@@ -502,6 +502,24 @@ class DisplayAndPointerTests(unittest.TestCase):
             ],
         )
 
+    def test_each_step_is_reported_with_its_number_before_it_runs(self):
+        steps = []
+        model = FakeModel(
+            '{"do":"click","id":2}', '{"do":"key","keys":"tab"}', '{"do":"done","say":"ok"}'
+        )
+
+        @asynccontextmanager
+        async def connect():
+            yield FakeDesktop()
+
+        agent_run = Agent(
+            "go", model, lambda _: None, connect=connect, progress=lambda *a: steps.append(a)
+        )
+        asyncio.run(agent_run.run())
+        self.assertEqual(
+            steps, [("คลิก “Search button”", 1, agent.MAX_STEPS), ("กดปุ่ม tab", 2, agent.MAX_STEPS)]
+        )
+
     def test_without_a_pointer_nothing_waits_or_draws(self):
         desktop = FakeDesktop()
         self.run_agent(FakeModel('{"do":"click","id":2}', '{"do":"done"}'), desktop)

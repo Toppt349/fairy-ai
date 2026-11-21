@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import desktop_control as control
 from .appearance import stylesheet
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
@@ -52,6 +53,9 @@ from .widgets import append_sources, button, enable_source_links, label
 COLLAPSED_WIDTH = 208
 EXPANDED_WIDTH = 384
 ENTRY_HEIGHT = 38
+QUICK_HEIGHT = 28
+QUICK_ROW = QUICK_HEIGHT + 7  # Height of the quick-action chips plus the gap above them
+LIVE_EXTRA = 64  # Extra pill width while Fairy shows what it is doing
 HEADER_HEIGHT = 44
 CORNER_RADIUS = 21
 HOVER_MARGIN = 8
@@ -203,6 +207,7 @@ class ActivityDots(QWidget):
         self.setFixedSize(36, 24)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.step = 0
+        self.level = 0.0
         self.thinking = False
         self.clock = QElapsedTimer()
         self.timer = QTimer(self, interval=85)
@@ -233,6 +238,10 @@ class ActivityDots(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
+        voice = getattr(self.island.main, "voice", None)
+        if voice is not None and voice.state == "listening" and not self.island.main.worker:
+            self.paint_level(painter)
+            return
         if self.thinking:
             self.paint_thought(painter)
             return
@@ -242,6 +251,17 @@ class ActivityDots(QWidget):
             ink.setAlpha(90 + 24 * max(0, 6 - min(distance, 12 - distance)))
             painter.setBrush(ink)
             painter.drawEllipse(QRectF(8 + index * 7, 10, 4, 4))
+
+    def paint_level(self, painter):
+        """Four bars that follow the real microphone level, so the user sees Fairy hearing them."""
+        shape = (0.55, 1.0, 0.8, 0.45)
+        for index, weight in enumerate(shape):
+            wobble = 0.82 + 0.18 * sin((self.step + index * 3) / 12 * tau)
+            height = 3 + 17 * min(1.0, self.level * weight * wobble * 1.6)
+            ink = QColor(self.island.main.colors.accent)
+            ink.setAlpha(150 + round(90 * min(1.0, self.level * 2)))
+            painter.setBrush(ink)
+            painter.drawRoundedRect(QRectF(6 + index * 7, 12 - height / 2, 4, height), 2, 2)
 
     def paint_thought(self, painter):
         colors = self.island.main.colors
@@ -311,6 +331,7 @@ class FairyIsland(QWidget):
         # Press compression overshoots a little on release, like a soft bubble.
         self.squish = Spring(720, 25, tolerance=0.002)
         self.glow = Spring(260, 27, tolerance=0.004)
+        self.wide = Spring(380, 30, tolerance=0.09)
         self.bud = Spring(330, 19, tolerance=0.003)
         self.springs = (
             self.opening,
@@ -319,6 +340,7 @@ class FairyIsland(QWidget):
             self.squish,
             self.glow,
             self.bud,
+            self.wide,
         )
         self.align = 1
         self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
@@ -331,6 +353,12 @@ class FairyIsland(QWidget):
         self.task_tick = QTimer(self, interval=1000)
         self.task_tick.timeout.connect(self.show_model_line)
         self.model_text = ""
+        # What Fairy is doing right now, shown on the pill: a step line, progress and alerts.
+        self.live = ""
+        self.step = (0, 0)
+        self.attention = ""
+        self.mic_tick = QTimer(self, interval=500)
+        self.mic_tick.timeout.connect(self.sync)
         self.motion = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self.clock = QElapsedTimer()
         self.motion.timeout.connect(self.advance_motion)
@@ -408,13 +436,42 @@ class FairyIsland(QWidget):
         self.open_main.clicked.connect(self.open_chat)
         row.addWidget(self.open_main)
         details.addLayout(row)
+        quick = QHBoxLayout()
+        quick.setSpacing(6)
+        self.quick_buttons = []
+        for name, checkable, action in (
+            ("q_mic", True, lambda: self.main.toggle_mic()),
+            ("q_control", True, lambda: self.main.toggle_desktop_control()),
+            ("q_web", True, lambda: self.main.toggle_web()),
+            ("q_models", False, lambda: self.open_models()),
+        ):
+            chip = button("", quick=True)
+            chip.setCheckable(checkable)
+            chip.setFixedHeight(QUICK_HEIGHT)
+            chip.clicked.connect(lambda _=False, run=action: run())
+            setattr(self, name, chip)
+            self.quick_buttons.append(chip)
+            quick.addWidget(chip)
+        quick.addStretch()
+        details.addLayout(quick)
         self.reply_card = ReplyCard(main)
         reply_layout = QVBoxLayout(self.reply_card)
         reply_layout.setContentsMargins(14, 10, 11, 11)
         reply_layout.setSpacing(4)
+        header = QHBoxLayout()
+        header.setSpacing(6)
         self.reply_title = label("")
         self.reply_title.setObjectName("islandReplyTitle")
-        reply_layout.addWidget(self.reply_title)
+        header.addWidget(self.reply_title, 1)
+        self.reply_copy = button("", quick=True)
+        self.reply_copy.setFixedHeight(22)
+        self.reply_copy.clicked.connect(self.copy_reply)
+        header.addWidget(self.reply_copy)
+        self.reply_chat = button("", quick=True)
+        self.reply_chat.setFixedHeight(22)
+        self.reply_chat.clicked.connect(self.open_chat)
+        header.addWidget(self.reply_chat)
+        reply_layout.addLayout(header)
         self.reply = ReplyBrowser()
         self.reply.setObjectName("islandReplyBody")
         self.reply.setOpenLinks(False)
@@ -428,16 +485,19 @@ class FairyIsland(QWidget):
         self.reply_card.hide()
         details.addWidget(self.reply_card)
         self.details.hide()
-        for control in (
+        for tracked in (
             self.mic,
             self.entry,
             self.pause,
             self.action,
             self.open_main,
+            self.reply_copy,
+            self.reply_chat,
+            *self.quick_buttons,
             self.reply.viewport(),
         ):
-            control.setMouseTracking(True)
-            control.installEventFilter(self)
+            tracked.setMouseTracking(True)
+            tracked.installEventFilter(self)
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
         self.watch = QTimer(self, interval=1200)
         self.watch.timeout.connect(self.check_fullscreen)
@@ -513,6 +573,24 @@ class FairyIsland(QWidget):
             and not self.main.worker
         ):
             status = t("mic_" + voice.state)
+        if voice and not self.main.worker:
+            left = voice.seconds_left()
+            if left is not None:
+                status = t("mic_countdown", seconds=left)
+            elif voice.state == "armed" and self.state == "idle":
+                status = t("mic_armed")
+        if self.main.worker and self.live:
+            done, total = self.step
+            # The count comes first so a long step name is the part that gets shortened.
+            status = (f"{done}/{total} · " if total else "") + self.live
+        if self.attention:
+            status = t("island_attention_" + self.attention)
+        # The mic window counts down in whole seconds, so refresh twice a second while it runs.
+        if voice and voice.seconds_left() is not None and self.isVisible():
+            self.mic_tick.start()
+        else:
+            self.mic_tick.stop()
+        self.set_wide(LIVE_EXTRA if (self.main.worker and self.live) or self.attention else 0)
         self.activity_dots.sync(
             self.state
             in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
@@ -520,7 +598,11 @@ class FairyIsland(QWidget):
             or (voice is not None and voice.state in ("listening", "transcribing")),
             thinking=self.state == "waiting",
         )
-        self.summary.setText(status)
+        self.summary.setText(
+            self.summary.fontMetrics().elidedText(
+                status, Qt.TextElideMode.ElideRight, max(40, self.summary.width() - 62)
+            )
+        )
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
         model = (
@@ -558,6 +640,21 @@ class FairyIsland(QWidget):
         self.mic.setToolTip(t("voice_hold") + " · " + mic_state)
         self.mic.setAccessibleName(t("voice_talk") + " · " + mic_state)
         self.mic.setEnabled(self.main.worker is None)
+        idle = self.main.worker is None
+        store = self.main.store
+        for chip, text, checked in (
+            (self.q_mic, "island_q_mic", mic_on),
+            (self.q_control, "island_q_control", store.preference("desktop_control") == "1"),
+            (self.q_web, "island_q_web", store.preference("web_mode", "auto") != "offline"),
+            (self.q_models, "island_q_models", False),
+        ):
+            chip.setText(t(text))
+            chip.setAccessibleName(t(text))
+            if chip.isCheckable():
+                chip.setChecked(checked)
+            chip.setEnabled(idle)
+        self.reply_copy.setText(t("island_copy"))
+        self.reply_chat.setText(t("chat"))
         self.entry.setPlaceholderText(
             voice.greeting() if voice and voice.state == "listening" else t("prompt")
         )
@@ -592,7 +689,58 @@ class FairyIsland(QWidget):
         self.reply.setAccessibleName(t("island_latest_reply"))
         self.update()
 
+    def set_progress(self, text, number, total):
+        """What Fairy is about to do on the PC, with the step number out of the allowed steps."""
+        self.live, self.step = text, (number, total)
+        self.sync()
+        self.update()
+
+    def set_detail(self, text):
+        """Progress of the web search: the page being read and how many are done."""
+        self.live, self.step = f"{self.main.t('web_read')} {text}", (0, 0)
+        self.sync()
+
+    def clear_live(self):
+        self.live, self.step = "", (0, 0)
+        self.sync()
+        self.update()
+
+    def set_level(self, value):
+        self.activity_dots.level = max(value, self.activity_dots.level * 0.55)
+        self.activity_dots.update()
+
+    def set_attention(self, kind):
+        """Keep the pill open on a step that needs the user, until they look at it."""
+        self.attention = kind
+        self.eye.react("error")
+        self.sync()
+        if self.isVisible():
+            self.reply_timer.stop()
+            self.reply_peek = True
+            self.expand(True)
+            self.reply_peek = True
+
+    def copy_reply(self):
+        QApplication.clipboard().setText(plain(self.reply.toPlainText()))
+        self.reply_copy.setText(self.main.t("island_copied"))
+        QTimer.singleShot(1300, lambda: self.reply_copy.setText(self.main.t("island_copy")))
+
+    def open_models(self):
+        self.open_chat()
+        self.main.navigate("models")
+
+    def set_wide(self, extra):
+        if self.wide.target == float(extra):
+            return
+        self.wide.target = float(extra)
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.wide.snap(float(extra))
+            self.place(self.phase)
+
     def begin_reply(self):
+        self.attention = ""
         self.reply.source_urls.clear()
         self.stop_reply_finish()
         self.expand(False)
@@ -707,6 +855,8 @@ class FairyIsland(QWidget):
         if self.main.worker is not None and self.task_clock.isValid():
             seconds = self.task_clock.elapsed() // 1000
             text = f"{text} · {self.main.t('island_elapsed', seconds=seconds)}"
+            if self.main.worker.desktop and control.STOP_KEYS:
+                text += " · " + self.main.t("island_stop_key", keys=control.STOP_KEYS)
         self.model_text = text
         self.fit_model()
 
@@ -788,6 +938,7 @@ class FairyIsland(QWidget):
         if expanded:
             self.dismissed_cursor = None
         else:
+            self.attention = ""
             cursor = QCursor.pos()
             self.dismissed_cursor = cursor if self.isVisible() and self.hit(cursor) else None
             self.reply_timer.stop()
@@ -810,12 +961,17 @@ class FairyIsland(QWidget):
         stretch = abs(self.offset_x.value) * 0.17 - pull * 0.16
         base_height = (
             HEADER_HEIGHT
-            + phase * (ENTRY_HEIGHT + 30 + self.reply_motion.currentValue())
+            + phase * (ENTRY_HEIGHT + QUICK_ROW + 30 + self.reply_motion.currentValue())
             + pull * 0.20
         )
         press = self.squish.value
         width = round(
-            (COLLAPSED_WIDTH + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)) * self.scale
+            (
+                COLLAPSED_WIDTH
+                + self.wide.value * (1 - phase)
+                + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)
+            )
+            * self.scale
             + stretch
             - SQUISH_WIDTH * press
         )
@@ -865,6 +1021,7 @@ class FairyIsland(QWidget):
             57 + round(5 * (1 - phase)),
             final_width - 32,
             ENTRY_HEIGHT
+            + QUICK_ROW
             + (
                 0
                 if self.reply_card.isHidden()
@@ -1116,6 +1273,20 @@ class FairyIsland(QWidget):
                 p.restore()
         p.setPen(QPen(edge, 1))
         p.drawPath(shape)
+        done, total = self.step
+        if total and self.main.worker is not None and self.phase < 0.78:
+            y = self.pill.top() + min(self.pill.height(), HEADER_HEIGHT) - 4
+            start, end = self.pill.left() + 24, self.pill.right() - 24
+            track = QColor(colors.line)
+            track.setAlpha(120)
+            p.setPen(QPen(track, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(QPointF(start, y), QPointF(end, y))
+            fill_color = QColor(colors.accent)
+            fill_color.setAlpha(215)
+            p.setPen(QPen(fill_color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(
+                QPointF(start, y), QPointF(start + (end - start) * min(1.0, done / total), y)
+            )
         if self.phase < 0.78 and self.activity_dots.isHidden():
             ink = QColor(colors.muted)
             ink.setAlpha(165)

@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from array import array
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Full, Queue
 from threading import Event, Thread
@@ -10,11 +11,10 @@ from time import monotonic
 
 import httpx
 
+from .core import LISTEN_WINDOW
 from .local_asr import LocalASR
 from .voice_audio import junk_transcript, mostly_rumble
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
-
-LISTEN_WINDOW = 12  # Seconds to wait for a request once Fairy has woken up
 
 
 def emit(event, value=""):
@@ -31,6 +31,7 @@ class Conversation:
         # The user's own way of saying the name, if they taught it to Fairy.
         self.personal = PersonalWake.load() if self.armed else None
         self.samples = []
+        self.next_level = 0.0
         # After a spoken greeting the user answers; after a spoken reply Fairy goes back to waiting.
         self.after_speech = "listening"
         self.executor = ThreadPoolExecutor(max_workers=1)
@@ -181,6 +182,7 @@ class Conversation:
             self.enter(self.mode if self.mode != "speaking" else "listening")
             self.notify("notice", "voice_overflow")
             return
+        self.report_level(block)
         data = self.endpoint.process(block)
         if data:
             self.quiet_frames = 0
@@ -216,6 +218,16 @@ class Conversation:
             self.partial_job = self.executor.submit(
                 self.decode, bytes(self.audio), self.generation, True
             )
+
+    def report_level(self, block):
+        """Tell the island how loud the room is while Fairy is listening for a request."""
+        if self.mode != "listening" or monotonic() < self.next_level:
+            return
+        self.next_level = monotonic() + 0.1
+        samples = array("h", block)
+        if samples:
+            rms = (sum(s * s for s in samples) / len(samples)) ** 0.5
+            self.notify("level", round(min(1.0, rms / 5000), 2))
 
     def take_sample(self, pcm):
         """One spoken sample of the name while the user is teaching it to Fairy."""

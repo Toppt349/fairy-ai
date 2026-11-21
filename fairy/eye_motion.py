@@ -227,6 +227,10 @@ class AnimatedEye(QWidget):
             self.pop.velocity += 2.8
         elif kind == "error":
             self.shake.velocity += 2.4
+        elif kind == "wake":
+            # The name was heard: a quick lift and widening, like looking up.
+            self.pop.velocity += 2.2
+            self.dilate.velocity += 1.4
         self.drive_reactions()
 
     def drive_reactions(self):

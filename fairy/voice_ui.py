@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from .core import LISTEN_WINDOW
 from .desktop_control import command as desktop_command
 from .material import style_titlebar
 from .widgets import Select, Toggle, button, center_labels, dialog_header
@@ -43,6 +44,7 @@ class Voice(QObject):
         self.read_only = False
         self.start_queue = []
         self.calibration_listener = None
+        self.listening_since = 0.0
         self.pressed_at = 0
         self.original = self.preview = None
         self.island_draft = False
@@ -64,7 +66,15 @@ class Voice(QObject):
         self.main.talk.setToolTip(t("voice_hold"))
         self.main.island.sync()
 
+    def seconds_left(self):
+        """Seconds of the short window left for the request after the name, or None."""
+        if self.state != "listening" or not self.armed:
+            return None
+        return max(0, LISTEN_WINDOW - int(monotonic() - self.listening_since))
+
     def set_state(self, state):
+        if state == "listening" and self.state != "listening":
+            self.listening_since = monotonic()
         self.state = state
         self.sync()
         if state in ("listening", "speaking"):
@@ -189,7 +199,11 @@ class Voice(QObject):
             pending = self.pending
             self.start(True)
             self.pending = pending
+        elif event == "level":
+            self.main.island.set_level(float(value))
         elif event == "wake":
+            self.main.island.eye.react("wake")
+            self.main.hero.eye.react("wake")
             self.cancel_draft()
             self.island_draft = self.main.island.isVisible() and not self.main.input.toPlainText()
             greeting = self.greeting()

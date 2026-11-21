@@ -2,6 +2,19 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Island: live steps, mic state, quick actions, alerts; more search engines (2026-11-22, Claude Code)
+
+**Island** (every item shows real data, none is decoration)
+1. *Live steps while controlling the PC.* The pill widens and reads "3/14 · คลิก “Search button”", with a thin progress line along its bottom edge. Expanded, the model line adds "Windows-MCP · 12 s · Stop: Ctrl + Alt + X". The agent reports each step just before it runs.
+2. *Microphone state.* "รอคำว่า “แฟรี่”" while it waits for the name; "กำลังฟัง · 11" counting down the 12 s window after the name; four bars that follow the real microphone level (the voice process reports the level about ten times a second, only while listening); the eye lifts and widens when the name is heard.
+3. *Web search progress.* While Fairy reads pages the pill shows the page and count, for example "1/2 · example.org". Sources still appear with the reply.
+4. *Quick actions* in the expanded island: Mic, Screen control, Web and Models. Mic arms or closes the microphone; Screen control and Web change the same settings as Settings (screen permission, Auto or Offline) and the stop key is registered or released at once; Models opens the model page. They are disabled while a request runs.
+5. *Alerts and reply buttons.* When screen control stops at a risky step or cannot continue, the island stays open with "ต้องให้คุณกดเอง" or "ทำต่อไม่ได้ ต้องการคุณ" and the eye shakes, until the user looks at it (Esc or collapse). The reply card has "Copy" and "Open chat".
+- Rendered frames of all states were checked by eye at the app's default size. Controlled tests cover each item: steps and progress, the stop key text, the attention state, the quick actions' real effects, the countdown, the level bars, the wake pulse, copy, and agent steps and alerts reaching the island through the worker.
+- Not seen on a live run: the step line during a real multi-step control turn, and the level bars with the user's microphone.
+
+**More search engines.** Bing (HTML) and Bing News (RSS) now run beside DuckDuckGo with no key. Their results are interleaved, with news first when the question is about something recent, and Bing's tracking links are decoded to the real address. A configured SearXNG, Brave or Tavily still goes first. Pages found by searching must share the question's content words and must not look like spam (gambling pages were appearing for Thai queries), and if a page fails or is off topic the next candidate is read, with one spare read each round. Live check with no keys: price, version, coffee and prime-minister questions each returned two relevant sources in 3-19 s. Mojeek and Google News were tried and left out: Mojeek returned a block page and Google News links cannot be resolved without a browser.
+
 ## Web search without keys (2026-11-21, Claude Code)
 
 **Reported.** Fairy seemed never to search the internet.

@@ -113,6 +113,13 @@ def stylesheet(p: Palette) -> str:
         QPushButton[chip="true"] {{ border-radius: 17px; padding: 7px 15px 7px 11px;
             background: {rgba(p.surface, 0.75)}; border: 1px solid {rgba(p.line, 0.9)}; }}
         QPushButton[chip="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; background: {rgba(p.hover, 0.9)}; }}
+        QPushButton[quick="true"] {{ border-radius: 13px; padding: 2px 11px; font-size: 12px;
+            color: {p.muted}; border: 1px solid {p.line}; background: {rgba(p.hover, 0.55)}; }}
+        QPushButton[quick="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; color: {p.text}; }}
+        QPushButton[quick="true"]:checked {{ color: {p.text}; border-color: {rgba(p.accent, 0.7)};
+            background: {rgba(p.accent, 0.18)}; }}
+        QPushButton[quick="true"]:disabled {{ color: {rgba(p.muted, 0.5)}; }}
+        QPushButton[quick="true"]:focus {{ border: 1px solid {p.accent}; }}
         QPushButton[chip="true"]:focus, QPushButton[pill="true"]:focus {{ border: 1px solid {p.accent}; }}
         QListWidget:focus {{ border: 1px solid {p.accent}; border-radius: 12px; }}
         QPushButton[pill="true"] {{ border-radius: 16px; padding: 6px 14px 6px 10px;

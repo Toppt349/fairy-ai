@@ -117,6 +117,24 @@ class VoiceTests(unittest.TestCase):
         for name in ("wake_th", "wake_en", "th", "en", "mixed", "other"):
             self.assertFalse(mostly_rumble((base / f"fairy_fixture_{name}.pcm").read_bytes()), name)
 
+    def test_the_room_level_is_reported_only_while_listening_and_not_too_often(self):
+        from array import array
+        from time import sleep
+
+        loud = array("h", [3000, -3000] * 240).tobytes()
+        session = self.session(True)
+        session.feed(loud, partial=False)
+        self.assertFalse([e for e in self.events if e[0] == "level"])  # Armed: nothing to show
+        session.command("listen")
+        session.feed(loud, partial=False)
+        session.feed(loud, partial=False)  # Within 100 ms of the last report
+        levels = [e for e in self.events if e[0] == "level"]
+        self.assertEqual(len(levels), 1)
+        self.assertAlmostEqual(levels[0][1], 0.6, places=1)
+        sleep(0.12)
+        session.feed(bytes(960), partial=False)
+        self.assertEqual(len([e for e in self.events if e[0] == "level"]), 2)
+
     def test_pending_preview_precedes_final_and_review_is_editable(self):
         session = self.session()
         session.mode = "transcribing"

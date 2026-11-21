@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-22 — island upgrades and more search engines
+
+- The island shows each step while Fairy controls the PC with a progress line and the stop key, says when the microphone is waiting or listening (with a countdown and a level meter), and shows web search progress.
+- It has quick buttons for the microphone, screen control, web search and models, can copy the latest reply, and stays open when Fairy needs you to do a step.
+- Web search uses Bing and Bing News as well as DuckDuckGo, and skips spam and off-topic pages.
+
 ## 2026-11-21 — web search with no keys
 
 - Fairy can now search the web without any account or key (DuckDuckGo), and searches when you ask it to look something up. Keys or a SearXNG address in Settings are still used first.
