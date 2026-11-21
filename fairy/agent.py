@@ -33,14 +33,9 @@ MODEL_TIMEOUT = 120
 TOTAL_TIMEOUT = 420
 SETTLE = 0.9
 GLIDE = 0.35  # Time the on-screen AI cursor gets to travel before the real click
-SUBSTEP = 0.4  # Pause between the steps of one batch
-MAX_BATCH = 6
-LATER_STEPS = {"type", "key", "scroll", "wait", "open_app", "open_url", "switch"}
-POINTING = ("id", "x", "y", "cell", "image", "from", "to", "from_cell", "to_cell")
-FAILED = ("Failed", "Give", "No such", "Rejected", "Unknown", "No screenshot", "Only ")
 
 ACTIONS = (
-    "open_app open_url switch click type key scroll drag hover look zoom batch wait done stuck"
+    "open_app open_url switch click type key scroll drag hover look zoom wait done stuck"
 ).split()
 TOOL_DESCRIPTION = (
     "Take exactly one step on the Windows PC, or finish with done / stuck. "
@@ -59,7 +54,6 @@ ACT_SCHEMA = {
         "cell": {"type": "string"},
         "from_cell": {"type": "string"},
         "to_cell": {"type": "string"},
-        "steps": {"type": "array", "items": {"type": "object"}},
         "from": {"type": "array", "items": {"type": "integer"}},
         "to": {"type": "array", "items": {"type": "integer"}},
         "text": {"type": "string"},
@@ -91,7 +85,6 @@ Actions:
 {"do":"look"}                                       attach a screenshot to the next screen (only if you can see images)
 {"do":"click","cell":"C4"}                          click the centre of grid cell C4 on the attached screenshot (also hover)
 {"do":"zoom","cell":"C4"}                           show cell C4 enlarged on the next screen, then aim again inside it
-{"do":"batch","steps":[{"do":"click","id":3},{"do":"type","text":"lofi","enter":true}]}   several certain steps in one reply
 {"do":"wait","seconds":2}                           wait for a page or app to load
 {"do":"done","say":"short message to the user"}     the goal is reached AND you can see it on screen
 {"do":"stuck","say":"why you cannot continue"}      you cannot do it or need the user's help
@@ -99,7 +92,6 @@ Actions:
 Rules:
 - Use ids from the latest "Elements" list (they change every turn). Use x,y only when nothing in the list fits; they must lie inside the Screen size shown. Each element shows its position as @x,y.
 - A screenshot has a grid: columns A, B, C... and rows 1, 2, 3... Prefer a cell ("cell":"C4") to guessing pixels. If the target is small, zoom into its cell first.
-- Use batch only when the next steps are certain, for example click a search box, type and press Enter. In a batch only the first step may point at something (id, x/y, cell); later steps can only be type (it types where the last click was), key, scroll, wait, open_app, open_url or switch. At most 6 steps.
 - When a screenshot is attached, you may point at what you see with "image":true and x,y in IMAGE pixels, e.g. {"do":"click","image":true,"x":412,"y":230}. Otherwise use ids or screen x,y.
 - Do one small step, then look at the new screen. Never claim success before you see it.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
@@ -511,8 +503,7 @@ class Agent:
                     history.append(["user", f"Result: {note}", ()])
                     continue
                 outcome = await self.act(mcp, step, elements, front)
-                if kind != "batch":
-                    self.log.append(label(step, elements))
+                self.log.append(label(step, elements))
                 history.append(["user", f"Result: {outcome}", ()])
                 await asyncio.sleep(SETTLE)
             raise DesktopError("desktop_agent_limit", self.report())
@@ -649,46 +640,8 @@ class Agent:
                 ) from None
             return f"Failed: {error.value or 'the tool reported an error'}. Try a different way."
 
-    async def run_batch(self, mcp, step, elements, front):
-        """Several certain steps from one reply, with one look at the screen at the end."""
-        steps = step.get("steps")
-        if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_BATCH:
-            return f"Rejected: a batch needs 1 to {MAX_BATCH} steps"
-        done = []
-        for index, sub in enumerate(steps):
-            kind = sub.get("do") if isinstance(sub, dict) else None
-            if not isinstance(kind, str) or kind in {
-                "done",
-                "stuck",
-                "look",
-                "zoom",
-                "batch",
-                "ask",
-            }:
-                return self.batch_report(done, f"Rejected: step {index + 1} is not a plain action")
-            if index and (kind not in LATER_STEPS or any(k in sub for k in POINTING)):
-                return self.batch_report(
-                    done,
-                    f"Rejected: step {index + 1} may not point at something; only the first step may",
-                )
-            outcome = await self.run_step(mcp, sub, elements, front)
-            if outcome.startswith(FAILED):
-                return self.batch_report(done, f"Step {index + 1} failed: {outcome}")
-            self.log.append(label(sub, elements))
-            done.append(outcome)
-            if index + 1 < len(steps):
-                await asyncio.sleep(SUBSTEP)
-        return self.batch_report(done, "")
-
-    @staticmethod
-    def batch_report(done, problem):
-        text = f"Ran {len(done)} step(s)" + (": " + "; ".join(done) if done else "")
-        return f"{text}. {problem}".strip() if problem else text
-
     async def run_step(self, mcp, step, elements, front):
         kind = step["do"]
-        if kind == "batch":
-            return await self.run_batch(mcp, step, elements, front)
         item = pick(step, elements)
         aimed = step.get("image") is True or any(
             k in step for k in ("cell", "from_cell", "to_cell")

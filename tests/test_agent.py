@@ -508,10 +508,10 @@ class DisplayAndPointerTests(unittest.TestCase):
         self.assertEqual(desktop.actions(), [("Click", {"loc": [1200, 115], "clicks": 1})])
 
 
-class AimingAndBatchTests(unittest.TestCase):
+class AimingTests(unittest.TestCase):
     def setUp(self):
-        self.saved = (agent.SETTLE, agent.initial_control, agent.GLIDE, agent.SUBSTEP)
-        agent.SETTLE = agent.GLIDE = agent.SUBSTEP = 0
+        self.saved = (agent.SETTLE, agent.initial_control, agent.GLIDE)
+        agent.SETTLE = agent.GLIDE = 0
 
         async def ready(mcp, notify, *, wait):
             return None
@@ -520,7 +520,7 @@ class AimingAndBatchTests(unittest.TestCase):
         self.addCleanup(self.restore)
 
     def restore(self):
-        agent.SETTLE, agent.initial_control, agent.GLIDE, agent.SUBSTEP = self.saved
+        agent.SETTLE, agent.initial_control, agent.GLIDE = self.saved
 
     def test_grid_cells_map_to_image_boxes_and_bad_cells_are_refused(self):
         from fairy.vision import cell_box, grid_size
@@ -581,58 +581,13 @@ class AimingAndBatchTests(unittest.TestCase):
             drive(model)
         self.assertIn("Cannot zoom", model.seen[1][0][-2])
 
-    def test_a_batch_runs_several_steps_and_looks_at_the_screen_once(self):
-        model = FakeModel(
-            '{"do":"batch","steps":[{"do":"click","id":1},{"do":"type","text":"lofi","enter":true},'
-            '{"do":"key","keys":"tab"}]}',
-            '{"do":"done","say":"ok"}',
-        )
-        desktop, (key, text) = drive(model)
-        self.assertEqual(key, "desktop_agent_done")
-        self.assertEqual(
-            desktop.actions(),
-            [
-                ("Click", {"loc": [900, 115], "clicks": 1}),
-                ("Type", {"text": "lofi", "loc": [900, 115], "press_enter": True}),
-                ("Shortcut", {"shortcut": "tab"}),
-            ],
-        )
-        self.assertEqual(sum(tool == "Snapshot" for tool, _ in desktop.calls), 2)
-        self.assertEqual(text.count("คลิก"), 1)
-        self.assertIn("พิมพ์ “lofi”", text)
-        self.assertIn("กดปุ่ม tab", text)
-
-    def test_only_the_first_batch_step_may_point_and_risky_steps_still_stop(self):
-        model = FakeModel(
-            '{"do":"batch","steps":[{"do":"click","id":1},{"do":"click","id":2}]}',
-            '{"do":"batch","steps":[{"do":"key","keys":"tab"},{"do":"scroll","id":1}]}',
-            '{"do":"done","say":"ok"}',
-        )
-        desktop, _ = drive(model)
-        self.assertEqual(
-            desktop.actions(),
-            [("Click", {"loc": [900, 115], "clicks": 1}), ("Shortcut", {"shortcut": "tab"})],
-        )
-        self.assertIn("only the first step may", model.seen[1][0][-2])
-        self.assertIn("only the first step may", model.seen[2][0][-2])
-        risky = FakeModel('{"do":"batch","steps":[{"do":"click","id":3}]}')
-        guarded = FakeDesktop()
-        with self.assertRaises(DesktopError) as err:
-            drive(risky, guarded)
-        self.assertEqual(err.exception.reason, "desktop_agent_risky")
-        self.assertEqual(guarded.actions(), [])
-
-    def test_batch_size_and_shape_are_bounded_and_the_tool_schema_lists_the_new_actions(self):
-        steps = ",".join(['{"do":"key","keys":"tab"}'] * 7)
-        model = FakeModel('{"do":"batch","steps":[' + steps + "]}", '{"do":"stuck","say":"x"}')
-        desktop = FakeDesktop()
-        with self.assertRaises(DesktopError):
-            drive(model, desktop)
-        self.assertEqual(desktop.actions(), [])
-        self.assertIn("Rejected", model.seen[1][0][-2])
+    def test_the_tool_schema_lists_zoom_and_cells_but_no_batch(self):
         properties = agent.ACT_SCHEMA["properties"]
-        self.assertTrue({"batch", "zoom"} <= set(properties["do"]["enum"]))
-        self.assertTrue({"cell", "from_cell", "to_cell", "steps"} <= set(properties))
+        self.assertTrue({"zoom", "look"} <= set(properties["do"]["enum"]))
+        self.assertNotIn("batch", properties["do"]["enum"])
+        self.assertTrue({"cell", "from_cell", "to_cell"} <= set(properties))
+        self.assertNotIn("steps", properties)
+        self.assertNotIn("batch", agent.SYSTEM)
 
 
 if __name__ == "__main__":

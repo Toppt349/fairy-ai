@@ -5,10 +5,9 @@
 - If saying "แฟรี่" does not wake Fairy, open Settings → Voice and press "ฝึกเสียงเรียกชื่อ", then say the name four times. Fairy learns how you say it and keeps only small feature templates, not audio.
 - The built-in wake word also tries more pronunciations of the name.
 
-## 2026-11-21 — aiming grid, zoom, batches
+## 2026-11-21 — aiming grid and zoom
 
 - Screenshots carry a labelled grid so the model can point at a cell, and can zoom into one to aim precisely.
-- The model can send several certain steps at once, so simple tasks finish faster.
 
 ## 2026-11-21 — natural requests, free mouse
 
