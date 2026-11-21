@@ -17,16 +17,18 @@ import httpx
 
 from .core import Failure, FairyError, Profile, Provider
 
-MODES = ("auto", "verify", "deep", "offline")
+MODES = ("auto", "ask", "verify", "deep", "offline")
 KEY_PROFILES = {
     "brave": Profile(Provider.COMPATIBLE, "https://api.search.brave.com/res/v1/web"),
     "tavily": Profile(Provider.COMPATIBLE, "https://api.tavily.com"),
 }
 UA = "FairyAI-Research/0.1"
+# Words that mean the answer depends on facts that change or need checking. Everyday words
+# such as "วันนี้" or "ตอนนี้" are not here on purpose: ordinary conversation uses them constantly.
 FRESH = re.compile(
-    r"ล่าสุด|ตอนนี้|วันนี้|ปีนี้|ราคา|สเปก|วางขาย|ข่าว|แนะนำ|เปรียบเทียบ|อ้างอิง|"
-    r"ตรวจสอบ|เอกสารทางการ|มีขาย|คำแนะนำ|\b(latest|current|today|news|release|price|"
-    r"availability|specifications|recommend|compare|verify|sources?|documentation)\b",
+    r"ล่าสุด|ราคา|สเปก|วางขาย|ข่าว|เปรียบเทียบ|อ้างอิง|ตรวจสอบ|เอกสารทางการ|มีขาย|อัปเดต|"
+    r"พยากรณ์|อัตราแลกเปลี่ยน|ผลการแข่งขัน|\b(latest|news|release|price|availability|"
+    r"specifications|compare|verify|sources?|documentation|forecast|exchange rate)\b",
     re.I,
 )
 RECENT = re.compile(
@@ -44,7 +46,7 @@ PRIVATE = re.compile(
 )
 # Plainly asking Fairy to look something up on the web.
 ASKS_TO_SEARCH = re.compile(
-    r"ค้นหา|ค้นข้อมูล|หาข้อมูล|สืบค้น|เสิร์ช|ช่วยหา|ลองหา|หาให้|\b(?:search|look up|look it up|google|find out)\b",
+    r"ค้นหา|ค้นข้อมูล|หาข้อมูล|สืบค้น|เสิร์ช|\b(?:search|look up|look it up|google|find out)\b",
     re.I,
 )
 GITHUB_REPO = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)(?=$|[/\s?#])", re.I | re.ASCII)
@@ -57,13 +59,18 @@ def decide(prompt, mode):
         return "skip"
     if SIMPLE.search(prompt.strip()):
         return "skip"
-    if mode in ("verify", "deep") or FRESH.search(prompt) or ASKS_TO_SEARCH.search(prompt):
+    if mode in ("verify", "deep") or ASKS_TO_SEARCH.search(prompt) or "https://" in prompt:
         return "search"
-    if "https://" in prompt:
+    if mode == "ask":
+        # The user wants searches only when they say so.
+        return "skip"
+    if FRESH.search(prompt):
         return "search"
+    # A question about a named thing, a person, a place, a time or an amount may need a check;
+    # the model decides. Feelings, opinions and "why" questions are plain conversation.
     if re.search(
-        r"\?|คืออะไร|ยังไง|อย่างไร|ทำไม|ใคร|เมื่อไร|เมื่อไหร่|ที่ไหน|เท่าไร|เท่าไหร่|กี่|"
-        r"\b(what|why|how|who|which|when|where)\b",
+        r"คืออะไร|ใคร|เมื่อไร|เมื่อไหร่|ที่ไหน|เท่าไร|เท่าไหร่|กี่|"
+        r"\b(what is|what are|who|when|where|how much|how many)\b",
         prompt,
         re.I,
     ):

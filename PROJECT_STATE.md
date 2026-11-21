@@ -2,6 +2,20 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Ordinary talk no longer triggers a web search (2026-11-22, Claude Code)
+
+**Reported.** Fairy searched the web even when the user was just chatting.
+
+**Cause.** The Auto policy treated everyday words as a reason to search: "วันนี้", "ตอนนี้", "ปีนี้", "แนะนำ", "ช่วยหา", and any "?" or "ทำไม/ยังไง" question. So "วันนี้เหนื่อยจังเลย", "ช่วยแนะนำเพลงเศร้า ๆ หน่อย" and "ช่วยหาวิธีทำใจให้สงบ" all searched.
+
+**Fix**
+- Search is triggered only by words that mean the answer depends on facts that change or need checking (ล่าสุด, ราคา, ข่าว, สเปก, เปรียบเทียบ, อัปเดต, พยากรณ์…), by an explicit request (ค้นหา, หาข้อมูล, search, look up, google), or by a link. "วันนี้", "ตอนนี้", "ปีนี้", "แนะนำ", "ช่วยหา" and a bare "?" no longer count.
+- Questions about a named thing, person, place, time or amount (คืออะไร, ใคร, เมื่อไหร่, ที่ไหน, เท่าไหร่, กี่, what is, who, when, where) go to the model check. "ทำไม", "ยังไง" and opinion questions are plain chat.
+- The model check now leans to no: WEB only for specific facts that change or are easy to get wrong, LOCAL for chit-chat, feelings, opinions, advice, creative writing, common knowledge, code; unsure means LOCAL.
+- New web mode "Only when I ask" (เมื่อฉันสั่งเท่านั้น) in Settings searches only on an explicit request or a link.
+- Real app, local model: "วันนี้เหนื่อยจังเลย" and "ช่วยแนะนำเพลงเศร้า ๆ หน่อย" gave ordinary answers with no search and no sources; "ราคา RTX 5090 ล่าสุดเท่าไหร่" still searched and cited two sources. A table of ten everyday sentences is a regression test.
+- The earlier search-trigger tests still pass; "ช่วยหาข้อมูล…" and "ค้นหา…" still search.
+
 ## Island: live steps, mic state, quick actions, alerts; more search engines (2026-11-22, Claude Code)
 
 **Island** (every item shows real data, none is decoration)

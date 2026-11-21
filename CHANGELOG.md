@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — no more searches during ordinary talk
+
+- Everyday chat ("วันนี้เหนื่อยจัง", "ช่วยแนะนำเพลง…") no longer starts a web search. Fairy searches for prices, news, versions, comparisons, checkable facts, or when you ask it to look something up.
+- New web mode in Settings: "เมื่อฉันสั่งเท่านั้น" searches only when you say so.
+
 ## 2026-11-22 — island upgrades and more search engines
 
 - The island shows each step while Fairy controls the PC with a progress line and the stop key, says when the microphone is waiting or listening (with a countdown and a level meter), and shows web search progress.

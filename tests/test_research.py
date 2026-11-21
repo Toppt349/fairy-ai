@@ -23,6 +23,48 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(query=query, mode=mode):
                 self.assertEqual(decide(query, mode), expected)
 
+    def test_everyday_conversation_never_starts_a_web_search(self):
+        chat = (
+            "วันนี้เหนื่อยจังเลย",
+            "ตอนนี้กินข้าวยัง",
+            "สวัสดี สบายดีไหม",
+            "ช่วยแนะนำเพลงเศร้า ๆ หน่อย",
+            "ปีนี้ฉันอยากเก็บเงินให้ได้",
+            "ช่วยหาวิธีทำใจให้สงบหน่อย",
+            "ทำไมฉันถึงนอนไม่หลับ",
+            "เล่าเรื่องตลกให้ฟังหน่อย",
+            "เบื่อจัง ไม่รู้จะทำอะไร",
+            "what should I cook tonight",
+        )
+        for text in chat:
+            with self.subTest(text=text):
+                self.assertEqual(decide(text, "auto"), "skip")
+
+    def test_ask_mode_searches_only_when_told_to(self):
+        self.assertEqual(decide("ราคา RTX 5090 ล่าสุดเท่าไหร่", "ask"), "skip")
+        self.assertEqual(decide("เทคโนโลยีใหม่ Zorblax คืออะไร", "ask"), "skip")
+        self.assertEqual(decide("ค้นหาราคา RTX 5090 ให้หน่อย", "ask"), "search")
+        self.assertEqual(decide("ดูหน้านี้ให้หน่อย https://example.org/a", "ask"), "search")
+        self.assertEqual(decide("ค้นหาราคา", "offline"), "skip")
+
+    def test_the_evidence_check_defaults_to_no(self):
+        import asyncio
+
+        from fairy.worker import ChatWorker
+
+        asked = []
+
+        class Model:
+            async def stream(self, messages, *, system=None):
+                asked.append(messages[0].content)
+                yield "WEB"
+
+        self.assertTrue(asyncio.run(ChatWorker.needs_evidence(Model(), "ราคาทองวันนี้")))
+        self.assertIn("When unsure, output LOCAL", " ".join(asked[0].split()))
+        self.assertIn("chit-chat", asked[0])
+        # The message itself follows the instruction on its own lines, not as literal "\n".
+        self.assertTrue(asked[0].endswith("\n\nราคาทองวันนี้"))
+
     def test_public_urls_and_metadata(self):
         for url in (
             "https://127.0.0.1/page",

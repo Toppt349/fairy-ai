@@ -221,6 +221,7 @@ STRINGS = {
     "desktop_input_result": ("ส่งคำสั่งเมาส์แล้วค่ะ", "Sent the mouse action."),
     "web_settings": ("ค้นข้อมูลออนไลน์", "Web research"),
     "web_auto": ("อัตโนมัติ", "Auto"),
+    "web_ask": ("เมื่อฉันสั่งเท่านั้น", "Only when I ask"),
     "web_verify": ("ตรวจสอบคำถามข้อเท็จจริง", "Always verify"),
     "web_deep": ("ค้นเชิงลึก", "Deep research"),
     "web_offline": ("ออฟไลน์", "Offline"),
