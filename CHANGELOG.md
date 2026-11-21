@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-21 — no extra takeover prompt
+
+- Windows-MCP's "AI is about to take control" countdown no longer appears before each command. A Settings switch brings it back.
+
 ## 2026-11-21 — screen control for any model
 
 - Free-form screen requests ("กดเปิดช่อง … ใน YouTube", "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "คุมจอ: …") now run through a step-by-step agent that works with local and online models.

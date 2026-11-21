@@ -127,6 +127,10 @@ STRINGS = {
         "หน้าจอเปลี่ยนระหว่างพักค่ะ ตรวจตำแหน่งแล้วส่งคำสั่งใหม่ได้",
         "The screen changed while paused. Check the target and send the command again.",
     ),
+    "desktop_prompt": (
+        "ให้ Windows-MCP ถามก่อนเริ่มคุมเครื่องทุกครั้ง (นับถอยหลัง 10 วินาที)",
+        "Ask before each control period starts (10 second countdown)",
+    ),
     "desktop_consent": (
         "อนุญาตให้ Fairy ควบคุม Windows เมื่อฉันสั่ง",
         "Allow Fairy to control Windows when I ask",

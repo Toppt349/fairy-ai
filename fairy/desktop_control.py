@@ -24,6 +24,9 @@ from .research import public_url
 
 LOG = logging.getLogger(__name__)
 SESSION_IDLE_SECONDS = 120
+# Windows-MCP asks "AI is about to take control" with a countdown before each control period.
+# Fairy already has its own permission switch, so this extra prompt is off unless Settings turns it on.
+CONSENT_COUNTDOWN = 0
 TOOLS = {
     "App",
     "Click",
@@ -129,6 +132,11 @@ CONTROL_VERB = re.compile(
     r"visit|navigate|download|install)\b)\s*",
     re.I,
 )
+STRONG_VERB = re.compile(
+    r"^(?:กด|คลิก|แตะ|ไปที่|ไป|เข้า|เปิด|ปิด|"
+    r"(?:open|go to|click|press|tap|close|visit|navigate)\b)",
+    re.I,
+)
 EXPLICIT_CONTROL = re.compile(
     r"^(?:คุม|ควบคุม)(?:หน้าจอ|จอ|คอม(?:พิวเตอร์)?|เครื่อง)\s*[:：,]?\s*(.+)$|"
     r"^(?:control (?:my |the )?(?:screen|computer|pc)[:,]?\s*)(.+)$",
@@ -156,7 +164,10 @@ def agent_goal(text, apps):
         return None
     if UI_NOUN.search(text):
         return text
-    # A named app or website anywhere in the request counts as a desktop target.
+    # A named app or website counts as a target only after a clear "operate it" verb, so
+    # "ดู API ของ Python" or "set up python" stay ordinary conversation.
+    if not STRONG_VERB.match(text):
+        return None
     for word in {w for w in words(text) if len(w) > 2}:
         if WEBSITES.get(key(word)) or resolve(word, apps)[0]:
             return text
@@ -581,6 +592,23 @@ async def initial_control(mcp, notify, *, wait):
         raise error
 
 
+def mcp_config():
+    """A Fairy-only Windows-MCP config; the user's global ~/.windows-mcp settings stay untouched."""
+    base = os.environ.get("LOCALAPPDATA")
+    if not base:
+        return ()
+    try:
+        folder = Path(base) / "Fairy AI"
+        folder.mkdir(parents=True, exist_ok=True)
+        file = folder / "windows-mcp.toml"
+        text = f"[control]\nconsent_countdown_seconds = {int(CONSENT_COUNTDOWN)}\n"
+        if not file.is_file() or file.read_text(encoding="utf-8") != text:
+            file.write_text(text, encoding="utf-8", newline="\n")
+        return ("--config", str(file))
+    except OSError:
+        return ()
+
+
 async def open_session():
     path = launcher()
     if not path:
@@ -593,6 +621,7 @@ async def open_session():
     process = await asyncio.create_subprocess_exec(
         *command_line,
         "serve",
+        *mcp_config(),
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,

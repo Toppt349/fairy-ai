@@ -181,6 +181,9 @@ class Settings(QDialog):
         self.desktop_control = Toggle(t("desktop_consent"))
         self.desktop_control.setChecked(store.preference("desktop_control") == "1")
         form.addRow(self.desktop_control)
+        self.desktop_prompt = Toggle(t("desktop_prompt"))
+        self.desktop_prompt.setChecked(store.preference("desktop_prompt", "0") == "1")
+        form.addRow(self.desktop_prompt)
         note = label(t("desktop_settings_note"), note=True)
         note.setWordWrap(True)
         form.addRow(note)
@@ -453,6 +456,7 @@ class Settings(QDialog):
                 ("web_consent", int(self.web_consent.isChecked())),
                 ("desktop_control", int(self.desktop_control.isChecked())),
                 ("desktop_launch", int(self.desktop_launch.isChecked())),
+                ("desktop_prompt", int(self.desktop_prompt.isChecked())),
                 ("web_budget", self.web_budget.value()),
                 ("web_searx", searx),
             ):

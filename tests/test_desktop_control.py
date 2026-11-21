@@ -109,6 +109,8 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             "เปิดใจ": None,
             "เปิดเพลง": Command("agent", "เปิดเพลง"),
             "เปิดแอปได้ยังไง": None,
+            "ช่วยดู API ของ Python": None,
+            "ปรับโค้ด Python ให้หน่อย": None,
             "คุมจอ: ปรับเสียงให้ดังขึ้น": Command("agent", "ปรับเสียงให้ดังขึ้น"),
             "กดเปิดช่อง Mister Beat ใน YouTube": Command("agent", "กดเปิดช่อง Mister Beat ใน YouTube"),
         }
@@ -514,3 +516,26 @@ class DesktopHostTests(unittest.TestCase):
         while len(self.closed) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertEqual(self.closed, self.opened)
+
+
+class McpConfigTests(unittest.TestCase):
+    def test_fairy_only_config_turns_the_takeover_countdown_on_or_off(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from fairy import desktop_control
+
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(os.environ, {"LOCALAPPDATA": folder}),
+        ):
+            flag, path = desktop_control.mcp_config()
+            self.assertEqual(flag, "--config")
+            self.assertEqual(Path(path).parent, Path(folder) / "Fairy AI")
+            self.assertIn("consent_countdown_seconds = 0", Path(path).read_text(encoding="utf-8"))
+            with patch.object(desktop_control, "CONSENT_COUNTDOWN", 10):
+                desktop_control.mcp_config()
+                self.assertIn("= 10", Path(path).read_text(encoding="utf-8"))
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(desktop_control.mcp_config(), ())

@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import desktop_control
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
 from .core import FairyError, Message, Profile, Provider, chat_context
@@ -132,6 +133,9 @@ class MainWindow(QWidget):
 
     def load_preferences(self) -> None:
         self.reply_sound = self.store.preference("reply_sound", "1") == "1"
+        desktop_control.CONSENT_COUNTDOWN = (
+            10 if self.store.preference("desktop_prompt", "0") == "1" else 0
+        )
         self.motion_enabled = self.store.preference("motion", "1") == "1"
         self.quality = self.store.preference("quality", "Balanced")
         self.glass_alpha = int(self.store.preference("glass", "245"))
@@ -1071,7 +1075,11 @@ class MainWindow(QWidget):
             fade_in(dialog, self.motion_enabled)
             if section:
                 dialog.show_section(section)
+            before = self.store.preference("desktop_prompt", "0")
             if dialog.exec():
+                if self.store.preference("desktop_prompt", "0") != before:
+                    # The kept Windows-MCP process reads its prompt setting when it starts.
+                    desktop_host.shutdown()
                 if "1" not in (
                     self.store.preference("desktop_control"),
                     self.store.preference("desktop_launch"),

@@ -2,6 +2,14 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Takeover countdown prompt (2026-11-21, Claude Code)
+
+Windows-MCP showed "AI is about to take control of this computer" with a 10 s countdown and Allow/Deny before each control period. Fairy already has its own control permission, so the extra prompt only slowed every command.
+- Fairy now starts Windows-MCP with its own config file, `%LOCALAPPDATA%\Fairy AI\windows-mcp.toml`, that sets `consent_countdown_seconds = 0`. The user's global `~/.windows-mcp/config.toml` and other apps that use Windows-MCP are untouched.
+- Settings has a switch, off by default, to bring the countdown back. Changing it restarts the kept Windows-MCP process so the next command uses it.
+- Still enforced: the control permission, Windows-MCP's physical-input takeover (touching the mouse or keyboard stops Fairy), the pause and stop buttons, and the agent's stops for risky steps.
+- Verified: the server starts with the file and reports its tools, and the config parses with `consent_countdown_seconds = 0`. The prompt not appearing during a real command was not observed because the desktop was in use.
+
 ## Screen-control agent for any model (2026-11-21, Claude Code)
 
 **Why.** Free-form requests such as "กดเปิดช่อง Mister Beat ใน YouTube" or "ไปกูเกิลโคมหากาแฟให้ฉัน" matched no fixed pattern, so they reached a chat model that has no tools. It either refused ("ไม่มีสิทธิ์ควบคุมคอมพิวเตอร์") or promised an action it never took ("เดี๋ยว Fairy เปิด YouTube… ให้ค่ะ"). Training could not fix this: the model had nothing to call.
