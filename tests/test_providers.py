@@ -4,6 +4,7 @@ import unittest
 import httpx
 
 from fairy.core import DEFAULT_ENDPOINTS, Failure, FairyError, Message, Profile, Provider
+from fairy.persona import Persona
 from fairy.providers import ChatProvider
 
 
@@ -18,6 +19,9 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(request.content)
             self.assertEqual(payload["model"], "model-b")
             self.assertTrue(payload["stream"])
+            self.assertEqual(
+                payload["messages"][0], {"role": "system", "content": Persona().instructions()}
+            )
             self.assertEqual(payload["messages"][-1]["content"], "ช่วยหน่อย")
             return httpx.Response(
                 200,
@@ -80,6 +84,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                     else "/chat/completions"
                 )
                 self.assertEqual(str(request.url), base + path)
+                self.assertEqual(json.loads(request.content)["messages"][0]["role"], "system")
                 return httpx.Response(
                     200,
                     text='data: {"choices":[{"delta":{"content":"hello"}}]}\n\ndata: [DONE]\n\n',
@@ -116,6 +121,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(request.url.path, "/api/tags")
                 return httpx.Response(200, json={"models": [{"name": "local-model"}]})
             self.assertEqual(request.url.path, "/api/chat")
+            self.assertEqual(json.loads(request.content)["messages"][0]["role"], "system")
             return httpx.Response(
                 200, text='{"message":{"content":"สวัสดี"},"done":false}\n{"done":true}\n'
             )
@@ -124,6 +130,78 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         api = ChatProvider(profile, transport=httpx.MockTransport(route))
         self.assertEqual(await api.models(), ["local-model"])
         self.assertEqual([part async for part in api.stream([])], ["สวัสดี"])
+
+    async def test_claude_discovery_persona_and_stream(self):
+        persona = Persona(address="boss", humor="off")
+        profile = Profile.checked(Provider.CLAUDE, DEFAULT_ENDPOINTS[Provider.CLAUDE], "demo")
+        self.assertFalse(profile.local)
+        with self.assertRaises(FairyError):
+            Profile.checked(Provider.CLAUDE, "https://example.test/v1")
+        with self.assertRaises(FairyError):
+            ChatProvider(profile)
+
+        def route(request):
+            self.assertEqual(request.url.host, "api.anthropic.com")
+            self.assertEqual(request.headers["x-api-key"], "claude-test")
+            self.assertEqual(request.headers["anthropic-version"], "2023-06-01")
+            self.assertNotIn("authorization", request.headers)
+            if request.method == "GET":
+                self.assertEqual(request.url.path, "/v1/models")
+                if request.url.params.get("after_id") == "first":
+                    return httpx.Response(200, json={"data": [{"id": "demo"}], "has_more": False})
+                return httpx.Response(
+                    200, json={"data": [{"id": "first"}], "has_more": True, "last_id": "first"}
+                )
+            self.assertEqual(request.url.path, "/v1/messages")
+            payload = json.loads(request.content)
+            self.assertEqual(payload["system"], persona.instructions())
+            self.assertEqual(payload["messages"], [{"role": "user", "content": "ช่วย Debug Python"}])
+            self.assertGreater(payload["max_tokens"], 0)
+            self.assertTrue(payload["stream"])
+            return httpx.Response(
+                200,
+                text='data: {"type":"content_block_delta","delta":{"type":"thinking_delta"}}\n\n'
+                'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"ได้ค่ะ"}}\n\n'
+                'data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}\n\n'
+                'data: {"type":"message_stop"}\n\n',
+            )
+
+        api = ChatProvider(profile, "claude-test", httpx.MockTransport(route), persona=persona)
+        self.assertEqual(await api.models(), ["demo", "first"])
+        self.assertEqual(
+            [part async for part in api.stream([Message("user", "ช่วย Debug Python")])],
+            ["ได้ค่ะ"],
+        )
+
+    async def test_claude_requires_successful_stream_stop(self):
+        profile = Profile(Provider.CLAUDE, DEFAULT_ENDPOINTS[Provider.CLAUDE], "demo")
+        for events, code in (
+            ([], Failure.INCOMPLETE),
+            (
+                [
+                    {"type": "message_delta", "delta": {"stop_reason": "max_tokens"}},
+                    {"type": "message_stop"},
+                ],
+                Failure.INCOMPLETE,
+            ),
+            ([{"type": "error", "error": {"type": "rate_limit_error"}}], Failure.RATE_LIMIT),
+        ):
+            wire = [
+                {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "ร่าง"}},
+                *events,
+            ]
+            body = "".join("data: " + json.dumps(event) + "\n\n" for event in wire)
+            api = ChatProvider(
+                profile,
+                "claude-test",
+                httpx.MockTransport(lambda _: httpx.Response(200, text=body)),
+            )
+            parts = []
+            with self.assertRaises(FairyError) as error:
+                async for part in api.stream([Message("user", "ขอรายละเอียด")]):
+                    parts.append(part)
+            self.assertEqual(parts, ["ร่าง"])
+            self.assertEqual(error.exception.code, code)
 
     async def test_incomplete_stream_is_not_success(self):
         profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "local-model")

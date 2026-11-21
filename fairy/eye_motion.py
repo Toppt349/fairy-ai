@@ -189,19 +189,31 @@ class AnimatedEye(QWidget):
         dy = h * 0.009 * envelope * sin(self.sequence * 2.4)
         blink = 0.62 * exp(-(((t - 0.66) / 0.051) ** 2)) if self.sequence % 3 != 0 else 0
         voice = getattr(self.main, "voice", None)
+        island = getattr(self.main, "island", None)
+        task = island.state if island else "idle"
+        turn = 2.2 * envelope * sin(self.sequence)
         glow_strength = 0.45
         if voice and voice.state == "listening":
             dy -= h * 0.012 * envelope
             glow_strength = 0.65
         elif voice and voice.state == "speaking":
             glow_strength = 0.48 + 0.28 * sin(4 * pi * t)
+        elif task == "waiting":
+            turn = 3.5 * envelope
+        elif task == "complete":
+            glow_strength = 0.9
+        elif task == "error":
+            ink = QColor(self.main.colors.danger)
+            ink.setAlphaF(0.6 * envelope)
+            p.setPen(ink)
+            p.drawEllipse(QPointF(cx, cy), w * 0.454, h * 0.454)
         p.setOpacity(glow_strength * envelope)
         p.drawPixmap(0, 0, glow)
         p.setOpacity(1)
         p.drawPixmap(0, 0, outer)
         p.save()
         p.translate(cx, cy)
-        p.rotate(2.2 * envelope * sin(self.sequence))
+        p.rotate(turn)
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, iris)
         p.restore()

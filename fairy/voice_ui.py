@@ -172,11 +172,12 @@ class Voice(QObject):
             self.start(True)
             self.pending = pending
         elif event == "wake":
-            self.main.status.setText(self.main.t("voice_greeting"))
+            greeting = self.greeting()
+            self.main.status.setText(greeting)
             if self.main.island.isVisible():
                 self.main.island.expand(True)
             if self.main.store.preference("voice_tts") == "1":
-                self.write("speak", self.main.t("voice_greeting"))
+                self.write("speak", greeting)
         elif event == "begin":
             self.original = self.preview = self.main.input.toPlainText()
             self.pending = False
@@ -210,6 +211,11 @@ class Voice(QObject):
             if value in ("voice_overflow", "voice_long"):
                 self.cancel_draft()
             self.main.status.setText(self.main.t(value))
+
+    def greeting(self):
+        t = self.main.t
+        title = self.main.persona.title(t.language)
+        return t("voice_greeting_address", title=title) if title else t("voice_greeting")
 
     def after_phrase(self):
         if self.armed:

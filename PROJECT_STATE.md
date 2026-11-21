@@ -134,3 +134,13 @@ The Island shows the regular idle label when the microphone is armed. The main w
 The default microphone uses the Windows WASAPI default when available. The wake detector uses a shorter voice gate, normalizes quiet candidates and checks phonetic variants. An isolated utterance check still screens conversation and similar words. On synthetic clips evaluated at three input levels, “แฟรี่” improved from 5/15 to 13/15 detections, and “Fairy” held at 9/9. None of 20 comparison phrases triggered a wake. The alternate synthetic spelling “แฟร์รี่” still missed all 15 attempts. Next, test the user's own pronunciation on the selected microphone and evaluate user enrollment if it continues to miss.
 
 All 29 Windows tests passed, including the default and two explicitly selected microphone inputs, quiet wake audio, the Island animation lifecycle, and voice-to-chat streaming through live LM Studio. Ruff, dependency validation and diff whitespace checks passed.
+
+## Fairy personality
+
+`fairy/persona.py` defines Fairy's Thai-first voice, dry humor, grounded reporting and tone in serious situations. Chat requests carry the active persona through the provider's system instruction field. Voice uses the same chat route and uses the configured form of address in the wake greeting. Settings persist the preferred title, humor and reply length in SQLite. Native eye motion uses real thinking, listening, speaking, completion and error states. Windows selects a feminine voice when one is installed for the requested language.
+
+Inspected all three settings at 1366×768 and 1920×1080 at 100% and 150%. Generated a Thai greeting with the offline Thai voice and an English greeting with Windows speech synthesis. Audited Thai, mixed-language, humor, frustration, hypothetical tool failure, task status and serious-situation replies through local Gemma in LM Studio. Clause lengths and style compliance remain model-dependent.
+
+Claude catalog pagination, credentials, system instructions, text streaming and unsuccessful stop reasons were verified with controlled HTTP fixtures. Next, verify a Thai chat with an authorized Claude API key and attach the same persona reporting rules when the permissioned workflow runtime is implemented.
+
+The Windows suite passed 32 tests, including the native microphone and live LM Studio voice-to-chat checks. Reran the nine provider tests after refining the instructions for forms of address. Live LM Studio samples then used Fairy's name and both configured titles correctly. Ruff, dependency validation and diff whitespace checks passed.

@@ -16,6 +16,8 @@ The next voice task is to benchmark real Thai speakers, accents and room noise o
 
 Retest the wake-word changes with the user's microphone and spoken “แฟรี่”, then evaluate whether enrollment is needed for other pronunciations.
 
+Fairy's persona is active in text and voice chat. Next, verify an authenticated Claude response with an authorized API key and reuse the existing persona reporting rules when the permissioned workflow runtime is integrated.
+
 NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live Thai chat with an authorized key for each hosted service.
 
 LM Studio discovery and streaming were reverified with a saved server address that omits `/v1`.

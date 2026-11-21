@@ -3,6 +3,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
+from .persona import Persona
 
 
 class Storage:
@@ -60,7 +61,25 @@ class Storage:
             ).fetchone()
         return Profile(provider, *row) if row else Profile(provider, DEFAULT_ENDPOINTS[provider])
 
-    def save_settings(self, profile: Profile, language: str, theme: str) -> None:
+    def persona(self) -> Persona:
+        return Persona(
+            address=self.preference("persona_address", "master"),
+            humor=self.preference("persona_humor", "balanced"),
+            detail=self.preference("persona_detail", "adaptive"),
+        )
+
+    def save_settings(
+        self, profile: Profile, language: str, theme: str, *, persona: Persona | None = None
+    ) -> None:
+        preferences = [("provider", profile.provider), ("language", language), ("theme", theme)]
+        if persona is not None:
+            preferences.extend(
+                [
+                    ("persona_address", persona.address),
+                    ("persona_humor", persona.humor),
+                    ("persona_detail", persona.detail),
+                ]
+            )
         with self.transaction() as db:
             db.execute(
                 "INSERT OR REPLACE INTO profiles VALUES (?, ?, ?)",
@@ -68,7 +87,7 @@ class Storage:
             )
             db.executemany(
                 "INSERT OR REPLACE INTO preferences VALUES (?, ?)",
-                [("provider", profile.provider), ("language", language), ("theme", theme)],
+                preferences,
             )
 
     def conversations(self, query: str = "") -> list[Conversation]:

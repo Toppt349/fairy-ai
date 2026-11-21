@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
+from .persona import ADDRESS, DETAIL, HUMOR, Persona
 from .providers import ChatProvider
 from .storage import Storage
 from .strings import Strings
@@ -108,6 +109,21 @@ class Settings(QDialog):
         reset = button(t("reset_ui"), flat=True)
         reset.clicked.connect(self.reset_appearance)
         form.addRow(reset)
+        form.addRow(label(t("persona"), accent=True))
+        persona = store.persona()
+        self.address = Select()
+        self.humor = Select()
+        self.detail = Select()
+        for control, field, choices, default in (
+            (self.address, "address", ADDRESS, "master"),
+            (self.humor, "humor", HUMOR, "balanced"),
+            (self.detail, "detail", DETAIL, "adaptive"),
+        ):
+            for key in choices:
+                control.addItem(t("persona_" + key), key)
+            value = getattr(persona, field)
+            control.setCurrentIndex(control.findData(value if value in choices else default))
+            form.addRow(t("persona_" + field), control)
         layout.addWidget(scroll, 1)
         self.resize(
             570, min(640, parent.height() - 30, parent.screen().availableGeometry().height() - 50)
@@ -252,7 +268,14 @@ class Settings(QDialog):
             ):
                 self.store.set_preference(key, str(value))
             self.store.set_preference("motion", str(int(self.motion.isChecked())))
-            self.store.save_settings(profile, self.language.currentData(), self.theme.currentData())
+            self.store.save_settings(
+                profile,
+                self.language.currentData(),
+                self.theme.currentData(),
+                persona=Persona(
+                    self.address.currentData(), self.humor.currentData(), self.detail.currentData()
+                ),
+            )
         except FairyError as error:
             self.say(error)
             return

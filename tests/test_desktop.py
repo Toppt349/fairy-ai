@@ -14,8 +14,9 @@ from PySide6.QtGui import QCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fairy.core import Profile, Provider
+from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
+from fairy.persona import Persona
 from fairy.providers import ChatProvider
 from fairy.settings import Settings
 from fairy.storage import Storage
@@ -104,6 +105,27 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(window.motion_enabled)
         self.assertEqual(window.glass_alpha, 215)
         self.assertEqual(window.island.x(), window.screen().availableGeometry().left() + 8)
+
+    def test_persona_settings_apply_to_chat_and_voice(self):
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        with self.subTest("Existing installations use Fairy defaults"):
+            self.assertEqual(window.persona, Persona())
+            self.assertIn("มาสเตอร์", window.voice.greeting())
+        dialog.address.setCurrentIndex(dialog.address.findData("boss"))
+        dialog.humor.setCurrentIndex(dialog.humor.findData("off"))
+        dialog.detail.setCurrentIndex(dialog.detail.findData("short"))
+        dialog.model.setEditText("local-model")
+        dialog.save_profile()
+        window.load_preferences()
+        self.assertEqual(window.persona, Persona("boss", "off", "short"))
+        self.store.set_preference("voice_tts", "1")
+        with patch.object(window.voice, "write") as write:
+            window.voice.handle_event("wake", "")
+            write.assert_called_once_with("speak", "มีอะไรให้ช่วยคะ เจ้านาย?")
+        with patch("fairy.window.ChatProvider", side_effect=FairyError(Failure.MODEL)) as api:
+            window.send(quick_prompt="ช่วยดู API ของ Python")
+            self.assertEqual(api.call_args.kwargs["persona"], window.persona)
 
     def test_reversing_island_preserves_progress_and_draft(self):
         window = self.window()

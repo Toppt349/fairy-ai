@@ -227,17 +227,16 @@ class ThaiSpeaker:
 
 async def windows_audio(text, language):
     import numpy as np
-    from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+    from winrt.windows.media.speechsynthesis import SpeechSynthesizer, VoiceGender
     from winrt.windows.storage.streams import DataReader
 
     with SpeechSynthesizer() as synth:
-        voice = next(
-            (v for v in SpeechSynthesizer.all_voices if v.language.lower().startswith(language)),
-            None,
-        )
-        if voice is None:
+        voices = [
+            v for v in SpeechSynthesizer.all_voices if v.language.lower().startswith(language)
+        ]
+        if not voices:
             return None
-        synth.voice = voice
+        synth.voice = next((v for v in voices if v.gender == VoiceGender.FEMALE), voices[0])
         with await synth.synthesize_text_to_stream_async(text) as stream:
             with DataReader(stream.get_input_stream_at(0)) as reader:
                 size = await reader.load_async(stream.size)

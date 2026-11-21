@@ -7,6 +7,8 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Give Fairy a shared Thai-first personality for chat and voice, with saved preferences for form of address, humor and reply length. The mascot reacts to actual chat outcomes.
+- Add Anthropic Claude model discovery and message streaming through the existing cloud consent flow.
 - Keep wake-word standby out of the Island label. Add animated activity dots while listening, transcribing, thinking and receiving a reply.
 - Improve detection of quiet “แฟรี่” calls and prefer the Windows WASAPI default microphone.
 - Restyled the latest Fairy Island reply with a translucent surface, cyan-to-violet top edge, roomier Thai text and a brief completion highlight. Long replies and code wrap and scroll in the card.

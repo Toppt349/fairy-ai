@@ -105,6 +105,7 @@ class MainWindow(QWidget):
         self.glass_alpha = int(self.store.preference("glass", "245"))
         self.motion_enabled = self.motion_enabled and self.quality != "Eco"
         self.t = Strings(self.store.preference("language", "th"))
+        self.persona = self.store.persona()
         self.colors = LIGHT if self.store.preference("theme") == "light" else DARK
         provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
         self.profile = self.store.profile(provider)
@@ -695,7 +696,7 @@ class MainWindow(QWidget):
             profile = Profile.checked(
                 self.profile.provider, self.profile.endpoint, self.profile.model
             )
-            api = ChatProvider(profile, self.credentials.read(profile))
+            api = ChatProvider(profile, self.credentials.read(profile), persona=self.persona)
             if (
                 not profile.local
                 and (self.conversation, profile.endpoint) not in self.cloud_consents

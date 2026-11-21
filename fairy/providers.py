@@ -5,10 +5,7 @@ from contextlib import contextmanager
 import httpx
 
 from .core import CLOUD_PROVIDERS, Failure, FairyError, Message, Profile, Provider
-
-SYSTEM_PROMPT = (
-    "คุณคือ Fairy ผู้ช่วย AI ตอบเป็นภาษาไทยอย่างเป็นธรรมชาติ เว้นแต่ผู้ใช้ขอภาษาอื่น หากข้อมูลไม่พอให้บอกตรง ๆ"
-)
+from .persona import Persona
 
 
 @contextmanager
@@ -33,11 +30,17 @@ def safe_errors():
 
 class ChatProvider:
     def __init__(
-        self, profile: Profile, secret: str = "", transport: httpx.AsyncBaseTransport | None = None
+        self,
+        profile: Profile,
+        secret: str = "",
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        persona: Persona = Persona(),
     ) -> None:
         self.profile = Profile.checked(profile.provider, profile.endpoint, profile.model)
         self.secret = secret
         self.transport = transport
+        self.persona = persona
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
 
@@ -49,6 +52,8 @@ class ChatProvider:
         headers = {"Authorization": f"Bearer {self.secret}"} if self.secret else {}
         if google_catalog:
             headers = {"x-goog-api-key": self.secret}
+        elif self.profile.provider is Provider.CLAUDE:
+            headers = {"x-api-key": self.secret, "anthropic-version": "2023-06-01"}
         return httpx.AsyncClient(
             base_url=self.profile.api_endpoint + "/",
             headers=headers,
@@ -64,6 +69,8 @@ class ChatProvider:
             async with self.client(10, google_catalog=google) as client:
                 if google:
                     return await self._gemini_models(client)
+                if self.profile.provider is Provider.CLAUDE:
+                    return await self._claude_models(client)
                 response = await client.get("api/tags" if self.ollama else "models")
                 response.raise_for_status()
                 records = response.json()["models" if self.ollama else "data"]
@@ -91,31 +98,73 @@ class ChatProvider:
             seen.add(token)
             params["pageToken"] = token
 
+    async def _claude_models(self, client: httpx.AsyncClient) -> list[str]:
+        names = set()
+        cursors = set()
+        params = {}
+        while True:
+            response = await client.get("models", params=params)
+            response.raise_for_status()
+            page = response.json()
+            records = page["data"]
+            if not isinstance(records, list):
+                raise FairyError(Failure.PROTOCOL)
+            names.update(item["id"] for item in records if isinstance(item.get("id"), str))
+            if not page.get("has_more"):
+                return sorted(names)
+            cursor = page["last_id"]
+            if not isinstance(cursor, str) or not cursor or cursor in cursors:
+                raise FairyError(Failure.PROTOCOL)
+            cursors.add(cursor)
+            params["after_id"] = cursor
+
     async def stream(self, messages: list[Message]) -> AsyncIterator[str]:
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
-        payload = {
-            "model": self.profile.model,
-            "stream": True,
-            "messages": [
-                {"role": "system", "content": SYSTEM_PROMPT},
-                *({"role": item.role, "content": item.content} for item in messages),
-            ],
-        }
+        system = self.persona.instructions()
+        turns = [{"role": item.role, "content": item.content} for item in messages]
+        payload = {"model": self.profile.model, "stream": True, "messages": turns}
+        claude = self.profile.provider is Provider.CLAUDE
+        if claude:
+            payload.update(system=system, max_tokens=4096)
+            path = "messages"
+        else:
+            turns.insert(0, {"role": "system", "content": system})
+            path = "api/chat" if self.ollama else "chat/completions"
+            if self.profile.provider is Provider.GEMINI:
+                path = "openai/chat/completions"
         has_text = False
         with safe_errors():
             async with self.client(120) as client:
-                path = "api/chat" if self.ollama else "chat/completions"
-                if self.profile.provider is Provider.GEMINI:
-                    path = "openai/chat/completions"
                 async with client.stream("POST", path, json=payload) as response:
                     response.raise_for_status()
-                    async for content in self._events(response):
+                    events = self._claude_events(response) if claude else self._events(response)
+                    async for content in events:
                         if content:
                             has_text = True
                             yield content
         if not has_text:
             raise FairyError(Failure.EMPTY)
+
+    async def _claude_events(self, response: httpx.Response) -> AsyncIterator[str]:
+        stop_reason = None
+        async for data in self._sse(response):
+            event = json.loads(data)
+            kind = event.get("type")
+            if kind == "error":
+                code = (
+                    Failure.RATE_LIMIT
+                    if event.get("error", {}).get("type") == "rate_limit_error"
+                    else Failure.UNAVAILABLE
+                )
+                raise FairyError(code)
+            if kind == "content_block_delta" and event["delta"]["type"] == "text_delta":
+                yield event["delta"]["text"]
+            if kind == "message_delta":
+                stop_reason = event["delta"].get("stop_reason") or stop_reason
+            if kind == "message_stop" and stop_reason in {"end_turn", "stop_sequence", "refusal"}:
+                return
+        raise FairyError(Failure.INCOMPLETE)
 
     async def _events(self, response: httpx.Response) -> AsyncIterator[str]:
         if self.ollama:

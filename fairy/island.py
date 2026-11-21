@@ -312,7 +312,7 @@ class FairyIsland(QWidget):
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
         self.entry.setPlaceholderText(
-            t("voice_greeting" if voice and voice.state == "listening" else "prompt")
+            voice.greeting() if voice and voice.state == "listening" else t("prompt")
         )
         self.entry.setAccessibleName(t("prompt"))
         busy = self.main.worker is not None

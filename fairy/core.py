@@ -9,6 +9,7 @@ class Provider(StrEnum):
     OPENAI = "OpenAI"
     NVIDIA = "NVIDIA"
     GEMINI = "Google Gemini"
+    CLAUDE = "Anthropic Claude"
     COMPATIBLE = "OpenAI-compatible"
 
 
@@ -18,9 +19,10 @@ DEFAULT_ENDPOINTS = {
     Provider.OPENAI: "https://api.openai.com/v1",
     Provider.NVIDIA: "https://integrate.api.nvidia.com/v1",
     Provider.GEMINI: "https://generativelanguage.googleapis.com/v1beta",
+    Provider.CLAUDE: "https://api.anthropic.com/v1",
     Provider.COMPATIBLE: "",
 }
-CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GEMINI})
+CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GEMINI, Provider.CLAUDE})
 LOOPBACK = {"127.0.0.1", "::1"}
 
 
