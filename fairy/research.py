@@ -4,6 +4,7 @@ import asyncio
 import ipaddress
 import json
 import re
+from base64 import urlsafe_b64decode
 from dataclasses import asdict, dataclass
 from datetime import date
 from html import unescape
@@ -320,6 +321,137 @@ async def duckduckgo(client, query, _configuration, fresh):
     return found[:8]
 
 
+BING_RESULT = re.compile(r'<li class="b_algo"[^>]*>.*?<h2[^>]*><a[^>]*href="([^"]+)"', re.I | re.S)
+RSS_LINK = re.compile(r"<link>([^<]+)</link>", re.I)
+NEWS = re.compile(r"ข่าว|\bnews\b|headline|breaking", re.I)
+
+
+def bing_target(address):
+    """Bing wraps results in a tracking link whose u parameter is "a1" plus the base64 address."""
+    address = unescape(address)
+    value = parse_qs(urlsplit(address).query).get("u", [""])[0]
+    if value.startswith("a1"):
+        try:
+            padded = value[2:] + "=" * (-len(value[2:]) % 4)
+            return urlsafe_b64decode(padded).decode("utf-8")
+        except (ValueError, UnicodeError):
+            return ""
+    return address
+
+
+async def bing(client, query, _configuration, fresh):
+    """General web results from Bing's HTML page, with no key. Good for prices and local sites."""
+    thai = bool(re.search(r"[ก-๙]", query))
+    page = await bounded(
+        client,
+        "GET",
+        "https://www.bing.com/search",
+        kinds={"text/html"},
+        limit=700_000,
+        params={"q": query, "setlang": "th" if thai else "en", "cc": "TH" if thai else "US"},
+        headers={"User-Agent": BROWSER_UA},
+    )
+    found = []
+    for raw in BING_RESULT.findall(page):
+        address = bing_target(raw)
+        host = urlsplit(address).hostname or ""
+        if address.startswith("http") and not host.endswith("bing.com") and address not in found:
+            found.append(address)
+    return found[:8]
+
+
+async def bing_news(client, query, _configuration, fresh):
+    """The newest articles from Bing News' RSS feed; each item links through to the real article."""
+    thai = bool(re.search(r"[ก-๙]", query))
+    page = await bounded(
+        client,
+        "GET",
+        "https://www.bing.com/news/search",
+        kinds={"application/xml", "text/xml", "application/rss+xml"},
+        limit=700_000,
+        params={
+            "q": query,
+            "format": "rss",
+            "setlang": "th" if thai else "en",
+            "cc": "TH" if thai else "US",
+        },
+        headers={"User-Agent": BROWSER_UA},
+    )
+    found = []
+    for raw in RSS_LINK.findall(page):
+        address = unescape(raw)
+        target = parse_qs(urlsplit(address).query).get("url")
+        address = target[0] if target else address
+        host = urlsplit(address).hostname or ""
+        if address.startswith("http") and not host.endswith("bing.com") and address not in found:
+            found.append(address)
+    return found[:8]
+
+
+async def keyless(client, query, _configuration, fresh):
+    """Several key-free engines at once, interleaved so no single engine decides the sources.
+
+    News comes first when the question is about something recent, so the freshest pages are read.
+    """
+    engines = [duckduckgo, bing]
+    if fresh or NEWS.search(query):
+        engines.insert(0, bing_news)
+
+    async def safe(engine):
+        try:
+            return await engine(client, query, True, fresh)
+        except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError, AttributeError):
+            return []
+
+    lists = await asyncio.gather(*(safe(engine) for engine in engines))
+    merged = []
+    for rank in range(max((len(found) for found in lists), default=0)):
+        for found in lists:
+            if rank < len(found) and found[rank] not in merged:
+                merged.append(found[rank])
+    return merged
+
+
+SPAM = re.compile(
+    r"สล็อต|บาคาร่า|คาสิโน|แทงบอล|พนันออนไลน์|หวยออนไลน์|\b(?:slot|casino|baccarat|betting|togel)\b", re.I
+)
+STOP_WORDS = {
+    "ช่วย", "หน่อย", "ข้อมูล", "เรื่อง", "หา", "ค้นหา", "คือ", "อะไร", "ที", "ให้", "ของ", "ใน",
+    "และ", "หรือ", "ได้", "ไหม", "นะ", "ค่ะ", "ครับ", "บ้าง", "เท่าไหร่", "เท่าไร", "ตอนนี้",
+    "ล่าสุด", "วันนี้", "ใคร", "เป็น", "เท่า", "ไหร่", "คืออะไร", "the", "a", "an", "of", "is", "are", "what", "how", "please", "me", "for",
+    "about", "latest", "current", "today",
+}  # fmt: skip
+
+
+def query_words(query):
+    """The words of a question that should show up in a page that answers it."""
+    from .thai_text import ZWSP, word_breaks
+
+    query = re.sub(r"https://\S+", " ", query)
+    # Thai has no spaces, so remove the filler phrases before the sentence is split into words.
+    for filler in sorted((w for w in STOP_WORDS if re.search(r"[ก-๙]", w)), key=len, reverse=True):
+        query = query.replace(filler, " ")
+    spaced = word_breaks(query)
+    words = re.split(r"[\s{}.,;:!?()\"'“”‘’\[\]/\\-]+".format(ZWSP), spaced.casefold())
+    return [w for w in dict.fromkeys(words) if len(w) >= 2 and w not in STOP_WORDS]
+
+
+def answers(source, query):
+    """False for spam and for pages that share too few of the question's words.
+
+    A web search can return unrelated or junk pages; reading them as evidence would mislead the
+    model, so it is better to try the next result or admit that nothing could be verified.
+    """
+    text = f"{source.title} {source.text[:3000]}".casefold()
+    if len(SPAM.findall(text)) >= 2:
+        return False
+    words = query_words(query)
+    if not words:
+        return True
+    needed = 1 if len(words) < 3 else -(-len(words) // 2)
+    return sum(word in text for word in words) >= needed
+
+
 SEARCH_TOOLS = {"brave": brave, "tavily": tavily}
 
 
@@ -380,7 +512,7 @@ class Research:
         self.cache = {}
         self.cooldowns = {}
 
-    async def run(self, prompt, mode, notify, budget=16):
+    async def run(self, prompt, mode, notify, budget=16, detail=None):
         if decide(prompt, mode) == "skip":
             return ()
         fresh = bool(RECENT.search(prompt))
@@ -403,8 +535,9 @@ class Research:
             )
             return ".".join(parts[-suffix:])
 
-        def add(source):
-            if source is None:
+        def add(source, asked=None):
+            # asked is the search query: pages found by searching must actually answer it.
+            if source is None or (asked and not answers(source, asked)):
                 return
             domain = site(urlsplit(source.url).hostname)
             tokens = re.findall(r"\w+", source.text.lower())[:180]
@@ -458,21 +591,31 @@ class Research:
                     urls = ["https://www.python.org/downloads/", *urls]
                 seen = set()
 
-                async def open_pages(candidates):
-                    selected = []
+                async def open_pages(candidates, asked=None):
+                    queue = []
                     for raw in candidates:
                         url = public_url(raw)
                         if url and str(url) not in seen and site(url.host) not in domains:
                             seen.add(str(url))
-                            selected.append(str(url))
-                            if len(selected) == target:
-                                break
-                    if selected:
+                            queue.append(str(url))
+                    # Read what is still missing; if some pages fail, try the next candidates.
+                    while queue and len(sources) < target:
+                        # One spare read, since some pages fail or are off topic.
+                        need = target - len(sources) + 1
+                        selected, queue = queue[:need], queue[need:]
                         notify("web_read")
-                        for item in await asyncio.gather(
-                            *(optional(read_public(url)) for url in selected)
-                        ):
-                            add(item)
+                        finished = 0
+
+                        async def read_one(url):
+                            nonlocal finished
+                            item = await optional(read_public(url))
+                            finished += 1
+                            if detail:
+                                detail(f"{finished}/{len(selected)} · {urlsplit(url).hostname}")
+                            return item
+
+                        for item in await asyncio.gather(*(read_one(url) for url in selected)):
+                            add(item, asked)
 
                 await open_pages(urls)
                 query = " ".join(re.sub(r"https://[^\s<>]+", "", prompt).split())
@@ -486,7 +629,7 @@ class Research:
                 tools = (
                     [("searxng", searxng, self.searx)]
                     + [(name, search, self.keys.get(name)) for name, search in SEARCH_TOOLS.items()]
-                    + [("duckduckgo", duckduckgo, True)]
+                    + [("keyless", keyless, True)]
                 )
                 for search_query in queries:
                     for name, search, configuration in tools:
@@ -497,7 +640,7 @@ class Research:
                             results = await optional(
                                 search(client, search_query, configuration, fresh), name
                             )
-                            await open_pages(results or [])
+                            await open_pages(results or [], search_query)
                 if query and not sources and not fresh and not direct:
                     notify("web_read")
                     add(

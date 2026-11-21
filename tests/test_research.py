@@ -196,7 +196,7 @@ class KeylessSearchTests(unittest.IsolatedAsyncioTestCase):
             return real_client(transport=httpx.MockTransport(transport), **kwargs)
 
         async def page(url):
-            return Source(url, url, "Details about " + url)
+            return Source(url, url, "ข้อมูลเรื่องกาแฟคั่วอ่อน " + url)
 
         status = []
         with (
@@ -204,7 +204,7 @@ class KeylessSearchTests(unittest.IsolatedAsyncioTestCase):
             patch("fairy.research.read_public", side_effect=page),
         ):
             sources = await Research().run("ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย", "auto", status.append)
-        self.assertEqual(posts, ["html.duckduckgo.com"])
+        self.assertEqual(set(posts), {"html.duckduckgo.com", "www.bing.com"})
         self.assertEqual(
             {source.url for source in sources},
             {"https://example.org/a?x=1", "https://example.net/b"},
@@ -221,3 +221,74 @@ class KeylessSearchTests(unittest.IsolatedAsyncioTestCase):
         note = clock_note(moment)
         self.assertIn("Saturday 21 November 2026, 23:58", note)
         self.assertIn("UTC+0700", note)
+
+
+class MoreEnginesTests(unittest.IsolatedAsyncioTestCase):
+    BING = """<ol><li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;p=x&amp;u=a1aHR0cHM6Ly93d3cuZ29sZHRyYWRlcnMub3IudGgv&amp;ntb=1">Gold</a></h2></li>
+    <li class="b_algo"><h2><a href="https://example.org/plain">Plain</a></h2></li>
+    <li class="b_algo"><h2><a href="https://www.bing.com/ck/a?!&amp;&amp;u=a1%%%">Broken</a></h2></li></ol>"""
+    RSS = """<rss><channel><item><link>http://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;aid=&amp;url=https%3a%2f%2fwww.thairath.co.th%2fnews%2f1&amp;c=1</link></item>
+    <item><link>https://www.bing.com/news/search?q=x</link></item>
+    <item><link>https://example.org/direct-story</link></item></channel></rss>"""
+
+    async def test_bing_results_are_unwrapped_from_its_tracking_links(self):
+        from fairy.research import bing
+
+        def transport(request):
+            self.assertEqual(request.url.params["setlang"], "th")
+            return httpx.Response(
+                200, text=self.BING, headers={"content-type": "text/html; charset=utf-8"}
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+            urls = await bing(client, "ราคาทอง", True, False)
+        self.assertEqual(urls, ["https://www.goldtraders.or.th/", "https://example.org/plain"])
+
+    async def test_bing_news_links_lead_to_the_real_articles(self):
+        from fairy.research import bing_news
+
+        def transport(request):
+            self.assertEqual(request.url.params["format"], "rss")
+            return httpx.Response(
+                200, text=self.RSS, headers={"content-type": "application/xml; charset=utf-8"}
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+            urls = await bing_news(client, "ข่าวด่วน", True, True)
+        self.assertEqual(
+            urls, ["https://www.thairath.co.th/news/1", "https://example.org/direct-story"]
+        )
+
+    async def test_engines_are_mixed_news_first_for_recent_questions_and_one_failure_is_harmless(
+        self,
+    ):
+        from unittest.mock import AsyncMock
+
+        from fairy import research
+
+        news = AsyncMock(return_value=["https://n.example/1", "https://n.example/2"])
+        web = AsyncMock(return_value=["https://w.example/1", "https://n.example/1"])
+        broken = AsyncMock(side_effect=httpx.ConnectError("offline"))
+        with (
+            patch.object(research, "bing_news", news),
+            patch.object(research, "duckduckgo", web),
+            patch.object(research, "bing", broken),
+        ):
+            self.assertEqual(
+                await research.keyless(None, "ราคาทองวันนี้", True, True),
+                ["https://n.example/1", "https://w.example/1", "https://n.example/2"],
+            )
+            await research.keyless(None, "coffee", True, False)
+            news.assert_awaited_once()  # Not asked about anything recent
+
+    def test_spam_and_off_topic_pages_are_not_evidence(self):
+        from fairy.research import answers
+
+        good = Source("กาแฟคั่วอ่อน คืออะไร", "https://a.example/1", "กาแฟคั่วอ่อนมีรสเปรี้ยวแบบผลไม้")
+        spam = Source("สล็อต เว็บตรง", "https://b.example/2", "สล็อต บาคาร่า คาสิโน กาแฟ")
+        offtopic = Source("ปฏิทิน 2569", "https://c.example/3", "วันหยุดราชการ วันพระ")
+        question = "ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย"
+        self.assertTrue(answers(good, question))
+        self.assertFalse(answers(spam, question))
+        self.assertFalse(answers(offtopic, question))
+        self.assertTrue(answers(offtopic, "ช่วย หน่อย"))  # Nothing specific was asked
