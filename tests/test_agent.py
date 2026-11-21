@@ -346,5 +346,63 @@ class VisionAndNativeToolTests(unittest.TestCase):
         self.assertEqual(desktop.actions(), [("Shortcut", {"shortcut": "tab"})])
 
 
+class FailingDesktop(FakeDesktop):
+    """Windows-MCP's Type tool refuses a call without a place to type."""
+
+    async def call(self, tool, **args):
+        if tool == "Type":
+            self.calls.append((tool, args))
+            raise DesktopError("desktop_tool_error", "Either loc or label must be provided.")
+        return await super().call(tool, **args)
+
+
+class ToolErrorTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control)
+        agent.SETTLE = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(lambda: setattr(agent, "SETTLE", self.saved[0]))
+        self.addCleanup(lambda: setattr(agent, "initial_control", self.saved[1]))
+
+    def test_typing_without_a_target_is_not_sent_and_the_model_is_told(self):
+        model = FakeModel(
+            '{"do":"type","text":"lofi"}', '{"do":"type","id":1,"text":"lofi"}', '{"do":"done"}'
+        )
+        desktop, (key, _) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [("Type", {"text": "lofi", "loc": [900, 115]})])
+        self.assertIn("Give the id of the text box", model.seen[1][0][-2])
+
+    def test_a_focused_box_is_the_default_typing_target(self):
+        class Focused(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot":
+                    text = result["content"][0]["text"].replace(
+                        '[value:"coffee"]', '[value:"coffee"] [focused]'
+                    )
+                    return content(text)
+                return result
+
+        desktop, _ = drive(FakeModel('{"do":"type","text":"x"}', '{"do":"done"}'), Focused())
+        self.assertEqual(desktop.actions(), [("Type", {"text": "x", "loc": [900, 115]})])
+
+    def test_tool_errors_go_back_to_the_model_and_three_stop_the_turn(self):
+        model = FakeModel(
+            '{"do":"type","id":1,"text":"a"}',
+            '{"do":"type","id":1,"text":"b"}',
+            '{"do":"type","id":1,"text":"c"}',
+        )
+        with self.assertRaises(DesktopError) as err:
+            drive(model, FailingDesktop())
+        self.assertEqual(err.exception.reason, "desktop_agent_stuck")
+        self.assertIn("Either loc or label must be provided.", err.exception.value)
+        self.assertIn("Failed: Either loc or label", model.seen[1][0][-2])
+
+
 if __name__ == "__main__":
     unittest.main()

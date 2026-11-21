@@ -514,9 +514,15 @@ class MCP:
         result = await self.send(
             "tools/call", {"name": tool, "arguments": arguments}, timeout=timeout
         )
-        LOG.info("Windows-MCP %s %s", tool, "error" if result.get("isError") else "returned")
-        if result.get("isError"):
-            raise control_error(result)
+        failed = bool(result.get("isError"))
+        LOG.info("Windows-MCP %s %s", tool, "error" if failed else "returned")
+        if failed:
+            error = control_error(result)
+            if error.reason == "desktop_tool_error":
+                # Keep the server's own explanation for the log and for the agent to read.
+                error.value = text_content(result).strip()[:300]
+                LOG.info("Windows-MCP %s said: %s", tool, error.value.replace("\n", " "))
+            raise error
         return result
 
     async def status(self, *, launching=False):

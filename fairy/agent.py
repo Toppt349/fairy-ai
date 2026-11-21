@@ -70,7 +70,7 @@ Actions:
 {"do":"open_url","url":"https://www.youtube.com/"}  open a website (https only)
 {"do":"switch","name":"Chrome"}                     bring an open window to the front
 {"do":"click","id":3}                               click element 3 (add "double":true or "right":true)
-{"do":"type","id":5,"text":"hello","enter":true}    click element 5, type, optional Enter. Omit "id" to type where the cursor already is. Add "clear":true to replace old text
+{"do":"type","id":5,"text":"hello","enter":true}    click text box 5, type, optional Enter. "id" is required unless a box is already focused. Add "clear":true to replace old text
 {"do":"key","keys":"ctrl+l"}                        press a shortcut: ctrl+l, ctrl+t, enter, tab, esc, alt+left, win ...
 {"do":"click","x":960,"y":540}                      click a screen point when no element fits (video, game, canvas)
 {"do":"drag","from":[300,400],"to":[700,400]}       drag with the mouse between two screen points
@@ -124,6 +124,7 @@ class Element:
     role: str
     name: str
     note: str = ""
+    focused: bool = False
 
 
 def screen_state(snapshot):
@@ -157,7 +158,9 @@ def screen_state(snapshot):
         if key in seen:
             continue
         seen.add(key)
-        elements.append(Element(int(x), int(y), role, name[:60] or "(no label)", note))
+        elements.append(
+            Element(int(x), int(y), role, name[:60] or "(no label)", note, "[focused]" in rest)
+        )
         if len(elements) >= MAX_ELEMENTS:
             break
     return front, others, elements
@@ -278,6 +281,7 @@ class Agent:
         self.bounds = []
         self.look = False
         self.shot = None
+        self.failures = 0
 
     async def ask(self, history):
         messages = [Message(role, text, images=tuple(pictures)) for role, text, pictures in history]
@@ -480,6 +484,21 @@ class Agent:
         await mcp.status()
 
     async def act(self, mcp, step, elements, front):
+        """Run one step. A tool error is given back to the model so it can try something else."""
+        try:
+            return await self.run_step(mcp, step, elements, front)
+        except DesktopError as error:
+            if error.reason != "desktop_tool_error":
+                raise
+            self.failures += 1
+            if self.failures >= 3:
+                raise DesktopError(
+                    "desktop_agent_stuck",
+                    self.report(f"Windows-MCP รายงานข้อผิดพลาด: {error.value or 'ไม่ทราบสาเหตุ'}"),
+                ) from None
+            return f"Failed: {error.value or 'the tool reported an error'}. Try a different way."
+
+    async def run_step(self, mcp, step, elements, front):
         kind = step["do"]
         item = pick(step, elements)
         if step.get("image") is True and kind in {"click", "hover", "drag"}:
@@ -562,9 +581,11 @@ class Agent:
                 raise DesktopError(
                     "desktop_agent_risky", self.report(f"ขั้นที่หยุด: พิมพ์ลงช่อง “{item.name}”")
                 )
-            args = {"text": text}
-            if item:
-                args["loc"] = [item.x, item.y]
+            # Windows-MCP can only type at a place: a clicked box, or the one that has focus.
+            target = item or next((e for e in elements if e.focused), None)
+            if target is None:
+                return "Give the id of the text box to type into"
+            args = {"text": text, "loc": [target.x, target.y]}
             if step.get("clear") is True:
                 args["clear"] = True
             if step.get("enter") is True:

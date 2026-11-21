@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-21 — screen agent typing fix
+
+- Typing in screen-control mode no longer fails with "เครื่องมือ Windows รายงานข้อผิดพลาด" when the model forgot which box to use. Fairy asks the model to pick a box, passes tool errors back so it can retry, and shows the real error if it still fails.
+
 ## 2026-11-21 — no extra takeover prompt
 
 - Windows-MCP's "AI is about to take control" countdown no longer appears before each command. A Settings switch brings it back.

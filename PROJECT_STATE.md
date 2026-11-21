@@ -2,6 +2,17 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Tool error "เครื่องมือ Windows รายงานข้อผิดพลาด" in the agent (2026-11-21, Claude Code)
+
+**Cause.** The log of the user's run (23:09-23:10) shows App, Click and Snapshot working, then `Type error`. Windows-MCP's `Type` raises "Either loc or label must be provided" when it gets no place to type. The agent's prompt told the model it could omit `id` to type "where the cursor is", so a type step without an id failed the whole turn. The log never recorded why.
+
+**Fix**
+- A type step needs a text box: the chosen id, or the control that has focus on screen. Otherwise Fairy does not call the tool and tells the model to give the id.
+- A tool error no longer ends the turn at once. The server's own message goes back to the model so it can try another way. Three errors stop the turn, and the final reply shows the message.
+- The control log now records the server's message after an error.
+- Tests: typing without a target, the focused box as the default, and three tool errors stopping with the real message. 53 non-cursor tests passed.
+- Not verified on the real desktop again, because the user was using it.
+
 ## Takeover countdown prompt (2026-11-21, Claude Code)
 
 Windows-MCP showed "AI is about to take control of this computer" with a 10 s countdown and Allow/Deny before each control period. Fairy already has its own control permission, so the extra prompt only slowed every command.
