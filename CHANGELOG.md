@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-21 — smaller control banner
+
+- The "AI is controlling this computer" banner at the top of the screen is half its former size. Set `FAIRY_MCP_NOTICE_SCALE` to change it.
+
 ## 2026-11-21 — screen agent typing fix
 
 - Typing in screen-control mode no longer fails with "เครื่องมือ Windows รายงานข้อผิดพลาด" when the model forgot which box to use. Fairy asks the model to pick a box, passes tool errors back so it can retry, and shows the real error if it still fails.

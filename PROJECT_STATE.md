@@ -2,6 +2,14 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Smaller "AI is controlling this computer" banner (2026-11-21, Claude Code)
+
+Windows-MCP draws a 620 x 133 px banner at the top of the screen while Fairy controls it ("AI is controlling this computer ... press Ctrl + Alt + Shift + Backspace to take over"). It has no size setting.
+- `fairy/mcp_shim.py` now starts Windows-MCP. Inside Windows-MCP's own Python environment it shrinks the banner bitmap to half (310 x 66 px) and then runs the normal command line. The installed package is not modified, and a global Windows-MCP upgrade keeps working.
+- If the patch cannot be applied, Windows-MCP starts with its normal banner.
+- `FAIRY_MCP_NOTICE_SCALE` (0.3 to 1.0) changes the size; 1.0 keeps the original.
+- Verified: a render at half size is still readable; a test checks that both modules get the smaller function and that the server starts through the shim. The banner on a live control period was not seen because that moves the user's mouse while the desktop is in use. The 56 px glowing screen border is unchanged.
+
 ## Tool error "เครื่องมือ Windows รายงานข้อผิดพลาด" in the agent (2026-11-21, Claude Code)
 
 **Cause.** The log of the user's run (23:09-23:10) shows App, Click and Snapshot working, then `Type error`. Windows-MCP's `Type` raises "Either loc or label must be provided" when it gets no place to type. The agent's prompt told the model it could omit `id` to type "where the cursor is", so a type step without an id failed the whole turn. The log never recorded why.

@@ -539,3 +539,38 @@ class McpConfigTests(unittest.TestCase):
                 self.assertIn("= 10", Path(path).read_text(encoding="utf-8"))
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(desktop_control.mcp_config(), ())
+
+
+class BannerShimTests(unittest.TestCase):
+    PROBE = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import mcp_shim
+from windows_mcp.desktop import control_overlay, control_overlay_art
+before = control_overlay_art._notice_bitmap(1920)
+mcp_shim.patch(0.5)
+after = control_overlay._notice_bitmap(1920)
+assert control_overlay_art._notice_bitmap is control_overlay._notice_bitmap
+print(before[0], before[1], after[0], after[1], len(after[2]) == after[0] * after[1] * 4)
+print(mcp_shim.shrink(None, 0.5), mcp_shim.shrink((2, 2, bytes(16)), 1.0) == (2, 2, bytes(16)))
+"""
+
+    def test_banner_is_halved_in_windows_mcp_without_changing_the_package(self):
+        from pathlib import Path
+
+        python = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
+        if not python.is_file():
+            self.skipTest("Windows-MCP is not installed")
+        import subprocess
+
+        folder = Path(__file__).resolve().parent.parent / "fairy"
+        done = subprocess.run(
+            [str(python), "-c", self.PROBE, str(folder)], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        first, second = done.stdout.splitlines()
+        width, height, small_width, small_height, sized = first.split()
+        self.assertEqual(int(small_width), round(int(width) * 0.5))
+        self.assertEqual(int(small_height), round(int(height) * 0.5))
+        self.assertEqual(sized, "True")
+        self.assertEqual(second, "None True")

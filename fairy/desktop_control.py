@@ -621,9 +621,10 @@ async def open_session():
         raise DesktopError("desktop_missing")
     appdata = os.environ.get("APPDATA", "")
     tools_python = Path(appdata) / "uv" / "tools" / "windows-mcp" / "Scripts" / "python.exe"
-    command_line = (
-        (str(tools_python), "-m", "windows_mcp") if appdata and tools_python.is_file() else (path,)
-    )
+    shim = Path(__file__).with_name("mcp_shim.py")
+    # The shim starts the same server with a smaller on-screen "AI is controlling" banner.
+    entry = (str(shim),) if shim.is_file() else ("-m", "windows_mcp")
+    command_line = (str(tools_python), *entry) if appdata and tools_python.is_file() else (path,)
     process = await asyncio.create_subprocess_exec(
         *command_line,
         "serve",
