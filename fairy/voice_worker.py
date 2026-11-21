@@ -11,7 +11,10 @@ from time import monotonic
 import httpx
 
 from .local_asr import LocalASR
+from .voice_audio import junk_transcript, mostly_rumble
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
+
+LISTEN_WINDOW = 12  # Seconds to wait for a request once Fairy has woken up
 
 
 def emit(event, value=""):
@@ -28,6 +31,8 @@ class Conversation:
         # The user's own way of saying the name, if they taught it to Fairy.
         self.personal = PersonalWake.load() if self.armed else None
         self.samples = []
+        # After a spoken greeting the user answers; after a spoken reply Fairy goes back to waiting.
+        self.after_speech = "listening"
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.job = None
         self.partial_job = None
@@ -63,7 +68,9 @@ class Conversation:
         self.part_at = 2.0
         self.mode = mode
         self.mute_until = 0.0
-        self.deadline = monotonic() + 30
+        # After the name is heard or a greeting is spoken, wait a short while for the request,
+        # then go back to waiting for the name instead of listening to the room.
+        self.deadline = monotonic() + (LISTEN_WINDOW if mode == "listening" and self.armed else 30)
         self.notify("state", mode)
 
     def command(self, action, value=None):
@@ -88,9 +95,10 @@ class Conversation:
                     self.feed(bytes(960), partial=False)
             if self.mode == "listening":
                 self.finish()
-        elif action == "speak":
+        elif action in ("speak", "speak_reply"):
             from .voice_audio import speak
 
+            self.after_speech = "armed" if action == "speak_reply" and self.armed else "listening"
             self.enter("speaking")
             self.interrupt = token = Event()
 
@@ -108,21 +116,21 @@ class Conversation:
         if self.partial_job and self.partial_job.done():
             preview, self.partial_job = self.partial_job, None
             epoch, value = preview.result()
-            if epoch == self.generation and value:
+            if epoch == self.generation and value and not junk_transcript(value):
                 self.notify("partial", value)
         if self.job and self.job.done():
             job, self.job = self.job, None
             epoch, value = job.result()
             if epoch == self.generation:
                 self.enter("review")
-                self.notify("final", value)
+                self.notify("final", "" if junk_transcript(value) else value)
         try:
             token, status = self.playback.get_nowait()
         except Empty:
             pass
         else:
             if token is self.interrupt and not token.is_set():
-                self.enter("listening")
+                self.enter(self.after_speech)
                 self.mute_until = monotonic() + 0.25
                 if status != "done":
                     self.notify("notice", status)
@@ -230,7 +238,14 @@ class Conversation:
 
     def finish(self):
         pcm = bytes(self.audio)
-        if len(pcm) < 3840:
+        if mostly_rumble(pcm) and self.armed and self.mode == "listening" and len(pcm) >= 3840:
+            # Wind or a breath on the microphone while waiting for a request: ignore it and keep
+            # waiting until the short window closes, instead of typing it or giving up.
+            self.audio.clear()
+            self.quiet_frames = 0
+            return
+        if len(pcm) < 3840 or mostly_rumble(pcm):
+            # Too short, or noise with no one waiting for a request: nothing to type.
             self.enter("review")
             self.notify("final", "")
             return

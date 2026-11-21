@@ -278,3 +278,49 @@ def speak(text, interrupted):
                     stream.abort()
                     return
                 stream.write(samples[start : start + rate // 20])
+
+
+# Words speech models invent for silence or noise; a real request is never only one of these.
+JUNK_TRANSCRIPTS = {
+    "you",
+    "bye",
+    "thank you",
+    "thanks for watching",
+    "thank you for watching",
+    "ขอบคุณที่รับชม",
+    "ขอบคุณที่ติดตามชม",
+    "ขอบคุณที่ติดตาม",
+    "ซับไทย",
+}
+
+
+def mostly_rumble(pcm, share=0.6):
+    """True for wind, handling noise or a breath on the microphone.
+
+    Speech keeps under about a fifth of its energy below 180 Hz; wind keeps nearly all of it.
+    """
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    if len(samples) < 3200:
+        return False
+    spectrum = np.abs(np.fft.rfft(samples * np.hanning(len(samples)))) ** 2
+    frequencies = np.fft.rfftfreq(len(samples), 1 / RATE)
+    return bool(spectrum[frequencies < 180].sum() / (spectrum.sum() + 1e-9) > share)
+
+
+def plain_text(text):
+    """Lower-case letters, Thai vowel and tone marks and digits only, single-spaced."""
+    import unicodedata
+
+    kept = "".join(
+        ch if unicodedata.category(ch)[0] in "LMN" or ch.isspace() else " "
+        for ch in text.casefold()
+    )
+    return " ".join(kept.split())
+
+
+def junk_transcript(text):
+    """A transcript that is only punctuation, one character, or a known noise hallucination."""
+    plain = plain_text(text)
+    return len(plain.replace(" ", "")) < 2 or plain in {plain_text(j) for j in JUNK_TRANSCRIPTS}

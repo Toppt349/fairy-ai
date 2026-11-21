@@ -2,6 +2,20 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## The microphone goes back to waiting (2026-11-21, Claude Code)
+
+**Reported.** After saying the name, asking and hearing the answer, the microphone stayed open, and wind or noise was typed into the chat on its own. The user wants everything to return to normal until the name is said again.
+
+**Cause.** After each phrase and after each spoken reply the voice process went back to "listening" (open microphone), not to "armed" (waiting for the name). Noise in that open state was transcribed, and speech models invent words such as "ขอบคุณที่รับชม" for noise.
+
+**Fix**
+- After a request is heard, and after a spoken reply or a reply with no speech, the microphone returns to waiting for the name. A spoken greeting still waits for the request.
+- After the name, Fairy waits 12 s for the request (was 30 s), then returns to waiting.
+- Wind or a breath on the microphone is recognised by its energy below 180 Hz (more than 60%). Speech fixtures measured 0.00-0.19 and a synthetic wind 0.98, so there is a wide gap. Such noise is ignored while waiting for the request and never typed.
+- Transcripts that are only punctuation, one character or known noise inventions ("Thank you", "Thanks for watching", "ขอบคุณที่รับชม", "ซับไทย") are dropped.
+- Tests cover the return to waiting after a greeting and after a reply, the 12 s window, wind with and without a waiting window, the junk list and the controller's messages. The speech fixtures are never taken for wind. All voice tests passed with the fixtures.
+- Not verified with the user's own microphone and room.
+
 ## Wake word that learns the user's own voice (2026-11-21, Claude Code)
 
 **Problem reported.** Saying "แฟรี่" did not wake Fairy. The built-in spotter (pocketsphinx) only knows English pronunciations of "Fairy"; its Thai test file passed, but a real voice, accent or microphone can differ.

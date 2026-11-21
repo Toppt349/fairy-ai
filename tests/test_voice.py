@@ -38,6 +38,85 @@ class VoiceTests(unittest.TestCase):
             session.tick()
             self.assertEqual(session.mode, "listening")
 
+    @staticmethod
+    def wind(seconds=1.5, seed=0):
+        import numpy as np
+
+        count = int(16000 * seconds)
+        spectrum = np.fft.rfft(np.random.default_rng(seed).normal(0, 1, count))
+        spectrum /= 1 + (np.fft.rfftfreq(count, 1 / 16000) / 120) ** 3
+        signal = np.fft.irfft(spectrum, count)
+        return (signal / np.abs(signal).max() * 9000).astype("<i2").tobytes()
+
+    def settle(self, session, mode="speaking"):
+        from time import sleep
+
+        for _ in range(200):
+            session.tick()
+            if session.mode != mode:
+                return
+            sleep(0.01)
+
+    def test_a_greeting_waits_for_the_request_but_a_reply_goes_back_to_waiting(self):
+        session = self.session(True)
+        with patch("fairy.voice_audio.speak", side_effect=lambda _, event: None):
+            session.command("speak", "มีอะไรให้ช่วยคะ")
+            self.settle(session)
+            self.assertEqual(session.mode, "listening")
+            session.command("speak_reply", "นี่คือคำตอบ")
+            self.settle(session)
+            self.assertEqual(session.mode, "armed")
+
+    def test_after_the_name_fairy_waits_only_a_short_while_for_the_request(self):
+        from time import monotonic
+
+        session = self.session(True)
+        session.command("listen")
+        self.assertLessEqual(session.deadline - monotonic(), 12.5)
+        session.deadline = monotonic() - 1
+        session.tick()
+        self.assertEqual(session.mode, "armed")
+
+    def test_wind_is_ignored_while_waiting_and_never_typed(self):
+        from fairy.voice_audio import mostly_rumble
+
+        wind = self.wind()
+        self.assertTrue(mostly_rumble(wind))
+        session = self.session(True)
+        session.command("listen")
+        session.audio.extend(wind)
+        session.finish()
+        self.assertEqual(session.mode, "listening")
+        self.assertFalse(session.audio)
+        self.assertFalse([event for event in self.events if event[0] == "final"])
+        # Push-to-talk has no waiting window: noise just ends the phrase with nothing typed.
+        pushed = self.session(False)
+        pushed.audio.extend(wind)
+        pushed.finish()
+        self.assertIn(("final", ""), self.events)
+
+    def test_noise_hallucinations_are_not_typed(self):
+        from fairy.voice_audio import junk_transcript
+
+        for junk in ("Thank you.", "Thanks for watching!", "ขอบคุณที่รับชม", ".", "a", "…"):
+            self.assertTrue(junk_transcript(junk), junk)
+        for real in ("เปิดเพลง", "ขอบคุณ", "ช่วยอธิบาย Python", "ok go"):
+            self.assertFalse(junk_transcript(real), real)
+        session = self.session(True)
+        session.mode = "transcribing"
+        session.job = Future()
+        session.job.set_result((session.generation, "Thanks for watching!"))
+        session.tick()
+        self.assertEqual(self.events[-1], ("final", ""))
+
+    @unittest.skipUnless(os.environ.get("FAIRY_VOICE_FIXTURES"), "Supply controlled PCM fixtures")
+    def test_real_speech_is_never_taken_for_wind(self):
+        from fairy.voice_audio import mostly_rumble
+
+        base = Path(os.environ["FAIRY_VOICE_FIXTURES"])
+        for name in ("wake_th", "wake_en", "th", "en", "mixed", "other"):
+            self.assertFalse(mostly_rumble((base / f"fairy_fixture_{name}.pcm").read_bytes()), name)
+
     def test_pending_preview_precedes_final_and_review_is_editable(self):
         session = self.session()
         session.mode = "transcribing"

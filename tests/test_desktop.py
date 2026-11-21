@@ -944,6 +944,27 @@ class DesktopTests(unittest.TestCase):
         answer = self.store.messages(window.conversation)[-1].content
         self.assertIn("คุมจอ: อยากฟังเพลงเศร้า ๆ หน่อย", answer)
 
+    def test_the_microphone_goes_back_to_waiting_for_the_name_after_each_request(self):
+        window = self.window()
+        voice = window.voice
+        voice.process, voice.armed = object(), True
+        with patch.object(voice, "write") as write:
+            voice.after_phrase()
+            write.assert_called_once_with("arm")
+            # A spoken reply is read out, then the microphone waits for the name again.
+            write.reset_mock()
+            self.store.set_preference("voice_tts", "1")
+            voice.voice_turn, voice.turn_result = True, "นี่คือคำตอบ"
+            voice.finished()
+            write.assert_called_once_with("speak_reply", "นี่คือคำตอบ")
+            # No spoken reply: simply wait for the name; never listen to the room.
+            write.reset_mock()
+            self.store.set_preference("voice_tts", "0")
+            voice.voice_turn, voice.turn_result = True, "คำตอบ"
+            voice.finished()
+            write.assert_called_once_with("arm")
+        voice.process = None
+
     def test_free_form_screen_request_goes_to_the_agent_not_to_chat(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

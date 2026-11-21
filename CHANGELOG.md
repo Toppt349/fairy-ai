@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — the microphone goes back to waiting
+
+- After you say the name and Fairy answers, the microphone goes back to waiting for the name instead of staying open.
+- Wind or a breath on the microphone, and words a speech model invents for noise, are no longer typed into the chat. After the name Fairy waits 12 seconds for your request.
+
 ## 2026-11-21 — wake word that learns your voice
 
 - If saying "แฟรี่" does not wake Fairy, open Settings → Voice and press "ฝึกเสียงเรียกชื่อ", then say the name four times. Fairy learns how you say it and keeps only small feature templates, not audio.

@@ -270,7 +270,8 @@ class Voice(QObject):
 
     def after_phrase(self):
         if self.armed:
-            self.write("listen")
+            # The request is in. Go back to waiting for the name, not to listening to the room.
+            self.write("arm")
         else:
             pending = self.pending
             self.stop()
@@ -290,11 +291,11 @@ class Voice(QObject):
     def finished(self):
         if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
             if self.process and self.armed:
-                self.write("speak", self.turn_result)
+                self.write("speak_reply", self.turn_result)
             else:
                 self.start(False, reply=self.turn_result)
         elif self.process and self.armed:
-            self.write("listen" if self.voice_turn else "arm")
+            self.write("arm")
         self.turn_result = None
         self.voice_turn = False
 
