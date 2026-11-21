@@ -7,7 +7,7 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fairy.eye_motion import AnimatedEye, eye_layers, island_layers
+from fairy.eye_motion import AnimatedEye, eye_layers, island_layers, sized_layers
 from fairy.spring import Spring
 
 
@@ -70,6 +70,7 @@ class MascotTests(unittest.TestCase):
         eye.resize(200, 200)
         with patch("fairy.eye_motion.eye_image", return_value=art):
             eye_layers.cache_clear()
+            sized_layers.cache_clear()
             try:
                 parent.show()
                 app.processEvents()
@@ -90,3 +91,4 @@ class MascotTests(unittest.TestCase):
             finally:
                 parent.close()
                 eye_layers.cache_clear()
+                sized_layers.cache_clear()

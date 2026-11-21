@@ -37,19 +37,19 @@ class Palette:
 
 
 DARK = Palette(
-    "#0B1020",
-    "#101626",
-    "#151C30",
-    "#202b45",
-    "#29354e",
-    "#f1f5ff",
-    "#9DAAC2",
-    "#65E8FF",
-    "#9ff1ff",
-    "#07171f",
-    "#FF727C",
-    "#151d36",
-    "#23214a",
+    "#080B16",
+    "#0C1122",
+    "#121A31",
+    "#1B2443",
+    "#26314F",
+    "#EEF3FF",
+    "#93A0BD",
+    "#62E6FF",
+    "#A3F2FF",
+    "#04131A",
+    "#FF6E7C",
+    "#121A35",
+    "#231F4D",
     "#A68BFA",
 )
 LIGHT = Palette(
@@ -70,6 +70,21 @@ LIGHT = Palette(
 )
 
 
+# Design tokens shared by Qt style sheets and custom painting.
+SPACE = (4, 8, 12, 16, 20, 24, 32, 40)
+RADIUS = {"small": 8, "control": 11, "card": 16, "panel": 20, "pill": 18}
+TYPE = {"caption": 12, "label": 13, "body": 15, "title": 17, "heading": 24, "display": 38}
+MOTION = {"fast": 120, "base": 200, "slow": 320}
+SIDEBAR_WIDE = 244
+SIDEBAR_NARROW = 68
+
+
+def rgba(color: str, alpha: float) -> str:
+    color = color.lstrip("#")
+    red, green, blue = (int(color[index : index + 2], 16) for index in (0, 2, 4))
+    return f"rgba({red},{green},{blue},{round(alpha * 255)})"
+
+
 def stylesheet(p: Palette) -> str:
     load_fonts()
     return f"""
@@ -78,7 +93,41 @@ def stylesheet(p: Palette) -> str:
         }}
         QWidget#window {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:0.62 {p.sidebar},stop:1 {p.hero_end}); border: 1px solid {p.line}; }}
         QWidget#titlebar {{ border-bottom: 1px solid {p.line}; }}
-        QWidget#sidebar {{ background: {p.sidebar}; border-right: 1px solid {p.line}; }}
+        QWidget#sidebar {{ background: {rgba(p.sidebar, 0.72)}; border-right: 1px solid {rgba(p.line, 0.8)}; }}
+        QLabel#wordmark {{ font-size: 15px; font-weight: 600; letter-spacing: 0.4px; }}
+        QLabel#wordmarkSub {{ font-size: 12px; color: {p.muted}; }}
+        QLabel[section="true"] {{ color: {p.muted}; font-size: 11px; font-weight: 600;
+            letter-spacing: 1px; padding: 8px 12px 1px 12px; }}
+        QPushButton[nav="true"] {{ text-align: left; padding: 0px 12px; min-height: 30px; max-height: 30px;
+            background: transparent; border: 1px solid transparent; border-radius: 11px;
+            color: {p.muted}; font-weight: 500; }}
+        QPushButton[nav="true"]:hover {{ background: {rgba(p.hover, 0.85)}; color: {p.text}; }}
+        QPushButton[nav="true"]:checked {{ color: {p.text}; border-color: {rgba(p.accent, 0.32)};
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {rgba(p.accent, 0.16)},stop:1 {rgba(p.violet, 0.08)}); }}
+        QPushButton[nav="true"]:focus {{ border-color: {p.accent}; }}
+        QPushButton[nav="true"][narrow="true"] {{ text-align: center; padding: 0px; }}
+        QPushButton[iconButton="true"] {{ padding: 0px; min-height: 0px; border-radius: 10px;
+            background: transparent; border: 1px solid transparent; }}
+        QPushButton[iconButton="true"]:hover {{ background: {rgba(p.hover, 0.9)}; }}
+        QPushButton[iconButton="true"]:focus {{ border-color: {p.accent}; }}
+        QPushButton[chip="true"] {{ border-radius: 17px; padding: 7px 15px 7px 11px;
+            background: {rgba(p.surface, 0.75)}; border: 1px solid {rgba(p.line, 0.9)}; }}
+        QPushButton[chip="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; background: {rgba(p.hover, 0.9)}; }}
+        QPushButton[pill="true"] {{ border-radius: 16px; padding: 6px 14px 6px 10px;
+            background: {rgba(p.surface, 0.8)}; }}
+        QLabel[chipLabel="true"] {{ color: {p.accent}; font-size: 12px; font-weight: 600;
+            padding: 4px 10px; border-radius: 12px; background: {rgba(p.accent, 0.10)}; }}
+        QLabel[eyebrow="true"] {{ color: {p.accent}; font-size: 14px; font-weight: 600; letter-spacing: 0.3px; }}
+        QWidget#assistantBubble {{ border-radius: 18px; border-top-left-radius: 6px;
+            border: 1px solid {rgba(p.line, 0.95)};
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {rgba(p.surface, 0.92)},stop:1 {rgba(p.hero_start, 0.92)}); }}
+        QWidget#userBubble {{ border-radius: 18px; border-top-right-radius: 6px;
+            border: 1px solid {rgba(p.violet, 0.35)};
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {rgba(p.violet, 0.20)},stop:1 {rgba(p.hero_end, 0.85)}); }}
+        QLabel[sender="true"] {{ font-size: 12px; font-weight: 600; color: {p.accent}; }}
+        QPushButton#closeButton:hover {{ background: #E5484D; }}
+        QPushButton#statusCard {{ min-height: 86px; max-height: 86px; padding: 0px;
+            border: none; background: transparent; }}
         QWidget#settingsFields {{ background: {p.shell}; }}
         QLabel#islandReplyTitle {{ color: {p.muted}; font-size: 12px; font-weight: 700; }}
         QTextBrowser#islandReplyBody {{ background: transparent; border: 0; font-size: 15px; }}
@@ -100,9 +149,9 @@ def stylesheet(p: Palette) -> str:
         QDialog {{ background: {p.shell}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}
-        QLabel[heading="true"] {{ font-size: 22px; font-weight: 700; }}
+        QLabel[heading="true"] {{ font-size: 22px; font-weight: 600; }}
         QLabel[brand="true"] {{ font-family: "Segoe UI"; font-weight: 700; letter-spacing: 2px; }}
-        QLabel[heroTitle="true"] {{ font-size: 43px; font-weight: 700; }}
+        QLabel[heroTitle="true"] {{ font-size: 38px; font-weight: 600; }}
         QLabel[problem="true"] {{ color: {p.danger}; }}
         QPushButton, QLineEdit, QComboBox {{
             background: {p.surface}; border: 1px solid {p.line}; border-radius: 10px;
@@ -135,7 +184,7 @@ def stylesheet(p: Palette) -> str:
         QPushButton#islandBud:focus {{ border-color: {p.accent}; }}
         QPushButton[chrome="true"] {{ border-radius: 0; padding: 0; font-family: "Segoe UI"; }}
         QTextEdit#composer {{ background: transparent; border: none; padding: 5px 6px; }}
-        QWidget#composeCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.surface},stop:1 {p.hero_start}); border: 1px solid {p.line}; border-radius: 17px; }}
+        QWidget#composeCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {rgba(p.surface, 0.94)},stop:1 {rgba(p.hero_start, 0.94)}); border: 1px solid {p.line}; border-radius: 20px; }}
         QWidget#composeCard[focused="true"] {{ border-color: {p.accent}; }}
         QListWidget, QScrollArea, QWidget#feed {{ background: transparent; border: none; }}
         QListWidget::item {{ padding: 8px; margin-bottom: 2px; border-radius: 7px; }}

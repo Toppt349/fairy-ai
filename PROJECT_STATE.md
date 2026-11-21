@@ -2,7 +2,39 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
 
-## Latest handoff — UI redesign round 1: Fairy Island and eye (2026-11-21, Claude Code)
+## Latest handoff — UI redesign round 2: design system, shell, dashboard and chat (2026-11-21, Claude Code)
+
+**Design system.** `appearance.py` defines spacing, radii, a type ramp and motion durations. It adds an `rgba()` helper for translucent glass and a deeper navy palette that keeps the existing roles. `icons.py` draws 24 original line icons from paths, so they stay sharp at any scale. The bundled IBM Plex Sans Thai is the UI face.
+
+**Thai typography.** `thai_text.py` inserts zero-width break opportunities at Thai word boundaries using the ICU that ships with Windows (`icu.dll`). No break is placed before a combining mark or after a leading vowel. Chat messages, streamed text and the Island reply use it. The copy button and selection copy remove the marks. Stored history uses the model's raw text. Lines now wrap between words, for example "การเรียนรู้ | และ…", instead of mid-word.
+
+**Shell.**
+- Title bar: the user's eye artwork, a "Fairy AI Agent" wordmark and drawn window controls (close turns red on hover).
+- Sidebar: collapses between 244 and 68 px with a spring and remembers its state. It is grouped into Main, Tools and System, with icons and tooltips when narrow. Navigation and history scroll together when a short window cannot fit them.
+- The 13 "planned" menu entries are gone, as the user chose. Every remaining entry opens a real feature. Windows control and web research open Settings scrolled and focused on their controls.
+- Pages fade on switch when motion is enabled.
+
+**Dashboard.** A greeting uses the persona's form of address. Six cards show live state: current model and provider, RAM with a meter, recent conversation and count, Windows-control permission (on, open apps only, or off), web mode and search consent, and microphone state. The cards are painted from data, lift on hover and show focus. The hero grows with its text and hides the subtitle under 820 px of height.
+
+**Chat.** Fairy's messages show the eye avatar in a glass bubble. The user's messages sit right-aligned in a violet bubble. Copy is an icon button. The composer has icon buttons for attach, talk, pause, stop and send.
+
+**Fixed in this round.** The code that releases Windows-MCP when both permissions are revoked (added earlier today) had landed after the model-browser dialog. It now runs after Settings. The dashboard eye was compositing its 1254 px layers every frame. It now uses layers pre-scaled to its displayed size, cutting a frame from 1.11 to 0.64 ms. Hero text no longer overlaps the eye, so its frames do not repaint the hero.
+
+**Verified on this host** (isolated profile, live LM Studio reply)
+
+| Check | Result |
+| --- | --- |
+| Visual review | Dashboard, real chat, and sidebar wide and narrow, at 1366×768 and 1920×1040 with 100% and 150% Qt scaling. Fixed in review: cards clipped by the global `min-height` style, a collapsed sidebar with squeezed buttons, a stale page highlight, a hero clipping its second line, sidebar overlap at 150%/910×512, and history squeezed at 768 px height. |
+| Startup to visible window (constructor + show, Python import excluded) | 0.30–0.34 s, versus 0.26–0.28 s before the round |
+| Idle CPU, 30 s windows covering the eye's motion bursts | Balanced 0.47% of one core (0.68% before). Premium 0.68–2.4% (1.62% before; 5.4% before the eye-layer and hero-overlap fixes). |
+| Memory after 15 s | 108–116 MiB working set, 62–66 MiB private (111.8 / 61.3 MiB before) |
+| Tests | 66 passed with every opt-in enabled (live LM Studio, two microphones, voice fixtures, Qwen3-ASR). New tests cover ICU breaks and cluster safety, sidebar routes, collapse and persistence, and Settings sections. |
+
+**Not verified.** Physical mixed-DPI monitors, Narrator on the new controls, the light theme after the palette change (not inspected this round), and screens not yet redesigned (Settings, model browser, hardware, activity and voice dialogs).
+
+**Next exact task (round 3).** Apply the design system to the Settings dialog: split it into sections with a left index matching the sidebar groups, use the icon set, and keep every existing control and consent. Then do the model browser, hardware, activity and voice dialogs. Inspect the light theme at both sizes and scales.
+
+## UI redesign round 1: Fairy Island and eye (2026-11-21, Claude Code)
 
 The user asked for a full liquid-glass redesign. They chose to bundle an OFL Thai font, to hide screens whose backend does not exist yet (memory, plugins, multi-task agent dashboard), and to start with the Island and eye.
 

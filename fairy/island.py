@@ -8,6 +8,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QElapsedTimer,
     QEvent,
+    QMimeData,
     QPointF,
     QRectF,
     Qt,
@@ -45,6 +46,7 @@ from .appearance import stylesheet
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
 from .spring import Spring
+from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links, label
 
 COLLAPSED_WIDTH = 208
@@ -166,6 +168,11 @@ class ReplyBrowser(QTextBrowser):
     def loadResource(self, type_, name):
         return None
 
+    def createMimeDataFromSelection(self):
+        data = QMimeData()
+        data.setText(plain(self.textCursor().selection().toPlainText()))
+        return data
+
     def paintEvent(self, event):
         super().paintEvent(event)
         if self.veil:
@@ -177,7 +184,8 @@ class ReplyBrowser(QTextBrowser):
         document = self.document()
         features = QTextDocument.MarkdownFeature
         document.setMarkdown(
-            self.toPlainText(), features.MarkdownDialectGitHub | features.MarkdownNoHTML
+            word_breaks(plain(self.toPlainText())),
+            features.MarkdownDialectGitHub | features.MarkdownNoHTML,
         )
         spacing = QTextBlockFormat()
         spacing.setLineHeight(120, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
@@ -620,7 +628,7 @@ class FairyIsland(QWidget):
         follow = scroll.maximum() - scroll.value() < 8
         cursor = QTextCursor(self.reply.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
-        cursor.insertText(text)
+        cursor.insertText(word_breaks(text))
         if self.reply_card.isHidden() and self.reply.toPlainText().strip():
             self.reply_card.show()
             self.fit_reply()

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-21 — new look for the main window, redesign round 2
+
+- Thai text in chat and the Island now wraps between words, using Windows' own Thai dictionary. Copied text stays clean.
+- New title bar, and a sidebar with icons that collapses to a narrow rail and remembers your choice. The menu shows only features that work today.
+- The dashboard greets you and shows live cards for the model, RAM, recent chat, Windows control, web research and the microphone.
+- Chat bubbles show Fairy's eye beside replies and your messages on the right. The composer uses icon buttons.
+- The dashboard eye uses less CPU while it moves.
+
 ## 2026-11-21 — Fairy Island and eye, redesign round 1
 
 - Bundled IBM Plex Sans Thai (SIL OFL 1.1) for Thai and Latin UI text.

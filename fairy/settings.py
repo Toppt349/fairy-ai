@@ -1,4 +1,4 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -45,7 +45,7 @@ class Settings(QDialog):
         self.help = label("", muted=True)
         self.help.setWordWrap(True)
         layout.addWidget(self.help)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         panel = QWidget()
@@ -191,6 +191,18 @@ class Settings(QDialog):
         self.save.clicked.connect(self.save_profile)
         self.provider.setCurrentIndex(self.provider.findData(provider))
         self.load_profile()
+
+    def show_section(self, name):
+        """Scroll to and focus the control for a sidebar shortcut."""
+        target = {"web": self.web_mode, "desktop": self.desktop_control}.get(name)
+        if target is None:
+            return
+
+        def reveal():
+            self.scroll.ensureWidgetVisible(target, 0, 90)
+            target.setFocus(Qt.FocusReason.OtherFocusReason)
+
+        QTimer.singleShot(0, self, reveal)
 
     def load_profile(self) -> None:
         provider = Provider(self.provider.currentData())

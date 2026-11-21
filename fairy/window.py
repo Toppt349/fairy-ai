@@ -3,7 +3,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtCore import QElapsedTimer, QSize, Qt, QTimer, QUrl, QVariantAnimation
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -11,6 +11,8 @@ from PySide6.QtGui import (
     QKeySequence,
     QLinearGradient,
     QPainter,
+    QPixmap,
+    QRadialGradient,
     QShortcut,
     QTextCursor,
     QTextDocument,
@@ -18,10 +20,14 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import (
     QApplication,
+    QBoxLayout,
     QDialog,
     QFileDialog,
     QFrame,
+    QGraphicsOpacityEffect,
+    QGridLayout,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
@@ -34,11 +40,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .appearance import DARK, LIGHT, stylesheet
+from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
+from .icons import icon
 from .island import FairyIsland
 from .mascot import eye_image
 from .material import apply_backdrop
@@ -47,22 +54,27 @@ from .providers import ChatProvider
 from .reply_sound import play_reply_sound
 from .research import KEY_PROFILES, Research, decide
 from .settings import Settings
+from .spring import Spring
 from .storage import Storage
 from .strings import Strings
+from .thai_text import word_breaks
 from .voice_ui import Voice
 from .widgets import (
     ChatInput,
     Hero,
+    NavButton,
     RenderedMessage,
+    StatusCard,
     TitleBar,
     append_sources,
     button,
+    eye_avatar,
     fade_in,
     label,
     reveal_label,
 )
 from .worker import ChatWorker
-from .workspace import Hardware, memory, navigation
+from .workspace import Hardware, memory
 
 
 class MainWindow(QWidget):
@@ -123,6 +135,8 @@ class MainWindow(QWidget):
         self.setStyleSheet(stylesheet(self.colors))
 
     def build(self) -> None:
+        self.icon_roles = []
+        self.backdrop_key = None
         root = QVBoxLayout(self)
         root.setContentsMargins(1, 1, 1, 1)
         root.setSpacing(0)
@@ -131,42 +145,91 @@ class MainWindow(QWidget):
         body = QHBoxLayout()
         body.setSpacing(0)
         root.addLayout(body, 1)
-        sidebar = QWidget()
+        self.sidebar = sidebar = QWidget()
         sidebar.setObjectName("sidebar")
-        sidebar.setFixedWidth(236)
+        self.sidebar_open = self.store.preference("sidebar", "1") == "1"
+        self.sidebar_spring = Spring(420, 36, tolerance=0.4)
+        self.sidebar_spring.snap(SIDEBAR_WIDE if self.sidebar_open else SIDEBAR_NARROW)
+        self.sidebar_clock = QElapsedTimer()
+        self.sidebar_timer = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
+        self.sidebar_timer.timeout.connect(self.advance_sidebar)
+        sidebar.setFixedWidth(round(self.sidebar_spring.value))
         body.addWidget(sidebar)
         side = QVBoxLayout(sidebar)
-        side.setContentsMargins(17, 23, 17, 18)
-        side.setSpacing(12)
-        self.workspace = label("", muted=True)
-        side.addWidget(self.workspace)
-        self.home_link = button("", nav=True)
-        self.home_link.clicked.connect(lambda: self.navigate("home"))
-        side.addWidget(self.home_link)
-        self.explore = button("", nav=True)
-        side.addWidget(self.explore)
+        side.setContentsMargins(12, 14, 12, 12)
+        side.setSpacing(4)
+        self.sidebar_top = top = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        top.setSpacing(6)
         self.new = button("", primary=True)
+        self.new.setFixedHeight(40)
+        self.new.setIconSize(QSize(18, 18))
         self.new.clicked.connect(self.new_chat)
-        side.addWidget(self.new)
-        side.addSpacing(12)
-        self.history = label("", muted=True)
-        side.addWidget(self.history)
+        self.icon_roles.append((self.new, "plus", "ink"))
+        top.addWidget(self.new, 1)
+        self.collapse = button("", iconButton=True)
+        self.collapse.setFixedSize(40, 40)
+        self.collapse.clicked.connect(self.toggle_sidebar)
+        top.addWidget(self.collapse)
+        side.addLayout(top)
+        # Navigation and history scroll together when a short window cannot fit them.
+        self.nav_scroll = QScrollArea()
+        self.nav_scroll.setWidgetResizable(True)
+        self.nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        nav_area = QWidget()
+        nav_area.setObjectName("feed")
+        nav_layout = QVBoxLayout(nav_area)
+        nav_layout.setContentsMargins(0, 2, 0, 2)
+        nav_layout.setSpacing(2)
+        self.nav_scroll.setWidget(nav_area)
+        self.nav_scroll.viewport().setAutoFillBackground(False)
+        side.addWidget(self.nav_scroll, 1)
+        self.workspace = label("", section=True)
+        nav_layout.addWidget(self.workspace)
+        self.nav = {}
+        self.section_labels = [self.workspace]
+        for group, items in (
+            ("nav_main", (("home", "home"), ("chat", "chat"))),
+            ("nav_tools", (("desktop", "desktop"), ("web", "web"), ("voice", "voice"))),
+            (
+                "nav_system",
+                (("models", "models"), ("hardware", "hardware"), ("activity", "activity")),
+            ),
+        ):
+            if group != "nav_main":
+                section = label("", section=True)
+                section.setProperty("key", group)
+                self.section_labels.append(section)
+                nav_layout.addWidget(section)
+            for route, glyph in items:
+                item = NavButton(glyph, checkable=route in ("home", "chat"))
+                item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
+                self.nav[route] = item
+                nav_layout.addWidget(item)
+        self.workspace.setProperty("key", "nav_main")
+        nav_layout.addSpacing(6)
+        self.history = label("", section=True)
+        nav_layout.addWidget(self.history)
         self.search = QLineEdit()
         self.search.textChanged.connect(self.refresh_history)
-        side.addWidget(self.search)
+        nav_layout.addWidget(self.search)
         self.conversations = QListWidget()
         self.conversations.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.conversations.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.conversations.setMinimumHeight(40)
         self.conversations.currentItemChanged.connect(self.select_chat)
-        side.addWidget(self.conversations, 1)
+        nav_layout.addWidget(self.conversations, 1)
+        self.history_spacer = QWidget()
+        nav_layout.addWidget(self.history_spacer, 1)
         self.remove = button("", flat=True)
+        self.remove.setIconSize(QSize(16, 16))
+        self.icon_roles.append((self.remove, "trash", "muted"))
         self.remove.clicked.connect(self.delete_chat)
         side.addWidget(self.remove)
-        self.island_toggle = button("Fairy Island")
-        self.island_toggle.setCheckable(True)
+        self.island_toggle = NavButton("island", checkable=True)
         self.island_toggle.toggled.connect(self.toggle_island)
         side.addWidget(self.island_toggle)
-        self.settings = button("")
+        self.settings = NavButton("settings")
         self.settings.clicked.connect(self.open_settings)
         side.addWidget(self.settings)
 
@@ -175,13 +238,16 @@ class MainWindow(QWidget):
         pane.setSpacing(14)
         body.addLayout(pane, 1)
         header = QHBoxLayout()
+        header.setSpacing(10)
         self.heading = label("", heading=True)
         header.addWidget(self.heading)
         header.addStretch()
-        self.mode = label("", accent=True)
+        self.mode = label("", chipLabel=True)
         header.addWidget(self.mode)
-        self.model = button("")
-        self.model.clicked.connect(self.open_settings)
+        self.model = button("", pill=True)
+        self.model.setIconSize(QSize(16, 16))
+        self.icon_roles.append((self.model, "models", "accent"))
+        self.model.clicked.connect(lambda: self.navigate("models"))
         header.addWidget(self.model)
         pane.addLayout(header)
 
@@ -201,9 +267,104 @@ class MainWindow(QWidget):
         self.grip = QSizeGrip(self)
         footer.addWidget(self.grip)
         pane.addLayout(footer)
+        self.apply_sidebar_width()
         self.refresh_language()
         self.refresh_history()
         self.refresh_controls()
+
+    def toggle_sidebar(self):
+        self.sidebar_open = not self.sidebar_open
+        try:
+            self.store.set_preference("sidebar", "1" if self.sidebar_open else "0")
+        except FairyError as error:
+            self.say_error(error)
+        self.sidebar_spring.target = SIDEBAR_WIDE if self.sidebar_open else SIDEBAR_NARROW
+        if self.motion_enabled and self.isVisible():
+            if not self.sidebar_timer.isActive():
+                self.sidebar_clock.start()
+                self.sidebar_timer.start()
+        else:
+            self.sidebar_spring.snap(self.sidebar_spring.target)
+            self.apply_sidebar_width()
+        self.refresh_sidebar_labels()
+
+    def advance_sidebar(self):
+        self.sidebar_spring.advance(min(self.sidebar_clock.restart() / 1000, 0.05))
+        self.apply_sidebar_width()
+        if self.sidebar_spring.settled:
+            self.sidebar_timer.stop()
+
+    def apply_sidebar_width(self):
+        width = round(self.sidebar_spring.value)
+        self.sidebar.setFixedWidth(width)
+        # Labels switch at the midpoint so text never squeezes during the spring.
+        narrow = width < (SIDEBAR_WIDE + SIDEBAR_NARROW) / 2
+        if getattr(self, "sidebar_narrow", None) == narrow:
+            return
+        self.sidebar_narrow = narrow
+        for item in (*self.nav.values(), self.island_toggle, self.settings):
+            item.set_narrow(narrow)
+        for widget in (*self.section_labels, self.history, self.search, self.conversations):
+            widget.setVisible(not narrow)
+        self.history_spacer.setVisible(narrow)
+        self.sidebar_top.setDirection(
+            QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
+        )
+        self.new.setText("" if narrow else "  " + self.t("new"))
+        self.new.setToolTip(self.t("new") if narrow else "")
+        self.remove.setText("" if narrow else " " + self.t("delete"))
+        self.remove.setToolTip(self.t("delete") if narrow else "")
+        self.refresh_controls()
+        self.refresh_sidebar_labels()
+
+    def refresh_sidebar_labels(self):
+        self.collapse.setIcon(
+            icon(
+                "collapse" if self.sidebar_open else "expand",
+                self.colors.muted,
+                18,
+                self.devicePixelRatioF(),
+            )
+        )
+        tip = self.t("sidebar_collapse" if self.sidebar_open else "sidebar_expand")
+        self.collapse.setToolTip(tip)
+        self.collapse.setAccessibleName(tip)
+
+    def switch_page(self, index):
+        if self.stack.currentIndex() == index:
+            return
+        self.stack.setCurrentIndex(index)
+        self.nav["home"].setChecked(index == 0)
+        self.nav["chat"].setChecked(index == 1)
+        page = self.stack.currentWidget()
+        if not self.motion_enabled or not self.isVisible():
+            return
+        # A short fade; the effect is removed as soon as it finishes.
+        effect = QGraphicsOpacityEffect(page)
+        page.setGraphicsEffect(effect)
+        fade = QVariantAnimation(page, duration=MOTION["base"])
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.valueChanged.connect(effect.setOpacity)
+        fade.finished.connect(lambda: page.setGraphicsEffect(None))
+        fade.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def refresh_icons(self):
+        dpr = self.devicePixelRatioF()
+        tones = {
+            "ink": self.colors.ink,
+            "muted": self.colors.muted,
+            "accent": self.colors.accent,
+            "text": self.colors.text,
+            "danger": self.colors.danger,
+        }
+        for widget, glyph, role in self.icon_roles:
+            widget.setIcon(icon(glyph, tones[role], 18, dpr))
+        for item in (*self.nav.values(), self.island_toggle, self.settings):
+            item.recolor()
+        for control, glyph in self.chrome:
+            control.setIcon(icon(glyph, self.colors.text, 16, dpr))
+        self.refresh_sidebar_labels()
 
     def focus_island(self):
         self.island_toggle.setChecked(True)
@@ -213,30 +374,65 @@ class MainWindow(QWidget):
         self.island.entry.setFocus()
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        gradient = QLinearGradient(0, 0, self.width(), self.height())
-        for point, value in (
-            (0.0, self.colors.shell),
-            (0.62, self.colors.sidebar),
-            (1.0, self.colors.hero_end),
-        ):
-            tone = QColor(value)
-            tone.setAlpha(255 if self.quality == "Eco" else self.glass_alpha)
-            gradient.setColorAt(point, tone)
-        painter.fillRect(self.rect(), gradient)
+        # The ambient backdrop is cached per size and appearance; children repaint over it.
+        dpr = self.devicePixelRatioF()
+        key = (self.size(), self.colors, self.quality, self.glass_alpha, dpr)
+        if key != self.backdrop_key:
+            self.backdrop_key = key
+            alpha = 255 if self.quality == "Eco" else self.glass_alpha
+            self.backdrop = QPixmap(round(self.width() * dpr), round(self.height() * dpr))
+            self.backdrop.setDevicePixelRatio(dpr)
+            self.backdrop.fill(Qt.GlobalColor.transparent)
+            p = QPainter(self.backdrop)
+            gradient = QLinearGradient(0, 0, self.width(), self.height())
+            for point, value in (
+                (0.0, self.colors.shell),
+                (0.62, self.colors.sidebar),
+                (1.0, self.colors.hero_end),
+            ):
+                tone = QColor(value)
+                tone.setAlpha(alpha)
+                gradient.setColorAt(point, tone)
+            p.fillRect(self.rect(), gradient)
+            if self.quality != "Eco":
+                for x, y, radius, value, strength in (
+                    (0.18, -0.05, 0.55, self.colors.accent, 22),
+                    (0.95, 1.05, 0.65, self.colors.violet, 30),
+                ):
+                    glow = QRadialGradient(
+                        self.width() * x,
+                        self.height() * y,
+                        max(self.width(), self.height()) * radius,
+                    )
+                    tone = QColor(value)
+                    tone.setAlpha(strength)
+                    glow.setColorAt(0, tone)
+                    tone.setAlpha(0)
+                    glow.setColorAt(1, tone)
+                    p.fillRect(self.rect(), glow)
+            p.end()
+        QPainter(self).drawPixmap(0, 0, self.backdrop)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         compact = self.height() < 620
-        gutter = max(18, (self.width() - 236 - 1180) // 2)
-        self.pane.setContentsMargins(gutter, 8 if compact else 20, gutter, 8)
-        self.pane.setSpacing(7 if compact else 14)
-        self.hero.layout().setContentsMargins(25, 10 if compact else 36, 25, 10 if compact else 36)
-        self.intro.setVisible(not compact)
+        short = self.height() < 820
+        gutter = max(18, (self.width() - self.sidebar.width() - 1180) // 2)
+        self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
+        self.pane.setSpacing(7 if compact else 12 if short else 14)
+        vertical = 10 if compact else 22 if short else 34
+        margins = self.hero.layout().contentsMargins()
+        self.hero.layout().setContentsMargins(30, vertical, margins.right(), vertical)
+        self.intro.setVisible(not short)
         self.detail_panel.setVisible(not compact)
-        self.hero.setMinimumHeight(0 if compact else min(350, int(self.height() * 0.31)))
-        self.welcome.setStyleSheet("font-size: 32px;" if compact else "")
-        self.input.setFixedHeight(40 if compact else 58)
+        # The hero grows with its text; only tall windows add extra breathing room.
+        self.hero.setMinimumHeight(0 if short else min(320, int(self.height() * 0.3)))
+        self.welcome.setStyleSheet(
+            "font-size: 28px;" if compact else "font-size: 32px;" if short else ""
+        )
+        for section in self.section_labels:
+            section.setVisible(not compact and not self.sidebar_narrow)
+        self.input.setFixedHeight(40 if compact else 46 if short else 58)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -255,24 +451,34 @@ class MainWindow(QWidget):
     def title_bar(self) -> QWidget:
         title = TitleBar()
         title.setObjectName("titlebar")
-        title.setFixedHeight(40)
+        title.setFixedHeight(44)
         layout = QHBoxLayout(title)
-        layout.setContentsMargins(17, 0, 0, 0)
-        layout.setSpacing(0)
-        brand = label("FAIRY AI", brand=True, accent=True)
+        layout.setContentsMargins(16, 0, 0, 0)
+        layout.setSpacing(8)
+        mark = eye_avatar(20, self.devicePixelRatioF())
+        layout.addWidget(mark)
+        brand = QLabel("Fairy")
+        brand.setObjectName("wordmark")
         brand.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         layout.addWidget(brand)
+        sub = QLabel("AI Agent")
+        sub.setObjectName("wordmarkSub")
+        sub.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        layout.addWidget(sub)
         layout.addStretch()
         self.chrome = []
-        for symbol, key, action in (
-            ("−", "minimize", self.showMinimized),
-            ("□", "maximize", self.toggle_maximized),
-            ("×", "close", self.close),
+        for glyph, action in (
+            ("minimize", self.showMinimized),
+            ("maximize", self.toggle_maximized),
+            ("close", self.close),
         ):
-            control = button(symbol, chrome=True, flat=True)
-            control.setFixedSize(48, 39)
+            control = button("", chrome=True, flat=True)
+            control.setFixedSize(46, 43)
+            control.setIconSize(QSize(16, 16))
+            if glyph == "close":
+                control.setObjectName("closeButton")
             control.clicked.connect(action)
-            self.chrome.append((control, key))
+            self.chrome.append((control, glyph))
             layout.addWidget(control)
         return title
 
@@ -285,45 +491,57 @@ class MainWindow(QWidget):
     def welcome_page(self) -> QWidget:
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(11)
+        layout.setContentsMargins(0, 0, 4, 0)
+        layout.setSpacing(14)
         self.hero = hero = Hero(self)
         content = QVBoxLayout(hero)
-        content.setContentsMargins(32, 35, 30, 35)
-        content.setSpacing(11)
+        content.setContentsMargins(34, 28, 30, 26)
+        content.setSpacing(8)
+        self.greeting = label("", eyebrow=True)
+        content.addWidget(self.greeting)
         self.welcome = label("", heroTitle=True)
         content.addWidget(self.welcome)
         self.intro = label("", muted=True)
         content.addWidget(self.intro)
+        content.addStretch()
         layout.addWidget(hero)
         shortcuts = QHBoxLayout()
         shortcuts.setSpacing(10)
         self.suggestions = {}
         for key in ("draft", "explain", "ideas"):
-            item = button("")
+            item = button("", chip=True)
+            item.setIconSize(QSize(16, 16))
+            self.icon_roles.append((item, "spark", "accent"))
             item.clicked.connect(lambda checked=False, name=key: self.suggest(name))
             self.suggestions[key] = item
-            shortcuts.addWidget(item, 1)
+            shortcuts.addWidget(item)
+        shortcuts.addStretch()
         layout.addLayout(shortcuts)
-        self.cards = QHBoxLayout()
-        self.provider_card = button("", card=True)
-        self.provider_card.clicked.connect(self.open_settings)
-        self.hardware_card = button("", card=True)
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(12)
+        self.provider_card = StatusCard("models")
+        self.provider_card.clicked.connect(lambda: self.navigate("models"))
+        self.hardware_card = StatusCard("hardware")
         self.hardware_card.clicked.connect(lambda: self.navigate("hardware"))
-        self.recent_card = button("", card=True)
+        self.recent_card = StatusCard("chat")
         self.recent_card.clicked.connect(self.open_recent)
-        for card in (self.provider_card, self.hardware_card, self.recent_card):
-            self.cards.addWidget(card, 1)
-        layout.addLayout(self.cards)
+        for column, card in enumerate((self.provider_card, self.hardware_card, self.recent_card)):
+            grid.addWidget(card, 0, column)
+            grid.setColumnStretch(column, 1)
+        layout.addLayout(grid)
         self.detail_panel = QWidget()
         detail = QHBoxLayout(self.detail_panel)
         detail.setContentsMargins(0, 0, 0, 0)
-        self.activity_card = button("", card=True)
-        self.activity_card.clicked.connect(lambda: self.navigate("activity"))
-        detail.addWidget(self.activity_card, 1)
-        self.files_card = button("", card=True)
-        self.files_card.clicked.connect(self.attach_text)
-        detail.addWidget(self.files_card, 1)
+        detail.setSpacing(12)
+        self.desktop_card = StatusCard("desktop")
+        self.desktop_card.clicked.connect(lambda: self.navigate("desktop"))
+        self.web_card = StatusCard("web")
+        self.web_card.clicked.connect(lambda: self.navigate("web"))
+        self.voice_card = StatusCard("voice")
+        self.voice_card.clicked.connect(lambda: self.navigate("voice"))
+        for card in (self.desktop_card, self.web_card, self.voice_card):
+            detail.addWidget(card, 1)
         layout.addWidget(self.detail_panel)
         layout.addStretch()
         scroll = QScrollArea()
@@ -335,35 +553,58 @@ class MainWindow(QWidget):
         return scroll
 
     def refresh_dashboard(self):
-        self.provider_card.setText(self.t("provider") + "   ↗\n" + str(self.profile.provider))
-        ram = memory()
-        self.hardware_card.setText(
-            self.t("hardware") + "   ↗\n" + (f"RAM   {ram.load}%" if ram else "RAM   —")
-        )
-        self.activity_card.setText(self.t("activity") + "   ↗\n" + self.t(self.island.state))
-        self.files_card.setText(
-            self.t("recent_files")
-            + "   +\n"
-            + (
-                self.fontMetrics().elidedText(
-                    self.recent_files[-1], Qt.TextElideMode.ElideMiddle, 190
-                )
-                if self.recent_files
-                else self.t("none_files")
-            )
+        t = self.t
+        model = self.profile.model
+        place = t("local" if self.profile.local else "cloud")
+        self.provider_card.set_content(
+            t("card_model"),
+            model or t("unconfigured"),
+            f"{self.profile.provider} · {place}",
+            state=bool(model),
         )
         seen = self.profile.endpoint in self.seen_endpoints
-        self.provider_card.setToolTip(self.t("seen" if seen else "unverified"))
+        self.provider_card.setToolTip(t("seen" if seen else "unverified"))
+        ram = memory()
+        if ram:
+            used, total = (ram.total - ram.free) / 2**30, ram.total / 2**30
+            self.hardware_card.set_content(
+                t("hardware"),
+                f"RAM {ram.load}%",
+                t("ram_used", used=used, total=total),
+                meter=ram.load / 100,
+            )
+        else:
+            self.hardware_card.set_content(t("hardware"), "RAM —")
         records = self.store.conversations()
         self.recent_card.setEnabled(bool(records))
-        self.recent_card.setText(
-            self.t("recent")
-            + "   ↗\n"
-            + (
-                self.fontMetrics().elidedText(records[0].title, Qt.TextElideMode.ElideRight, 120)
-                if records
-                else self.t("none_yet")
-            )
+        self.recent_card.set_content(
+            t("recent"),
+            records[0].title if records else t("none_yet"),
+            t("conversation_count", count=len(records)) if records else "",
+        )
+        control = self.store.preference("desktop_control") == "1"
+        launch = self.store.preference("desktop_launch") == "1"
+        self.desktop_card.set_content(
+            t("nav_desktop"),
+            t("state_on" if control else "state_launch_only" if launch else "state_off"),
+            t("desktop_detail"),
+            state=control or launch,
+        )
+        mode = self.store.preference("web_mode", "auto")
+        consent = self.store.preference("web_consent", "0") == "1"
+        self.web_card.set_content(
+            t("nav_web"),
+            t("web_" + mode),
+            t("search_allowed" if consent else "search_blocked"),
+            state=consent and mode != "offline",
+        )
+        voice = getattr(self, "voice", None)
+        state = voice.state if voice else "off"
+        self.voice_card.set_content(
+            t("nav_voice"),
+            t("mic_" + state),
+            t("voice_options"),
+            state=state not in ("off", "paused"),
         )
 
     def open_recent(self):
@@ -376,7 +617,9 @@ class MainWindow(QWidget):
             self.refresh_controls()
 
     def navigate(self, route):
-        if route == "voice":
+        if route in ("desktop", "web"):
+            self.open_settings(section=route)
+        elif route == "voice":
             self.voice.options()
         elif route == "hardware":
             dialog = Hardware(self)
@@ -385,11 +628,6 @@ class MainWindow(QWidget):
         elif route == "models" and self.worker is None:
             dialog = ModelBrowser(self)
             if dialog.exec():
-                if "1" not in (
-                    self.store.preference("desktop_control"),
-                    self.store.preference("desktop_launch"),
-                ):
-                    desktop_host.release_idle()
                 self.load_preferences()
                 self.refresh_language()
                 self.refresh_controls()
@@ -420,11 +658,13 @@ class MainWindow(QWidget):
         elif route == "mascot":
             self.focus_island()
         elif route == "home":
-            self.stack.setCurrentIndex(0)
+            self.switch_page(0)
             self.refresh_dashboard()
             self.heading.setText(self.t("home"))
         elif route == "chat":
             self.render_chat()
+            if self.conversation is None:
+                self.switch_page(1)
             self.input.setFocus()
 
     def chat_page(self) -> QWidget:
@@ -445,8 +685,8 @@ class MainWindow(QWidget):
         card = QWidget()
         card.setObjectName("composeCard")
         compose = QVBoxLayout(card)
-        compose.setContentsMargins(11, 9, 11, 9)
-        compose.setSpacing(4)
+        compose.setContentsMargins(12, 10, 12, 10)
+        compose.setSpacing(6)
         self.input = ChatInput()
         self.input.submitted.connect(self.send)
         self.input.setObjectName("composer")
@@ -456,23 +696,35 @@ class MainWindow(QWidget):
         self.input.textChanged.connect(self.refresh_controls)
         compose.addWidget(self.input)
         actions = QHBoxLayout()
+        actions.setSpacing(6)
         self.status = label("", muted=True)
         self.status.setWordWrap(True)
-        self.attach = button("")
+        self.attach = button("", iconButton=True)
+        self.attach.setFixedSize(38, 38)
+        self.attach.setIconSize(QSize(18, 18))
+        self.icon_roles.append((self.attach, "attach", "muted"))
         self.attach.clicked.connect(self.attach_text)
         actions.addWidget(self.attach)
         self.talk = button("")
+        self.talk.setIconSize(QSize(17, 17))
+        self.icon_roles.append((self.talk, "voice", "muted"))
         self.talk.pressed.connect(self.voice.press)
         self.talk.released.connect(self.voice.release)
         actions.addWidget(self.talk)
         actions.addWidget(self.status, 1)
         self.stop = button("")
+        self.stop.setIconSize(QSize(16, 16))
+        self.icon_roles.append((self.stop, "stop", "danger"))
         self.stop.clicked.connect(self.stop_response)
         self.pause = button("")
+        self.pause.setIconSize(QSize(16, 16))
+        self.icon_roles.append((self.pause, "pause", "muted"))
         self.pause.clicked.connect(self.pause_desktop)
         actions.addWidget(self.pause)
         actions.addWidget(self.stop)
         self.submit = button("", primary=True)
+        self.submit.setIconSize(QSize(17, 17))
+        self.icon_roles.append((self.submit, "send", "ink"))
         self.submit.clicked.connect(self.send)
         actions.addWidget(self.submit)
         compose.addLayout(actions)
@@ -501,11 +753,7 @@ class MainWindow(QWidget):
 
     def refresh_language(self) -> None:
         for item, key in (
-            (self.workspace, "workspace"),
-            (self.history, "history"),
             (self.heading, "chat"),
-            (self.settings, "settings"),
-            (self.remove, "delete"),
             (self.welcome, "welcome"),
             (self.intro, "intro"),
             (self.hint, "shortcut"),
@@ -513,14 +761,29 @@ class MainWindow(QWidget):
             (self.stop, "stop"),
         ):
             item.setText(self.t(key))
-        self.home_link.setText("⌂    " + self.t("home"))
-        self.explore.setText("☰    " + self.t("sections"))
+        for section in self.section_labels:
+            section.setText(self.t(section.property("key")).upper())
+        self.history.setText(self.t("history").upper())
+        for route, key in (
+            ("home", "home"),
+            ("chat", "chat"),
+            ("desktop", "nav_desktop"),
+            ("web", "nav_web"),
+            ("voice", "nav_voice"),
+            ("models", "nav_models"),
+            ("hardware", "hardware"),
+            ("activity", "nav_activity"),
+        ):
+            self.nav[route].set_label(self.t(key))
+        self.island_toggle.set_label("Fairy Island")
+        self.settings.set_label(self.t("settings"))
         self.voice.sync()
-        previous = self.explore.menu()
-        self.explore.setMenu(navigation(self))
-        if previous:
-            previous.deleteLater()
-        self.attach.setText("+   " + self.t("attach"))
+        self.attach.setToolTip(self.t("attach"))
+        self.attach.setAccessibleName(self.t("attach"))
+        title = self.persona.title(self.t.language)
+        self.greeting.setText(self.t("greeting", title=f" {title}" if title else ""))
+        self.nav["home"].setChecked(self.stack.currentIndex() == 0)
+        self.nav["chat"].setChecked(self.stack.currentIndex() == 1)
         self.refresh_dashboard()
         if self.stack.currentIndex() == 0:
             self.heading.setText(self.t("home"))
@@ -529,7 +792,10 @@ class MainWindow(QWidget):
         self.island.sync()
         self.island_toggle.setToolTip(self.t("toggle_island"))
         self.island_toggle.setAccessibleName(self.t("toggle_island"))
-        self.new.setText("+  " + self.t("new"))
+        self.new.setText("" if self.sidebar_narrow else "  " + self.t("new"))
+        self.remove.setText("" if self.sidebar_narrow else " " + self.t("delete"))
+        self.remove.setAccessibleName(self.t("delete"))
+        self.new.setAccessibleName(self.t("new"))
         self.search.setPlaceholderText(self.t("search"))
         self.search.setAccessibleName(self.t("search"))
         self.input.setPlaceholderText(self.t("prompt"))
@@ -538,8 +804,8 @@ class MainWindow(QWidget):
             item.setToolTip(self.t(key))
             item.setAccessibleName(self.t(key))
         for key, item in self.suggestions.items():
-            icon = {"draft": "✎", "explain": "◇", "ideas": "✧"}[key]
-            item.setText(icon + "   " + self.t(key))
+            item.setText(" " + self.t(key))
+        self.refresh_icons()
         self.mode.setText(self.t("local" if self.profile.local else "cloud"))
         self.mode.setVisible(bool(self.profile.endpoint))
         model = self.profile.model
@@ -630,7 +896,7 @@ class MainWindow(QWidget):
         while self.feed.count() > 1:
             self.feed.takeAt(0).widget().deleteLater()
         self.heading.setText(self.t("chat"))
-        self.stack.setCurrentIndex(int(self.conversation is not None))
+        self.switch_page(int(self.conversation is not None))
         try:
             for message in self.store.messages(self.conversation):
                 self.add_message(message)
@@ -639,36 +905,53 @@ class MainWindow(QWidget):
         self.scroll_to_end()
 
     def add_message(self, message: Message, *, animate=False) -> RenderedMessage:
+        assistant = message.role == "assistant"
+        row = QWidget()
+        row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
+        line = QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(10)
         bubble = QWidget()
+        bubble.setObjectName("assistantBubble" if assistant else "userBubble")
+        bubble.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         bubble.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
-        edge = self.colors.accent if message.role == "assistant" else self.colors.violet
-        bubble.setStyleSheet(
-            f"QWidget#bubble {{background: {self.colors.surface}; border: 1px solid "
-            f"{self.colors.line}; border-left: 2px solid {edge}; border-radius: 13px;}}"
-        )
-        bubble.setObjectName("bubble")
         layout = QVBoxLayout(bubble)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(5)
-        sender = self.t("you") if message.role == "user" else "Fairy"
-        header = label(sender, accent=message.role == "assistant", muted=message.role == "user")
+        layout.setContentsMargins(16, 10, 12, 12)
+        layout.setSpacing(4)
+        header = label(
+            "Fairy" if assistant else self.t("you"), sender=assistant, muted=not assistant
+        )
         header.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         controls = QHBoxLayout()
+        controls.setSpacing(4)
         controls.addWidget(header, 1)
-        copy = button(self.t("copy"), flat=True)
+        copy = button("", iconButton=True)
+        copy.setFixedSize(28, 28)
+        copy.setIconSize(QSize(15, 15))
+        copy.setIcon(icon("copy", self.colors.muted, 15, self.devicePixelRatioF()))
+        copy.setToolTip(self.t("copy"))
+        copy.setAccessibleName(self.t("copy"))
         controls.addWidget(copy)
         layout.addLayout(controls)
         text = RenderedMessage()
-        copy.clicked.connect(lambda: QApplication.clipboard().setText(text.toPlainText()))
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(text.copy_text()))
         layout.addWidget(text)
-        self.feed.insertWidget(self.feed.count() - 1, bubble)
+        if assistant:
+            avatar = eye_avatar(30, self.devicePixelRatioF())
+            line.addWidget(avatar, 0, Qt.AlignmentFlag.AlignTop)
+            line.addWidget(bubble, 1)
+            line.addSpacing(36)
+        else:
+            line.addStretch(1)
+            line.addWidget(bubble, 4)
+        self.feed.insertWidget(self.feed.count() - 1, row)
         content = message.content
         if message.status in {"cancelled", "error", "interrupted"}:
             content += ("\n\n" if content else "") + self.t(message.status)
-        text.display(content, markdown=message.role == "assistant" and message.status == "complete")
+        text.display(content, markdown=assistant and message.status == "complete")
         append_sources(text, message.sources, self.t)
         if animate:
-            bubble.show()
+            row.show()
             reveal_label(header, self.motion_enabled)
         return text
 
@@ -698,14 +981,21 @@ class MainWindow(QWidget):
         dialog.exec()
         return dialog.clickedButton() is yes
 
-    def open_settings(self) -> None:
+    def open_settings(self, checked=False, *, section=None) -> None:
         if self.worker is not None:
             return
         try:
             dialog = Settings(self, self.store, self.credentials, self.profile.provider, self.t)
             dialog.setStyleSheet(stylesheet(self.colors))
             fade_in(dialog, self.motion_enabled)
+            if section:
+                dialog.show_section(section)
             if dialog.exec():
+                if "1" not in (
+                    self.store.preference("desktop_control"),
+                    self.store.preference("desktop_launch"),
+                ):
+                    desktop_host.release_idle()
                 self.load_preferences()
                 apply_backdrop(self)
                 self.island.configure()
@@ -778,7 +1068,7 @@ class MainWindow(QWidget):
         self.worker.outcome.connect(self.finalize)
         self.worker.finished.connect(self.request_finished)
         self.heading.setText(self.t("chat"))
-        self.stack.setCurrentIndex(1)
+        self.switch_page(1)
         self.add_message(Message("user", prompt), animate=True)
         self.active_message = self.add_message(Message("assistant", "", "active"), animate=True)
         if quick_prompt is None:
@@ -862,7 +1152,7 @@ class MainWindow(QWidget):
             cursor = QTextCursor(self.active_message.document())
             cursor.movePosition(QTextCursor.MoveOperation.End)
             chunk = "".join(self.parts)
-            cursor.insertText(chunk)
+            cursor.insertText(word_breaks(chunk))
             self.island.append_reply(chunk)
             self.parts.clear()
             if follow:

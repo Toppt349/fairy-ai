@@ -14,6 +14,7 @@ from PySide6.QtGui import QCursor, QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QTextBrowser
 
+from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
 from fairy.persona import Persona
@@ -21,6 +22,7 @@ from fairy.providers import ChatProvider
 from fairy.research import Source
 from fairy.settings import Settings
 from fairy.storage import Storage
+from fairy.thai_text import plain
 from fairy.window import MainWindow
 
 
@@ -93,8 +95,26 @@ class DesktopTests(unittest.TestCase):
 
     def test_dashboard_navigation_and_appearance(self):
         window = self.window()
-        menu = window.explore.menu()
-        self.assertEqual(sum(len(group.menu().actions()) for group in menu.actions()), 22)
+        # Only features that exist appear; the sidebar collapses to icons with tooltips.
+        self.assertEqual(
+            set(window.nav),
+            {"home", "chat", "desktop", "web", "voice", "models", "hardware", "activity"},
+        )
+        self.assertFalse(hasattr(window, "explore"))
+        with patch.object(window, "open_settings") as settings:
+            window.nav["web"].click()
+            window.nav["desktop"].click()
+        self.assertEqual([c.kwargs["section"] for c in settings.call_args_list], ["web", "desktop"])
+        window.toggle_sidebar()
+        until(lambda: window.sidebar.width() == SIDEBAR_NARROW)
+        self.assertEqual(window.nav["home"].text(), "")
+        self.assertEqual(window.nav["home"].toolTip(), window.t("home"))
+        self.assertFalse(window.conversations.isVisible())
+        self.assertEqual(self.store.preference("sidebar"), "0")
+        window.toggle_sidebar()
+        until(lambda: window.sidebar.width() == SIDEBAR_WIDE)
+        self.assertTrue(window.conversations.isVisible())
+        self.assertTrue(window.nav["home"].isChecked())
         self.assertFalse(window.recent_card.isEnabled())
         self.assertIn("RAM", window.hardware_card.text())
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
@@ -442,7 +462,7 @@ class DesktopTests(unittest.TestCase):
         island.append_reply("**ได้เลยค่ะ**")
         until(lambda: island.phase == 1)
         island.finish_reply("complete", tail="")
-        self.assertEqual(island.reply.toPlainText(), "ได้เลยค่ะ")
+        self.assertEqual(plain(island.reply.toPlainText()), "ได้เลยค่ะ")
         self.assertGreater(island.reply_card.highlight, 0)
         until(lambda: island.reply_card.highlight == 0)
         short_height = island.reply.height()
@@ -455,7 +475,7 @@ class DesktopTests(unittest.TestCase):
         island.append_reply(f"ตัวอย่าง Python\n\n```python\n{code}\n```\n\n" + "รายละเอียด\n\n" * 12)
         island.finish_reply("complete", tail="")
         self.assertIn(code, island.reply.toPlainText())
-        self.assertNotIn("ได้เลยค่ะ", island.reply.toPlainText())
+        self.assertNotIn("ได้เลยค่ะ", plain(island.reply.toPlainText()))
         self.assertGreater(island.reply.height(), short_height)
         self.assertEqual(island.reply.height(), 132)
         self.assertGreater(island.reply.verticalScrollBar().maximum(), 0)

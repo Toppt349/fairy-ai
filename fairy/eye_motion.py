@@ -129,6 +129,15 @@ def island_layers():
     )
 
 
+@lru_cache(maxsize=4)
+def sized_layers(width):
+    """Layers pre-scaled to the displayed size, so each frame composites small pixmaps."""
+    source = eye_image()
+    if source.isNull() or width >= source.width():
+        return eye_layers()
+    return split_layers(source.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation))
+
+
 class AnimatedEye(QWidget):
     def __init__(self, parent, main, *, interactive=False):
         super().__init__(parent)
@@ -155,6 +164,13 @@ class AnimatedEye(QWidget):
         self.frames.timeout.connect(self.advance)
         self.rest = QTimer(self, singleShot=True)
         self.rest.timeout.connect(self.start_motion)
+
+    def layers(self):
+        physical = round(self.width() * self.devicePixelRatioF())
+        if self.interactive and physical <= 72:
+            return island_layers()
+        # Round up to a 32-pixel step so window resizes reuse the same cache entry.
+        return sized_layers(-(-physical // 32) * 32)
 
     def allowed(self):
         return (
@@ -262,10 +278,7 @@ class AnimatedEye(QWidget):
             self.schedule()
             return
         self.rest.stop()
-        if self.interactive and self.width() * self.devicePixelRatioF() <= 72:
-            island_layers()
-        else:
-            eye_layers()
+        self.layers()
         self.sequence += 1
         if self.interactive:
             listening = self.voice_state() == "listening"
@@ -316,9 +329,7 @@ class AnimatedEye(QWidget):
                 )
             p.drawPixmap(self.rect(), self.still)
             return
-        outer, iris, pupil, glint, glow = (
-            island_layers() if self.width() * self.devicePixelRatioF() <= 72 else eye_layers()
-        )
+        outer, iris, pupil, glint, glow = self.layers()
         p.scale(self.width() / outer.width(), self.height() / outer.height())
         envelope = sin(pi * t) ** 2
         w, h = outer.width(), outer.height()

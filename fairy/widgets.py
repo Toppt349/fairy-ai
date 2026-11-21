@@ -2,10 +2,13 @@ import re
 from math import cos, pi, sin
 
 from PySide6.QtCore import (
+    QEasingCurve,
     QEvent,
+    QMimeData,
     QPointF,
     QPropertyAnimation,
     QRectF,
+    QSize,
     Qt,
     QUrl,
     QVariantAnimation,
@@ -14,6 +17,7 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
+    QFont,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -37,7 +41,9 @@ from PySide6.QtWidgets import (
 )
 
 from .eye_motion import AnimatedEye
+from .icons import icon, pixmap
 from .research import public_url
+from .thai_text import plain, word_breaks
 
 
 def enable_source_links(browser):
@@ -139,6 +145,195 @@ class ActionButton(QPushButton):
             p.drawLine(12, self.height() - 4, 12 + length, self.height() - 4)
 
 
+class NavButton(QPushButton):
+    """Sidebar entry with an icon; collapses to the icon with its name as a tooltip."""
+
+    def __init__(self, icon_name, *, checkable=False):
+        super().__init__("")
+        self.icon_name = icon_name
+        self.full_text = ""
+        self.narrow = False
+        self.setProperty("nav", True)
+        self.setCheckable(checkable)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setIconSize(QSize(18, 18))
+        self.setFixedHeight(34)
+        self.toggled.connect(lambda _: self.recolor())
+
+    def set_label(self, text):
+        self.full_text = text
+        self.setAccessibleName(text)
+        self.apply_width()
+
+    def set_narrow(self, narrow):
+        if narrow != self.narrow:
+            self.narrow = narrow
+            self.setProperty("narrow", narrow)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.apply_width()
+
+    def apply_width(self):
+        self.setText("" if self.narrow else "  " + self.full_text)
+        self.setToolTip(self.full_text if self.narrow else "")
+
+    def recolor(self):
+        colors = self.window().colors
+        tone = colors.accent if self.isChecked() else colors.muted
+        self.setIcon(icon(self.icon_name, tone, 18, self.devicePixelRatioF()))
+
+
+class StatusCard(QPushButton):
+    """Dashboard card painted from real state: icon, title, value, detail and an optional meter."""
+
+    def __init__(self, icon_name):
+        super().__init__("")
+        self.icon_name = icon_name
+        self.title = self.value = self.detail = ""
+        self.state = None
+        self.meter = None
+        self.lift = 0.0
+        self.setObjectName("statusCard")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.motion = QVariantAnimation(self, duration=180)
+        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.motion.valueChanged.connect(self.set_lift)
+
+    def set_content(self, title, value, detail="", *, state=None, meter=None):
+        self.title, self.value, self.detail = title, value, detail
+        self.state, self.meter = state, meter
+        self.setText(f"{title}\n{value}")
+        self.setAccessibleName(f"{title} · {value}" + (f" · {detail}" if detail else ""))
+        self.update()
+
+    def set_lift(self, value):
+        self.lift = float(value)
+        self.update()
+
+    def hover(self, inside):
+        target = 1.0 if inside and self.isEnabled() else 0.0
+        if not getattr(self.window(), "motion_enabled", True):
+            self.motion.stop()
+            self.set_lift(target)
+            return
+        self.motion.stop()
+        self.motion.setStartValue(self.lift)
+        self.motion.setEndValue(target)
+        self.motion.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self.hover(True)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self.hover(False)
+
+    def paintEvent(self, event):
+        colors = self.window().colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        lift = self.lift * 2 - (1.5 if self.isDown() else 0)
+        rect = QRectF(self.rect()).adjusted(0.5, 2.5 - lift, -0.5, -0.5 - lift)
+        shape = QPainterPath()
+        shape.addRoundedRect(rect, 16, 16)
+        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        top, bottom = QColor(colors.surface), QColor(colors.hero_start)
+        top.setAlpha(236)
+        bottom.setAlpha(236)
+        fill.setColorAt(0, top)
+        fill.setColorAt(1, bottom)
+        p.setOpacity(1.0 if self.isEnabled() else 0.55)
+        p.fillPath(shape, fill)
+        edge = QColor(colors.accent if self.hasFocus() else colors.line)
+        if self.lift and not self.hasFocus():
+            accent = QColor(colors.accent)
+            edge = QColor(
+                round(edge.red() + (accent.red() - edge.red()) * 0.5 * self.lift),
+                round(edge.green() + (accent.green() - edge.green()) * 0.5 * self.lift),
+                round(edge.blue() + (accent.blue() - edge.blue()) * 0.5 * self.lift),
+            )
+        p.setPen(QPen(edge, 1))
+        p.drawPath(shape)
+        dpr = self.devicePixelRatioF()
+        badge = QRectF(rect.left() + 14, rect.top() + 14, 34, 34)
+        tint = QColor(colors.accent)
+        tint.setAlpha(30)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(tint)
+        p.drawRoundedRect(badge, 11, 11)
+        p.drawPixmap(
+            QRectF(badge.center().x() - 9, badge.center().y() - 9, 18, 18),
+            pixmap(self.icon_name, colors.accent, 18, dpr),
+            QRectF(0, 0, 18 * dpr, 18 * dpr),
+        )
+        if self.state is not None:
+            dot = QColor(colors.accent if self.state else colors.muted)
+            dot.setAlpha(255 if self.state else 140)
+            p.setBrush(dot)
+            p.drawEllipse(QPointF(rect.right() - 16, rect.top() + 18), 3.5, 3.5)
+        text_left = badge.right() + 12
+        width = rect.right() - 16 - text_left
+        font = p.font()
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.Medium)
+        p.setFont(font)
+        p.setPen(QColor(colors.muted))
+        p.drawText(
+            QRectF(text_left, rect.top() + 10, width - 14, 18),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            p.fontMetrics().elidedText(self.title, Qt.TextElideMode.ElideRight, round(width - 14)),
+        )
+        font.setPixelSize(16)
+        font.setWeight(QFont.Weight.DemiBold)
+        p.setFont(font)
+        p.setPen(QColor(colors.text))
+        p.drawText(
+            QRectF(text_left, rect.top() + 28, width, 24),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            p.fontMetrics().elidedText(self.value, Qt.TextElideMode.ElideMiddle, round(width)),
+        )
+        detail_top = rect.top() + 52
+        if self.meter is not None:
+            track = QRectF(text_left, rect.bottom() - 9, width, 4)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(colors.hover))
+            p.drawRoundedRect(track, 2, 2)
+            level = QRectF(track)
+            level.setWidth(max(5.0, track.width() * max(0.0, min(1.0, self.meter))))
+            bar = QLinearGradient(level.topLeft(), level.topRight())
+            bar.setColorAt(0, QColor(colors.accent))
+            bar.setColorAt(1, QColor(colors.violet))
+            p.setBrush(bar)
+            p.drawRoundedRect(level, 2, 2)
+            detail_top -= 3
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.Normal)
+        p.setFont(font)
+        p.setPen(QColor(colors.muted))
+        p.drawText(
+            QRectF(text_left, detail_top, width, 18),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            p.fontMetrics().elidedText(self.detail, Qt.TextElideMode.ElideRight, round(width)),
+        )
+
+
+def eye_avatar(size, dpr):
+    """The user's original eye artwork as a small static chat avatar."""
+    from .mascot import eye_image
+
+    source = eye_image()
+    holder = QLabel()
+    holder.setFixedSize(size, size)
+    holder.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+    if not source.isNull():
+        scaled = source.scaledToWidth(round(size * dpr), Qt.TransformationMode.SmoothTransformation)
+        scaled.setDevicePixelRatio(dpr)
+        holder.setPixmap(scaled)
+    return holder
+
+
 class TitleBar(QWidget):
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
@@ -196,6 +391,11 @@ class Hero(QWidget):
             round(2 * radius),
         )
         self.eye.raise_()
+        if self.layout() is not None:
+            # Keep text clear of the eye so its frames never touch the labels' area.
+            margins = self.layout().contentsMargins()
+            margins.setRight(max(24, self.width() - self.eye.x() + 12))
+            self.layout().setContentsMargins(margins)
 
     def eye_background(self):
         rect = self.eye.geometry()
@@ -336,6 +536,14 @@ class RenderedMessage(QTextBrowser):
     def loadResource(self, type_, name):
         return None
 
+    def createMimeDataFromSelection(self):
+        data = QMimeData()
+        data.setText(plain(self.textCursor().selection().toPlainText()))
+        return data
+
+    def copy_text(self) -> str:
+        return plain(self.toPlainText())
+
     def fit_content(self, size) -> None:
         self.setFixedHeight(max(22, int(size.height()) + 2))
 
@@ -352,8 +560,8 @@ class RenderedMessage(QTextBrowser):
                 self.highlighter.colors = self.window().colors
             features = QTextDocument.MarkdownFeature
             self.document().setMarkdown(
-                content, features.MarkdownDialectGitHub | features.MarkdownNoHTML
+                word_breaks(content), features.MarkdownDialectGitHub | features.MarkdownNoHTML
             )
         else:
-            self.setPlainText(content)
+            self.setPlainText(word_breaks(content))
         self.fit_content(self.document().size())
