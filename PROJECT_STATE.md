@@ -1,8 +1,42 @@
 # Project state
 
-Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
+Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
 
-## Latest handoff — app launching
+## Latest handoff — Windows-MCP acceptance on the real desktop (2026-11-21, Claude Code)
+
+All live runs used the real Qt `MainWindow.send` path (main composer, plus the Island quick-chat path for Chrome), an isolated temporary profile and Windows-MCP 0.8.9 on Windows 11 build 26300 with two 1920×1080 monitors at 100%. The harness accepted the launch-only dialog on the user's behalf and recorded it. Keyboard permission (`desktop_control`) was enabled only in that temporary profile for the typing and switching turns. The user's installed profile was not modified. Separate UI Automation readouts, not Fairy's reply, confirmed each result.
+
+| Live command | Entry | Fairy result | Independent check | Total time |
+| --- | --- | --- | --- | ---: |
+| เปิด Chrome | Main chat | Opened | New "Google Chrome" window beside the user's existing window | — (first run lost its log) |
+| เปิดโครมได้ไหม? | Island | Opened Google Chrome | UIA window list | 10.03 s |
+| เปิดเครื่องคิดเลข | Main chat | Opened Calculator | UIA window list | 9.47 s |
+| เปิด Paint | Main chat | Opened Paint | "Untitled - Paint" | 9.97 s |
+| open Edge (not installed) | Main chat | Before the fix: "unverified" and **Microsoft Store opened**. After: "not found in Start" | No new window | 6.13 s |
+| เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์ | Main chat | Typed in a new tab and verified | Foreground `*สวัสดีมาสเตอร์ - Notepad`, new last tab selected, editor text exactly `สวัสดีมาสเตอร์`. The restored tabs were not changed | 35.0 s |
+| สลับไป Notepad | Main chat | Notepad window confirmed | Focused window | 27.2 s |
+
+**Defects found and fixed**
+
+- Windows-MCP chooses launch targets with a fuzzy Start-menu match. A missing Microsoft Edge scored close enough to open **Microsoft Store**. Fairy now requires an exact Start-menu name (`Get-StartApps`, read concurrently with MCP startup) and sends the lower-case key, which scores 100 against the server's lower-case map. A launch must report `<App> launched.`.
+- Windows-MCP `WaitFor text_exists` ignores `window_name` and searches every window, including Fairy's own chat bubble showing the prompt. The old typing check could therefore pass without any text in Notepad. Fairy now reads the Notepad window by handle through UI Automation in a separate PowerShell process. Before Ctrl+T it records the tab count. After Ctrl+T it requires one extra tab and an empty editor. After typing it requires the same window in the foreground and editor text exactly equal to the requested string.
+- The first live typing run exceeded the 39-second budget after five full-desktop UI tree reads (~5 s each). The plan now skips the pre-launch snapshot and the duplicate snapshot, and replaces `WaitFor` with one snapshot plus one retry. The typing route has a 60-second budget.
+
+**Cold-path timing.** The Qt window took 0.26–0.29 s to construct and show in the harness (Python import excluded). Each turn starts a new Windows-MCP process. Process start plus MCP initialize took 5.5–5.7 s. Launch-only commands spend roughly 3.7 s in the `App` tool, so they finish in about 9.5–10 s. In the typing turn, `App` took 3.7 s, each Snapshot 4.8 s, `Type` 1.9 s and Ctrl+T 11.5 s. The Ctrl+T time sits inside Windows-MCP's `Shortcut` checkpoint and record steps. Switching spent 11.4 s inside `App switch`. Reusing one MCP process across turns is the largest remaining saving.
+
+**Other fixes in this session**
+
+- *Island on two monitors.* Windows opened the main window on the secondary display while the Island stayed on the primary display. The first drag then jumped the Island 1920 px. The main window now places the Island when it is shown, and the existing screen-change hook keeps it on the window's display. The new regression failed before the fix on this host. The two existing Island pointer tests also pass again.
+- *Persona and exact replies.* The live LM Studio test was failing before this session's changes. With the persona's "avoid repeated greetings" line, `gemma-3-4b-it` answered only "ค่ะ" when asked to reply "สวัสดี". Over 4 samples each at temperature 0.7, the revised wording raised "reply สวัสดี" from 0/4 to 4/4 and "explain Python without a greeting" from 0/4 to 4/4. "Tired" without a greeting went from 0/4 to 1/4. "Reply ได้ only" stayed at 0/4. Compliance remains model-dependent.
+- *Live grounded research.* Auto mode with search consent, the public GitHub release route and local `gemma-3-4b-it` answered "Ollama เวอร์ชันล่าสุดคืออะไร" in 19.0 s (first text 3.3 s) and "What is the latest Ollama release?" in 10.5 s (first text 1.4 s). Retrieval finished within 0.9 s. Each reply saved the GitHub release URL and its published date. The earlier run had not finished within its 110-second limit. The English question received a Thai answer opening with "รับทราบค่ะ มาสเตอร์".
+
+**Checks.** `FAIRY_LM_MODEL=gemma-3-4b-it` full suite: 58 tests passed, with 4 opt-in voice/microphone/ASR checks skipped. Ruff lint, format, `pip check` and `git diff --check` passed.
+
+**Not verified here.** Takeover by physical input during an action and the Ctrl+Alt+Shift+Backspace hotkey were not exercised live in this session. The unit tests still cover lease release on cancel and the takeover block. The persona's English-question language choice, the voice items, mixed-DPI monitors (both monitors here run at 100%), Narrator, chime volume, authenticated search and hosted providers all need the user or authorized keys.
+
+**Next exact task.** With the user away from the keyboard, run "เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์" again, move the physical mouse during the Ctrl+T step and confirm that Fairy stops with the takeover message and types nothing. Then prototype one Windows-MCP process reused across consecutive desktop turns and compare it with the 5.5 s cold initialize.
+
+## App launching (earlier handoff)
 
 The installed Fairy preferences showed general Windows control disabled. The prior launch route also required idle desktop ownership before taking a full snapshot. Launch-only commands now offer a separate permission in chat. The user can revoke it in settings. The adapter delegates to the Windows-MCP launch tool and checks the verified result. It respects relaxed, balanced and strict desktop policies. Common Thai phrasing and spoken app names now route correctly.
 

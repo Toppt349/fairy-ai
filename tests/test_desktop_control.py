@@ -1,4 +1,5 @@
 import asyncio
+import os
 import unittest
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock
@@ -10,6 +11,7 @@ from fairy.desktop_control import (
     command,
     execute,
     focused_window,
+    start_menu_names,
     target_coordinate,
 )
 
@@ -34,6 +36,10 @@ def content(text):
     return {"content": [{"type": "text", "text": text}], "isError": False}
 
 
+async def start_menu():
+    return {"notepad", "calculator", "google chrome", "paint", "microsoft store"}
+
+
 class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
     def test_route_is_deterministic_and_targets_are_bounded(self):
         self.assertEqual(
@@ -52,9 +58,8 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(focused_window(SNAPSHOT), "Untitled - Notepad")
         self.assertEqual(target_coordinate(SNAPSHOT, {"view"}), [120, 132])
 
-    async def test_notepad_multistep_bypasses_model_and_verifies(self):
-        history = []
-
+    @staticmethod
+    def notepad(history):
         class Desktop:
             async def status(self):
                 history.append(("health", {}))
@@ -63,22 +68,67 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
                 history.append((tool, args))
                 if tool == "Snapshot":
                     return content(SNAPSHOT)
-                if tool == "WaitFor":
-                    return content("WaitFor condition satisfied")
-                return content("Notepad launched" if tool == "App" else "OK")
+                return content("Notepad launched." if tool == "App" else "OK")
 
         @asynccontextmanager
         async def connect():
             yield Desktop()
 
-        progress = []
+        return connect
+
+    @staticmethod
+    def editor(*states):
+        seen = []
+
+        async def read(handle):
+            seen.append(handle)
+            tabs, texts = states[len(seen) - 1]
+            return {"notepad": True, "foreground": True, "tabs": tabs, "texts": texts}
+
+        return read, seen
+
+    async def test_notepad_multistep_bypasses_model_and_verifies(self):
+        history, progress = [], []
+        read, handles = self.editor((3, ["earlier"]), (4, [""]), (4, ["สวัสดีมาสเตอร์"]))
         outcome = await execute(
-            command("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"), progress.append, connect=connect
+            command("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
+            progress.append,
+            connect=self.notepad(history),
+            apps=start_menu,
+            read_editor=read,
         )
         self.assertEqual(outcome, ("desktop_type_result", "Notepad"))
+        self.assertIn(("App", {"mode": "launch", "name": "notepad"}), history)
+        self.assertIn(("Shortcut", {"shortcut": "Ctrl+t"}), history)
         self.assertIn(("Type", {"text": "สวัสดีมาสเตอร์", "loc": [400, 300]}), history)
         self.assertEqual(history[0][0], "health")
+        self.assertNotIn("WaitFor", [tool for tool, _ in history])
+        self.assertEqual(handles, [120003] * 3)
         self.assertIn("desktop_verifying", progress)
+
+    async def test_notepad_typing_needs_a_fresh_tab_and_exact_editor_text(self):
+        # Text elsewhere on screen, such as Fairy's own chat bubble, must not count as success.
+        cases = {
+            "no new tab": ((3, [""]), (3, [""])),
+            "tab not empty": ((3, [""]), (4, ["old"])),
+            "text missing": ((3, [""]), (4, [""]), (4, [""])),
+            "text altered": ((3, [""]), (4, [""]), (4, ["สวัสดีมาสเต"])),
+        }
+        for name, states in cases.items():
+            with self.subTest(name):
+                history = []
+                read, _ = self.editor(*states)
+                with self.assertRaises(DesktopError) as err:
+                    await execute(
+                        command("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
+                        lambda _: None,
+                        connect=self.notepad(history),
+                        apps=start_menu,
+                        read_editor=read,
+                    )
+                self.assertEqual(err.exception.reason, "desktop_unverified")
+                typed = [tool for tool, _ in history].count("Type")
+                self.assertEqual(typed, int(len(states) == 3))
 
     async def test_changed_schema_and_user_takeover_block_actions(self):
         mcp = MCP(None)
@@ -97,7 +147,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             yield mcp
 
         with self.assertRaises(DesktopError):
-            await execute(command("open Chrome"), lambda _: None, connect=connect)
+            await execute(command("open Chrome"), lambda _: None, connect=connect, apps=start_menu)
         mcp.call.assert_not_called()
 
     async def test_resume_rechecks_that_target_is_unchanged(self):
@@ -140,7 +190,9 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 closed.set()
 
-        task = asyncio.create_task(execute(command("open Chrome"), lambda _: None, connect=connect))
+        task = asyncio.create_task(
+            execute(command("open Chrome"), lambda _: None, connect=connect, apps=start_menu)
+        )
         await asyncio.wait_for(entered.wait(), 1)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
@@ -162,13 +214,51 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             yield mcp
 
         self.assertEqual(
-            await execute(command("เปิด Notepad"), lambda _: None, connect=connect),
+            await execute(command("เปิด Notepad"), lambda _: None, connect=connect, apps=start_menu),
             ("desktop_opened_result", "Notepad"),
         )
+        self.assertEqual(mcp.call.await_args_list[1].kwargs, {"mode": "launch", "name": "notepad"})
         with self.assertRaises(DesktopError) as err:
-            await execute(command("เปิด Notepad"), lambda _: None, connect=connect)
+            await execute(command("เปิด Notepad"), lambda _: None, connect=connect, apps=start_menu)
         self.assertEqual(err.exception.reason, "desktop_takeover")
         self.assertEqual(
             [call.args[0] for call in mcp.call.await_args_list],
             ["ControlStatus", "App", "ControlStatus"],
         )
+
+    async def test_launch_requires_exact_start_menu_entry(self):
+        # Windows-MCP fuzzy-matched a missing Microsoft Edge to Microsoft Store on a real host.
+        mcp = MCP(None)
+        mcp.call = AsyncMock(
+            return_value={
+                "structuredContent": {"enabled": True, "state": "ready", "policy": "relaxed"}
+            }
+        )
+
+        @asynccontextmanager
+        async def connect():
+            yield mcp
+
+        for prompt in ("open Edge", "เปิด Edge แล้วพิมพ์ทดสอบ"):
+            plan = command(prompt)
+            if plan.action == "unsupported":
+                continue
+            with self.assertRaises(DesktopError) as err:
+                await execute(plan, lambda _: None, connect=connect, apps=start_menu)
+            self.assertEqual(err.exception.reason, "desktop_app_missing")
+        self.assertEqual([call.args[0] for call in mcp.call.await_args_list], ["ControlStatus"])
+
+        async def broken():
+            raise OSError
+
+        with self.assertRaises(DesktopError) as err:
+            await execute(command("เปิด Paint"), lambda _: None, connect=connect, apps=broken)
+        self.assertEqual(err.exception.reason, "desktop_app_missing")
+        self.assertNotIn("App", [call.args[0] for call in mcp.call.await_args_list])
+
+    async def test_start_menu_listing_reads_installed_names(self):
+        if os.name != "nt":
+            self.skipTest("Windows Start menu")
+        names = await start_menu_names()
+        self.assertIsInstance(names, set)
+        self.assertTrue(all(name == name.casefold() for name in names))

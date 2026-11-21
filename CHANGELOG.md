@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-21 — verified Windows-MCP launching and Notepad typing
+
+- Launch only apps whose exact name is in the Windows Start menu. A missing app no longer fuzzy-matches another one, such as Microsoft Edge opening Microsoft Store.
+- Confirm Notepad typing through UI Automation by window handle: a new empty tab before typing, and editor text exactly equal to the request afterwards. Text visible in other windows, including Fairy's own chat, no longer counts. Removed slow full-tree waits, so the typing turn finishes within its time limit.
+- Keep Fairy Island on the main window's monitor when Windows opens the window on a secondary display.
+- Let Fairy answer with requested exact text and stop opening every reply with a greeting.
+
 ## 2026-11-21 — Windows app launch reliability
 
 - Ask for app-launch permission in chat on the first supported request. Keep keyboard and mouse permission separate.

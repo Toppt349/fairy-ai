@@ -143,6 +143,87 @@ class DesktopError(Exception):
         self.reason = reason
 
 
+async def start_menu_names():
+    # Windows-MCP picks a launch target by fuzzy name, so Fairy first requires an exact entry.
+    process = await asyncio.create_subprocess_exec(
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-StartApps | ForEach-Object Name",
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    try:
+        async with asyncio.timeout(15):
+            output, _ = await process.communicate()
+    finally:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+    return {line.strip().casefold() for line in output.decode("utf-8", "replace").splitlines()}
+
+
+NOTEPAD_PROBE = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+Add-Type -Namespace FairyProbe -Name User32 -MemberDefinition '[DllImport("user32.dll")] public static extern System.IntPtr GetForegroundWindow();'
+$A = [System.Windows.Automation.AutomationElement]
+$scope = [System.Windows.Automation.TreeScope]::Descendants
+$kind = [System.Windows.Automation.ControlType]
+$window = $A::FromHandle([IntPtr]HANDLE)
+$tabs = $window.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $kind::TabItem)))
+$documents = $window.FindAll($scope, (New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, $kind::Document)))
+$texts = [System.Collections.Generic.List[string]]::new()
+foreach ($document in $documents) {
+    $texts.Add($document.GetCurrentPattern([System.Windows.Automation.TextPattern]::Pattern).DocumentRange.GetText(4096))
+}
+ConvertTo-Json -Compress -InputObject @{
+    process = (Get-Process -Id $window.Current.ProcessId).ProcessName
+    foreground = ([FairyProbe.User32]::GetForegroundWindow().ToInt64() -eq HANDLE)
+    tabs = $tabs.Count
+    texts = $texts.ToArray()
+}
+"""
+
+
+async def notepad_state(handle):
+    # Read the editor through UI Automation, independently of Windows-MCP and of the model.
+    script = NOTEPAD_PROBE.replace("HANDLE", str(int(handle)))
+    process = await asyncio.create_subprocess_exec(
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-EncodedCommand",
+        base64.b64encode(script.encode("utf-16-le")).decode("ascii"),
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    try:
+        async with asyncio.timeout(10):
+            output, _ = await process.communicate()
+    finally:
+        if process.returncode is None:
+            with suppress(ProcessLookupError):
+                process.kill()
+            await process.wait()
+    state = json.loads(output.decode("utf-8"))
+    texts = state["texts"]
+    if isinstance(texts, str):
+        texts = [texts]
+    return {
+        "notepad": state["process"].casefold() == "notepad",
+        "foreground": state["foreground"] is True,
+        "tabs": int(state["tabs"]),
+        "texts": [text.rstrip("\r\n") for text in texts],
+    }
+
+
 def launcher():
     if path := shutil.which("windows-mcp.exe"):
         return path
@@ -383,17 +464,37 @@ def document_drag(snapshot, positions):
     )
 
 
-async def execute(plan, notify, *, connect=connection, pause=None):
+async def execute(
+    plan,
+    notify,
+    *,
+    connect=connection,
+    pause=None,
+    apps=start_menu_names,
+    read_editor=notepad_state,
+):
     notify("desktop_connecting")
+    typing = plan.action == "launch" and bool(plan.value)
+    listing = asyncio.ensure_future(apps()) if plan.action == "launch" else None
+
+    async def installed():
+        try:
+            return plan.target.casefold() in await listing
+        except (TimeoutError, OSError, UnicodeError):
+            return False
+
     try:
-        async with asyncio.timeout(39), connect() as mcp:
+        async with asyncio.timeout(60 if typing else 39), connect() as mcp:
             if plan.opens_app:
                 if pause:
                     await pause(mcp)
                 await mcp.status(launching=True)
+                if not await installed():
+                    raise DesktopError("desktop_app_missing")
                 notify("desktop_acting")
+                # The lower-case name equals the server's Start menu key and wins its fuzzy match.
                 result = text_content(
-                    await mcp.call("App", mode="launch", name=plan.target)
+                    await mcp.call("App", mode="launch", name=plan.target.casefold())
                 ).strip()
                 # Windows-MCP reports "launched" after finding the process window.
                 if result.casefold() == f"{plan.target} launched.".casefold():
@@ -413,7 +514,7 @@ async def execute(plan, notify, *, connect=connection, pause=None):
                 return snapshot_text(result)
 
             async def action(tool, **kwargs):
-                if pause and await pause(mcp):
+                if pause and await pause(mcp) and snapshot:
                     observed = await inspect()
                     if (
                         focused_window(observed) != focused_window(snapshot)
@@ -425,11 +526,28 @@ async def execute(plan, notify, *, connect=connection, pause=None):
                 return await mcp.call(tool, **kwargs)
 
             async def check_window(app):
+                # One UI tree read per check; WaitFor rebuilds the whole tree on every attempt.
+                nonlocal snapshot
                 notify("desktop_verifying")
-                await mcp.call("WaitFor", condition="active_window", window_name=app, timeout=5)
-                return focused_window(await inspect())
+                for attempt in range(2):
+                    snapshot = await inspect()
+                    if app.casefold() in focused_window(snapshot).casefold():
+                        break
+                    if not attempt:
+                        await asyncio.sleep(0.6)
+                return focused_window(snapshot)
 
-            snapshot = await inspect()
+            async def editor_state(handle):
+                try:
+                    state = await read_editor(handle)
+                except (TimeoutError, OSError, ValueError, KeyError, TypeError, AttributeError):
+                    raise DesktopError("desktop_unverified") from None
+                if not state["notepad"] or not state["foreground"]:
+                    raise DesktopError("desktop_target")
+                return state
+
+            # A launch has no target yet, so its first observation follows the launch.
+            snapshot = "" if typing else await inspect()
             window = focused_window(snapshot)
             if plan.action == "screenshot":
                 result = await mcp.call("Screenshot", use_annotation=False)
@@ -453,12 +571,23 @@ async def execute(plan, notify, *, connect=connection, pause=None):
                 return "desktop_screen_result", window
             if plan.action in {"launch", "switch", "resize"}:
                 settings = {"mode": plan.action, "name": plan.target}
+                if plan.action == "launch":
+                    if not await installed():
+                        raise DesktopError("desktop_app_missing")
+                    settings["name"] = plan.target.casefold()
                 if plan.action == "resize":
                     if plan.target.casefold() not in window.casefold():
                         raise DesktopError("desktop_target")
                     settings["window_size"] = list(plan.value)
-                result = text_content(await action("App", **settings))
-                if not result or re.search(r"not found|unable|failed|could not", result, re.I):
+                result = text_content(await action("App", **settings)).strip()
+                if plan.action == "launch":
+                    if result.casefold() != f"{plan.target} launched.".casefold():
+                        raise DesktopError(
+                            "desktop_app_missing"
+                            if "not found in start menu" in result.casefold()
+                            else "desktop_unverified"
+                        )
+                elif not result or re.search(r"not found|unable|failed|could not", result, re.I):
                     raise DesktopError("desktop_tool_error")
                 window = await check_window(plan.target)
                 if plan.target.casefold() not in window.casefold():
@@ -467,40 +596,37 @@ async def execute(plan, notify, *, connect=connection, pause=None):
                     row = focused_row(await inspect())
                     if not row or tuple(map(int, row.groups()[1:3])) != plan.value:
                         raise DesktopError("desktop_unverified")
-                if plan.action != "launch" or not plan.value:
+                if not typing:
                     return (
                         "desktop_size_result"
                         if plan.action == "resize"
                         else "desktop_window_result"
                     ), plan.target
-                snapshot = await inspect()
-                if focused_window(snapshot) != window:
+                row = focused_row(snapshot)
+                if not row:
                     raise DesktopError("desktop_target")
+                handle = int(row[4])
+                before = await editor_state(handle)
                 await action("Shortcut", shortcut="Ctrl+t")
                 window = await check_window("Notepad")
-                if not re.search(r"^(?:untitled|ไม่มีชื่อ)(?:\s|$)", window, re.I):
+                row = focused_row(snapshot)
+                if (
+                    not re.search(r"^(?:untitled|ไม่มีชื่อ)(?:\s|$)", window, re.I)
+                    or not row
+                    or int(row[4]) != handle
+                ):
                     raise DesktopError("desktop_unverified")
-                snapshot = await inspect()
-                if focused_window(snapshot) != window:
-                    raise DesktopError("desktop_target")
+                # The new tab is the only editor in the tree and must be empty before typing.
+                fresh = await editor_state(handle)
+                if fresh["tabs"] != before["tabs"] + 1 or fresh["texts"] != [""]:
+                    raise DesktopError("desktop_unverified")
                 editor = target_coordinate(snapshot, EDITOR_NAMES, ("document", "edit"))
                 if editor is None:
                     raise DesktopError("desktop_unverified")
                 await action("Type", text=plan.value, loc=editor)
                 notify("desktop_verifying")
-                result = text_content(
-                    await mcp.call(
-                        "WaitFor",
-                        condition="text_exists",
-                        text=plan.value,
-                        window_name="Notepad",
-                        timeout=5,
-                    )
-                )
-                if (
-                    "satisfied" not in result
-                    or "notepad" not in focused_window(await inspect()).casefold()
-                ):
+                typed = await editor_state(handle)
+                if typed["tabs"] != fresh["tabs"] or typed["texts"] != [plan.value]:
                     raise DesktopError("desktop_unverified")
                 return "desktop_type_result", "Notepad"
             if plan.action == "move":
@@ -535,3 +661,8 @@ async def execute(plan, notify, *, connect=connection, pause=None):
         raise
     except (TimeoutError, OSError, ValueError, KeyError, TypeError):
         raise DesktopError("desktop_missing") from None
+    finally:
+        if listing is not None and not listing.done():
+            listing.cancel()
+            with suppress(asyncio.CancelledError, Exception):
+                await listing

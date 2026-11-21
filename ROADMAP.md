@@ -5,7 +5,7 @@
 | 0 | Initialize Git, document architecture and security, provide quality checks and handoff files | Complete |
 | 1 | Native Thai desktop app, guided setup, local/cloud text adapters, switching, streaming, cancellation and persistent history | First functional milestone complete. Live LM Studio verified. Authenticated cloud, live Ollama and Windows 10 validation remain open. |
 | 2 | User-provided Fairy eye, event-driven mascot and independent Fairy Island with settings and resource measurements | Native Island, the supplied eye, real status transitions and reduced motion implemented. Layered mascot, configurable overlay and optional fullscreen hiding implemented. Physical mixed-monitor, fullscreen and GPU attribution validation remain open. |
-| 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | First Windows-MCP adapter and deterministic command route implemented. Complete idle-desktop input verification and broaden target-specific plans. |
+| 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | Windows-MCP adapter and deterministic route verified on the real desktop: Chrome, Calculator, Paint, missing Edge, switching, and Notepad typing confirmed through UI Automation. Live physical takeover, MCP process reuse and broader target plans remain. |
 | 4 | Research, browser tasks, grounded citations, documents, file workspace and selective memory retrieval | First web research milestone implemented. Authenticated broad search, multilingual relevance evaluation and richer document retrieval remain open. |
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |
 | 6 | Optional Thai voice, notification and overlay accessibility improvements | Local wake, dictation, readback and voice controls implemented. Native-speaker wake/false-alarm trials, broader technical vocabulary and room echo tests remain open. |
@@ -14,11 +14,11 @@
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
-The launch-only route has real Windows verification for Notepad and Calculator. Next, verify all remaining supported apps and measure cold Windows-MCP startup without changing keyboard or mouse permissions.
+All supported launch targets and Notepad typing are verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. Next, interrupt a typing turn with physical input to confirm takeover, then reuse one MCP process across consecutive desktop turns.
 
-Next for web research, run Brave and Tavily with authorized test keys and SearXNG with a configured instance on the same Thai and English corpus. Compare source relevance, duplicated reporting, publication dates, and behavior when a provider exhausts quota. Browser automation remains a separate milestone.
+The live GitHub-release route with local `gemma-3-4b-it` now answers Thai and English questions in 10–19 s with a saved, dated citation. Next for web research, run Brave and Tavily with authorized test keys and SearXNG with a configured instance on the same Thai and English corpus. Compare source relevance, duplicated reporting, publication dates, and behavior when a provider exhausts quota. Browser automation remains a separate milestone.
 
-The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.
+The Island now follows the main window to a secondary monitor at the same scaling. The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.
 
 Retest the wake-word changes with the user's microphone and spoken “แฟรี่”, then evaluate whether enrollment is needed for other pronunciations.
 

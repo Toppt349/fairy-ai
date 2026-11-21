@@ -6,9 +6,9 @@ Use [AGENTS.md](AGENTS.md) as the shared project instructions. Start with [PROJE
 
 Work in `D:\FAIRY_AI`. Start with `git status --short --branch` and `git log -8 --oneline`, then read AGENTS.md, PROJECT_STATE.md, ARCHITECTURE.md, ROADMAP.md, README.md and CHANGELOG.md. Preserve the existing Python 3.12 Qt desktop app, the user's local configuration and conversations, original Fairy eye artwork, Island and Thai-first interface. Windows-MCP runs separately with Python 3.14. The separately installed `D:\FAIRY` supplies optional Qwen3-ASR assets.
 
-### First milestone
+### First milestone — verified 2026-11-21
 
-Use the normal chat and Island entry points. The launch-only path has been verified with real Notepad and Calculator in an isolated profile. Try Chrome and the other supported aliases. Then test “เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์” on an idle desktop with explicit keyboard permission. Verify a fresh tab and the final text via UI Automation. Respect Windows-MCP takeover and stop when the user resumes control. Use controlled text and never rely on a model's success claim. Measure the cold launch path separately from app startup.
+Launching Chrome, Calculator and Paint, rejecting the missing Edge, switching windows, and “เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์” passed through the real chat and Island with UI Automation evidence (see PROJECT_STATE.md). Remaining: interrupt a typing turn with physical input to confirm Windows-MCP takeover stops Fairy, then reuse one MCP process across turns to cut the ~5.5 s cold start. Never rely on a model's or a tool's success claim.
 
 ### Continue the other work in testable milestones
 

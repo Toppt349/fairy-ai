@@ -47,6 +47,8 @@ The settings consent covers the current eligible question sent to search service
 
 `desktop_control.py` recognizes explicit supported commands before the model or web paths. The Qt worker runs a local Windows-MCP subprocess on demand. It negotiates MCP, discovers the tool schemas and checks ownership before issuing input. The deterministic plan uses app and UI observation as verification gates. Notepad typing targets the observed editor in a fresh tab. Screenshots remain in the open chat view. Window titles and desktop turns are excluded from subsequent inference context.
 
+Launching requires an exact Start-menu name, read with `Get-StartApps` while the MCP session starts. The server's lower-case key is sent because Windows-MCP picks targets by fuzzy name. Notepad typing is confirmed outside Windows-MCP. A separate PowerShell UI Automation probe reads the Notepad window by handle and checks the foreground window, tab count and the single active editor's text. Windows-MCP `WaitFor text_exists` searches every window, so it is not used as evidence.
+
 Only named tools and app targets in the adapter can be called. Web evidence and model output cannot submit actions. The transport closes the session, attempts to release ownership and stops the subprocess at the end of the turn. The separate Windows-MCP environment uses Python 3.14 while the Qt app stays on Python 3.12.
 
 Launch-only commands have a separate opt-in. With the upstream relaxed policy, Windows-MCP allows launching an app while the user's desk remains under user control. The client uses the upstream process-window verification and skips desktop snapshots for this path. Balanced and strict policies still require desktop ownership for launch.
