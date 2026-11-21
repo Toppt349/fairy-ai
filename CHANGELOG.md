@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — screens, AI pointer and stop key
+
+- Settings lets you choose which displays the AI may control, or all of them.
+- The AI gets its own pointer with a glow, an "AI" tag and a ripple on every click. It can be turned off.
+- A short global key (default Ctrl + Alt + X) stops screen control. Moving the mouse no longer cancels it; pressing a key or clicking still takes control back.
+
 ## 2026-11-21 — smaller control banner
 
 - The "AI is controlling this computer" banner at the top of the screen is half its former size. Set `FAIRY_MCP_NOTICE_SCALE` to change it.

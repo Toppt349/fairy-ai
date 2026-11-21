@@ -2,6 +2,26 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Screen choice, AI pointer and a short stop key (2026-11-21, Claude Code)
+
+**Requested.** Choose which monitors the AI may control; stop the AI with a short key instead of moving the mouse; give the AI its own pretty pointer with a click effect.
+
+**Display choice.** Settings → Windows control lists every monitor (from `EnumDisplayMonitors`, the same `\\.\DISPLAYn` names Windows-MCP uses) with "let the AI control every display" on by default. The screen agent then:
+- Takes `Snapshot` and `Screenshot` of the allowed displays only, so the model never sees the others.
+- Refuses clicks, drags and hovers whose points lie outside them.
+- Stops with a clear message if the chosen display is no longer connected.
+- Does not apply to the fixed commands (opening an app, Notepad typing). An app may also open on any monitor.
+
+**Short stop key.** Fairy registers a global key (default Ctrl + Alt + X; choices in Settings) with `RegisterHotKey`. It ends a running screen-control turn from any window and closes the Windows-MCP process. The banner now reads "press Ctrl + Alt + X to stop" with the chosen key.
+
+**Mouse movement no longer cancels.** `mcp_shim.py` drops the mouse-movement and raw-motion events from Windows-MCP's takeover logic (in the running copy only). Pressing a key or clicking still hands control back, and the banner says "You can still move the mouse". `FAIRY_MCP_MOUSE_MOVE_CANCELS=1` restores the old behaviour.
+
+**AI pointer.** `fairy/ai_cursor.py` draws a small glowing arrow with an "AI" tag. It is click-through and always on top, glides to each target on a spring, squishes and sends two rings and sparks on every click, and fades out after the turn. A setting turns it off. Windows has one system cursor, so the real pointer still moves to each target; the AI pointer is a second, drawn pointer that shows where Fairy acts. Monitors with display scaling are mapped by size and left-to-right order; mixed-scale layouts were checked only in a unit test.
+
+**Verified.** Controlled tests cover display parsing, allowed-display snapshots, refused clicks on other monitors, the pointer event order for click, drag and type, hotkey parsing and registration, saved settings, and the shim's event filter. A rendered frame sheet shows the pointer, its tail, the click rings and the idle state. The settings page was captured and looks correct. The server starts through the shim with the stop-key text.
+
+**Not verified.** A real multi-step run with the pointer and the stop key was not made, because that moves the user's mouse while the desktop is in use. The stop key was registered and released in a test but not pressed during a live run.
+
 ## Smaller "AI is controlling this computer" banner (2026-11-21, Claude Code)
 
 Windows-MCP draws a 620 x 133 px banner at the top of the screen while Fairy controls it ("AI is controlling this computer ... press Ctrl + Alt + Shift + Backspace to take over"). It has no size setting.

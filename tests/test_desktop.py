@@ -851,6 +851,27 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.status.text(), window.t("web_local_only"))
         self.assertFalse(self.store.conversations())
 
+    def test_display_pointer_and_stop_key_choices_are_saved(self):
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertTrue(dialog.display_all.isChecked())
+        self.assertFalse(any(toggle.isEnabled() for toggle in dialog.display_toggles.values()))
+        dialog.display_all.setChecked(False)
+        keep = next(iter(dialog.display_toggles))
+        for device, toggle in dialog.display_toggles.items():
+            self.assertTrue(toggle.isEnabled())
+            toggle.setChecked(device == keep)
+        dialog.desktop_cursor.setChecked(False)
+        dialog.desktop_hotkey.setCurrentIndex(dialog.desktop_hotkey.findData("Ctrl+Shift+X"))
+        dialog.model.setEditText("local-model")
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("desktop_displays"), keep)
+        self.assertEqual(self.store.preference("desktop_cursor"), "0")
+        self.assertEqual(self.store.preference("desktop_hotkey"), "Ctrl+Shift+X")
+        dialog.display_all.setChecked(True)
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("desktop_displays"), "all")
+
     def test_free_form_screen_request_goes_to_the_agent_not_to_chat(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

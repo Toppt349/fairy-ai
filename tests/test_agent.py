@@ -404,5 +404,105 @@ class ToolErrorTests(unittest.TestCase):
         self.assertIn("Failed: Either loc or label", model.seen[1][0][-2])
 
 
+TWO_DISPLAYS = SNAPSHOT.replace(
+    "Visible Displays: 0:DISPLAY1 (0,0,1920,1080) primary",
+    "Visible Displays: 0:\\\\.\\DISPLAY1 (1920,0,3840,1080); "
+    "1:\\\\.\\DISPLAY2 (0,0,1920,1080) primary",
+)
+
+
+class TwoMonitors(FakeDesktop):
+    async def call(self, tool, **args):
+        if tool == "Snapshot":
+            self.calls.append((tool, args))
+            return content(TWO_DISPLAYS)
+        return await super().call(tool, **args)
+
+
+class DisplayAndPointerTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control, agent.GLIDE)
+        agent.SETTLE = 0
+        agent.GLIDE = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        agent.SETTLE, agent.initial_control, agent.GLIDE = self.saved
+
+    def run_agent(self, model, desktop, **options):
+        @asynccontextmanager
+        async def connect():
+            yield desktop
+
+        agent_run = Agent("go", model, lambda _: None, connect=connect, **options)
+        return asyncio.run(agent_run.run())
+
+    def test_listed_displays_are_parsed_with_their_names(self):
+        self.assertEqual(
+            agent.parse_displays(TWO_DISPLAYS),
+            [
+                (0, "\\\\.\\DISPLAY1", (1920, 0, 3840, 1080)),
+                (1, "\\\\.\\DISPLAY2", (0, 0, 1920, 1080)),
+            ],
+        )
+
+    def test_only_the_allowed_display_is_seen_and_clicked(self):
+        desktop = TwoMonitors()
+        model = FakeModel(
+            '{"do":"click","x":2500,"y":300}',
+            '{"do":"click","x":500,"y":300}',
+            '{"do":"done","say":"ok"}',
+        )
+        key, _ = self.run_agent(model, desktop, displays=frozenset({"\\\\.\\DISPLAY2"}))
+        self.assertEqual(key, "desktop_agent_done")
+        snapshots = [args for tool, args in desktop.calls if tool == "Snapshot"]
+        # One probe without the control tree, then every real look is limited to display 1.
+        self.assertNotIn("display", snapshots[0])
+        self.assertTrue(all(args["display"] == [1] for args in snapshots[1:]))
+        # The click on the other monitor was refused; the one on the allowed monitor was sent.
+        self.assertEqual(desktop.actions(), [("Click", {"loc": [500, 300], "clicks": 1})])
+
+    def test_a_missing_display_stops_before_any_action(self):
+        desktop = TwoMonitors()
+        with self.assertRaises(DesktopError) as err:
+            self.run_agent(FakeModel(), desktop, displays=frozenset({"\\\\.\\DISPLAY9"}))
+        self.assertEqual(err.exception.reason, "desktop_agent_no_display")
+        self.assertEqual(desktop.actions(), [])
+
+    def test_the_ai_pointer_glides_then_clicks_and_hides_at_the_end(self):
+        events = []
+        model = FakeModel(
+            '{"do":"click","id":2}',
+            '{"do":"drag","from":[300,400],"to":[700,400]}',
+            '{"do":"type","id":1,"text":"x"}',
+            '{"do":"done","say":"ok"}',
+        )
+        self.run_agent(model, FakeDesktop(), cursor=lambda *event: events.append(event))
+        self.assertEqual(
+            events,
+            [
+                ("glide", 1200, 115),
+                ("click", 1200, 115),
+                ("glide", 300, 400),
+                ("press", 300, 400),
+                ("glide", 700, 400),
+                ("release", 700, 400),
+                ("glide", 900, 115),
+                ("click", 900, 115),
+                ("hide", 0, 0),
+            ],
+        )
+
+    def test_without_a_pointer_nothing_waits_or_draws(self):
+        desktop = FakeDesktop()
+        self.run_agent(FakeModel('{"do":"click","id":2}', '{"do":"done"}'), desktop)
+        self.assertEqual(desktop.actions(), [("Click", {"loc": [1200, 115], "clicks": 1})])
+
+
 if __name__ == "__main__":
     unittest.main()

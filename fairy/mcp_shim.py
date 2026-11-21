@@ -1,10 +1,11 @@
-"""Start Windows-MCP with a smaller "AI is controlling this computer" banner.
+"""Start Windows-MCP with Fairy's control banner and mouse rules.
 
-Windows-MCP draws the banner at a fixed, presentation-sized scale and has no setting for it.
-This script runs inside Windows-MCP's own Python environment (it imports nothing from Fairy).
-It shrinks the rendered banner bitmap, then hands over to Windows-MCP's normal command line.
-Nothing in the installed package is modified. Set FAIRY_MCP_NOTICE_SCALE (0.3 to 1.0) to change
-the size; 1.0 keeps the original banner.
+This script runs inside Windows-MCP's own Python environment (it imports nothing from Fairy)
+and patches the running copy only. Nothing in the installed package is modified.
+- The "AI is controlling this computer" banner is drawn smaller (FAIRY_MCP_NOTICE_SCALE, 0.3-1.0)
+  and names Fairy's short stop key (FAIRY_MCP_STOP_KEYS, for example "Ctrl + Alt + X").
+- Moving the mouse no longer hands control back to the user. Key presses and mouse clicks still
+  do, and Fairy's own stop key ends the turn. Set FAIRY_MCP_MOUSE_MOVE_CANCELS=1 to restore it.
 """
 
 import os
@@ -35,6 +36,34 @@ def shrink(bitmap, scale):
     return (*size, Image.merge("RGBA", channels).tobytes("raw", "BGRA"))
 
 
+WM_MOUSEMOVE = 0x0200
+
+
+def ignoring_mouse_movement(original):
+    """Wrap ControlCoordinator._queue so plain mouse movement is not user takeover."""
+
+    def queue(self, event):
+        if event and (event[0] == "raw" or (event[0] == "point" and event[-1] == WM_MOUSEMOVE)):
+            return None
+        return original(self, event)
+
+    return queue
+
+
+def patch_control():
+    from windows_mcp.desktop import control
+
+    control.ControlCoordinator._queue = ignoring_mouse_movement(control.ControlCoordinator._queue)
+
+
+def patch_notice_text(stop_keys):
+    from windows_mcp.desktop import control_overlay_art as art
+
+    art._NOTICE_SHORTCUT = stop_keys
+    art._NOTICE_MOUSE_HINT = "You can still move the mouse"
+    art._NOTICE_HINT = f"press {stop_keys} to stop"
+
+
 def patch(scale):
     from windows_mcp.desktop import control_overlay, control_overlay_art
 
@@ -49,10 +78,17 @@ def patch(scale):
 
 
 def main():
-    try:
-        patch(scale_from_environment())
-    except Exception:  # A changed Windows-MCP must still start, with its normal banner.
-        pass
+    # Each patch stands alone: a changed Windows-MCP must still start, just less customised.
+    steps = [lambda: patch(scale_from_environment())]
+    if os.environ.get("FAIRY_MCP_MOUSE_MOVE_CANCELS") != "1":
+        steps.append(patch_control)
+    if keys := os.environ.get("FAIRY_MCP_STOP_KEYS", "").strip():
+        steps.append(lambda: patch_notice_text(keys[:40]))
+    for step in steps:
+        try:
+            step()
+        except Exception:
+            pass
     from windows_mcp.__main__ import main as windows_mcp_main
 
     sys.argv[0] = "windows-mcp"

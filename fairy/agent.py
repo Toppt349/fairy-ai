@@ -32,6 +32,7 @@ MAX_ELEMENTS = 50
 MODEL_TIMEOUT = 120
 TOTAL_TIMEOUT = 420
 SETTLE = 0.9
+GLIDE = 0.35  # Time the on-screen AI cursor gets to travel before the real click
 
 ACTIONS = ("open_app open_url switch click type key scroll drag hover look wait done stuck").split()
 TOOL_DESCRIPTION = (
@@ -175,6 +176,18 @@ def parse_bounds(snapshot):
     ]
 
 
+def parse_displays(snapshot):
+    """(index, device name, rectangle) for every monitor on the "Visible Displays" line."""
+    line = re.search(r"Visible Displays:(.*)", snapshot)
+    found = []
+    for match in re.finditer(
+        r"(\d+):(\S+?) \((-?\d+),(-?\d+),(-?\d+),(-?\d+)\)", line[1] if line else ""
+    ):
+        index, device, *box = match.groups()
+        found.append((int(index), device, tuple(map(int, box))))
+    return found
+
+
 def on_screen(point, bounds):
     if not (
         isinstance(point, (list, tuple))
@@ -268,7 +281,17 @@ def pick(step, elements):
 
 class Agent:
     def __init__(
-        self, goal, provider, notify, *, pause=None, offline=False, connect=None, launcher=None
+        self,
+        goal,
+        provider,
+        notify,
+        *,
+        pause=None,
+        offline=False,
+        connect=None,
+        launcher=None,
+        displays=None,
+        cursor=None,
     ):
         self.goal = goal
         self.provider = provider
@@ -282,6 +305,12 @@ class Agent:
         self.look = False
         self.shot = None
         self.failures = 0
+        # displays: allowed Windows device names, or None for every screen.
+        self.displays = displays
+        self.indices = None
+        self.allowed = []
+        # cursor(kind, x, y): draws Fairy's AI pointer; kinds glide, click, press, release, hide.
+        self.cursor = cursor
 
     async def ask(self, history):
         messages = [Message(role, text, images=tuple(pictures)) for role, text, pictures in history]
@@ -330,21 +359,49 @@ class Agent:
             return await self.loop()
         except TimeoutError:
             raise DesktopError("desktop_agent_limit", self.report()) from None
+        finally:
+            self.point("hide", (0, 0))
+
+    def snapshot_arguments(self):
+        arguments = {"use_vision": False, "use_ui_tree": True}
+        if self.indices:
+            arguments["display"] = self.indices
+        return arguments
+
+    async def choose_displays(self, mcp):
+        """Limit the agent to the allowed monitors: what it sees, and where it may click."""
+        probe = snapshot_text(await mcp.call("Snapshot", use_vision=False, use_ui_tree=False))
+        listed = parse_displays(probe)
+        chosen = [(index, box) for index, device, box in listed if device in self.displays]
+        if not chosen:
+            raise DesktopError("desktop_agent_no_display")
+        self.indices = [index for index, _ in chosen]
+        self.allowed = [box for _, box in chosen]
+
+    def point(self, kind, where):
+        """Show Fairy's AI pointer at a screen point (no-op without a cursor overlay)."""
+        if self.cursor is not None and where is not None:
+            self.cursor(kind, int(where[0]), int(where[1]))
+
+    async def glide(self, where):
+        if self.cursor is not None:
+            self.point("glide", where)
+            await asyncio.sleep(GLIDE)
 
     async def loop(self):
         async with asyncio.timeout(TOTAL_TIMEOUT), self.connect() as mcp:
             self.notify("desktop_connecting")
             await initial_control(mcp, self.notify, wait=True)
+            if self.displays:
+                await self.choose_displays(mcp)
             history = []
             bad = repeats = 0
             last = None
             for _ in range(MAX_STEPS):
                 self.notify("desktop_observing")
-                snapshot = snapshot_text(
-                    await mcp.call("Snapshot", use_vision=False, use_ui_tree=True)
-                )
+                snapshot = snapshot_text(await mcp.call("Snapshot", **self.snapshot_arguments()))
                 front, others, elements = screen_state(snapshot)
-                self.bounds = parse_bounds(snapshot)
+                self.bounds = self.allowed or parse_bounds(snapshot)
                 state = describe(front, others, elements, self.bounds)
                 # Only the newest screen is kept in full; older ones would crowd a small model.
                 for turn in history:
@@ -431,7 +488,10 @@ class Agent:
         if not wanted or getattr(self.provider, "can_see", None) is False or not self.bounds:
             return ()
         try:
-            found = screenshot_jpeg(await mcp.call("Screenshot", use_annotation=False))
+            shot = {"use_annotation": False}
+            if self.indices:
+                shot["display"] = self.indices
+            found = screenshot_jpeg(await mcp.call("Screenshot", **shot))
         except (DesktopError, OSError, ValueError, KeyError, TypeError):
             return ()
         if found is None:
@@ -558,12 +618,14 @@ class Agent:
                 return "Give an id from Elements, or x and y inside the Screen size"
             where = [item.x, item.y] if item else point
             self.check_target(where, elements, item)
+            await self.glide(where)
             if kind == "hover":
                 await mcp.call("Move", loc=where)
                 return f"Moved the mouse to {where}"
             args = {"loc": where, "clicks": 2 if step.get("double") is True else 1}
             if step.get("right") is True:
                 args["button"] = "right"
+            self.point("click", where)
             await mcp.call("Click", **args)
             return f"Clicked {item.name if item else where}"
         if kind == "drag":
@@ -571,7 +633,11 @@ class Agent:
             if not (on_screen(start, self.bounds) and on_screen(end, self.bounds)):
                 return "Give from and to as [x,y] inside the Screen size"
             self.check_target(start, elements, None)
+            await self.glide(start)
+            self.point("press", start)
             await mcp.call("Move", from_loc=list(start), loc=list(end), drag=True)
+            self.point("glide", end)
+            self.point("release", end)
             return f"Dragged from {start} to {end}"
         if kind == "type":
             text = str(step.get("text", ""))
@@ -585,6 +651,8 @@ class Agent:
             target = item or next((e for e in elements if e.focused), None)
             if target is None:
                 return "Give the id of the text box to type into"
+            await self.glide([target.x, target.y])
+            self.point("click", [target.x, target.y])
             args = {"text": text, "loc": [target.x, target.y]}
             if step.get("clear") is True:
                 args["clear"] = True
@@ -599,14 +667,25 @@ class Agent:
             args = {"direction": direction, "wheel_times": 3}
             if item:
                 args["loc"] = [item.x, item.y]
+                await self.glide(args["loc"])
             await mcp.call("Scroll", **args)
             return f"Scrolled {direction}"
         return "Unknown action; use one from the list"
 
 
-async def run_agent(goal, provider, notify, *, pause=None, offline=False):
+async def run_agent(
+    goal, provider, notify, *, pause=None, offline=False, displays=None, cursor=None
+):
     try:
-        return await Agent(goal, provider, notify, pause=pause, offline=offline).run()
+        return await Agent(
+            goal,
+            provider,
+            notify,
+            pause=pause,
+            offline=offline,
+            displays=displays,
+            cursor=cursor,
+        ).run()
     except ControlError:
         raise
     except (TimeoutError, OSError, ValueError, KeyError, TypeError):

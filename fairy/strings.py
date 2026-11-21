@@ -90,10 +90,11 @@ STRINGS = {
     "settings_models": ("โมเดลและผู้ให้บริการ", "Models and providers"),
     "desktop_settings_note": (
         "สิทธิ์เปิดโปรแกรมใช้ได้แม้คุณใช้เครื่องอยู่ การคลิกและพิมพ์ต้องใช้สิทธิ์ควบคุม Windows "
-        "และจะเริ่มเมื่อคุณไม่ได้ใช้เมาส์หรือคีย์บอร์ด กด Ctrl+Alt+Shift+Backspace เพื่อรับการควบคุมคืนได้ทุกเมื่อ",
-        "Opening apps works while you use the computer. Clicking and typing need Windows control "
-        "and start only when you are away from the mouse and keyboard. Press Ctrl+Alt+Shift+Backspace "
-        "to take control back at any time.",
+        "ขณะ Fairy ควบคุม คุณขยับเมาส์ได้ตามปกติโดยไม่ยกเลิกงาน การกดคีย์บอร์ดหรือคลิกเมาส์จะรับการควบคุมคืน "
+        "หรือกดปุ่มลัดหยุดด้านบนได้ทุกเมื่อ",
+        "Opening apps works while you use the computer. Clicking and typing need Windows control. "
+        "You can move the mouse freely without cancelling; pressing a key or clicking takes control "
+        "back, and the stop key above ends it at any time.",
     ),
     "align_left": ("ซ้ายบน", "Top left"),
     "align_center": ("กลางบน", "Top center"),
@@ -127,6 +128,18 @@ STRINGS = {
         "หน้าจอเปลี่ยนระหว่างพักค่ะ ตรวจตำแหน่งแล้วส่งคำสั่งใหม่ได้",
         "The screen changed while paused. Check the target and send the command again.",
     ),
+    "desktop_cursor": (
+        "แสดงเมาส์ AI พร้อมเอฟเฟกต์ตอนคลิก",
+        "Show the AI pointer with click effects",
+    ),
+    "desktop_all_displays": ("ให้ AI ควบคุมได้ทุกจอ", "Let the AI control every display"),
+    "display_name": ("จอ {number} · {width}×{height}", "Display {number} · {width}×{height}"),
+    "display_primary": ("(จอหลัก)", "(main)"),
+    "desktop_agent_no_display": (
+        "จอที่เลือกไว้ไม่ได้ต่ออยู่แล้วค่ะ เลือกจอใหม่ในหน้าตั้งค่า",
+        "The selected display is not connected. Choose another in Settings.",
+    ),
+    "desktop_hotkey": ("ปุ่มลัดหยุดควบคุมหน้าจอ", "Key that stops screen control"),
     "desktop_prompt": (
         "ให้ Windows-MCP ถามก่อนเริ่มคุมเครื่องทุกครั้ง (นับถอยหลัง 10 วินาที)",
         "Ask before each control period starts (10 second countdown)",

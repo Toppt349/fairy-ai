@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import displays, hotkey
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -181,6 +182,39 @@ class Settings(QDialog):
         self.desktop_control = Toggle(t("desktop_consent"))
         self.desktop_control.setChecked(store.preference("desktop_control") == "1")
         form.addRow(self.desktop_control)
+        self.desktop_hotkey = Select()
+        for spec in hotkey.CHOICES:
+            self.desktop_hotkey.addItem(hotkey.label(spec), spec)
+        self.desktop_hotkey.setCurrentIndex(
+            max(0, self.desktop_hotkey.findData(store.preference("desktop_hotkey", hotkey.DEFAULT)))
+        )
+        form.addRow(t("desktop_hotkey"), self.desktop_hotkey)
+        self.desktop_cursor = Toggle(t("desktop_cursor"))
+        self.desktop_cursor.setChecked(store.preference("desktop_cursor", "1") == "1")
+        form.addRow(self.desktop_cursor)
+        screens = displays.list_displays()
+        chosen = displays.choice(store.preference("desktop_displays", displays.ALL))
+        self.display_all = Toggle(t("desktop_all_displays"))
+        self.display_all.setChecked(chosen is None)
+        form.addRow(self.display_all)
+        self.display_toggles = {}
+        for number, screen in enumerate(screens, 1):
+            name = t("display_name", number=number, width=screen.width, height=screen.height)
+            if screen.primary:
+                name += " " + t("display_primary")
+            toggle = Toggle(name)
+            toggle.setChecked(chosen is None or screen.device in chosen)
+            toggle.setEnabled(chosen is not None)
+            self.display_toggles[screen.device] = toggle
+            form.addRow(toggle)
+        self.display_all.toggled.connect(
+            lambda everything: [
+                (toggle.setChecked(True), toggle.setEnabled(False))
+                if everything
+                else toggle.setEnabled(True)
+                for toggle in self.display_toggles.values()
+            ]
+        )
         self.desktop_prompt = Toggle(t("desktop_prompt"))
         self.desktop_prompt.setChecked(store.preference("desktop_prompt", "0") == "1")
         form.addRow(self.desktop_prompt)
@@ -457,6 +491,15 @@ class Settings(QDialog):
                 ("desktop_control", int(self.desktop_control.isChecked())),
                 ("desktop_launch", int(self.desktop_launch.isChecked())),
                 ("desktop_prompt", int(self.desktop_prompt.isChecked())),
+                ("desktop_hotkey", self.desktop_hotkey.currentData()),
+                ("desktop_cursor", int(self.desktop_cursor.isChecked())),
+                (
+                    "desktop_displays",
+                    displays.saved(
+                        self.display_all.isChecked(),
+                        {d for d, toggle in self.display_toggles.items() if toggle.isChecked()},
+                    ),
+                ),
                 ("web_budget", self.web_budget.value()),
                 ("web_searx", searx),
             ):

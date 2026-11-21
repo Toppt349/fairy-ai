@@ -27,6 +27,8 @@ SESSION_IDLE_SECONDS = 120
 # Windows-MCP asks "AI is about to take control" with a countdown before each control period.
 # Fairy already has its own permission switch, so this extra prompt is off unless Settings turns it on.
 CONSENT_COUNTDOWN = 0
+# Shown on Windows-MCP's banner as the key that stops control; Fairy owns the key itself.
+STOP_KEYS = ""
 TOOLS = {
     "App",
     "Click",
@@ -634,7 +636,12 @@ async def open_session():
         stderr=asyncio.subprocess.DEVNULL,
         creationflags=subprocess.CREATE_NO_WINDOW,
         limit=12 * 1024 * 1024,
-        env={**os.environ, "ANONYMIZED_TELEMETRY": "false", "PYTHONUTF8": "1"},
+        env={
+            **os.environ,
+            "ANONYMIZED_TELEMETRY": "false",
+            "PYTHONUTF8": "1",
+            "FAIRY_MCP_STOP_KEYS": STOP_KEYS,
+        },
     )
     session = MCP(process)
     try:

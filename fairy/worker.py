@@ -62,6 +62,7 @@ class RequestWorker(QThread):
 class ChatWorker(RequestWorker):
     delta = Signal(str)
     research_step = Signal(str)
+    cursor_event = Signal(str, int, int)
 
     def __init__(
         self,
@@ -72,8 +73,12 @@ class ChatWorker(RequestWorker):
         research=None,
         desktop=None,
         offline=False,
+        displays=None,
+        pointer=False,
     ) -> None:
         self.offline = offline
+        self.displays = displays
+        self.pointer = pointer
         self.parts: list[str] = []
         self.sources = ()
         self.research_failed = False
@@ -96,6 +101,8 @@ class ChatWorker(RequestWorker):
                         self.research_step.emit,
                         pause=self.pause_desktop_step,
                         offline=self.offline,
+                        displays=self.displays,
+                        cursor=self.cursor_event.emit if self.pointer else None,
                     )
                 else:
                     key, value = await execute(

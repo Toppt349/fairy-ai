@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop_control
+from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
 from .core import FairyError, Message, Profile, Provider, chat_context
@@ -49,6 +50,10 @@ from .credentials import Credentials
 from .desktop_control import command as desktop_command
 from .desktop_control import model_capabilities
 from .desktop_control import shared as desktop_host
+from .displays import choice as display_choice
+from .hotkey import DEFAULT as DEFAULT_HOTKEY
+from .hotkey import StopHotkey
+from .hotkey import label as hotkey_label
 from .icons import icon
 from .island import FairyIsland
 from .mascot import eye_image
@@ -92,6 +97,9 @@ class MainWindow(QWidget):
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
         self.screen_consents: set[str] = set()
+        self.stop_key = StopHotkey(self.stop_desktop_control)
+        self.ai_cursor: AICursor | None = None
+        QApplication.instance().installNativeEventFilter(self.stop_key)
         self.worker: ChatWorker | None = None
         self.response_id: int | None = None
         self.closing = False
@@ -136,6 +144,12 @@ class MainWindow(QWidget):
         desktop_control.CONSENT_COUNTDOWN = (
             10 if self.store.preference("desktop_prompt", "0") == "1" else 0
         )
+        spec = self.store.preference("desktop_hotkey", DEFAULT_HOTKEY)
+        desktop_control.STOP_KEYS = hotkey_label(spec)
+        if self.store.preference("desktop_control") == "1":
+            self.stop_key.register(spec)
+        else:
+            self.stop_key.unregister()
         self.motion_enabled = self.store.preference("motion", "1") == "1"
         self.quality = self.store.preference("quality", "Balanced")
         self.glass_alpha = int(self.store.preference("glass", "245"))
@@ -1181,7 +1195,14 @@ class MainWindow(QWidget):
             research=research,
             desktop=(plan, self.t) if plan else None,
             offline=mode == "offline",
+            displays=display_choice(self.store.preference("desktop_displays", "all")),
+            pointer=self.store.preference("desktop_cursor", "1") == "1",
         )
+        if self.worker.pointer:
+            if self.ai_cursor is None:
+                self.ai_cursor = AICursor(accent=self.colors.accent, violet=self.colors.violet)
+            self.ai_cursor.colors(self.colors.accent, self.colors.violet)
+            self.worker.cursor_event.connect(self.ai_cursor.handle)
         self.worker.delta.connect(self.show_delta)
         self.worker.research_step.connect(self.show_research_step)
         self.worker.outcome.connect(self.finalize)
@@ -1361,6 +1382,11 @@ class MainWindow(QWidget):
         if self.worker is not None:
             self.worker.cancel()
 
+    def stop_desktop_control(self) -> None:
+        """The global stop key: end a running screen-control turn, whatever has the focus."""
+        if self.worker is not None and self.worker.desktop:
+            self.stop_response()
+
     def pause_desktop(self):
         if self.worker and self.worker.desktop:
             self.worker.toggle_desktop_pause()
@@ -1370,6 +1396,7 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        self.stop_key.unregister()
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()
