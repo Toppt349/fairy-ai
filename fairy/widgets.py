@@ -152,17 +152,39 @@ class ActionButton(QPushButton):
 class NavButton(QPushButton):
     """Sidebar entry with an icon; collapses to the icon with its name as a tooltip."""
 
-    def __init__(self, icon_name, *, checkable=False):
+    # Shown to screen readers on the entry for the page or section in view.
+    current_hint = ""
+
+    def __init__(self, icon_name, *, checkable=False, selectable=False):
         super().__init__("")
         self.icon_name = icon_name
         self.full_text = ""
         self.narrow = False
+        # Page and section entries mark the current one without becoming check boxes.
+        self.selectable = selectable
+        self.current = False
         self.setProperty("nav", True)
+        self.setProperty("current", False)
         self.setCheckable(checkable)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setIconSize(QSize(18, 18))
         self.setFixedHeight(34)
         self.toggled.connect(lambda _: self.recolor())
+
+    def setChecked(self, on):
+        if not self.selectable:
+            super().setChecked(on)
+            return
+        if on != self.current:
+            self.current = on
+            self.setProperty("current", on)
+            self.style().unpolish(self)
+            self.style().polish(self)
+            self.recolor()
+        self.setAccessibleDescription(self.current_hint if on else "")
+
+    def isChecked(self):
+        return self.current if self.selectable else super().isChecked()
 
     def set_label(self, text):
         self.full_text = text
@@ -206,6 +228,7 @@ class StatusCard(QPushButton):
 
     def set_content(self, title, value, detail="", *, state=None, meter=None):
         self.title, self.value, self.detail = title, value, detail
+        self.setAccessibleDescription(detail)
         self.state, self.meter = state, meter
         self.setText(f"{title}\n{value}")
         self.setAccessibleName(f"{title} · {value}" + (f" · {detail}" if detail else ""))
@@ -347,6 +370,8 @@ class Toggle(QCheckBox):
 
     def __init__(self, text=""):
         super().__init__(word_breaks(text))
+        # Screen readers get the plain text, without the invisible Thai break marks.
+        self.setAccessibleName(text)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.position = 0.0
         self.slide = QVariantAnimation(self, duration=160)
@@ -359,6 +384,7 @@ class Toggle(QCheckBox):
 
     def setText(self, text):
         super().setText(word_breaks(text))
+        self.setAccessibleName(text)
 
     def moved(self, value):
         self.position = float(value)
@@ -500,6 +526,9 @@ def center_labels(form):
         if name and field and name.widget() and field.widget():
             name.widget().setMinimumHeight(field.widget().sizeHint().height())
             name.widget().setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            if not field.widget().accessibleName() and hasattr(name.widget(), "text"):
+                # Name the field after its visible label for UI Automation and Narrator.
+                field.widget().setAccessibleName(name.widget().text())
 
 
 class TitleBar(QWidget):
@@ -653,6 +682,22 @@ class ChatInput(QTextEdit):
     def inputMethodEvent(self, event):
         self.composing = bool(event.preeditString())
         super().inputMethodEvent(event)
+
+    def mark_card(self, focused):
+        # The composer card draws the focus ring for the text field inside it.
+        card = self.parentWidget()
+        if card is not None:
+            card.setProperty("focused", focused)
+            card.style().unpolish(card)
+            card.style().polish(card)
+
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.mark_card(True)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.mark_card(False)
 
     def keyPressEvent(self, event):
         if (

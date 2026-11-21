@@ -10,9 +10,9 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QCursor, QEnterEvent
+from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidget, QTextBrowser
+from PySide6.QtWidgets import QApplication, QListWidget, QTextBrowser, QWidget
 
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
@@ -432,6 +432,65 @@ class DesktopTests(unittest.TestCase):
         rows = activity.findChild(QListWidget)
         self.assertEqual(rows.count(), 2)
         self.assertIn("10:00:03", rows.item(0).text())
+
+    def test_accessible_names_roles_tab_order_and_keyboard(self):
+        from fairy.thai_text import ZWSP
+
+        conversation, response = self.store.begin_turn(None, "ทดสอบ")
+        self.store.finish_turn(response, "คำตอบ", "complete")
+        window = self.window()
+        window.conversations.setCurrentRow(0)
+        QTest.qWait(50)
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        dialog.show()
+        self.addCleanup(dialog.close)
+        QTest.qWait(50)
+        roles = {
+            QAccessible.Role.PushButton,
+            QAccessible.Role.CheckBox,
+            QAccessible.Role.EditableText,
+            QAccessible.Role.ComboBox,
+            QAccessible.Role.Slider,
+            QAccessible.Role.SpinBox,
+            QAccessible.Role.List,
+        }
+        for root in (window, dialog, window.island):
+            for widget in root.findChildren(QWidget):
+                face = QAccessible.queryAccessibleInterface(widget)
+                if not widget.isVisible() or face is None or face.role() not in roles:
+                    continue
+                name = face.text(QAccessible.Text.Name)
+                with self.subTest(widget=type(widget).__name__, name=name):
+                    self.assertTrue(name.strip())
+                    self.assertNotIn(ZWSP, name)
+        role = lambda widget: QAccessible.queryAccessibleInterface(widget).role()  # noqa: E731
+        self.assertEqual(role(window.nav["home"]), QAccessible.Role.PushButton)
+        self.assertEqual(role(dialog.index_buttons["web"]), QAccessible.Role.PushButton)
+        self.assertEqual(role(window.island_toggle), QAccessible.Role.CheckBox)
+        self.assertTrue(window.nav["chat"].isChecked())
+        self.assertEqual(window.nav["chat"].accessibleDescription(), window.t("current_place"))
+
+        chain, widget = [], window.new
+        while len(chain) < 200:
+            chain.append(widget)
+            widget = widget.nextInFocusChain()
+            if widget is window.new:
+                break
+        order = [window.new, window.nav["home"], window.model, window.input, window.chrome[-1][0]]
+        positions = [chain.index(item) for item in order]
+        self.assertEqual(positions, sorted(positions))
+
+        # Window shortcuts only fire in the active window, so trigger the registered one.
+        open_before = window.sidebar_open
+        shortcuts = {item.key().toString(): item for item in window.findChildren(QShortcut)}
+        shortcuts["Ctrl+B"].activated.emit()
+        self.assertNotEqual(window.sidebar_open, open_before)
+        window.toggle_sidebar()
+        window.navigate("home")
+        with patch.object(window, "navigate") as route:
+            window.hardware_card.setFocus()
+            QTest.keyClick(window.hardware_card, Qt.Key.Key_Space)
+            route.assert_called_once_with("hardware")
 
     def test_island_opens_on_the_main_window_screen(self):
         # On a two-monitor host Windows opened the main window on the secondary display.

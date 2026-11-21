@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — accessibility
+
+- Tab moves through the window in reading order, and focus is visible on every control, including the main buttons, sliders and the message box.
+- Screen readers get clear names: switches without hidden marks, "Copy Fairy's message", "Model: …", the conversation list, and labelled settings fields. Page and section entries are announced as buttons, with "Current" on the one in view.
+- Ctrl+B collapses or expands the sidebar.
+
 ## 2026-11-21 — Settings and dialogs, redesign round 3
 
 - Settings now has a section index and grouped cards, and uses switches instead of checkboxes. Messages show in a footer that is always visible.

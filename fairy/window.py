@@ -122,6 +122,8 @@ class MainWindow(QWidget):
         QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.send)
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.new_chat)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
+        QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
+        self.apply_tab_order()
 
     def load_preferences(self) -> None:
         self.reply_sound = self.store.preference("reply_sound", "1") == "1"
@@ -180,6 +182,7 @@ class MainWindow(QWidget):
         side.addLayout(top)
         # Navigation and history scroll together when a short window cannot fit them.
         self.nav_scroll = QScrollArea()
+        self.nav_scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.nav_scroll.setWidgetResizable(True)
         self.nav_scroll.setFrameShape(QFrame.Shape.NoFrame)
         self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -209,7 +212,7 @@ class MainWindow(QWidget):
                 self.section_labels.append(section)
                 nav_layout.addWidget(section)
             for route, glyph in items:
-                item = NavButton(glyph, checkable=route in ("home", "chat"))
+                item = NavButton(glyph, selectable=route in ("home", "chat"))
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 self.nav[route] = item
                 nav_layout.addWidget(item)
@@ -279,6 +282,38 @@ class MainWindow(QWidget):
         self.refresh_history()
         self.refresh_controls()
 
+    def apply_tab_order(self):
+        """Tab follows the visual reading order: sidebar, header, page, composer, window controls."""
+        order = [
+            self.new,
+            self.collapse,
+            *self.nav.values(),
+            self.search,
+            self.conversations,
+            self.remove,
+            self.island_toggle,
+            self.settings,
+            self.model,
+            *self.suggestions.values(),
+            self.provider_card,
+            self.hardware_card,
+            self.recent_card,
+            self.desktop_card,
+            self.web_card,
+            self.voice_card,
+            self.scroll,
+            self.input,
+            self.attach,
+            self.talk,
+            self.pause,
+            self.stop,
+            self.submit,
+            self.mic_status,
+            *(control for control, _ in self.chrome),
+        ]
+        for first, second in zip(order, order[1:]):
+            QWidget.setTabOrder(first, second)
+
     def toggle_sidebar(self):
         self.sidebar_open = not self.sidebar_open
         try:
@@ -334,7 +369,7 @@ class MainWindow(QWidget):
             )
         )
         tip = self.t("sidebar_collapse" if self.sidebar_open else "sidebar_expand")
-        self.collapse.setToolTip(tip)
+        self.collapse.setToolTip(f"{tip} (Ctrl+B)")
         self.collapse.setAccessibleName(tip)
 
     def switch_page(self, index):
@@ -552,6 +587,7 @@ class MainWindow(QWidget):
         layout.addWidget(self.detail_panel)
         layout.addStretch()
         scroll = QScrollArea()
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setWidget(page)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -704,6 +740,7 @@ class MainWindow(QWidget):
         self.feed.setSpacing(15)
         self.feed.addStretch()
         self.scroll.setWidget(feed)
+        self.last_feed_stop = self.scroll
         return self.scroll
 
     def composer_card(self) -> QWidget:
@@ -800,6 +837,7 @@ class MainWindow(QWidget):
             ("activity", "nav_activity"),
         ):
             self.nav[route].set_label(self.t(key))
+        NavButton.current_hint = self.t("current_place")
         self.island_toggle.set_label("Fairy Island")
         self.settings.set_label(self.t("settings"))
         self.voice.sync()
@@ -823,6 +861,8 @@ class MainWindow(QWidget):
         self.new.setAccessibleName(self.t("new"))
         self.search.setPlaceholderText(self.t("search"))
         self.search.setAccessibleName(self.t("search"))
+        self.conversations.setAccessibleName(self.t("history"))
+        self.scroll.setAccessibleName(self.t("chat"))
         self.input.setPlaceholderText(self.t("prompt"))
         self.input.setAccessibleName(self.t("prompt"))
         for item, key in self.chrome:
@@ -830,11 +870,13 @@ class MainWindow(QWidget):
             item.setAccessibleName(self.t(key))
         for key, item in self.suggestions.items():
             item.setText(" " + self.t(key))
+            item.setAccessibleName(self.t(key))
         self.refresh_icons()
         self.mode.setText(self.t("local" if self.profile.local else "cloud"))
         self.mode.setVisible(bool(self.profile.endpoint))
         model = self.profile.model
         self.model.setText((model[:34] + "…") if len(model) > 35 else model or self.t("connect"))
+        self.model.setAccessibleName(f"{self.t('model')}: {model or self.t('unconfigured')}")
         self.model.setToolTip(f"{self.profile.provider}  ·  {model or self.t('unconfigured')}")
 
     def refresh_controls(self) -> None:
@@ -920,6 +962,7 @@ class MainWindow(QWidget):
     def render_chat(self) -> None:
         while self.feed.count() > 1:
             self.feed.takeAt(0).widget().deleteLater()
+        self.last_feed_stop = self.scroll
         self.heading.setText(self.t("chat"))
         self.switch_page(int(self.conversation is not None))
         try:
@@ -954,11 +997,13 @@ class MainWindow(QWidget):
         copy.setFixedSize(28, 28)
         copy.setIconSize(QSize(15, 15))
         copy.setIcon(icon("copy", self.colors.muted, 15, self.devicePixelRatioF()))
+        owner = self.t("owner_fairy" if assistant else "owner_you")
         copy.setToolTip(self.t("copy"))
-        copy.setAccessibleName(self.t("copy"))
+        copy.setAccessibleName(self.t("copy_from", owner=owner))
         controls.addWidget(copy)
         layout.addLayout(controls)
         text = RenderedMessage()
+        text.setAccessibleName(self.t("message_from", owner=owner))
         copy.clicked.connect(lambda: QApplication.clipboard().setText(text.copy_text()))
         layout.addWidget(text)
         if assistant:
@@ -970,6 +1015,11 @@ class MainWindow(QWidget):
             line.addStretch(1)
             line.addWidget(bubble, 4)
         self.feed.insertWidget(self.feed.count() - 1, row)
+        # Keep each message's copy button and text between the feed and the composer.
+        QWidget.setTabOrder(self.last_feed_stop, copy)
+        QWidget.setTabOrder(copy, text)
+        QWidget.setTabOrder(text, self.input)
+        self.last_feed_stop = text
         content = message.content
         if message.status in {"cancelled", "error", "interrupted"}:
             content += ("\n\n" if content else "") + self.t(message.status)

@@ -20,6 +20,11 @@ STRINGS = {
     "island_elapsed": ("{seconds} วิ", "{seconds}s"),
     "nav_main": ("หลัก", "Main"),
     "settings_short": ("ตั้งค่า", "Settings"),
+    "current_place": ("อยู่ที่นี่", "Current"),
+    "copy_from": ("คัดลอกข้อความ{owner}", "Copy {owner} message"),
+    "message_from": ("ข้อความ{owner}", "{owner} message"),
+    "owner_you": ("ของคุณ", "your"),
+    "owner_fairy": ("ของ Fairy", "Fairy's"),
     "hardware_note": (
         "ค่าทั้งเครื่องจาก Windows ณ ตอนที่กดรีเฟรช ไม่ได้แยกเฉพาะ Fairy",
         "Whole-machine readings from Windows at the moment you refresh, not Fairy alone.",

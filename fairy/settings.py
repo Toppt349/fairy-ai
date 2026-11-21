@@ -77,7 +77,7 @@ class Settings(QDialog):
         side.addSpacing(14)
         self.index_buttons = {}
         for key, glyph, title in self.SECTIONS:
-            item = NavButton(glyph, checkable=True)
+            item = NavButton(glyph, selectable=True)
             item.set_label(t(title) if title != "island_size" else "Fairy Island")
             item.clicked.connect(lambda checked=False, name=key: self.scroll_to(name))
             self.index_buttons[key] = item
@@ -89,6 +89,7 @@ class Settings(QDialog):
         content.setContentsMargins(0, 0, 0, 0)
         body.addLayout(content, 1)
         self.scroll = scroll = QScrollArea()
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -128,6 +129,7 @@ class Settings(QDialog):
         self.model.setEditable(True)
         self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         self.model.lineEdit().setPlaceholderText(t("model_hint"))
+        self.model.lineEdit().setAccessibleName(t("model"))
         form.addRow(t("model"), self.model)
         self.secret = QLineEdit()
         self.secret.setEchoMode(QLineEdit.EchoMode.Password)
@@ -158,6 +160,7 @@ class Settings(QDialog):
         self.web_budget = QSpinBox()
         self.web_budget.setRange(5, 30)
         self.web_budget.setValue(int(store.preference("web_budget", "16")))
+        self.web_budget.findChild(QLineEdit).setAccessibleName(t("web_budget"))
         form.addRow(t("web_budget"), self.web_budget)
         self.searx = QLineEdit(store.preference("web_searx"))
         self.searx.setPlaceholderText("http://127.0.0.1:8080")

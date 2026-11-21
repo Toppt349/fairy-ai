@@ -102,7 +102,7 @@ def stylesheet(p: Palette) -> str:
             background: transparent; border: 1px solid transparent; border-radius: 11px;
             color: {p.muted}; font-weight: 500; }}
         QPushButton[nav="true"]:hover {{ background: {rgba(p.hover, 0.85)}; color: {p.text}; }}
-        QPushButton[nav="true"]:checked {{ color: {p.text}; border-color: {rgba(p.accent, 0.32)};
+        QPushButton[nav="true"]:checked, QPushButton[nav="true"][current="true"] {{ color: {p.text}; border-color: {rgba(p.accent, 0.32)};
             background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {rgba(p.accent, 0.16)},stop:1 {rgba(p.violet, 0.08)}); }}
         QPushButton[nav="true"]:focus {{ border-color: {p.accent}; }}
         QPushButton[nav="true"][narrow="true"] {{ text-align: center; padding: 0px; }}
@@ -113,6 +113,8 @@ def stylesheet(p: Palette) -> str:
         QPushButton[chip="true"] {{ border-radius: 17px; padding: 7px 15px 7px 11px;
             background: {rgba(p.surface, 0.75)}; border: 1px solid {rgba(p.line, 0.9)}; }}
         QPushButton[chip="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; background: {rgba(p.hover, 0.9)}; }}
+        QPushButton[chip="true"]:focus, QPushButton[pill="true"]:focus {{ border: 1px solid {p.accent}; }}
+        QListWidget:focus {{ border: 1px solid {p.accent}; border-radius: 12px; }}
         QPushButton[pill="true"] {{ border-radius: 16px; padding: 6px 14px 6px 10px;
             background: {rgba(p.surface, 0.8)}; }}
         QLabel[chipLabel="true"] {{ color: {p.accent}; font-size: 12px; font-weight: 600;
@@ -218,4 +220,6 @@ def stylesheet(p: Palette) -> str:
         QScrollBar::handle:vertical {{ background: {p.line}; border-radius: 3px; min-height: 24px; }}
         QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
         QTextBrowser {{ border: 0; background: transparent; }}
+        QPushButton[primary="true"]:focus {{ border: 2px solid {p.text}; }}
+        QSlider::handle:horizontal:focus {{ background: {p.accent}; border: 3px solid {p.text}; }}
     """

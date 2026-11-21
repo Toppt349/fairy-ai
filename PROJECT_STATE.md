@@ -2,7 +2,36 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
 
-## Latest handoff — UI redesign round 3: Settings, dialogs and light theme (2026-11-21, Claude Code)
+## Latest handoff — accessibility pass: names, roles, Tab order and focus (2026-11-21, Claude Code)
+
+**Method.** Three checks were used:
+- *In process:* walked the real windows through `QAccessible`, the data Qt hands to UI Automation: the main window on the dashboard and in chat, the narrow sidebar, the expanded Island and Settings.
+- *Out of process:* read the Windows UI Automation tree with PowerShell for the main window, Settings and the busy Island. This needs the Qt GUI thread to keep processing events; a blocked thread returns an empty tree. A full-tree read without a focusable-only condition took over 10 minutes, so it is not a practical check.
+- *Visual:* captured focus states at Qt 150% in dark and light.
+
+Narrator itself was not run, so nothing was heard. Doing so would speak through the user's speakers and take over the keyboard.
+
+**Found and fixed**
+
+| Problem | Fix |
+| --- | --- |
+| Window controls came first in Tab order, and two scroll containers were tab stops | Explicit order: sidebar, header, page, chat messages, composer, window controls. Scroll containers no longer take focus. Chat messages join the order as they are added. |
+| Switch names contained invisible Thai break marks | Toggles expose the plain text as their accessible name |
+| Unnamed conversation list, model text field inside the combo box, spin-box field and feed; identical "Copy" buttons; model pill read only its ID | Names from visible labels. "Copy your/Fairy's message", "Your/Fairy's message", and "Model: …" |
+| Page and section entries were announced as check boxes | Not checkable any more. A `current` style marks them, and an accessible description says "Current". The Island toggle stays a check box because it is a real on/off switch. |
+| No visible focus on primary buttons or the slider handle, and the composer card never showed focus (its `focused` property was never set) | Focus styles moved after the conflicting rules. The composer field now marks its card on focus in and out. |
+| — | Ctrl+B toggles the sidebar; its tooltip shows the shortcut |
+
+**Result.** UI Automation names all 30 focusable controls in the main chat window, 38 in Settings and both Island controls. QAccessible reports no unnamed or mark-containing interactive control on any of the five screens. A new regression test checks names, roles, Tab order, Ctrl+B and Space on a dashboard card.
+
+**Test run.** 68 tests ran: 65 passed and 3 failed for environmental reasons.
+- During the run the user started a full-screen game on the primary display, and the LM Studio server stopped. The live LM Studio and voice-to-model tests could not reach the server.
+- The Island hover test could not receive the pointer because the game window covered the Island area. The same test failed identically on the code before this change (`git stash`).
+- The UI tests move the real cursor, so they were not re-run while the user was playing. Ruff, format, `pip check` and `git diff --check` passed.
+
+**Next exact task.** When the machine is idle, start LM Studio and re-run the full README suite with the opt-in variables. Then listen with Narrator at 150%: sidebar, dashboard cards, Settings switches, chat messages, and the Island stop bubble during a real request. Check that "Current", the card details and the switch states are spoken as intended.
+
+## UI redesign round 3: Settings, dialogs and light theme (2026-11-21, Claude Code)
 
 **Shared pieces.**
 - `Toggle` is a switch that keeps the `QCheckBox` API. Its knob slides with motion enabled, it wraps Thai text at word boundaries and shows a focus ring.
