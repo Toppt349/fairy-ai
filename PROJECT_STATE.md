@@ -15,7 +15,9 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
 
 **Verified, live (local `gemma-3-4b-it`).** A .docx was summarised correctly in 87 s. A 27.5 MB log took 155 s and the answer said only part was covered.
 
-**Not verified / limits.** No real PDF has been read (`pypdf` not installed, needs the user's OK). Scanned PDFs and images inside documents have no OCR. Old .doc .xls .ppt are refused. Sampling means details between sampled pieces can be missed; the answer says so. The louder blip was measured, not heard on the user's speakers. One offscreen hover test (`test_island_hit_region_focus_keyboard_and_persistence`) fails even without these changes. Fairy must be restarted to load all of this.
+**PDF, live check.** After the user approved `pip install -e .[files]` (pypdf 6.21.4), a hand-built 30-page PDF with a text layer was read for real: 12 pieces, 24 of 30 pages sampled, first and last pages correct. A PDF made by Qt's `QPdfWriter` returned no text from pypdf and was reported as "no text layer" (as a scan would be); Thai text inside a real PDF has not been tried.
+
+**Not verified / limits.** Thai PDFs and the model's summary of a PDF were not tried live. Scanned PDFs and images inside documents have no OCR. Old .doc .xls .ppt are refused. Sampling means details between sampled pieces can be missed; the answer says so. The louder blip was measured, not heard on the user's speakers. One offscreen hover test (`test_island_hit_region_focus_keyboard_and_persistence`) fails even without these changes. Fairy must be restarted to load all of this.
 
 ## Drop files on the island (2026-11-22, Claude Code)
 
