@@ -84,6 +84,7 @@ class DesktopTests(unittest.TestCase):
         self.db = Path(self.folder.name) / "fairy.sqlite3"
         self.store = Storage(self.db)
         self.store.set_preference("reply_sound", "0")
+        self.store.set_preference("wake_sound", "0")  # Tests must stay silent
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
 
@@ -280,6 +281,26 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(dots.timer.isActive())
         island.set_state("complete")
         self.assertFalse(dots.isVisible())
+
+    def test_the_wake_blip_plays_when_the_name_is_heard_and_can_be_turned_off(self):
+        window = self.window()
+        with patch("fairy.voice_ui.play_wake_sound") as blip:
+            window.voice.handle_event("wake", "")
+            blip.assert_not_called()  # Muted by the test setup
+            self.store.set_preference("wake_sound", "1")
+            window.voice.handle_event("wake", "")
+            blip.assert_called_once_with()
+            self.store.set_preference("wake_sound", "0")
+            window.voice.handle_event("wake", "")
+            blip.assert_called_once_with()
+
+    def test_the_name_is_shown_in_english_on_the_island_and_in_voice_text(self):
+        window = self.window()
+        for key in ("mic_armed", "voice_calibrate", "voice_calibrate_hint", "voice_calibrate_step"):
+            self.assertIn("Fairy", window.t(key, done=1, total=4))
+            self.assertNotIn("แฟรี่", window.t(key, done=1, total=4))
+        window.voice.set_state("armed")
+        self.assertEqual(window.island.summary.text(), "รอคำว่า “Fairy”")
 
     def test_reply_sound_runs_once_only_for_completed_chat_and_can_be_muted(self):
         self.store.save_settings(

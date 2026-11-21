@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from .core import LISTEN_WINDOW
 from .desktop_control import command as desktop_command
 from .material import style_titlebar
+from .reply_sound import play_wake_sound
 from .widgets import Select, Toggle, button, center_labels, dialog_header
 
 
@@ -202,6 +203,8 @@ class Voice(QObject):
         elif event == "level":
             self.main.island.set_level(float(value))
         elif event == "wake":
+            if self.main.store.preference("wake_sound", "1") == "1":
+                play_wake_sound()
             self.main.island.eye.react("wake")
             self.main.hero.eye.react("wake")
             self.cancel_draft()

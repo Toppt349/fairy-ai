@@ -1,4 +1,4 @@
-"""A short, original pixel chime for completed chat replies."""
+"""Short, original pixel sounds: a chime for finished replies and a blip when Fairy wakes."""
 
 import io
 import struct
@@ -45,3 +45,45 @@ def play_reply_sound():
             pass
 
     Thread(target=play, name="Fairy reply chime", daemon=True).start()
+
+
+@lru_cache(maxsize=1)
+def wake_wave() -> bytes:
+    """A soft two-note pixel blip, lower and rounder than the reply chime, so it is easy on the ears."""
+    rate = 24_000
+    length = 0.2
+    samples = []
+    # (start, pitch in Hz, level): G5 then D6, with a quiet high sparkle that fades at the end.
+    notes = ((0.0, 783.99, 0.10), (0.072, 1174.66, 0.115), (0.135, 1567.98, 0.04))
+    for n in range(round(rate * length)):
+        time = n / rate
+        signal = 0.0
+        for start, pitch, level in notes:
+            age = time - start
+            if age < 0:
+                continue
+            contour = min(1.0, age / 0.007, (length - time) / 0.03)
+            phase = tau * pitch * age
+            # Almost a sine with a hint of the third harmonic: pixel character without the buzz.
+            tone = 0.9 * sin(phase) + 0.09 * sin(3 * phase) + 0.01 * sin(5 * phase)
+            signal += level * exp(-17 * age) * contour * tone
+        samples.append(round(32767 * signal))
+    data = io.BytesIO()
+    with wave.open(data, "wb") as wav:
+        wav.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+        wav.writeframes(struct.pack(f"<{len(samples)}h", *samples))
+    return data.getvalue()
+
+
+def play_wake_sound():
+    def play():
+        try:
+            import winsound
+
+            winsound.PlaySound(
+                wake_wave(), winsound.SND_MEMORY | winsound.SND_NODEFAULT | winsound.SND_NOSTOP
+            )
+        except (ImportError, RuntimeError, OSError):
+            pass
+
+    Thread(target=play, name="Fairy wake blip", daemon=True).start()

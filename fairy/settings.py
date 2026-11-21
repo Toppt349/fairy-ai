@@ -245,6 +245,9 @@ class Settings(QDialog):
         self.motion = Toggle(t("animate"))
         self.motion.setChecked(store.preference("motion", "1") == "1")
         form.addRow(self.motion)
+        self.wake_sound = Toggle(t("wake_sound"))
+        self.wake_sound.setChecked(store.preference("wake_sound", "1") == "1")
+        form.addRow(self.wake_sound)
         self.reply_sound = Toggle(t("reply_sound"))
         self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
         form.addRow(self.reply_sound)
@@ -481,6 +484,7 @@ class Settings(QDialog):
             for key, value in (
                 ("quality", self.quality.currentText()),
                 ("reply_sound", int(self.reply_sound.isChecked())),
+                ("wake_sound", int(self.wake_sound.isChecked())),
                 ("glass", self.glass.value()),
                 ("pin", int(self.pin.isChecked())),
                 ("align", self.align.currentIndex()),

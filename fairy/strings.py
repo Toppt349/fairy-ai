@@ -74,6 +74,10 @@ STRINGS = {
         "Windows-MCP หาโปรแกรมนี้ในเมนู Start ไม่เจอค่ะ",
         "Windows-MCP could not find this app in the Start menu.",
     ),
+    "wake_sound": (
+        "เล่นเสียงบิ๊บเบา ๆ เมื่อ Fairy ได้ยินชื่อ",
+        "Play a soft blip when Fairy hears its name",
+    ),
     "reply_sound": (
         "เล่นเสียงเบา ๆ เมื่อ Fairy ตอบเสร็จ",
         "Play a soft sound when Fairy finishes answering",
@@ -252,7 +256,7 @@ STRINGS = {
     ),
     "mic_transcribing": ("กำลังถอดเสียง…", "Transcribing…"),
     "mic_off": ("ไมค์ปิด", "Mic off"),
-    "mic_armed": ("รอคำว่า “แฟรี่”", "Listening for “Fairy”"),
+    "mic_armed": ("รอคำว่า “Fairy”", "Listening for “Fairy”"),
     "mic_starting": ("กำลังเปิดไมค์…", "Starting mic…"),
     "mic_listening": ("กำลังฟัง…", "Listening…"),
     "mic_review": ("ถอดเสียงแล้ว", "Transcription ready"),
@@ -265,7 +269,7 @@ STRINGS = {
         "Tap to dictate a phrase, or hold while speaking and release to finish",
     ),
     "voice_privacy": (
-        "พูด “แฟรี่” แล้วเว้นจังหวะก่อนถาม เสียงประมวลผลในเครื่องและไม่บันทึก ไมค์ปิดทุกครั้งที่เปิดแอป",
+        "พูด “Fairy” แล้วเว้นจังหวะก่อนถาม เสียงประมวลผลในเครื่องและไม่บันทึก ไมค์ปิดทุกครั้งที่เปิดแอป",
         "Say “Fairy”, pause, then ask your question. Audio is processed on this device and never recorded. The microphone starts off each time.",
     ),
     "voice_device": ("ไมโครโฟน", "Microphone"),
@@ -277,14 +281,14 @@ STRINGS = {
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
     "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
     "voice_read": ("อ่านคำทักทายและคำตอบออกเสียง", "Speak the greeting and voice chat replies"),
-    "voice_calibrate": ("ฝึกเสียงเรียกชื่อ “แฟรี่”", "Teach Fairy my voice"),
+    "voice_calibrate": ("ฝึกเสียงเรียกชื่อ “Fairy”", "Teach Fairy my voice"),
     "voice_forget": ("ลบเสียงที่ฝึกไว้", "Forget my voice"),
     "voice_calibrate_hint": (
-        "ถ้าพูดว่า “แฟรี่” แล้วไม่ตอบ ให้กดฝึกเสียง แล้วพูดชื่อทีละครั้ง 4 ครั้ง ในที่เงียบ ๆ พูดให้เหมือนกันทุกครั้ง",
+        "ถ้าพูดว่า “Fairy” แล้วไม่ตอบ ให้กดฝึกเสียง แล้วพูดชื่อทีละครั้ง 4 ครั้ง ในที่เงียบ ๆ พูดให้เหมือนกันทุกครั้ง",
         "If saying the name does not wake Fairy, teach it: say the name once at a time, 4 times, in a quiet place, the same way each time.",
     ),
     "voice_calibrate_step": (
-        "พูดว่า “แฟรี่” ครั้งที่ {done} จาก {total}",
+        "พูดว่า “Fairy” ครั้งที่ {done} จาก {total}",
         "Say the name: time {done} of {total}",
     ),
     "voice_calibrate_done": (
@@ -297,7 +301,7 @@ STRINGS = {
     ),
     "voice_calibrate_timeout": ("หมดเวลา กดฝึกเสียงใหม่อีกครั้ง", "Timed out. Press teach again."),
     "voice_calibrate_retry": (
-        "สั้นหรือยาวเกินไป พูดคำว่า “แฟรี่” คำเดียวค่ะ",
+        "สั้นหรือยาวเกินไป พูดคำว่า “Fairy” คำเดียวค่ะ",
         "Too short or too long. Say just the name.",
     ),
     "voice_calibrate_cleared": ("ลบเสียงที่ฝึกไว้แล้ว", "Removed the learned voice."),

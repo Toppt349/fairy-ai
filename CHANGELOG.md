@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — wake blip and the name as Fairy
+
+- A soft pixel blip plays when Fairy hears its name, so you know it is listening. It can be turned off in Settings.
+- The island and the voice text now write the name as “Fairy” in English.
+
 ## 2026-11-22 — no more searches during ordinary talk
 
 - Everyday chat ("วันนี้เหนื่อยจัง", "ช่วยแนะนำเพลง…") no longer starts a web search. Fairy searches for prices, news, versions, comparisons, checkable facts, or when you ask it to look something up.
