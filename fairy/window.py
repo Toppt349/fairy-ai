@@ -90,6 +90,7 @@ class MainWindow(QWidget):
         self.credentials = credentials
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
+        self.screen_consents: set[str] = set()
         self.worker: ChatWorker | None = None
         self.response_id: int | None = None
         self.closing = False
@@ -1129,6 +1130,29 @@ class MainWindow(QWidget):
                         self.store.set_preference("desktop_launch", "1")
                 profile = None
                 api, context, research = None, [], None
+                if plan.action == "agent":
+                    if not self.profile.model:
+                        self.open_settings()
+                        return
+                    profile = Profile.checked(
+                        self.profile.provider, self.profile.endpoint, self.profile.model
+                    )
+                    if not profile.local and profile.endpoint not in self.screen_consents:
+                        if quick_prompt is not None:
+                            self.island.open_chat()
+                        if not self.confirm(
+                            self.t("agent_cloud_title"),
+                            self.t("agent_cloud_body", host=urlsplit(profile.endpoint).netloc),
+                            self.t("allow"),
+                        ):
+                            return
+                        self.screen_consents.add(profile.endpoint)
+                    if mode == "offline" and not profile.local:
+                        self.status.setText(self.t("web_local_only"))
+                        return
+                    api = ChatProvider(
+                        profile, self.credentials.read(profile), persona=self.persona
+                    )
             else:
                 prepared = self.prepare_chat(prompt, mode, quick_prompt)
                 if prepared is None:
@@ -1143,7 +1167,12 @@ class MainWindow(QWidget):
         self.voice.submitted(quick_prompt is None)
         self.parts.clear()
         self.worker = ChatWorker(
-            api, context, self, research=research, desktop=(plan, self.t) if plan else None
+            api,
+            context,
+            self,
+            research=research,
+            desktop=(plan, self.t) if plan else None,
+            offline=mode == "offline",
         )
         self.worker.delta.connect(self.show_delta)
         self.worker.research_step.connect(self.show_research_step)

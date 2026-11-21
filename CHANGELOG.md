@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — screen control for any model
+
+- Free-form screen requests ("กดเปิดช่อง … ใน YouTube", "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "คุมจอ: …") now run through a step-by-step agent that works with local and online models.
+- Fairy checks the screen after every step, stops before risky steps (delete, pay, send, passwords), and reports only the steps it really ran.
+- An online model asks for its own consent before screen text leaves the PC.
+
 ## 2026-11-21 — direct website shortcuts
 
 - Open named sites, explicit HTTPS links and YouTube searches in the Windows default browser directly from chat or dictation.

@@ -2,6 +2,40 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Screen-control agent for any model (2026-11-21, Claude Code)
+
+**Why.** Free-form requests such as "กดเปิดช่อง Mister Beat ใน YouTube" or "ไปกูเกิลโคมหากาแฟให้ฉัน" matched no fixed pattern, so they reached a chat model that has no tools. It either refused ("ไม่มีสิทธิ์ควบคุมคอมพิวเตอร์") or promised an action it never took ("เดี๋ยว Fairy เปิด YouTube… ให้ค่ะ"). Training could not fix this: the model had nothing to call.
+
+**What changed**
+- `fairy/agent.py` runs a loop that any chat model can drive, local or online, with no native tool calling.
+  1. Fairy reads the screen through Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements.
+  2. The model answers with one JSON action: `open_app`, `open_url`, `switch`, `click`, `type`, `key`, `scroll`, `wait`, `done` or `stuck`.
+  3. Fairy runs it through Windows-MCP and reads the screen again.
+- The prompt has the action list, rules and one worked example. The parser accepts code fences, extra words and trailing commas.
+- Routing: a request that starts with a control verb and names a screen target (a UI word, an installed app or a known site) goes to the agent. Examples: "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "play something on Spotify". So does "คุมจอ: …". Questions ("…ได้ยังไง") and plain chat ("เปิดใจ", "หาวิธีทำอาหาร") stay in chat.
+- It needs the Windows-control permission. An online model also needs a separate consent that says window titles and screen text go to its host.
+
+**Honesty and safety**
+- "Done" is accepted only after at least one real step. The final message lists the steps Fairy actually ran and the window in front at the end.
+- Fairy stops and asks the user to act for:
+  - Clicks on delete, buy, pay, send, confirm, sign-out or reset controls
+  - Typing into password or card fields
+  - Win+R, Win+L, Alt+F4 and delete keys
+- It also stops after a repeated step, 3 unreadable replies, 14 steps or 7 minutes.
+- Pause, stop and physical takeover work as before. Windows-MCP ownership is checked before every action.
+
+**Controlled tests.** A fake model and fake Windows-MCP cover:
+- JSON parsing, screen numbering and the checked loop
+- The no-early-success rule, risky stops, bad replies, repeats and the step limit
+- Unknown ids and non-https URLs
+- A real Qt chat: the request reaches the agent, never chat; it is refused without the permission; the online-model consent appears
+
+**Not yet verified live.** Live runs were attempted with `google/gemma-4-e4b` on a Calculator task:
+- The model returned valid JSON and Fairy opened Calculator through the checked launcher.
+- Model replies took 20 to 50 s each.
+- The run stopped when the user touched the keyboard, which is the takeover rule working as designed.
+- The full run needs a desktop nobody is using.
+
 ## Direct website shortcuts
 
 “เปิดยูทูป” and the other named shortcuts open their HTTPS destinations in the Windows default browser. A YouTube search goes to YouTube's own results page. Explicit HTTPS links also use the direct route. Start menu app commands continue to use the installed catalog. Website commands require the existing launch permission and respect Offline. Voice auto-send now dispatches recognized commands without a configured model.

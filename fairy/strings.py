@@ -11,6 +11,31 @@ STRINGS = {
         "Allow Fairy to open {app} now and open apps or websites on future requests?",
     ),
     "desktop_opened_result": ("เปิด {value} แล้วค่ะ", "Opened {value}."),
+    "desktop_agent_thinking": ("กำลังคิดขั้นต่อไป…", "Planning the next step…"),
+    "desktop_agent_done": ("{value}", "{value}"),
+    "desktop_agent_stuck": (
+        "Fairy ทำต่อไม่ได้ค่ะ\n\n{value}",
+        "Fairy could not continue.\n\n{value}",
+    ),
+    "desktop_agent_limit": (
+        "ทำครบจำนวนขั้นหรือเวลาที่กำหนดแล้วแต่ยังไม่เสร็จค่ะ ลองสั่งเป็นขั้นเล็กลง\n\n{value}",
+        "Reached the step or time limit before finishing. Try a smaller request.\n\n{value}",
+    ),
+    "desktop_agent_risky": (
+        "Fairy หยุดก่อนขั้นที่อาจลบข้อมูล ส่งข้อความ จ่ายเงิน หรือกรอกรหัสผ่านค่ะ ขั้นนี้ให้คุณทำเอง\n\n{value}",
+        "Fairy stopped before a step that could delete, send, pay or enter a password. Please do this one yourself.\n\n{value}",
+    ),
+    "desktop_agent_bad_reply": (
+        "โมเดลนี้ตอบไม่อยู่ในรูปแบบที่ Fairy อ่านได้ค่ะ ลองใช้โมเดลที่ใหญ่ขึ้น\n\n{value}",
+        "This model did not reply in a format Fairy can read. Try a larger model.\n\n{value}",
+    ),
+    "agent_cloud_title": ("ส่งภาพรวมหน้าจอให้โมเดลออนไลน์", "Share screen text with an online model"),
+    "agent_cloud_body": (
+        "โหมดควบคุมหน้าจอจะส่งชื่อหน้าต่างและข้อความบนจอของคุณไปที่ {host} ทุกขั้น ยืนยันไหมคะ? "
+        "เลือกโมเดลในเครื่องถ้าไม่ต้องการให้ข้อมูลออกจากเครื่อง",
+        "Screen control sends window titles and on-screen text to {host} at every step. Continue? "
+        "Choose a local model to keep it on this PC.",
+    ),
     "desktop_website_result": (
         "ส่งคำสั่งเปิด {value} ในเบราว์เซอร์เริ่มต้นแล้วค่ะ",
         "Asked your default browser to open {value}.",

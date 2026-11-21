@@ -851,6 +851,45 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.status.text(), window.t("web_local_only"))
         self.assertFalse(self.store.conversations())
 
+    def test_free_form_screen_request_goes_to_the_agent_not_to_chat(self):
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        window = self.window()
+        prompt = "กดเปิดช่อง Mister Beat ใน YouTube"
+        with (
+            patch(
+                "fairy.worker.run_agent",
+                new=AsyncMock(return_value=("desktop_agent_done", "เปิดแล้ว")),
+            ) as run,
+            patch("fairy.providers.ChatProvider.stream") as chat,
+        ):
+            # Without the control permission the request is refused, never answered by the model.
+            self.assertFalse(window.send(quick_prompt=prompt))
+            self.assertEqual(window.status.text(), window.t("desktop_disabled"))
+            run.assert_not_called()
+            self.store.set_preference("desktop_control", "1")
+            self.assertTrue(window.send(quick_prompt=prompt))
+            until(lambda: window.worker is None)
+            chat.assert_not_called()
+            self.assertEqual(run.await_args.args[0], prompt)
+        self.assertEqual(self.store.messages(window.conversation)[-1].content, "เปิดแล้ว")
+        # An online model needs a separate consent that says screen text leaves the PC.
+        self.store.save_settings(
+            Profile.checked(Provider.NVIDIA, "https://integrate.api.nvidia.com/v1", "big"),
+            "th",
+            "dark",
+        )
+        window = self.window()
+        with (
+            patch.object(window, "confirm", return_value=False) as confirm,
+            patch("fairy.worker.run_agent", new=AsyncMock()) as run,
+            patch.object(window.credentials, "read", return_value="key"),
+        ):
+            self.assertFalse(window.send(quick_prompt=prompt))
+            run.assert_not_called()
+            self.assertEqual(confirm.call_args.args[0], window.t("agent_cloud_title"))
+
     def test_windows_command_requires_opt_in_and_runs_without_provider(self):
         window = self.window()
         with (

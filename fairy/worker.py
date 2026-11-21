@@ -6,6 +6,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
+from .agent import run_agent
 from .core import Failure, FairyError, Message
 from .desktop_control import DesktopError, execute
 from .providers import ChatProvider
@@ -70,7 +71,9 @@ class ChatWorker(RequestWorker):
         *,
         research=None,
         desktop=None,
+        offline=False,
     ) -> None:
+        self.offline = offline
         self.parts: list[str] = []
         self.sources = ()
         self.research_failed = False
@@ -86,9 +89,18 @@ class ChatWorker(RequestWorker):
             plan, strings = self.desktop
             self.resume_signal = asyncio.Event()
             try:
-                key, value = await execute(
-                    plan, self.research_step.emit, pause=self.pause_desktop_step
-                )
+                if plan.action == "agent":
+                    key, value = await run_agent(
+                        plan.target,
+                        provider,
+                        self.research_step.emit,
+                        pause=self.pause_desktop_step,
+                        offline=self.offline,
+                    )
+                else:
+                    key, value = await execute(
+                        plan, self.research_step.emit, pause=self.pause_desktop_step
+                    )
                 if isinstance(value, bytes):
                     self.desktop_image = value
                     value = ""

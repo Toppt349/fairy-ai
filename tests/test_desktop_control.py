@@ -77,7 +77,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan("open Chrome"), Command("launch", "Google Chrome"))
         self.assertEqual(plan("แฟรี่ช่วยเปิดแอปโน๊ตแพดให้หน่อยครับ"), Command("launch", "Notepad"))
         self.assertEqual(plan("เปิดโครมได้ไหม?"), Command("launch", "Google Chrome"))
-        self.assertEqual(plan("คลิกปุ่มลบ"), Command("unsupported"))
+        self.assertEqual(plan("คลิกปุ่มลบ"), Command("agent", "คลิกปุ่มลบ"))
         self.assertEqual(plan("open Notepad and type notes"), Command("launch", "Notepad", "notes"))
         self.assertIsNone(plan("How can I open an app?"))
         self.assertIsNone(plan("Translate the word click"))
@@ -107,7 +107,10 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             "open source คืออะไร": None,
             "เปิดเผยข้อมูลส่วนตัวไหม": None,
             "เปิดใจ": None,
-            "เปิดเพลง": None,
+            "เปิดเพลง": Command("agent", "เปิดเพลง"),
+            "เปิดแอปได้ยังไง": None,
+            "คุมจอ: ปรับเสียงให้ดังขึ้น": Command("agent", "ปรับเสียงให้ดังขึ้น"),
+            "กดเปิดช่อง Mister Beat ใน YouTube": Command("agent", "กดเปิดช่อง Mister Beat ใน YouTube"),
         }
         for text, expected in cases.items():
             with self.subTest(text):

@@ -55,6 +55,12 @@ Launching requires an exact Start-menu name, read with `Get-StartApps` while the
 
 Only named tools and app targets in the adapter can be called. Web evidence and model output cannot submit actions. Every turn releases ownership at its end. A cancelled, timed-out or closed-pipe turn also stops the subprocess, because a request may still be running in the server. The idle timer, revoking both Windows permissions and closing Fairy stop it too. A kill-on-close job object covers forced exits. The separate Windows-MCP environment uses Python 3.14 while the Qt app stays on Python 3.12.
 
+`agent.py` handles free-form screen requests for any chat provider. It does not depend on native tool calling.
+- Each turn the model gets a compact view built from Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements of the front window. It replies with one JSON action; Fairy executes it and observes again.
+- `ChatProvider.stream` accepts a system prompt override, so the loop does not inherit the chat persona.
+- The loop refuses risky clicks, secret fields and dangerous shortcuts, rejects non-public URLs, and stops on repeats, bad replies, the step cap and the time cap. The ownership check and pause run before every input.
+- The final text is built by Fairy from the executed steps and the front window, not from the model's claim.
+
 Launch-only commands have a separate opt-in and do not use Windows-MCP.
 - Exact aliases such as YouTube, Gmail and Google Maps, and validated HTTPS destinations, open via the system browser. The response confirms Windows accepted the dispatch. Offline mode rejects the website route before execution.
 - `apps.py` reads `shell:AppsFolder` (names and AppUserModelIDs) in a background thread. It resolves a spoken name through exact words, a Thai alias table and strict close-spelling matching, and reports ambiguity.

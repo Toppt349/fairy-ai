@@ -18,7 +18,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from .apps import BROWSERS, App, installed, key, known, resolve, search_url
+from .apps import BROWSERS, App, installed, key, known, resolve, search_url, words
 from .apps import launch as launch_app
 from .research import public_url
 
@@ -123,6 +123,46 @@ class Command:
         return self.action == "website" or self.target.casefold() in BROWSERS
 
 
+CONTROL_VERB = re.compile(
+    r"^(?:กด|คลิก|แตะ|พิมพ์|ค้นหา|ไปที่|ไป|เข้า|เปิด|ปิด|เลือก|เลื่อน|ลาก|ย่อ|ขยาย|ปรับ|เพิ่ม|ลด|เล่น|หยุด|ดู|หา|"
+    r"(?:open|go to|click|press|tap|type|search|play|pause|close|select|scroll|find|turn|set|watch|"
+    r"visit|navigate|download|install)\b)\s*",
+    re.I,
+)
+EXPLICIT_CONTROL = re.compile(
+    r"^(?:คุม|ควบคุม)(?:หน้าจอ|จอ|คอม(?:พิวเตอร์)?|เครื่อง)\s*[:：,]?\s*(.+)$|"
+    r"^(?:control (?:my |the )?(?:screen|computer|pc)[:,]?\s*)(.+)$",
+    re.I,
+)
+UI_NOUN = re.compile(
+    r"ปุ่ม|ช่อง|แท็บ|เมนู|หน้าต่าง|หน้าจอ|ไฟล์|โฟลเดอร์|เสียง|แอป|โปรแกรม|เว็บ|ลิงก์|ลิงค์|วิดีโอ|คลิป|เพลง|"
+    r"ยูทูบ|ยูทูป|กูเกิล|เฟซบุ๊ก|เฟซบุก|แชต|แชท|โน้ต|วอลลุ่ม|ตั้งค่า|"
+    r"\b(?:tab|button|window|file|folder|volume|app|program|site|website|link|video|youtube|google|"
+    r"chrome|screen|menu|page|settings|music|song)\b",
+    re.I,
+)
+QUESTION = re.compile(
+    r"ทำไม|ยังไง|อย่างไร|คืออะไร|แปลว่า|"
+    r"\b(?:how (?:do|to|can)|what is|why|meaning)\b",
+    re.I,
+)
+
+
+def agent_goal(text, apps):
+    """A free-form request to operate the screen, or None for ordinary conversation."""
+    if match := EXPLICIT_CONTROL.match(text):
+        return (match[1] or match[2]).strip() or None
+    if QUESTION.search(text) or not CONTROL_VERB.match(text):
+        return None
+    if UI_NOUN.search(text):
+        return text
+    # A named app or website anywhere in the request counts as a desktop target.
+    for word in {w for w in words(text) if len(w) > 2}:
+        if WEBSITES.get(key(word)) or resolve(word, apps)[0]:
+            return text
+    return None
+
+
 def website_command(text):
     verb = APP_VERB.match(text)
     if not verb or verb["switch"] or verb["thai_app"] or verb["app"]:
@@ -198,7 +238,7 @@ def command(text, apps=None):
     text = LEAD.sub("", text.strip()).strip()
     if plan := website_command(text):
         return plan
-    if APP_VERB.match(text):
+    if APP_VERB.match(text) and not QUESTION.search(text):
         plan = app_command(text, installed.get() if apps is None else apps)
         if plan is not None:
             return plan
@@ -227,9 +267,11 @@ def command(text, apps=None):
         return Command("drag", value=tuple(map(int, match.groups())))
     if match := CLICK_COMMAND.fullmatch(text):
         label = match[1].strip("'\"“” ").casefold()
-        return Command("click", label) if label in SAFE_BUTTONS else Command("unsupported")
-    if DESKTOP_INTENT.search(text):
-        return Command("unsupported")
+        return Command("click", label) if label in SAFE_BUTTONS else Command("agent", text)
+    if goal := agent_goal(text, installed.get() if apps is None else apps):
+        return Command("agent", goal)
+    if DESKTOP_INTENT.search(text) and not QUESTION.search(text):
+        return Command("agent", text)
     return None
 
 

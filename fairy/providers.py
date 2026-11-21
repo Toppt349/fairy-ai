@@ -120,12 +120,15 @@ class ChatProvider:
             cursors.add(cursor)
             params["after_id"] = cursor
 
-    async def stream(self, messages: list[Message]) -> AsyncIterator[str]:
+    async def stream(
+        self, messages: list[Message], *, system: str | None = None
+    ) -> AsyncIterator[str]:
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
-        system = self.persona.instructions()
-        if self.desktop_context:
-            system += "\n\n" + self.desktop_context
+        if system is None:
+            system = self.persona.instructions()
+            if self.desktop_context:
+                system += "\n\n" + self.desktop_context
         turns = [{"role": item.role, "content": item.content} for item in messages]
         payload = {"model": self.profile.model, "stream": True, "messages": turns}
         claude = self.profile.provider is Provider.CLAUDE

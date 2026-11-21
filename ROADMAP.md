@@ -14,7 +14,7 @@
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
-Fairy now opens any installed Start menu app by Thai or English name, verified by the app's window. Browser searches are verified by the window title. Notepad typing is verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. One MCP process is now kept for two idle minutes. Warm turns skip that start, and an app launch takes about 4 s. Next, interrupt a typing turn with physical input to confirm takeover, including on a kept session.
+Free-form screen requests run through a checked step-by-step agent for local and online models; live multi-step runs on an idle desktop remain to be measured. Fairy now opens any installed Start menu app by Thai or English name, verified by the app's window. Browser searches are verified by the window title. Notepad typing is verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. One MCP process is now kept for two idle minutes. Warm turns skip that start, and an app launch takes about 4 s. Next, interrupt a typing turn with physical input to confirm takeover, including on a kept session.
 
 The selected model receives Fairy's desktop permissions and Windows-MCP installation status. Natural status questions query the live tools directly. Next, confirm the new zero-step recovery on an idle real desktop and repeat the physical takeover check.
 
