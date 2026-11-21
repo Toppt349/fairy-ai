@@ -278,6 +278,113 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(confirm.call_count, 3)
             self.assertIn("second.example.test", confirm.call_args.args[1])
 
+    @unittest.skipUnless(
+        os.environ.get("FAIRY_TEST_MICROPHONES"),
+        "Opt in with two local microphone names separated by a vertical bar",
+    )
+    def test_voice_native_microphone_switch_and_off(self):
+        window = self.window()
+        devices = os.environ["FAIRY_TEST_MICROPHONES"].split("|")
+        self.assertGreaterEqual(len(devices), 2)
+        for device in devices:
+            self.store.set_preference("voice_device", device)
+            window.voice.start(True)
+            until(lambda: window.voice.state == "armed")
+            self.assertTrue(window.mic_status.isChecked())
+            self.assertGreater(window.voice.process.processId(), 0)
+        window.voice.stop()
+        self.assertIsNone(window.voice.process)
+        self.assertFalse(window.mic_status.isChecked())
+
+    def test_voice_draft_protects_edits_and_existing_text(self):
+        window = self.window()
+        voice = window.voice
+        self.assertIsNone(voice.process)
+        self.assertEqual(voice.state, "off")
+        self.store.set_preference("voice_auto", "1")
+        window.input.setPlainText("Notes")
+        with patch.object(window, "send") as send:
+            voice.handle_event("begin", "")
+            voice.handle_event("partial", "Python")
+            self.assertEqual(window.input.toPlainText(), "Notes Python")
+            window.input.setPlainText("Notes Python 3.12")
+            voice.handle_event("final", "Python 3")
+            self.assertEqual(window.input.toPlainText(), "Notes Python 3.12")
+            voice.handle_event("begin", "")
+            voice.handle_event("final", "และ Qt")
+            self.assertEqual(window.input.toPlainText(), "Notes Python 3.12 และ Qt")
+            voice.handle_event("begin", "")
+            voice.handle_event("partial", "draft")
+            voice.handle_event("final", "")
+            self.assertEqual(window.input.toPlainText(), "Notes Python 3.12 และ Qt")
+            send.assert_not_called()
+
+    def test_voice_auto_send_obeys_cloud_consent(self):
+        self.store.save_settings(
+            Profile.checked(Provider.COMPATIBLE, "https://voice.example.test/v1", "test"),
+            "th",
+            "dark",
+        )
+        self.store.set_preference("voice_auto", "1")
+        window = self.window()
+        with (
+            patch.object(window, "confirm", return_value=False) as confirm,
+            patch.object(ChatProvider, "stream") as stream,
+        ):
+            window.voice.handle_event("begin", "")
+            window.voice.handle_event("final", "ช่วยอธิบาย Python")
+            confirm.assert_called_once()
+            stream.assert_not_called()
+        self.assertEqual(window.input.toPlainText(), "ช่วยอธิบาย Python")
+        self.assertEqual(self.store.conversations(), [])
+
+    @unittest.skipUnless(
+        os.environ.get("FAIRY_LM_MODEL") and os.environ.get("FAIRY_VOICE_FIXTURES"),
+        "Supply controlled PCM and a live local chat model",
+    )
+    def test_voice_wake_to_selected_chat_model(self):
+        from fairy.voice_worker import Conversation
+
+        profile = Profile.checked(
+            Provider.LM_STUDIO,
+            os.environ.get("FAIRY_LM_ENDPOINT", "http://127.0.0.1:1234/v1"),
+            os.environ["FAIRY_LM_MODEL"],
+        )
+        self.store.save_settings(profile, "th", "dark")
+        self.store.set_preference("voice_auto", "1")
+        window = self.window()
+        events = []
+
+        def deliver(event, value=""):
+            events.append(event)
+            window.voice.handle_event(event, value)
+
+        session = Conversation({"armed": True, "sensitivity": "normal"}, deliver)
+        self.addCleanup(session.executor.shutdown)
+        for clip in ("wake_en", "mixed"):
+            path = Path(os.environ["FAIRY_VOICE_FIXTURES"]) / f"fairy_fixture_{clip}.pcm"
+            data = path.read_bytes() + bytes(32000)
+            for i in range(0, len(data) - 959, 960):
+                session.feed(data[i : i + 960])
+                session.tick()
+        self.assertIn("wake", events)
+
+        def decoded():
+            session.tick()
+            return "final" in events
+
+        until(decoded, timeout=120)
+        # Short, uncertain previews may be suppressed by the confidence gate.
+        if "partial" in events:
+            self.assertLess(events.index("partial"), events.index("final"))
+        until(lambda: window.worker is None, timeout=180)
+        prompt, answer = self.store.messages(window.conversation)
+        self.assertIn("python", prompt.content.lower())
+        self.assertIn("ช่วย", prompt.content)
+        self.assertEqual(answer.status, "complete")
+        self.assertTrue(answer.content.strip())
+        self.assertTrue(window.island.reply.toPlainText().strip())
+
     @unittest.skipUnless(os.environ.get("FAIRY_LM_MODEL"), "Set FAIRY_LM_MODEL for live inference")
     def test_live_lm_studio_streams_and_reopens_chat(self):
         endpoint = os.environ.get("FAIRY_LM_ENDPOINT", "http://127.0.0.1:1234/v1")

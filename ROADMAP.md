@@ -8,11 +8,11 @@
 | 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | Planned |
 | 4 | Research, browser tasks, grounded citations, documents, file workspace and selective memory retrieval | Planned |
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |
-| 6 | Optional Thai voice, notification and overlay accessibility improvements | Planned |
+| 6 | Optional Thai voice, notification and overlay accessibility improvements | Local wake, dictation, readback and voice controls implemented. Native-speaker wake/false-alarm trials, broader technical vocabulary and room echo tests remain open. |
 | 7 | Capability-aware routing, memory pressure management and model benchmarks | Planned |
 | 8 | Plugins, MCP, shared workflows, installer, updates and backup/migration | Planned |
 
-The next UI task is mixed-DPI and fullscreen validation of the native overlay. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
+The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
 NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live Thai chat with an authorized key for each hosted service.
 

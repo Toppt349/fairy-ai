@@ -78,6 +78,10 @@ def stylesheet(p: Palette) -> str:
         QPushButton[card="true"]:hover {{ border-color: {p.violet}; }}
         QProgressBar {{ background: {p.surface}; color: {p.text}; text-align:center; border: 1px solid {p.line}; }}
         QProgressBar::chunk {{ background: {p.hover}; }}
+        QDialog#voiceOptions QCheckBox::indicator {{ width: 15px; height: 15px;
+            border-radius: 4px; border: 1px solid {p.muted}; background: {p.surface}; }}
+        QDialog#voiceOptions QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; }}
+        QDialog#voiceOptions QCheckBox:focus {{ color: {p.accent}; }}
         QDialog {{ background: {p.shell}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}

@@ -1,0 +1,336 @@
+"""Native controls for the optional, isolated microphone process."""
+
+import json
+import sys
+from pathlib import Path
+from time import monotonic
+
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment
+from PySide6.QtGui import QTextCursor
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFormLayout,
+    QHBoxLayout,
+    QVBoxLayout,
+)
+
+from .widgets import Select, button, label
+
+
+def launch(proc, *args):
+    # A Windows venv python.exe is a redirector. Own the actual interpreter
+    # so switching the mic off closes the audio process even during inference.
+    executable = sys.executable
+    if sys.platform == "win32":
+        executable = str(Path(sys._base_executable).with_name("python.exe"))
+        env = QProcessEnvironment.systemEnvironment()
+        env.insert("__PYVENV_LAUNCHER__", str(Path(sys.executable).with_name("python.exe")))
+        proc.setProcessEnvironment(env)
+    proc.start(executable, ["-u", "-m", "fairy.voice_worker", *args])
+
+
+class Voice(QObject):
+    def __init__(self, main):
+        super().__init__(main)
+        self.main = main
+        self.process = None
+        self.state = "off"
+        self.armed = False
+        self.read_only = False
+        self.start_queue = []
+        self.pressed_at = 0
+        self.original = self.preview = None
+        self.pending = self.voice_turn = False
+        self.turn_result = None
+
+    def sync(self):
+        t = self.main.t
+        state_label = t(
+            "voice_output_only"
+            if self.read_only and self.state == "speaking"
+            else "mic_" + self.state
+        )
+        self.main.mic_status.setText(state_label)
+        self.main.mic_status.setChecked(self.state != "off" and not self.read_only)
+        self.main.mic_status.setToolTip(t("voice_options"))
+        self.main.mic_status.setAccessibleName(t("voice_options") + " · " + state_label)
+        self.main.talk.setText(t("voice_talk"))
+        self.main.talk.setToolTip(t("voice_hold"))
+        self.main.island.sync()
+
+    def set_state(self, state):
+        self.state = state
+        self.sync()
+        if state in ("listening", "speaking"):
+            self.main.island.eye.start_motion()
+            self.main.hero.eye.start_motion()
+
+    def write(self, action, value=None):
+        if self.process:
+            data = (json.dumps([action, value]) + "\n").encode()
+            if self.process.state() == QProcess.ProcessState.Starting:
+                self.start_queue.append(data)
+            else:
+                self.process.write(data)
+
+    def start(self, armed, reply=None):
+        self.stop()
+        self.armed = armed
+        self.read_only = reply is not None
+        self.start_queue.clear()
+        self.set_state("speaking" if self.read_only else "starting")
+        proc = self.process = QProcess(self)
+        options = {
+            "armed": armed,
+            "device": self.main.store.preference("voice_device", ""),
+            "sensitivity": self.main.store.preference("voice_sensitivity", "normal"),
+        }
+
+        def opened():
+            if proc is not self.process:
+                return
+            proc.write((json.dumps(reply if self.read_only else options) + "\n").encode())
+            for data in self.start_queue:
+                proc.write(data)
+            self.start_queue.clear()
+            if self.main.worker and not self.read_only:
+                self.write("pause")
+
+        proc.started.connect(opened)
+        proc.readyReadStandardOutput.connect(lambda: self.read(proc))
+        proc.finished.connect(lambda *_: self.ended(proc))
+        proc.errorOccurred.connect(lambda _: self.failed(proc))
+        launch(proc, *(["--read"] if self.read_only else []))
+
+    def read(self, proc):
+        while proc.canReadLine():
+            raw = bytes(proc.readLine())
+            if proc is self.process:
+                event, value = json.loads(raw)
+                self.handle_event(event, value)
+
+    def failed(self, proc):
+        if proc is self.process:
+            self.main.status.setText(self.main.t("voice_device_error"))
+            self.ended(proc)
+
+    def ended(self, proc):
+        if proc is self.process:
+            self.read(proc)
+            if self.process is proc:
+                self.process = None
+                self.cancel_draft()
+                self.set_state("off")
+        proc.deleteLater()
+
+    def stop(self):
+        proc, self.process = self.process, None
+        if proc:
+            proc.kill()
+            proc.waitForFinished(1500)
+        self.cancel_draft()
+        self.pending = self.voice_turn = False
+        self.turn_result = None
+        self.set_state("off")
+
+    def change_chat(self):
+        if self.process and self.armed:
+            self.start(True)
+        else:
+            self.stop()
+
+    def cancel_draft(self):
+        if self.preview is not None and self.main.input.toPlainText() == self.preview:
+            self.main.input.setPlainText(self.original)
+        self.original = self.preview = None
+
+    def press(self):
+        if self.main.worker is not None:
+            return
+        self.pressed_at = monotonic()
+        if self.process is None or not self.armed:
+            self.start(False)
+        else:
+            self.cancel_draft()
+            self.write("listen")
+
+    def release(self):
+        if self.process and monotonic() - self.pressed_at > 0.45:
+            self.write("release")
+
+    def handle_event(self, event, value):
+        if self.main.worker and event in ("wake", "begin", "partial", "final"):
+            return
+        if event == "state":
+            self.set_state(value)
+        elif event == "standby" and self.armed and not self.main.worker:
+            # Release native inference libraries and their allocator caches.
+            # Keep an editable, already completed voice draft associated with its reply.
+            pending = self.pending
+            self.start(True)
+            self.pending = pending
+        elif event == "wake":
+            self.main.status.setText(self.main.t("voice_greeting"))
+            if self.main.island.isVisible():
+                self.main.island.expand(True)
+            if self.main.store.preference("voice_tts") == "1":
+                self.write("speak", self.main.t("voice_greeting"))
+        elif event == "begin":
+            self.original = self.preview = self.main.input.toPlainText()
+            self.pending = False
+        elif event in ("partial", "final"):
+            if self.original is not None and self.main.input.toPlainText() == self.preview:
+                self.preview = self.original + (" " if self.original and value else "") + value
+                self.main.input.setPlainText(self.preview)
+                self.main.input.moveCursor(QTextCursor.MoveOperation.End)
+                self.pending = event == "final" and bool(value)
+            if event == "final":
+                auto = (
+                    self.pending
+                    and not self.original
+                    and self.main.store.preference("voice_auto") == "1"
+                )
+                self.original = self.preview = None
+                if not value:
+                    self.main.status.setText(self.main.t("voice_unclear"))
+                elif self.pending:
+                    self.main.status.setText(self.main.t("voice_review"))
+                if (
+                    auto
+                    and not QApplication.activeModalWidget()
+                    and self.main.worker is None
+                    and self.main.profile.model
+                ):
+                    self.main.send()
+                if self.main.worker is None:
+                    self.after_phrase()
+        elif event in ("notice", "error"):
+            if value in ("voice_overflow", "voice_long"):
+                self.cancel_draft()
+            self.main.status.setText(self.main.t(value))
+
+    def after_phrase(self):
+        if self.armed:
+            self.write("listen")
+        else:
+            pending = self.pending
+            self.stop()
+            self.pending = pending
+
+    def submitted(self, from_input):
+        self.voice_turn = self.pending and from_input
+        self.pending = False
+        self.original = self.preview = None
+        if self.process and not self.armed:
+            is_voice = self.voice_turn
+            self.stop()
+            self.voice_turn = is_voice
+        elif self.process:
+            self.write("pause")
+
+    def finished(self):
+        if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
+            if self.process and self.armed:
+                self.write("speak", self.turn_result)
+            else:
+                self.start(False, reply=self.turn_result)
+        elif self.process and self.armed:
+            self.write("listen" if self.voice_turn else "arm")
+        self.turn_result = None
+        self.voice_turn = False
+
+    def options(self):
+        self.sync()
+        dialog = VoiceOptions(self)
+        dialog.exec()
+        dialog.deleteLater()
+
+
+class VoiceOptions(QDialog):
+    def __init__(self, voice):
+        main = voice.main
+        super().__init__(main)
+        t, store = main.t, main.store
+        self.setWindowTitle(t("voice_options"))
+        self.colors = main.colors
+        self.motion_enabled = main.motion_enabled
+        self.setObjectName("voiceOptions")
+        self.setMinimumWidth(445)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(12)
+        layout.addWidget(label(t("voice_options"), heading=True))
+        info = label(t("voice_privacy"), muted=True)
+        info.setWordWrap(True)
+        layout.addWidget(info)
+        on = QCheckBox(t("voice_arm"))
+        on.setChecked(bool(voice.process and voice.armed))
+        layout.addWidget(on)
+        form = QFormLayout()
+        device, sensitivity = Select(), Select()
+        device.setAccessibleName(t("voice_device"))
+        sensitivity.setAccessibleName(t("voice_sensitivity"))
+        device.addItem(t("voice_default"), "")
+        saved = store.preference("voice_device", "")
+        if saved:
+            device.addItem(saved, saved)
+            device.setCurrentIndex(1)
+        for key in ("low", "normal", "high"):
+            sensitivity.addItem(t("voice_" + key), key)
+        sensitivity.setCurrentIndex(
+            max(0, sensitivity.findData(store.preference("voice_sensitivity", "normal")))
+        )
+        form.addRow(t("voice_device"), device)
+        form.addRow(t("voice_sensitivity"), sensitivity)
+        layout.addLayout(form)
+        self.devices = probe = QProcess(self)
+
+        def available():
+            while probe.canReadLine():
+                kind, values = json.loads(bytes(probe.readLine()))
+                if kind == "devices":
+                    for name in values:
+                        if device.findData(name) < 0:
+                            device.addItem(name, name)
+
+        probe.readyReadStandardOutput.connect(available)
+        launch(probe, "--devices")
+
+        def end_probe(*_):
+            if probe.state() != QProcess.ProcessState.NotRunning:
+                probe.kill()
+                probe.waitForFinished(1000)
+
+        self.finished.connect(end_probe)
+        auto = QCheckBox(t("voice_auto"))
+        speak = QCheckBox(t("voice_read"))
+        auto.setChecked(store.preference("voice_auto") == "1")
+        speak.setChecked(store.preference("voice_tts") == "1")
+        layout.addWidget(auto)
+        layout.addWidget(speak)
+        row = QHBoxLayout()
+        row.addStretch()
+        cancel = button(t("cancel"))
+        cancel.clicked.connect(self.reject)
+        row.addWidget(cancel)
+        apply = button(t("voice_apply"), primary=True)
+
+        def save():
+            for key, value in (
+                ("device", device.currentData()),
+                ("sensitivity", sensitivity.currentData()),
+                ("auto", str(int(auto.isChecked()))),
+                ("tts", str(int(speak.isChecked()))),
+            ):
+                store.set_preference("voice_" + key, value)
+            if on.isChecked():
+                voice.start(True)
+            else:
+                voice.stop()
+            self.accept()
+
+        apply.clicked.connect(save)
+        row.addWidget(apply)
+        layout.addLayout(row)

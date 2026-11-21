@@ -188,7 +188,14 @@ class AnimatedEye(QWidget):
         dx = w * 0.013 * envelope * cos(self.sequence * 2.4)
         dy = h * 0.009 * envelope * sin(self.sequence * 2.4)
         blink = 0.62 * exp(-(((t - 0.66) / 0.051) ** 2)) if self.sequence % 3 != 0 else 0
-        p.setOpacity(0.45 * envelope)
+        voice = getattr(self.main, "voice", None)
+        glow_strength = 0.45
+        if voice and voice.state == "listening":
+            dy -= h * 0.012 * envelope
+            glow_strength = 0.65
+        elif voice and voice.state == "speaking":
+            glow_strength = 0.48 + 0.28 * sin(4 * pi * t)
+        p.setOpacity(glow_strength * envelope)
         p.drawPixmap(0, 0, glow)
         p.setOpacity(1)
         p.drawPixmap(0, 0, outer)

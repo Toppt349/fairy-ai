@@ -46,7 +46,7 @@ GROUPS = (
         "Personal",
         (
             ("ความทรงจำ", "Memory", None),
-            ("เสียง Fairy", "Voice", None),
+            ("เสียง Fairy", "Voice", "voice"),
             ("ตัวละคร Fairy", "Mascot", "mascot"),
         ),
     ),

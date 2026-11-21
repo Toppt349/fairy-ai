@@ -34,3 +34,9 @@ Use HTTPX async and SQLite from Python's standard library. The current lifecycle
 ## Native Island and mascot
 
 MainWindow owns a separate top-level Qt tool window. Showing or hovering the Island preserves the active application. Explicit activation enables keyboard entry. Quick chat and cancellation go through MainWindow's regular send and stop methods. Window bounds and the rounded native hit mask track the size transition. Idle geometry is event-driven. The reference asset is decoded to a bounded pixmap and shared across both windows. Preferences use the existing SQLite table.
+
+## Local voice
+
+The Qt shell owns the optional voice process through QProcess. The process opens one input stream, runs the PocketSphinx endpointer on 30 ms PCM frames and checks short candidate utterances against a keyword and an unrestricted decoder. Accepted calls activate a bounded conversational listening window. Whisper multilingual INT8 and Silero VAD load on demand. A single background decoder produces provisional and final text while the audio loop continues to capture and accept interruptions. Final decoding reuses the encoder output for language detection and transcription.
+
+Only state and recognized text cross the local pipe. The UI protects edited drafts, routes sending through the regular chat consent path and pauses recognition during the model response. Readback uses Windows speech synthesis or a separately installed offline Thai voice. Standalone readback opens only the output device. Disabling voice terminates the interpreter that owns the audio handles. The wake setting always starts off in a new application session.

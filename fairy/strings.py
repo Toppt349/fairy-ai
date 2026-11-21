@@ -1,6 +1,58 @@
 from .core import Failure
 
 STRINGS = {
+    "voice_output_only": ("กำลังอ่าน · ไมค์ปิด", "Speaking · mic off"),
+    "voice_long": (
+        "ประโยคยาวเกินไป กรุณาแบ่งพูดทีละประโยค",
+        "Please split the question into shorter phrases.",
+    ),
+    "mic_transcribing": ("กำลังถอดเสียง…", "Transcribing…"),
+    "mic_off": ("ไมค์ปิด", "Mic off"),
+    "mic_armed": ("รอคำว่า “แฟรี่”", "Listening for “Fairy”"),
+    "mic_starting": ("กำลังเปิดไมค์…", "Starting mic…"),
+    "mic_listening": ("กำลังฟัง…", "Listening…"),
+    "mic_review": ("ถอดเสียงแล้ว", "Transcription ready"),
+    "mic_speaking": ("Fairy กำลังพูด", "Fairy is speaking"),
+    "mic_paused": ("พักการฟัง", "Listening paused"),
+    "voice_options": ("เสียงและไมโครโฟน", "Voice and microphone"),
+    "voice_talk": ("พูด", "Talk"),
+    "voice_hold": (
+        "แตะเพื่อพูดหนึ่งประโยค หรือกดค้างแล้วปล่อยเมื่อพูดจบ",
+        "Tap to dictate a phrase, or hold while speaking and release to finish",
+    ),
+    "voice_privacy": (
+        "พูด “แฟรี่” แล้วเว้นจังหวะก่อนถาม เสียงประมวลผลในเครื่องและไม่บันทึก ไมค์ปิดทุกครั้งที่เปิดแอป",
+        "Say “Fairy”, pause, then ask your question. Audio is processed on this device and never recorded. The microphone starts off each time.",
+    ),
+    "voice_device": ("ไมโครโฟน", "Microphone"),
+    "voice_default": ("ค่าเริ่มต้นของ Windows", "Windows default"),
+    "voice_sensitivity": ("ความไวของคำปลุก", "Wake sensitivity"),
+    "voice_low": ("ต่ำ", "Low"),
+    "voice_normal": ("ปกติ", "Normal"),
+    "voice_high": ("สูง", "High"),
+    "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
+    "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
+    "voice_read": ("อ่านคำทักทายและคำตอบออกเสียง", "Speak the greeting and voice chat replies"),
+    "voice_apply": ("ใช้การตั้งค่า", "Apply"),
+    "voice_greeting": ("มีอะไรให้ช่วยคะ?", "How can I help?"),
+    "voice_review": ("แก้ข้อความได้ แล้วกด Enter เพื่อส่ง", "Review your words, then press Enter to send"),
+    "voice_unclear": ("ฟังไม่ชัด ลองพูดอีกครั้ง", "Speech was unclear. Please try again."),
+    "voice_setup": (
+        "ยังขาดชุดเสียงในเครื่อง ดูวิธีติดตั้งใน README หัวข้อสนทนาด้วยเสียง",
+        "Local voice files are missing. See Voice chat in the README.",
+    ),
+    "voice_tts_error": (
+        "อ่านออกเสียงไม่ได้ ตรวจลำโพงและเสียงอ่านที่ติดตั้ง",
+        "Could not speak. Check your speakers and installed voice.",
+    ),
+    "voice_device_error": (
+        "เปิดไมค์หรือระบบเสียงไม่ได้ ตรวจสิทธิ์ไมโครโฟนและเลือกอุปกรณ์อีกครั้ง",
+        "Could not start audio. Check microphone permissions and the selected device.",
+    ),
+    "voice_overflow": (
+        "เสียงขาดช่วง กรุณาพูดประโยคนี้อีกครั้ง",
+        "Audio was interrupted. Please repeat that phrase.",
+    ),
     "island_thinking": ("กำลังคิด…", "Thinking…"),
     "island_latest_reply": ("คำตอบล่าสุดของ Fairy", "Fairy's latest reply"),
     "island_send": ("ส่ง", "Send"),

@@ -42,6 +42,7 @@ from .providers import ChatProvider
 from .settings import Settings
 from .storage import Storage
 from .strings import Strings
+from .voice_ui import Voice
 from .widgets import (
     ChatInput,
     Hero,
@@ -65,6 +66,7 @@ class MainWindow(QWidget):
         self.cloud_consents: set[tuple[int, str]] = set()
         self.worker: ChatWorker | None = None
         self.response_id: int | None = None
+        self.closing = False
         self.active_message: RenderedMessage | None = None
         self.parts: list[str] = []
         self.events = deque(maxlen=80)
@@ -83,6 +85,7 @@ class MainWindow(QWidget):
         self.setWindowIcon(QIcon(eye_image()))
         self.load_preferences()
         self.island = FairyIsland(self)
+        self.voice = Voice(self)
         self.build()
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
         apply_backdrop(self)
@@ -177,6 +180,10 @@ class MainWindow(QWidget):
         pane.addWidget(self.composer_card())
         footer = QHBoxLayout()
         self.hint = label("", muted=True)
+        self.mic_status = button("", flat=True)
+        self.mic_status.setCheckable(True)
+        self.mic_status.clicked.connect(self.voice.options)
+        footer.addWidget(self.mic_status)
         footer.addWidget(self.hint)
         footer.addStretch()
         self.grip = QSizeGrip(self)
@@ -348,13 +355,16 @@ class MainWindow(QWidget):
     def open_recent(self):
         rows = self.store.conversations()
         if rows and self.worker is None:
+            self.voice.change_chat()
             self.conversation = rows[0].id
             self.render_chat()
             self.refresh_history()
             self.refresh_controls()
 
     def navigate(self, route):
-        if route == "hardware":
+        if route == "voice":
+            self.voice.options()
+        elif route == "hardware":
             dialog = Hardware(self)
             dialog.exec()
             dialog.deleteLater()
@@ -432,6 +442,10 @@ class MainWindow(QWidget):
         self.attach = button("")
         self.attach.clicked.connect(self.attach_text)
         actions.addWidget(self.attach)
+        self.talk = button("")
+        self.talk.pressed.connect(self.voice.press)
+        self.talk.released.connect(self.voice.release)
+        actions.addWidget(self.talk)
         actions.addWidget(self.status, 1)
         self.stop = button("")
         self.stop.clicked.connect(self.stop_response)
@@ -479,6 +493,7 @@ class MainWindow(QWidget):
             item.setText(self.t(key))
         self.home_link.setText("⌂    " + self.t("home"))
         self.explore.setText("☰    " + self.t("sections"))
+        self.voice.sync()
         previous = self.explore.menu()
         self.explore.setMenu(navigation(self))
         if previous:
@@ -513,6 +528,7 @@ class MainWindow(QWidget):
         busy = self.worker is not None
         for widget in (self.new, self.conversations, self.search, self.settings, self.model):
             widget.setEnabled(not busy)
+        self.talk.setEnabled(not busy)
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
         self.stop.setVisible(busy)
@@ -541,6 +557,7 @@ class MainWindow(QWidget):
 
     def select_chat(self, item: QListWidgetItem | None, previous=None) -> None:
         if item is not None and self.worker is None:
+            self.voice.change_chat()
             self.conversation = item.data(Qt.ItemDataRole.UserRole)
             self.status.clear()
             self.render_chat()
@@ -549,6 +566,7 @@ class MainWindow(QWidget):
     def new_chat(self) -> None:
         if self.worker is not None:
             return
+        self.voice.change_chat()
         self.conversation = None
         self.input.clear()
         self.status.clear()
@@ -697,6 +715,7 @@ class MainWindow(QWidget):
             return
         if not profile.local:
             self.cloud_consents.add((self.conversation, profile.endpoint))
+        self.voice.submitted(quick_prompt is None)
         self.parts.clear()
         self.worker = ChatWorker(api, context, self)
         self.worker.delta.connect(self.show_delta)
@@ -722,6 +741,8 @@ class MainWindow(QWidget):
         return True
 
     def show_delta(self, text: str) -> None:
+        if self.closing:
+            return
         if self.island.state == "waiting":
             self.island.set_state("streaming")
             self.status.setText(self.t("streaming"))
@@ -743,6 +764,8 @@ class MainWindow(QWidget):
                 self.scroll_to_end()
 
     def finalize(self, state: str, result) -> None:
+        if self.closing:
+            return
         assert self.response_id is not None and self.worker is not None
         self.update_stream.stop()
         previous = self.scroll.verticalScrollBar()
@@ -762,6 +785,7 @@ class MainWindow(QWidget):
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
         self.island.finish_reply(state, tail="".join(self.parts))
         self.island.set_state(state)
+        self.voice.turn_result = content if state == "complete" else None
         if state == "complete":
             self.seen_endpoints.add(self.profile.endpoint)
         self.refresh_dashboard()
@@ -771,10 +795,13 @@ class MainWindow(QWidget):
             self.scroll_to_end()
 
     def request_finished(self) -> None:
+        if self.closing:
+            return
         if self.worker is not None:
             self.worker.deleteLater()
             self.worker = None
         self.motion_enabled = self.quality != "Eco" and self.store.preference("motion", "1") == "1"
+        self.voice.finished()
         self.island.sync()
         self.island.eye.start_motion()
         self.refresh_controls()
@@ -799,5 +826,8 @@ class MainWindow(QWidget):
                     self.say_error(error)
                     event.ignore()
                     return
+        self.closing = True
+        self.update_stream.stop()
+        self.voice.stop()
         self.island.close()
         event.accept()

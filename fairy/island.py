@@ -186,10 +186,15 @@ class FairyIsland(QWidget):
             self.setStyleSheet(stylesheet(self.main.colors))
         self.motion_enabled = self.main.motion_enabled
         status = t("island_thinking" if self.state == "waiting" else self.state)
+        voice = getattr(self.main, "voice", None)
+        if voice and voice.state in ("speaking", "listening", "armed") and not self.main.worker:
+            status = t("mic_" + voice.state)
         self.summary.setText(status)
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
-        self.entry.setPlaceholderText(t("prompt"))
+        self.entry.setPlaceholderText(
+            t("voice_greeting" if voice and voice.state == "listening" else "prompt")
+        )
         self.entry.setAccessibleName(t("prompt"))
         busy = self.main.worker is not None
         self.entry.setEnabled(not busy)

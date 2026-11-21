@@ -116,7 +116,10 @@ class TitleBar(QWidget):
 class Select(QComboBox):
     def showPopup(self):
         super().showPopup()
-        fade_in(self.view().window(), self.window().motion.isChecked())
+        motion = getattr(self.window(), "motion", None)
+        fade_in(
+            self.view().window(), motion.isChecked() if motion else self.window().motion_enabled
+        )
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)

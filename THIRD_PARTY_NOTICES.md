@@ -12,3 +12,17 @@ The project installs Python packages from upstream wheels. It does not vendor th
 | pywebview and LangGraph | Evaluated for the webview shell and a later agent runtime. Neither is installed as a project dependency. | [pywebview](https://github.com/r0x0r/pywebview) · [LangGraph MIT license](https://github.com/langchain-ai/langgraph/blob/main/LICENSE) |
 
 The native welcome panel combines original procedural graphics with the user's locally installed eye image. Keep this image outside distributed packages until distribution rights are established.
+
+## Optional local voice components
+
+The voice extra and downloaded models are installed separately. This checkout contains no model weights, recordings or redistributed voices.
+
+| Component | Use and upstream terms |
+| --- | --- |
+| PocketSphinx | Local WebRTC-derived endpointing, keyword search and bundled English acoustic/dictionary/language data. Retain the component and data notices. [PocketSphinx](https://github.com/cmusphinx/pocketsphinx) |
+| python-sounddevice and PortAudio | Native capture and playback. [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) · [PortAudio license](https://www.portaudio.com/license.html) |
+| faster-whisper, CTranslate2 and Whisper | Offline multilingual STT. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [CTranslate2](https://github.com/OpenNMT/CTranslate2) · [Whisper](https://github.com/openai/whisper) · [Converted turbo weights](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) |
+| Silero VAD and ONNX Runtime | Local speech filtering and optional speech synthesis. [Silero VAD](https://github.com/snakers4/silero-vad) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) |
+| PyWinRT | Access to installed Windows speech voices. [PyWinRT](https://github.com/pywinrt/pywinrt) |
+| Optional Thai female voice | VIZINTZOR Thai fine-tune of Meta MMS, converted by tranhuyluyen. CC BY-NC 4.0. The optional download is for noncommercial use. [Voice card and attribution](https://huggingface.co/tranhuyluyen/piper-voices-thai) |
+| FLEURS | Three Thai test recordings used locally for evaluation. CC BY 4.0. [Google FLEURS dataset](https://huggingface.co/datasets/google/fleurs) |

@@ -1,0 +1,267 @@
+"""Isolated voice process. JSON events on stdout; microphone samples stay in memory."""
+
+import json
+import os
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from queue import Empty, Full, Queue
+from threading import Event, Thread
+from time import monotonic
+
+
+def emit(event, value=""):
+    print(json.dumps([event, value]), flush=True)
+
+
+class Conversation:
+    def __init__(self, options, notify=emit):
+        from .voice_audio import Keyword
+
+        self.notify = notify
+        self.armed = options["armed"]
+        self.keyword = Keyword(options["sensitivity"]) if self.armed else None
+        self.executor = ThreadPoolExecutor(max_workers=1)
+        self.job = None
+        self.partial_job = None
+        self.generation = 0
+        self.model = None
+        self.deadline = 0
+        self.audio = bytearray()
+        self.interrupt = Event()
+        self.playback = Queue()
+        self.used_stt = False
+        self.mode = ""
+        self.part_at = 0
+        self.enter("armed" if self.armed else "listening")
+
+    def enter(self, mode):
+        from pocketsphinx import Endpointer
+
+        self.interrupt.set()
+        self.generation += 1
+        if self.partial_job and self.partial_job.cancel():
+            self.partial_job = None
+        if self.job and self.job.cancel():
+            self.job = None
+        self.endpoint = Endpointer(
+            window=0.36, ratio=0.75 if mode == "listening" else 0.7, vad_mode=1
+        )
+        self.audio.clear()
+        self.quiet_frames = 0
+        self.part_at = 2.0
+        self.mode = mode
+        self.mute_until = 0.0
+        self.deadline = monotonic() + 30
+        self.notify("state", mode)
+
+    def command(self, action, value=None):
+        if action == "listen":
+            self.enter("listening")
+        elif action == "arm":
+            self.enter("armed")
+        elif action == "pause":
+            self.enter("paused")
+        elif action == "release" and self.mode == "listening":
+            for _ in range(24):
+                if self.mode == "listening":
+                    self.feed(bytes(960), partial=False)
+            if self.mode == "listening":
+                self.finish()
+        elif action == "speak":
+            from .voice_audio import speak
+
+            self.enter("speaking")
+            self.interrupt = token = Event()
+
+            def play():
+                try:
+                    speak(value, token)
+                    result = "done"
+                except Exception:
+                    result = "voice_tts_error"
+                self.playback.put((token, result))
+
+            Thread(target=play, daemon=True).start()
+
+    def tick(self):
+        if self.partial_job and self.partial_job.done():
+            preview, self.partial_job = self.partial_job, None
+            epoch, value = preview.result()
+            if epoch == self.generation and value:
+                self.notify("partial", value)
+        if self.job and self.job.done():
+            job, self.job = self.job, None
+            epoch, value = job.result()
+            if epoch == self.generation:
+                self.enter("review")
+                self.notify("final", value)
+        try:
+            token, status = self.playback.get_nowait()
+        except Empty:
+            pass
+        else:
+            if token is self.interrupt and not token.is_set():
+                self.enter("listening")
+                self.mute_until = monotonic() + 0.25
+                if status != "done":
+                    self.notify("notice", status)
+        if self.mode == "listening" and not self.audio and monotonic() > self.deadline:
+            if not self.armed:
+                self.notify("notice", "voice_unclear")
+            self.enter("armed" if self.armed else "off")
+            if self.armed and self.used_stt:
+                self.notify("standby")
+        if (
+            self.mode in ("armed", "paused")
+            and self.job is None
+            and self.partial_job is None
+            and (self.mode == "paused" or monotonic() > self.deadline)
+        ):
+            self.model = None
+
+    def decode(self, pcm, generation, partial):
+        from .voice_audio import speech_model, transcript
+
+        if self.model is None:
+            self.used_stt = True
+            self.model = speech_model()
+        return generation, transcript(self.model, pcm, partial)
+
+    def feed(self, block, partial=True):
+        if self.mode not in ("armed", "speaking", "listening") or monotonic() < self.mute_until:
+            return
+        if block is None:
+            self.enter(self.mode if self.mode != "speaking" else "listening")
+            self.notify("notice", "voice_overflow")
+            return
+        data = self.endpoint.process(block)
+        if data:
+            self.quiet_frames = 0
+            if not self.audio and self.mode == "listening":
+                self.notify("begin")
+            self.audio.extend(data)
+        duration = len(self.audio) / 32000
+        if self.mode in ("armed", "speaking"):
+            # Cap memory on continuous background conversation.
+            if len(self.audio) > 64000:
+                del self.audio[64000:]
+            if self.audio and not self.endpoint.in_speech:
+                if self.keyword and self.keyword.matches(bytes(self.audio)):
+                    self.enter("listening")
+                    self.notify("wake")
+                self.audio.clear()
+        elif duration >= 24:
+            self.enter("armed" if self.armed else "off")
+            self.notify("notice", "voice_long")
+        elif self.audio and not self.endpoint.in_speech:
+            # A pause before an English technical term is common in Thai.
+            # Allow the VAD time to confirm the next onset before committing.
+            self.quiet_frames += 1
+            if self.quiet_frames >= 25:
+                self.finish()
+        elif partial and self.partial_job is None and duration >= self.part_at:
+            self.part_at = duration + 2.5
+            self.partial_job = self.executor.submit(
+                self.decode, bytes(self.audio), self.generation, True
+            )
+
+    def finish(self):
+        pcm = bytes(self.audio)
+        if len(pcm) < 3840:
+            self.enter("review")
+            self.notify("final", "")
+            return
+        self.audio.clear()
+        self.mode = "transcribing"
+        self.notify("state", self.mode)
+        self.job = self.executor.submit(self.decode, pcm, self.generation, False)
+
+
+def main():
+    try:
+        from .voice_audio import inputs, open_input
+
+        if "--read" in sys.argv:
+            from .voice_audio import speak
+
+            try:
+                speak(json.loads(sys.stdin.buffer.readline()), Event())
+            except Exception:
+                emit("notice", "voice_tts_error")
+            return
+        if "--devices" in sys.argv:
+            emit("devices", list(inputs()))
+            return
+        options = json.loads(sys.stdin.buffer.readline())
+        frames = Queue(maxsize=640)
+        commands = Queue()
+        dropped = Event()
+
+        def capture(block):
+            try:
+                frames.put_nowait(block)
+            except Full:
+                dropped.set()
+
+        def receive():
+            for line in sys.stdin.buffer:
+                commands.put(json.loads(line))
+            commands.put(("quit", None))
+
+        with open_input(options["device"], capture) as stream:
+            session = Conversation(options)
+            input_stopped = False
+            Thread(target=receive, daemon=True).start()
+            while session.mode != "off":
+                try:
+                    action, value = commands.get_nowait()
+                except Empty:
+                    pass
+                else:
+                    if action == "quit":
+                        break
+                    # Release must consume already captured speech, but never
+                    # replay buffered speaker output or old audio after switching mode.
+                    queued = frames.qsize()
+                    for _ in range(queued):
+                        block = frames.get_nowait()
+                        if action == "release":
+                            session.feed(block, partial=False)
+                    session.command(action, value)
+                session.tick()
+                if (
+                    not session.armed
+                    and not input_stopped
+                    and session.mode in ("review", "transcribing")
+                ):
+                    # Release the physical device as soon as a push-to-talk phrase ends.
+                    stream.stop()
+                    input_stopped = True
+                if dropped.is_set():
+                    dropped.clear()
+                    while not frames.empty():
+                        frames.get_nowait()
+                    session.feed(None)
+                try:
+                    block = frames.get(timeout=0.09)
+                except Empty:
+                    if not input_stopped and not stream.active:
+                        raise OSError("microphone disconnected")
+                    continue
+                session.feed(block, partial=frames.qsize() < 6)
+            session.interrupt.set()
+    except (ImportError, FileNotFoundError):
+        emit("error", "voice_setup")
+    except Exception as exc:
+        # Offline cache misses can be OSError subclasses. Never echo audio, prompts or paths.
+        code = (
+            "voice_setup"
+            if "cache" in str(exc).lower() or type(exc).__name__ == "LocalEntryNotFoundError"
+            else "voice_device_error"
+        )
+        emit("error", code)
+
+
+if __name__ == "__main__":
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    main()

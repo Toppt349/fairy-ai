@@ -1,6 +1,6 @@
 # Project state
 
-Updated 2026-11-21. The Phase 2 native Island and mascot milestone is implemented on top of the Phase 1 chat app.
+Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
 
 ## Working
 
@@ -80,8 +80,33 @@ Sending from the main chat or Island clears the prior preview and collapses the 
 
 All 18 tests passed, including the live LM Studio chat. Desktop regression coverage exercises Enter, Shift+Enter, the collapsed thinking state, expansion once text arrives, replacement of the previous answer and partial streaming after cancellation. Live Thai answer captures were checked at 100% and 150% scaling. The expanded panel measured 384×249 logical pixels for the long replies, compared with the previous 416×327.
 
-## Exact next task
+## Local voice chat verification — Windows 11, 2026-11-21
 
-Validate optional fullscreen hiding, Premium backdrop fallback, screen-reader access and placement on physical mixed-DPI monitors. Measure warmed CPU, GPU/VRAM and inference tokens/second across all three UI modes with the same local model, prompt and hardware. Model weights/download management, autonomous plan execution, voice input/output and audio-driven mascot states still require backend capabilities. Keep their controls gated until integrated.
+The voice packages, multilingual Whisper turbo model and optional Thai voice are installed on the development host. Open the microphone indicator below the composer to enable wake listening, or tap/hold Talk for a single phrase. The microphone, automatic sending and readback start disabled on a fresh installation. Microphone activation never persists across application restarts. The user's other voice preferences persist.
 
-For the next Codex session, start in fairy/eye_motion.py for source-mask coordinates and scheduling, fairy/widgets.py for the cached hero surface, fairy/workspace.py for routing and telemetry, and fairy/island.py for native placement. Run the commands in README.md with FAIRY_LM_MODEL set. Use the original local image and compare a neutral frame with the PNG before changing mask geometry.
+| Check | Observed result |
+| --- | --- |
+| Thai and English wake | With normal sensitivity, 4 of 5 independently rendered Thai calls and 1 of 1 English calls activated the session. All 12 short negative phrases were rejected, including “very”, “fairly”, “a fairy tale” and Thai conversation fragments. A separate fixed Thai/English pair and generated white noise passed regression tests. These are controlled examples, not an estimate of field accuracy. |
+| Thai speech | On three native-speaker test recordings from Google FLEURS Thai (filenames beginning 10021525843523202225, 10026868752543983818 and 10039458165040799931), the default decoder made 63 character edits over 355 reference characters (17.7% CER). Scoring used NFC, case folding, and removal of punctuation and whitespace. Names and technical spellings still need review. |
+| English and code-switching | Synthetic “Please explain Python programming” retained all words. Capitalization and punctuation varied. A bilingual fixture combined Thai speech with an English speaker pronouncing Python. The turbo decoder preserved Python and Thai text; surrounding Thai syllables varied with endpoint trimming. The smaller base and small models mistranscribed the embedded English term during comparison. |
+| Voice-to-model route | Controlled PCM passed through the production endpoint detector, keyword verifier, partial and final decoders, editable composer, automatic submission, real local LM Studio streaming and latest-reply Island. A separate test denied consent for cloud submission and verified zero outbound chat calls. |
+| Audio devices and readback | Opened the DM30 USB and Realtek Array inputs in turn through the native control and switched the mic off. The optional local Thai voice produced audio through the Windows output device. A readback-only greeting completed and a longer spoken reply was interrupted back to listening. |
+| Visuals | Inspected rendered composer screens at 1366×768 and 1920×1080 at 100% and 150%. The voice dialog gained visible select arrows, distinct checkbox states and extra width after inspection. Physical mixed-monitor transitions and screen-reader testing remain open. |
+
+### Performance samples
+
+On the Ryzen 7 4800H host, before voice support the main process measured 99.8 MiB with zero measurable CPU over a five-second sample. The final mic-off sample measured 99.6 MiB and zero measurable CPU. Animated main-window samples also varied with the phase of the mascot animation. These are short working-set and process-time measurements.
+
+The separate wake process used 58.5–58.6 MiB and about 2% of **one logical core** on the two microphones over five-second samples. The preceding resampling implementation measured 67.7–70.5 MiB and 1.7–13.1% of one core. Final input requests 16 kHz directly and uses Windows shared-mode conversion where needed. Mic-off terminates the actual child interpreter. Speech inference, Silero and the optional Thai TTS model use CPU.
+
+With a warmed decoder, English and mixed-language fixtures took 9.08 s and 9.31 s respectively. Native Thai samples took 9.95–13.67 s. A separate mixed-fixture process peaked at 1.85 GiB working set during inference. The initial general-purpose turbo transcription path took 34.17 s on the mixed sample. Reusing one encoder pass for language detection and decoding reduced work. Model load, previews, playback and chat-model latency are additional. GPU/VRAM telemetry and simultaneous inference throughput were not measured.
+
+The final Windows run passed all 26 tests in 79.35 seconds, including both physical microphone inputs and the live voice-to-LM-Studio route. Ruff lint, formatting, pip dependency validation and diff whitespace checks passed. A native Thai recording produced a partial containing pH followed by an editable full sentence. The chat app imported none of NumPy, faster-whisper or sounddevice at launch.
+
+### Handoff
+
+Start with `fairy/voice_worker.py` for capture and conversation transitions, `fairy/voice_audio.py` for the offline engines and `fairy/voice_ui.py` for the native controls and draft rules. Follow README for voice setup. Run its lint, format and unit commands. To include the hardware and live regressions, set `FAIRY_LM_MODEL` to an available local model, `FAIRY_TEST_MICROPHONES` to two installed WASAPI input names separated by `|`, and `FAIRY_VOICE_FIXTURES` to the folder containing the controlled samples. The development run used the Windows temp folder. Expected filenames are `fairy_fixture_wake_th.pcm`, `fairy_fixture_wake_en.pcm`, `fairy_fixture_mixed.pcm`, `fairy_fixture_noise.pcm` and `fairy_fixture_other.pcm`, each signed little-endian mono PCM at 16 kHz with leading and trailing quiet. The mixed regression expects a Thai question containing “ช่วย” and “Python”.
+
+**Next exact task:** evaluate the wake operating point with consented recordings from multiple Thai speakers, near-sounding negatives and sustained room noise. Record misses and false activations per hour on the two physical microphones. Then compare a Thai-tuned checkpoint against the current decoder on held-out human Thai/English technical speech, measuring CER, exact term retention, peak RAM and time to final text. Test acoustic interruption with speakers as well as headphones.
+
+Further UI work includes physical mixed-DPI/fullscreen validation and a screen-reader pass. Earlier provider, chat and mascot handoff details remain above.

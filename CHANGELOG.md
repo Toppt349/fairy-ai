@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — local voice chat
+
+- Added optional wake listening for “Fairy” and “แฟรี่”, push-to-talk, live editable Thai/English transcription, automatic end-of-speech detection and a timed follow-up window.
+- Added native microphone selection, sensitivity, an explicit microphone indicator, opt-in automatic sending and interruptible local speech output. Voice turns share the existing model selection, cloud consent, streaming, persistence and Island reply flow.
+
 ## Unreleased — premium workspace and layered eye
 
 - Keep Fairy Island compact while thinking and open a smaller, scrollable reply card when answer text arrives.

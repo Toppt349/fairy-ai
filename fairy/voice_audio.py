@@ -1,0 +1,235 @@
+"""Offline speech adapters. Imported only by the opt-in voice process."""
+
+import asyncio
+import io
+import json
+import os
+import re
+import wave
+from pathlib import Path
+
+RATE = 16000
+THAI_VOICE = "tranhuyluyen/piper-voices-thai"
+VOICE_REVISION = "3f78c561e47fc5692f369a2ff65ad2139a7e6c3d"
+VOICE_FILE = "th_TH-mms_female-medium.onnx"
+
+
+def inputs():
+    import sounddevice as sd
+
+    return {
+        d["name"]: i
+        for i, d in enumerate(sd.query_devices())
+        if d["max_input_channels"] and sd.query_hostapis(d["hostapi"])["name"] == "Windows WASAPI"
+    }
+
+
+def open_input(device, callback):
+    import sounddevice as sd
+
+    index = inputs()[device] if device else None
+
+    def receive(data, frames, timing, status):
+        callback(bytes(data) if frames == 480 and not status.input_overflow else None)
+
+    device_info = sd.query_devices(index, "input")
+    wasapi = sd.query_hostapis(device_info["hostapi"])["name"] == "Windows WASAPI"
+    return sd.RawInputStream(
+        device=index,
+        channels=1,
+        samplerate=RATE,
+        dtype="int16",
+        blocksize=480,
+        callback=receive,
+        extra_settings=sd.WasapiSettings(auto_convert=True) if wasapi else None,
+    )
+
+
+class Keyword:
+    def __init__(self, sensitivity):
+        from pocketsphinx import Decoder
+
+        threshold = {"low": 1e-20, "normal": 1e-26, "high": 1e-30}[sensitivity]
+        self.decoder = Decoder(keyphrase="fairy", kws_threshold=threshold, loglevel="ERROR")
+
+    def matches(self, pcm):
+        # Only accept a name spoken on its own. Reject background sentences
+        # even if the keyword spotter finds a similar-sounding syllable.
+        if not 0.15 * RATE * 2 <= len(pcm) <= 1.8 * RATE * 2:
+            return False
+        decoder = self.decoder
+        decoder.start_utt()
+        decoder.process_raw(bytes(3200) + pcm + bytes(9600), False, True)
+        decoder.end_utt()
+        if decoder.hyp() is None:
+            return False
+        from pocketsphinx import Decoder
+
+        # A keyword search alone also fires on words embedded in a sentence.
+        # Ask the unrestricted acoustic decoder what the whole utterance was.
+        verifier = Decoder(loglevel="ERROR")
+        verifier.start_utt()
+        verifier.process_raw(bytes(4800) + pcm + bytes(6400), False, True)
+        verifier.end_utt()
+        hypothesis = verifier.hyp()
+        name = hypothesis.hypstr.strip() if hypothesis else ""
+        if name in {"fairy", "ferry", "faerie", "faye", "fay"}:
+            return True
+        if name != "fairly":
+            return False
+        # The final /li/ in "fairly" extends beyond the keyword alignment.
+        import numpy as np
+
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+        blocks = samples[: len(samples) // 160 * 160].reshape(-1, 160)
+        voiced = np.flatnonzero(
+            np.sqrt(np.mean(blocks**2, axis=1)) > max(100, np.abs(samples).max() * 0.035)
+        )
+        word = next(iter(decoder.seg()), None)
+        return bool(len(voiced) and word and voiced[-1] + 10 - word.end_frame <= 7)
+
+
+def speech_model():
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(
+        os.getenv("FAIRY_STT_MODEL") or "turbo",
+        device="cpu",
+        compute_type="int8",
+        cpu_threads=4,
+        num_workers=1,
+        local_files_only=True,
+    )
+
+
+def transcript(model, pcm, partial=False):
+    import numpy as np
+    from faster_whisper.transcribe import get_compression_ratio
+    from faster_whisper.vad import VadOptions, get_speech_timestamps
+
+    audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
+    if not get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=120)):
+        return ""
+    # The language detector and decoder can share one encoder pass. Keep the
+    # full Whisper context for finals and use a shorter context for previews.
+    features = model.feature_extractor(audio)
+    width = max(features.shape[-1], 600 if partial else 3000)
+    encoded = model.encode(np.pad(features, ((0, 0), (0, width - features.shape[-1]))))
+    languages = model.model.detect_language(encoded)[0]
+    language, confidence = next(
+        (tag, probability) for tag, probability in languages if tag in ("<|th|>", "<|en|>")
+    )
+    if confidence < 0.35:
+        return ""
+    prefix = ("<|startoftranscript|>", language, "<|transcribe|>", "<|notimestamps|>")
+    tokens = [model.hf_tokenizer.token_to_id(t) for t in prefix]
+    result = model.model.generate(
+        encoded,
+        [tokens],
+        beam_size=1 if partial else 3,
+        max_length=400,
+        return_scores=True,
+        return_no_speech_prob=True,
+    )[0]
+    text = model.hf_tokenizer.decode(result.sequences_ids[0]).strip()
+    if (
+        not text
+        or result.scores[0] < -0.95
+        or result.no_speech_prob > 0.65
+        or get_compression_ratio(text) > 2.4
+    ):
+        return ""
+    return text
+
+
+def voice_files(local=True):
+    from huggingface_hub import hf_hub_download
+
+    return [
+        hf_hub_download(
+            THAI_VOICE, VOICE_FILE + ext, revision=VOICE_REVISION, local_files_only=local
+        )
+        for ext in ("", ".json")
+    ]
+
+
+class ThaiSpeaker:
+    def __init__(self):
+        import onnxruntime as ort
+
+        path, config = voice_files()
+        options = ort.SessionOptions()
+        options.intra_op_num_threads = 2
+        options.inter_op_num_threads = 1
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
+        self.mapping = json.loads(Path(config).read_text("utf-8"))["phoneme_id_map"]
+
+    def render(self, text):
+        import numpy as np
+
+        sequence = [0]
+        for char in text:
+            for value in self.mapping.get(char, ()):
+                sequence.extend((value, 0))
+        if len(sequence) == 1:
+            return np.zeros(1, np.float32)
+        return self.session.run(
+            None,
+            {
+                "input": np.asarray([sequence], np.int64),
+                "input_lengths": np.asarray([len(sequence)], np.int64),
+                "scales": np.asarray([0.667, 1.0, 0.8], np.float32),
+            },
+        )[0].reshape(-1)
+
+
+async def windows_audio(text, language):
+    import numpy as np
+    from winrt.windows.media.speechsynthesis import SpeechSynthesizer
+    from winrt.windows.storage.streams import DataReader
+
+    with SpeechSynthesizer() as synth:
+        voice = next(
+            (v for v in SpeechSynthesizer.all_voices if v.language.lower().startswith(language)),
+            None,
+        )
+        if voice is None:
+            return None
+        synth.voice = voice
+        with await synth.synthesize_text_to_stream_async(text) as stream:
+            with DataReader(stream.get_input_stream_at(0)) as reader:
+                size = await reader.load_async(stream.size)
+                data = bytearray(size)
+                reader.read_bytes(data)
+        with wave.open(io.BytesIO(data), "rb") as wav:
+            return np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").astype(
+                np.float32
+            ) / 32768, wav.getframerate()
+
+
+def speak(text, interrupted):
+    import sounddevice as sd
+
+    thai = None
+    # Render small groups so stop does not wait for a long reply to synthesize.
+    for token in re.findall(
+        r"[\u0e00-\u0e7f][\u0e00-\u0e7f ]{0,119}|[A-Za-z0-9][A-Za-z0-9 .,!?'-]{0,119}", text
+    ):
+        if interrupted.is_set():
+            return
+        language = "th" if re.match(r"[\u0e00-\u0e7f]", token) else "en"
+        audio = asyncio.run(windows_audio(token, language))
+        if audio is None and language == "th":
+            if thai is None:
+                thai = ThaiSpeaker()
+            audio = thai.render(token), 22050
+        if audio is None:
+            raise RuntimeError("voice unavailable")
+        samples, rate = audio
+        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as stream:
+            for start in range(0, len(samples), rate // 20):
+                if interrupted.is_set():
+                    stream.abort()
+                    return
+                stream.write(samples[start : start + rate // 20])
