@@ -158,6 +158,33 @@ QUESTION = re.compile(
 )
 
 
+REQUEST_MARK = re.compile(
+    r"ช่วย|ขอ|อยาก|หน่อย|ให้(?:ที|หน่อย|ฉัน|ผม|เรา)|ด้วย|ได้ไหม|ได้มั้ย|ทีนะ|"
+    r"\bplease\b|\b(?:can|could|would) you\b|\bi (?:want|need|would like)\b|\bhelp me\b|\blet'?s\b",
+    re.I,
+)
+ACTION_WORD = re.compile(
+    r"เปิด|ปิด|เล่น|ฟัง|ดู|ค้นหา|หา|ไป|เข้า|พิมพ์|กด|คลิก|เลื่อน|ปรับ|เพิ่ม|ลด|ย่อ|ขยาย|สลับ|ย้าย|ลาก|"
+    r"ดาวน์โหลด|เปลี่ยน|"
+    r"\b(?:open|play|search|find|go|click|type|close|watch|listen|download|turn|set|switch|move|"
+    r"minimize|maximize|scroll|change)\b",
+    re.I,
+)
+
+
+def looks_like_request(text):
+    """A short message that might ask for something to be done on the PC.
+
+    It is only a cheap filter. Whether it really is such a request is decided by the chat model,
+    so wording nobody listed ("อยากฟังเพลงเศร้า ๆ หน่อย") is still understood from context.
+    """
+    if len(text) > 300 or QUESTION.search(text):
+        return False
+    return bool(
+        CONTROL_VERB.match(text) or (REQUEST_MARK.search(text) and ACTION_WORD.search(text))
+    )
+
+
 def agent_goal(text, apps):
     """A free-form request to operate the screen, or None for ordinary conversation."""
     if match := EXPLICIT_CONTROL.match(text):
@@ -285,6 +312,8 @@ def command(text, apps=None):
         return Command("agent", goal)
     if DESKTOP_INTENT.search(text) and not QUESTION.search(text):
         return Command("agent", text)
+    if looks_like_request(text):
+        return Command("maybe", text)
     return None
 
 

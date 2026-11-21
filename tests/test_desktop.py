@@ -872,6 +872,78 @@ class DesktopTests(unittest.TestCase):
         dialog.save_profile()
         self.assertEqual(self.store.preference("desktop_displays"), "all")
 
+    def test_unclear_wording_is_decided_by_the_model_not_by_a_keyword(self):
+        from fairy.providers import ChatProvider
+        from fairy.worker import INTENT_SYSTEM
+
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        verdict = {"text": "CONTROL"}
+        asked = []
+
+        async def fake_stream(self, messages, *, system=None):
+            asked.append(system is INTENT_SYSTEM)
+            yield verdict["text"] if system is INTENT_SYSTEM else "คำตอบแชต"
+
+        prompt = "อยากฟังเพลงเศร้า ๆ หน่อย"
+        window = self.window()
+        with (
+            patch.object(ChatProvider, "stream", fake_stream),
+            patch(
+                "fairy.worker.run_agent",
+                new=AsyncMock(return_value=("desktop_agent_done", "เล่นแล้ว")),
+            ) as run,
+        ):
+            # Screen control off: plain chat, and nobody is asked to decide.
+            self.assertTrue(window.send(quick_prompt=prompt))
+            until(lambda: window.worker is None)
+            self.assertEqual(asked, [False])
+            run.assert_not_called()
+            # Screen control on and the model hears a request: the agent runs.
+            self.store.set_preference("desktop_control", "1")
+            asked.clear()
+            self.assertTrue(window.send(quick_prompt=prompt))
+            until(lambda: window.worker is None)
+            self.assertEqual(asked, [True])
+            self.assertEqual(run.await_args.args[0], prompt)
+            self.assertEqual(self.store.messages(window.conversation)[-1].content, "เล่นแล้ว")
+            # The same wording, heard as chat: the model answers normally.
+            verdict["text"] = "CHAT"
+            run.reset_mock()
+            asked.clear()
+            self.assertTrue(window.send(quick_prompt=prompt))
+            until(lambda: window.worker is None)
+            self.assertEqual(asked, [True, False])
+            run.assert_not_called()
+            self.assertEqual(self.store.messages(window.conversation)[-1].content, "คำตอบแชต")
+
+    def test_an_online_model_must_confirm_before_a_guessed_request_reads_the_screen(self):
+        from fairy.providers import ChatProvider
+
+        self.store.save_settings(
+            Profile.checked(Provider.NVIDIA, "https://integrate.api.nvidia.com/v1", "big"),
+            "th",
+            "dark",
+        )
+        self.store.set_preference("desktop_control", "1")
+
+        async def fake_stream(self, messages, *, system=None):
+            yield "CONTROL"
+
+        window = self.window()
+        with (
+            patch.object(ChatProvider, "stream", fake_stream),
+            patch("fairy.worker.run_agent", new=AsyncMock()) as run,
+            patch.object(window, "confirm", return_value=True),
+            patch.object(window.credentials, "read", return_value="key"),
+        ):
+            self.assertTrue(window.send(quick_prompt="อยากฟังเพลงเศร้า ๆ หน่อย"))
+            until(lambda: window.worker is None)
+            run.assert_not_called()
+        answer = self.store.messages(window.conversation)[-1].content
+        self.assertIn("คุมจอ: อยากฟังเพลงเศร้า ๆ หน่อย", answer)
+
     def test_free_form_screen_request_goes_to_the_agent_not_to_chat(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

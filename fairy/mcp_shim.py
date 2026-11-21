@@ -4,8 +4,11 @@ This script runs inside Windows-MCP's own Python environment (it imports nothing
 and patches the running copy only. Nothing in the installed package is modified.
 - The "AI is controlling this computer" banner is drawn smaller (FAIRY_MCP_NOTICE_SCALE, 0.3-1.0)
   and names Fairy's short stop key (FAIRY_MCP_STOP_KEYS, for example "Ctrl + Alt + X").
-- Moving the mouse no longer hands control back to the user. Key presses and mouse clicks still
-  do, and Fairy's own stop key ends the turn. Set FAIRY_MCP_MOUSE_MOVE_CANCELS=1 to restore it.
+- The user's mouse is no longer frozen while the AI works. Windows-MCP normally swallows the
+  physical mouse during a control period; the hook now passes it through. Set
+  FAIRY_MCP_BLOCK_MOUSE=1 to freeze it again.
+- Moving the mouse still hands control back to the user, as Windows-MCP does by default. Set
+  FAIRY_MCP_IGNORE_MOUSE_MOVE=1 to let the mouse move freely; key presses and clicks still count.
 """
 
 import os
@@ -50,18 +53,66 @@ def ignoring_mouse_movement(original):
     return queue
 
 
+def keeping_activity_clock(original, is_movement):
+    """Wrap a hook so a plain mouse move leaves the "user was last active at" clock untouched.
+
+    Windows-MCP asks the user to wait 10 s after any recorded input, and that clock is written
+    by the hooks before events reach the queue, so dropping queued events is not enough.
+    """
+
+    def wrapper(owner, *args):
+        before = owner._last_physical_event
+        result = original(owner, *args)
+        if is_movement(args):
+            owner._last_physical_event = before
+        return result
+
+    return wrapper
+
+
+def allowing_physical_mouse(original):
+    """Wrap the mouse hook so it never swallows the user's own mouse input.
+
+    During a control period Windows-MCP sets `_suppress`, and the hook then returns 1 for every
+    physical mouse event, which freezes the pointer. The injected clicks of the AI are never
+    swallowed, so Fairy still works; the user's own movement still counts as taking control back.
+    """
+
+    def wrapper(owner, code, wparam, lparam):
+        suppressed = owner._suppress
+        owner._suppress = False
+        try:
+            return original(owner, code, wparam, lparam)
+        finally:
+            if owner._suppress is False:  # Leave a change made meanwhile by another thread alone
+                owner._suppress = suppressed
+
+    return wrapper
+
+
+def patch_mouse_free():
+    from windows_mcp.desktop import control_hooks
+
+    control_hooks.physical_mouse = allowing_physical_mouse(control_hooks.physical_mouse)
+
+
 def patch_control():
-    from windows_mcp.desktop import control
+    from windows_mcp.desktop import control, control_hooks
 
     control.ControlCoordinator._queue = ignoring_mouse_movement(control.ControlCoordinator._queue)
+    # physical_mouse(owner, code, wparam, lparam): wparam is the mouse message.
+    control_hooks.physical_mouse = keeping_activity_clock(
+        control_hooks.physical_mouse, lambda args: args[1] == WM_MOUSEMOVE
+    )
+    # raw_input(owner, lparam) reports relative motion only.
+    control_hooks.raw_input = keeping_activity_clock(control_hooks.raw_input, lambda args: True)
 
 
 def patch_notice_text(stop_keys):
     from windows_mcp.desktop import control_overlay_art as art
 
     art._NOTICE_SHORTCUT = stop_keys
-    art._NOTICE_MOUSE_HINT = "You can still move the mouse"
-    art._NOTICE_HINT = f"press {stop_keys} to stop"
+    art._NOTICE_HINT = f"or press {stop_keys} to stop"
 
 
 def patch(scale):
@@ -80,7 +131,9 @@ def patch(scale):
 def main():
     # Each patch stands alone: a changed Windows-MCP must still start, just less customised.
     steps = [lambda: patch(scale_from_environment())]
-    if os.environ.get("FAIRY_MCP_MOUSE_MOVE_CANCELS") != "1":
+    if os.environ.get("FAIRY_MCP_BLOCK_MOUSE") != "1":
+        steps.append(patch_mouse_free)
+    if os.environ.get("FAIRY_MCP_IGNORE_MOUSE_MOVE") == "1":
         steps.append(patch_control)
     if keys := os.environ.get("FAIRY_MCP_STOP_KEYS", "").strip():
         steps.append(lambda: patch_notice_text(keys[:40]))

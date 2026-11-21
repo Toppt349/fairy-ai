@@ -1,10 +1,15 @@
 # Changelog
 
+## 2026-11-21 — natural requests, free mouse
+
+- You no longer have to say "คุมจอ". If a message sounds like a request but matches no known pattern, the chat model decides from context whether to act on the screen or just answer. An online model asks you to confirm first.
+- Your mouse is no longer frozen while the AI is working. Moving it far enough still takes control back.
+
 ## 2026-11-21 — screens, AI pointer and stop key
 
 - Settings lets you choose which displays the AI may control, or all of them.
 - The AI gets its own pointer with a glow, an "AI" tag and a ripple on every click. It can be turned off.
-- A short global key (default Ctrl + Alt + X) stops screen control. Moving the mouse no longer cancels it; pressing a key or clicking still takes control back.
+- A short global key (default Ctrl + Alt + X) stops screen control. Moving the mouse still hands control back, as before.
 
 ## 2026-11-21 — smaller control banner
 

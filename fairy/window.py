@@ -1116,7 +1116,12 @@ class MainWindow(QWidget):
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         plan = desktop_command(prompt)
-        if plan is None and not self.profile.model:
+        if plan is not None and plan.action == "maybe":
+            # Unclear wording: the chat model decides while it answers. Only when screen control is
+            # allowed; otherwise this is just a chat message.
+            if self.store.preference("desktop_control") != "1":
+                plan = None
+        if (plan is None or plan.action == "maybe") and not self.profile.model:
             self.open_settings()
             return
         if not prompt:
@@ -1126,7 +1131,7 @@ class MainWindow(QWidget):
             return
         try:
             mode = self.store.preference("web_mode", "auto")
-            if plan is not None:
+            if plan is not None and plan.action != "maybe":
                 if plan.action == "unsupported":
                     self.status.setText(self.t("desktop_unsupported"))
                     return
@@ -1196,6 +1201,7 @@ class MainWindow(QWidget):
             desktop=(plan, self.t) if plan else None,
             offline=mode == "offline",
             displays=display_choice(self.store.preference("desktop_displays", "all")),
+            screen_ok=profile is None or profile.local or profile.endpoint in self.screen_consents,
             pointer=self.store.preference("desktop_cursor", "1") == "1",
         )
         if self.worker.pointer:
@@ -1266,7 +1272,8 @@ class MainWindow(QWidget):
         desktop_turn = False
         for message in self.store.messages(self.conversation, limit=30):
             if message.role == "user":
-                desktop_turn = desktop_command(message.content) is not None
+                earlier = desktop_command(message.content)
+                desktop_turn = earlier is not None and earlier.action != "maybe"
             if not desktop_turn:
                 ordinary_turns.append(message)
         context = chat_context(ordinary_turns, prompt)

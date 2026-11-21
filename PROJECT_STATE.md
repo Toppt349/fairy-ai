@@ -2,6 +2,20 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Natural requests and a free mouse (2026-11-21, Claude Code)
+
+**The user asked** why they must say "ควบคุมจอ" every time, and to let the model understand from context that a sentence is a request.
+
+**What changed**
+- Known patterns still route straight to the right tool (open an app, open a site, "คุมจอ: …", verb + a screen word).
+- Any other short message that sounds like a request ("อยากฟังเพลงเศร้า ๆ หน่อย", "ขอดู …ให้หน่อย") now goes to the chat model with a one-word question: CONTROL or CHAT. The model decides from context; CONTROL runs the screen agent, CHAT is answered as normal conversation. Questions, long messages and plain chat never reach the extra step.
+- When screen control is off, the extra step is skipped and the message is plain chat.
+- An online model would receive screen text, so a guessed request is not run on its own. Fairy replies that it sounds like a screen task and asks the user to type "คุมจอ: …" to confirm.
+- Live check with `google/gemma-4-e4b`: 12 phrasings routed as expected. The model said CONTROL for "อยากฟังเพลงเศร้า ๆ หน่อย" and CHAT for "ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน". The decision took 1.1 s warm and 14.9 s on the first call, which loaded the model.
+- This adds one short model call for messages that look like requests but match no pattern. Words such as "เปิดใจ" now cost that call, then are answered as chat.
+
+**Free mouse during control.** The user could not move the mouse while the AI controlled the PC. Windows-MCP's mouse hook swallows physical mouse input during a control period. The shim now makes that hook pass the user's mouse through. The AI's own injected clicks are unaffected. Moving the mouse far enough still takes control back, which the user chose to keep. `FAIRY_MCP_BLOCK_MOUSE=1` restores the freeze. Verified with a unit-level probe inside Windows-MCP's Python; not felt on a live run, because the desktop was in use.
+
 ## Screen choice, AI pointer and a short stop key (2026-11-21, Claude Code)
 
 **Requested.** Choose which monitors the AI may control; stop the AI with a short key instead of moving the mouse; give the AI its own pretty pointer with a click effect.
@@ -12,9 +26,9 @@ Updated 2026-11-21. The native chat app, Island and mascot support optional on-d
 - Stops with a clear message if the chosen display is no longer connected.
 - Does not apply to the fixed commands (opening an app, Notepad typing). An app may also open on any monitor.
 
-**Short stop key.** Fairy registers a global key (default Ctrl + Alt + X; choices in Settings) with `RegisterHotKey`. It ends a running screen-control turn from any window and closes the Windows-MCP process. The banner now reads "press Ctrl + Alt + X to stop" with the chosen key.
+**Short stop key.** (In addition to moving the mouse, which still cancels.) Fairy registers a global key (default Ctrl + Alt + X; choices in Settings) with `RegisterHotKey`. It ends a running screen-control turn from any window and closes the Windows-MCP process. The banner now reads "press Ctrl + Alt + X to stop" with the chosen key.
 
-**Mouse movement no longer cancels.** `mcp_shim.py` drops the mouse-movement and raw-motion events from Windows-MCP's takeover logic (in the running copy only). Pressing a key or clicking still hands control back, and the banner says "You can still move the mouse". `FAIRY_MCP_MOUSE_MOVE_CANCELS=1` restores the old behaviour.
+**Mouse movement still cancels (the user chose to keep it).** The user first asked to remove it, then asked to keep it. Moving the mouse or pressing a key hands control back and makes Fairy wait until the user has been idle for 10 s, as Windows-MCP does by default. The shim can switch this off (`FAIRY_MCP_IGNORE_MOUSE_MOVE=1`): it makes plain mouse moves leave Windows-MCP's activity clock untouched. That code is tested but off.
 
 **AI pointer.** `fairy/ai_cursor.py` draws a small glowing arrow with an "AI" tag. It is click-through and always on top, glides to each target on a spring, squishes and sends two rings and sparks on every click, and fades out after the turn. A setting turns it off. Windows has one system cursor, so the real pointer still moves to each target; the AI pointer is a second, drawn pointer that shows where Fairy acts. Monitors with display scaling are mapped by size and left-to-right order; mixed-scale layouts were checked only in a unit test.
 

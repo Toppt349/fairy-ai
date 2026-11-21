@@ -87,6 +87,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
 
     def test_any_installed_app_from_real_spoken_requests(self):
         # Requests the user really made, including speech-to-text spelling slips.
+        # "maybe" = not a known command; the chat model decides whether it is a request or chat.
         cases = {
             "Open notepad.": Command("launch", "Notepad"),
             "เปิดโน้ตแพท": Command("launch", "Notepad"),
@@ -105,12 +106,17 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             "เปิด Spotify แล้วพิมพ์ hello": Command("unsupported"),
             "สลับไปโครม": Command("switch", "Google Chrome"),
             "open source คืออะไร": None,
-            "เปิดเผยข้อมูลส่วนตัวไหม": None,
-            "เปิดใจ": None,
+            "เปิดเผยข้อมูลส่วนตัวไหม": Command("maybe", "เปิดเผยข้อมูลส่วนตัวไหม"),
+            "เปิดใจ": Command("maybe", "เปิดใจ"),
             "เปิดเพลง": Command("agent", "เปิดเพลง"),
             "เปิดแอปได้ยังไง": None,
-            "ช่วยดู API ของ Python": None,
-            "ปรับโค้ด Python ให้หน่อย": None,
+            "อยากฟังเพลงเศร้า ๆ หน่อย": Command("maybe", "อยากฟังเพลงเศร้า ๆ หน่อย"),
+            "ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน": Command("maybe", "ดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน"),
+            "ช่วยอธิบายว่า API คืออะไรหน่อย": None,
+            "ขอบคุณมากนะ": None,
+            "ช่วยแนะนำร้านกาแฟหน่อย": None,
+            "ช่วยดู API ของ Python": Command("maybe", "ดู API ของ Python"),
+            "ปรับโค้ด Python ให้หน่อย": Command("maybe", "ปรับโค้ด Python ให้หน่อย"),
             "คุมจอ: ปรับเสียงให้ดังขึ้น": Command("agent", "ปรับเสียงให้ดังขึ้น"),
             "กดเปิดช่อง Mister Beat ใน YouTube": Command("agent", "กดเปิดช่อง Mister Beat ใน YouTube"),
         }
@@ -574,3 +580,107 @@ print(mcp_shim.shrink(None, 0.5), mcp_shim.shrink((2, 2, bytes(16)), 1.0) == (2,
         self.assertEqual(int(small_height), round(int(height) * 0.5))
         self.assertEqual(sized, "True")
         self.assertEqual(second, "None True")
+
+
+class ActivityClockTests(unittest.TestCase):
+    PROBE = """
+import sys
+from types import SimpleNamespace as Owner
+sys.path.insert(0, sys.argv[1])
+import mcp_shim
+
+def hook(owner, code, wparam, lparam):
+    owner._last_physical_event = 99.0
+
+mouse = mcp_shim.keeping_activity_clock(hook, lambda a: a[1] == mcp_shim.WM_MOUSEMOVE)
+move, click = Owner(_last_physical_event=5.0), Owner(_last_physical_event=5.0)
+mouse(move, 0, 0x200, 0)
+mouse(click, 0, 0x201, 0)
+raw = Owner(_last_physical_event=5.0)
+mcp_shim.keeping_activity_clock(lambda o, lp: setattr(o, "_last_physical_event", 7.0), lambda a: True)(raw, 0)
+print(move._last_physical_event, click._last_physical_event, raw._last_physical_event)
+mcp_shim.patch_control()
+from windows_mcp.desktop import control_hooks
+print(control_hooks.physical_mouse.__name__, control_hooks.raw_input.__name__)
+"""
+
+    def test_mouse_movement_does_not_start_the_wait_for_the_user_but_clicks_do(self):
+        import subprocess
+        from pathlib import Path
+
+        python = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
+        if not python.is_file():
+            self.skipTest("Windows-MCP is not installed")
+        folder = Path(__file__).resolve().parent.parent / "fairy"
+        done = subprocess.run(
+            [str(python), "-c", self.PROBE, str(folder)], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(done.stdout.splitlines(), ["5.0 99.0 5.0", "wrapper wrapper"])
+
+
+class ControlIntentTests(unittest.IsolatedAsyncioTestCase):
+    @staticmethod
+    def model(*chunks, error=None):
+        class Model:
+            seen = []
+
+            async def stream(self, messages, *, system=None):
+                self.seen.append((messages[0].content, system))
+                if error:
+                    raise error
+                for chunk in chunks:
+                    yield chunk
+
+        return Model()
+
+    async def test_the_model_decides_from_context_and_failures_mean_chat(self):
+        from fairy.core import Failure, FairyError
+        from fairy.worker import INTENT_SYSTEM, ChatWorker
+
+        model = self.model("CON", "TROL — plays music")
+        self.assertTrue(await ChatWorker.control_intent(model, "อยากฟังเพลงเศร้า ๆ หน่อย"))
+        self.assertIn("อยากฟังเพลงเศร้า", model.seen[0][0])
+        self.assertIs(model.seen[0][1], INTENT_SYSTEM)
+        self.assertFalse(await ChatWorker.control_intent(self.model("chat"), "ช่วยอธิบายหน่อย"))
+        self.assertFalse(await ChatWorker.control_intent(self.model("I think so"), "x"))
+        broken = self.model(error=FairyError(Failure.UNAVAILABLE))
+        self.assertFalse(await ChatWorker.control_intent(broken, "เปิดเพลง"))
+
+    def test_long_or_plain_messages_are_not_sent_for_a_decision(self):
+        self.assertIsNone(command("ช่วยดูโค้ดนี้ให้หน่อย " + "x" * 400, []))
+        self.assertIsNone(command("สวัสดีวันนี้เป็นอย่างไรบ้าง", []))
+
+
+class FreeMouseTests(unittest.TestCase):
+    PROBE = """
+import sys
+from types import SimpleNamespace as Owner
+sys.path.insert(0, sys.argv[1])
+import mcp_shim
+
+def hook(owner, code, wparam, lparam):
+    return 1 if owner._suppress else 0   # what Windows-MCP's hook does while the AI holds control
+
+wrapped = mcp_shim.allowing_physical_mouse(hook)
+owner = Owner(_suppress=True)
+print(hook(owner, 0, 0x200, 0), wrapped(owner, 0, 0x200, 0), owner._suppress)
+mcp_shim.patch_mouse_free()
+from windows_mcp.desktop import control_hooks
+print(control_hooks.physical_mouse.__name__)
+"""
+
+    def test_the_users_mouse_passes_through_while_the_ai_is_in_control(self):
+        import subprocess
+        from pathlib import Path
+
+        python = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
+        if not python.is_file():
+            self.skipTest("Windows-MCP is not installed")
+        folder = Path(__file__).resolve().parent.parent / "fairy"
+        done = subprocess.run(
+            [str(python), "-c", self.PROBE, str(folder)], capture_output=True, text=True, timeout=60
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # Frozen before (1), passed through now (0), and the protection flag is put back.
+        self.assertEqual(done.stdout.splitlines(), ["1 0 True", "wrapper"])

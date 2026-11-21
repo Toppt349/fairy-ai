@@ -8,7 +8,7 @@ from PySide6.QtCore import QThread, Signal
 
 from .agent import run_agent
 from .core import Failure, FairyError, Message
-from .desktop_control import DesktopError, execute
+from .desktop_control import Command, DesktopError, execute
 from .providers import ChatProvider
 from .research import evidence_prompt
 
@@ -59,6 +59,20 @@ class RequestWorker(QThread):
         self.outcome.emit(self.state, result)
 
 
+INTENT_SYSTEM = """You decide what a user wants from a desktop assistant. The user's message is in Thai or English.
+Answer with exactly one word.
+CONTROL = the user asks the assistant to DO something on their own Windows PC right now: open or close an app or website, search in a browser, play or find a video or song, click, type, scroll, switch windows, change the volume or a setting on screen.
+CHAT = anything else: questions, explanations, advice, writing, code help, opinions, small talk, or asking how to do something.
+Examples:
+"อยากฟังเพลงเศร้า ๆ หน่อย" -> CONTROL
+"ขอดูคลิปแมวใน youtube ให้หน่อย" -> CONTROL
+"ช่วยเพิ่มเสียงหน่อย" -> CONTROL
+"ช่วยอธิบายว่า API คืออะไร" -> CHAT
+"ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน" -> CHAT
+"can you play some lofi on youtube" -> CONTROL
+"how do I open the task manager" -> CHAT"""
+
+
 class ChatWorker(RequestWorker):
     delta = Signal(str)
     research_step = Signal(str)
@@ -75,7 +89,9 @@ class ChatWorker(RequestWorker):
         offline=False,
         displays=None,
         pointer=False,
+        screen_ok=True,
     ) -> None:
+        self.screen_ok = screen_ok
         self.offline = offline
         self.displays = displays
         self.pointer = pointer
@@ -90,6 +106,18 @@ class ChatWorker(RequestWorker):
         super().__init__(self.collect(provider, context), parent)
 
     async def collect(self, provider: ChatProvider, context: list[Message]) -> None:
+        if self.desktop and self.desktop[0].action == "maybe":
+            plan, strings = self.desktop
+            if await self.control_intent(provider, plan.target):
+                if not self.screen_ok:
+                    # Screen text would leave this PC; that needs a clear yes, not a guess.
+                    text = strings("desktop_agent_need_consent", value=plan.target)
+                    self.parts.append(text)
+                    self.delta.emit(text)
+                    return
+                self.desktop = (Command("agent", plan.target), strings)
+            else:
+                self.desktop = None
         if self.desktop:
             plan, strings = self.desktop
             self.resume_signal = asyncio.Event()
@@ -134,6 +162,24 @@ class ChatWorker(RequestWorker):
                     raise FairyError(Failure.INCOMPLETE)
                 self.parts.append(text)
                 self.delta.emit(text)
+
+    @staticmethod
+    async def control_intent(provider, text):
+        """Ask the model whether a message wants something done on the PC, or is just chat."""
+        question = Message("user", f"Message: {text}\nAnswer CONTROL or CHAT.")
+        try:
+            async with asyncio.timeout(40):
+                call = getattr(provider, "stream", None)
+                parts, size = [], 0
+                async with aclosing(call([question], system=INTENT_SYSTEM)) as stream:
+                    async for chunk in stream:
+                        parts.append(chunk)
+                        size += len(chunk)
+                        if size > 200:
+                            break
+        except (TimeoutError, FairyError, OSError, ValueError):
+            return False
+        return "".join(parts).strip().upper().startswith("CONTROL")
 
     async def gather_evidence(self, provider, context):
         engine, mode, decision, budget, _ = self.research

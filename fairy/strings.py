@@ -11,6 +11,12 @@ STRINGS = {
         "Allow Fairy to open {app} now and open apps or websites on future requests?",
     ),
     "desktop_opened_result": ("เปิด {value} แล้วค่ะ", "Opened {value}."),
+    "desktop_agent_need_consent": (
+        "ฟังแล้วคุณน่าจะอยากให้ Fairy ทำบนหน้าจอ แต่โมเดลที่ใช้อยู่เป็นแบบออนไลน์ "
+        "ซึ่งต้องส่งข้อความบนจอออกไป ถ้าต้องการ ให้พิมพ์ “คุมจอ: {value}” เพื่อยืนยันค่ะ",
+        "This sounds like something to do on screen, but the current model is online and would "
+        "receive screen text. If you want that, type “คุมจอ: {value}” to confirm.",
+    ),
     "desktop_agent_thinking": ("กำลังคิดขั้นต่อไป…", "Planning the next step…"),
     "desktop_agent_done": ("{value}", "{value}"),
     "desktop_agent_stuck": (
@@ -90,11 +96,11 @@ STRINGS = {
     "settings_models": ("โมเดลและผู้ให้บริการ", "Models and providers"),
     "desktop_settings_note": (
         "สิทธิ์เปิดโปรแกรมใช้ได้แม้คุณใช้เครื่องอยู่ การคลิกและพิมพ์ต้องใช้สิทธิ์ควบคุม Windows "
-        "ขณะ Fairy ควบคุม คุณขยับเมาส์ได้ตามปกติโดยไม่ยกเลิกงาน การกดคีย์บอร์ดหรือคลิกเมาส์จะรับการควบคุมคืน "
+        "ขณะ Fairy ควบคุม ถ้าคุณขยับเมาส์หรือกดคีย์บอร์ด การควบคุมจะกลับมาเป็นของคุณ "
         "หรือกดปุ่มลัดหยุดด้านบนได้ทุกเมื่อ",
         "Opening apps works while you use the computer. Clicking and typing need Windows control. "
-        "You can move the mouse freely without cancelling; pressing a key or clicking takes control "
-        "back, and the stop key above ends it at any time.",
+        "Moving the mouse or pressing a key hands control back to you, and the stop key above "
+        "ends it at any time.",
     ),
     "align_left": ("ซ้ายบน", "Top left"),
     "align_center": ("กลางบน", "Top center"),
