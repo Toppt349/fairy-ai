@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-21 — open any installed app
+
+- "เปิด" or "open" followed by an app name opens any app in the Start menu, not only five fixed ones. Thai names and speech slips such as "เปิดโน้ตแพท" or "กูเกิลโคลม" work.
+- "เปิด Chrome ค้นหา …" opens the browser on Google results for the query.
+- Fairy only reports success once the app's window appears. When no app matches, it says so; when several match, it asks which one.
+- Opening an app no longer waits for Windows-MCP to start.
+
 ## 2026-11-21 — accessibility
 
 - Tab moves through the window in reading order, and focus is visible on every control, including the main buttons, sliders and the message box.

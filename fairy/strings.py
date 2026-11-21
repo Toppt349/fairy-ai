@@ -4,10 +4,34 @@ STRINGS = {
     "desktop_launch_title": ("เปิดโปรแกรมใน Windows", "Open Windows apps"),
     "desktop_launch_enable": ("อนุญาตให้เปิดโปรแกรมเมื่อฉันสั่ง", "Allow opening apps on request"),
     "desktop_launch_allow": (
-        "อนุญาตให้ Fairy เปิด {app} ตอนนี้ และเปิดโปรแกรมที่รองรับเมื่อคุณสั่งในครั้งถัดไปไหมคะ?",
-        "Allow Fairy to open {app} now and open supported apps on future requests?",
+        "อนุญาตให้ Fairy เปิด {app} ตอนนี้ และเปิดแอปที่ติดตั้งในเครื่องเมื่อคุณสั่งในครั้งถัดไปไหมคะ?",
+        "Allow Fairy to open {app} now and open installed apps on future requests?",
     ),
     "desktop_opened_result": ("เปิด {value} แล้วค่ะ", "Opened {value}."),
+    "desktop_search_result": (
+        "เปิดเบราว์เซอร์และค้นหา “{value}” ใน Google แล้วค่ะ",
+        "Opened the browser and searched Google for “{value}”.",
+    ),
+    "desktop_opened_no_search": (
+        "เปิด {value} แล้วค่ะ แต่ Fairy ยังค้นหาภายในแอปนี้ให้ไม่ได้",
+        "Opened {value}, but Fairy cannot search inside this app yet.",
+    ),
+    "desktop_app_not_found": (
+        "ไม่พบแอปชื่อ “{value}” ในเมนู Start ของเครื่องนี้ค่ะ ลองพูดชื่อตามที่เห็นในเมนู Start",
+        "No app named “{value}” is in this PC's Start menu. Try the name shown in Start.",
+    ),
+    "desktop_app_choices": (
+        "มีหลายแอปที่ตรงกับชื่อนี้ค่ะ: {value} บอกชื่อเต็มอีกครั้งได้เลย",
+        "Several apps match that name: {value}. Say the full name.",
+    ),
+    "desktop_launch_unverified": (
+        "สั่งเปิด {value} แล้ว แต่ยังไม่เห็นหน้าต่างของแอปภายใน 20 วินาทีค่ะ",
+        "Asked Windows to open {value}, but no window appeared within 20 seconds.",
+    ),
+    "desktop_launch_failed": (
+        "Windows เปิด {value} ไม่สำเร็จค่ะ",
+        "Windows could not open {value}.",
+    ),
     "desktop_app_missing": (
         "Windows-MCP หาโปรแกรมนี้ในเมนู Start ไม่เจอค่ะ",
         "Windows-MCP could not find this app in the Start menu.",

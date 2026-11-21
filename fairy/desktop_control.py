@@ -13,9 +13,12 @@ import subprocess
 import threading
 from contextlib import asynccontextmanager, suppress
 from ctypes import wintypes
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+
+from .apps import BROWSERS, App, installed, known, resolve, search_url
+from .apps import launch as launch_app
 
 LOG = logging.getLogger(__name__)
 SESSION_IDLE_SECONDS = 120
@@ -31,27 +34,24 @@ TOOLS = {
     "Type",
     "WaitFor",
 }
-APPS = {
-    "notepad": "Notepad",
-    "โน้ตแพด": "Notepad",
-    "โน๊ตแพด": "Notepad",
-    "calculator": "Calculator",
-    "เครื่องคิดเลข": "Calculator",
-    "chrome": "Google Chrome",
-    "google chrome": "Google Chrome",
-    "โครม": "Google Chrome",
-    "edge": "Microsoft Edge",
-    "microsoft edge": "Microsoft Edge",
-    "paint": "Paint",
-    "เครื่องมือระบายสี": "Paint",
-}
-APP_PATTERN = "|".join(sorted(map(re.escape, APPS), key=len, reverse=True))
-APP_COMMAND = re.compile(
-    rf"^(เปิด(?:\s*(?:โปรแกรม|แอป))?|open\s+(?:(?:the\s+)?(?:app|program)\s+)?|"
-    rf"launch\s+|สลับไป(?:ที่)?|switch to\s+)\s*({APP_PATTERN})"
-    r"(?:\s*(?:แล้ว\s*พิมพ์|and\s+type\b)\s*(.+)|"
-    r"\s*(?:(?:ให้(?:หน่อย|ที)|หน่อย|ที|ได้ไหม|ได้มั้ย|please)\s*)?"
-    r"(?:ครับ|ค่ะ|คะ)?\s*[.!?。？]?)$",
+LEAD = re.compile(
+    r"^(?:(?:fairy|แฟรี่|แฟร์รี่)[,\s]*)?(?:(?:ช่วย|ขอ|please|can you|could you)\s*)?", re.I
+)
+APP_VERB = re.compile(
+    r"^(?:(?P<switch>สลับไป(?:ที่)?|switch\s+to)(?:\s*(?:หน้าต่าง|โปรแกรม|แอป|แอพ))?|"
+    r"(?:กด\s*)?(?:เปิด|รัน)(?P<thai_app>\s*(?:โปรแกรม|แอปพลิเคชัน|แอป|แอพ))?|"
+    r"(?:open|launch|start|run)(?P<app>\s+(?:the\s+)?(?:app|program|application))?\b)\s*(?:ให้\s*)?",
+    re.I,
+)
+FOLLOW_UP = re.compile(
+    r"\s*,?\s*(?:แล้ว|และ|(?:and\s+)?then\b|and\b)?\s*"
+    r"(?:(?P<type>พิมพ์|type\b)|(?P<search>ค้นหา|ค้น|search(?:\s+for)?\b|google\b))\s*"
+    r"(?:คำว่า|ข้อความ(?:ว่า)?|ว่า|for\b)?\s*",
+    re.I,
+)
+POLITE = re.compile(
+    r"(?:\s*(?:ให้(?:หน่อย|ที|ด้วย)?|หน่อย|ที|ด้วย|เลย|ได้(?:ไหม|มั้ย|ป่าว|เปล่า)|please|for me|"
+    r"ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|[.!?。？]))+$",
     re.I,
 )
 CLICK_COMMAND = re.compile(
@@ -67,7 +67,7 @@ SCREEN_COMMAND = re.compile(
 SCREENSHOT_COMMAND = re.compile(r"^(?:แคปหน้าจอ|จับภาพหน้าจอ|(?:take )?(?:a )?screenshot)[.!]?$", re.I)
 STATUS_COMMAND = re.compile(r"^(?:สถานะ(?:การ)?ควบคุม windows|windows control status)[?？]?$", re.I)
 RESIZE_COMMAND = re.compile(
-    rf"^(?:ปรับขนาด|resize\s+)\s*({APP_PATTERN})\s+(\d{{3,4}})\s*[x×]\s*(\d{{3,4}})$", re.I
+    r"^(?:ปรับขนาด(?:หน้าต่าง)?|resize\s+)\s*(.+?)\s+(\d{3,4})\s*[x×]\s*(\d{3,4})$", re.I
 )
 MOVE_COMMAND = re.compile(
     r"^(?:เลื่อนเมาส์ไป|move (?:the )?mouse to)\s*\(?(-?\d{1,4})\s*,\s*(-?\d{1,4})\)?$", re.I
@@ -92,24 +92,69 @@ class Command:
     action: str
     target: str = ""
     value: str | tuple = ""
+    # The Start menu AppUserModelID the target was resolved to; not part of what was asked.
+    app_id: str = field(default="", compare=False)
 
     @property
     def opens_app(self):
-        return self.action == "launch" and not self.value
+        """Opening an app (or a browser search) needs only the launch permission, not input control."""
+        return self.action == "search" or (self.action == "launch" and not self.value)
 
 
-def command(text):
-    text = re.sub(r"^(?:fairy|แฟรี่|แฟร์รี่)(?:[, ]+|(?=(?:ช่วย|เปิด)))", "", text.strip(), flags=re.I)
-    text = re.sub(r"^(?:ช่วย\s*|please\s+)", "", text, flags=re.I)
-    match = APP_COMMAND.fullmatch(text)
-    if match:
-        verb, target, value = match.groups()
-        app = APPS[target.casefold()]
-        if value is not None and (app != "Notepad" or len(value) > 1000):
+def find_app(name, apps):
+    """Resolve a spoken app name, trying it as said and without trailing polite words."""
+    alternatives = []
+    for candidate in dict.fromkeys((name.strip(), POLITE.sub("", name).strip())):
+        app, others = resolve(candidate, apps)
+        if app:
+            return app, []
+        alternatives = alternatives or others
+    return None, alternatives
+
+
+def app_command(text, apps):
+    verb = APP_VERB.match(text)
+    if not verb or not (rest := text[verb.end() :].strip()):
+        return None
+    explicit = bool(verb["thai_app"] or verb["app"])
+    splits = [(rest, None, "")]
+    splits += [
+        (rest[: part.start()], "type" if part["type"] else "search", rest[part.end() :])
+        for part in FOLLOW_UP.finditer(rest)
+        if part.start() > 0
+    ]
+    alternatives = []
+    for target, kind, value in splits:
+        app, others = find_app(target, apps)
+        alternatives = alternatives or others
+        if app is None:
+            continue
+        if verb["switch"]:
+            return None if kind else Command("switch", app.name, app_id=app.app_id)
+        if kind is None:
+            return Command("launch", app.name, app_id=app.app_id)
+        if kind == "type":
+            if app.name.casefold() != "notepad" or not value or len(value) > 1000:
+                return Command("unsupported")
+            return Command("launch", app.name, value, app_id=app.app_id)
+        query = POLITE.sub("", value).strip()
+        if not query or len(query) > 300:
             return Command("unsupported")
-        return Command(
-            "switch" if verb.lower().startswith(("switch", "สลับ")) else "launch", app, value or ""
-        )
+        return Command("search", app.name, query, app_id=app.app_id)
+    name = POLITE.sub("", splits[0][0] if len(splits) == 1 else splits[1][0]).strip()
+    if alternatives:
+        return Command("choose", name, tuple(alternatives))
+    if name and (explicit or known(name)):
+        return Command("missing", name)
+    return None
+
+
+def command(text, apps=None):
+    text = LEAD.sub("", text.strip()).strip()
+    if APP_VERB.match(text):
+        plan = app_command(text, installed.get() if apps is None else apps)
+        if plan is not None:
+            return plan
     if SCREEN_COMMAND.fullmatch(text):
         return Command("screen")
     if SCREENSHOT_COMMAND.fullmatch(text):
@@ -125,9 +170,10 @@ def command(text):
         )
     if match := RESIZE_COMMAND.fullmatch(text):
         name, width, height = match.groups()
-        return Command(
-            "resize", APPS[name.casefold()], (min(3840, int(width)), min(2160, int(height)))
-        )
+        app, _ = find_app(name, installed.get() if apps is None else apps)
+        if app is None:
+            return Command("unsupported")
+        return Command("resize", app.name, (min(3840, int(width)), min(2160, int(height))))
     if match := MOVE_COMMAND.fullmatch(text):
         return Command("move", value=tuple(map(int, match.groups())))
     if match := DRAG_COMMAND.fullmatch(text):
@@ -141,8 +187,9 @@ def command(text):
 
 
 class DesktopError(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason, value=""):
         self.reason = reason
+        self.value = value
 
 
 async def start_menu_names():
@@ -624,6 +671,34 @@ def document_drag(snapshot, positions):
     )
 
 
+async def open_app(plan, notify, launcher):
+    """Open a Start menu app, or a browser search, and confirm a window for it appeared."""
+    notify("desktop_acting")
+    app = App(plan.target, plan.app_id) if plan.app_id else None
+    if app is None:
+        app, _ = resolve(plan.target, await asyncio.to_thread(installed.get, 10.0))
+    if app is None:
+        raise DesktopError("desktop_app_not_found", plan.target)
+    browser = plan.action == "search" and app.name.casefold() in BROWSERS
+    notify("desktop_verifying")
+    try:
+        async with asyncio.timeout(30):
+            title = await launcher(
+                app,
+                url=search_url(plan.value) if browser else None,
+                query=plan.value if browser else None,
+            )
+    except (OSError, LookupError, TimeoutError):
+        raise DesktopError("desktop_launch_failed", app.name) from None
+    if title is None:
+        raise DesktopError("desktop_launch_unverified", app.name)
+    if browser:
+        return "desktop_search_result", plan.value
+    if plan.action == "search":
+        return "desktop_opened_no_search", app.name
+    return "desktop_opened_result", app.name
+
+
 async def execute(
     plan,
     notify,
@@ -632,12 +707,20 @@ async def execute(
     pause=None,
     apps=start_menu_names,
     read_editor=notepad_state,
+    launcher=launch_app,
 ):
+    if plan.action == "choose":
+        raise DesktopError("desktop_app_choices", ", ".join(plan.value))
+    if plan.action == "missing":
+        raise DesktopError("desktop_app_not_found", plan.target)
+    if plan.opens_app:
+        # Opening an app is not input: no Windows-MCP session, and the result is read from Windows.
+        return await open_app(plan, notify, launcher)
     notify("desktop_connecting")
     typing = plan.action == "launch" and bool(plan.value)
     listing = asyncio.ensure_future(apps()) if plan.action == "launch" else None
 
-    async def installed():
+    async def listed():
         try:
             return plan.target.casefold() in await listing
         except (TimeoutError, OSError, UnicodeError):
@@ -645,25 +728,6 @@ async def execute(
 
     try:
         async with asyncio.timeout(60 if typing else 39), connect() as mcp:
-            if plan.opens_app:
-                if pause:
-                    await pause(mcp)
-                await mcp.status(launching=True)
-                if not await installed():
-                    raise DesktopError("desktop_app_missing")
-                notify("desktop_acting")
-                # The lower-case name equals the server's Start menu key and wins its fuzzy match.
-                result = text_content(
-                    await mcp.call("App", mode="launch", name=plan.target.casefold())
-                ).strip()
-                # Windows-MCP reports "launched" after finding the process window.
-                if result.casefold() == f"{plan.target} launched.".casefold():
-                    return "desktop_opened_result", plan.target
-                if "not found in start menu" in result.casefold():
-                    raise DesktopError("desktop_app_missing")
-                if result.casefold().startswith("launching "):
-                    raise DesktopError("desktop_unverified")
-                raise DesktopError("desktop_tool_error")
             await mcp.status()
             if plan.action == "status":
                 return "desktop_ready", ", ".join(sorted(mcp.tools))
@@ -732,7 +796,7 @@ async def execute(
             if plan.action in {"launch", "switch", "resize"}:
                 settings = {"mode": plan.action, "name": plan.target}
                 if plan.action == "launch":
-                    if not await installed():
+                    if not await listed():
                         raise DesktopError("desktop_app_missing")
                     settings["name"] = plan.target.casefold()
                 if plan.action == "resize":

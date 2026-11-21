@@ -1,8 +1,48 @@
 # Project state
 
-Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
+Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
-## Latest handoff — accessibility pass: names, roles, Tab order and focus (2026-11-21, Claude Code)
+## Latest handoff — open any installed app (2026-11-21, Claude Code)
+
+**What was wrong.** The user reported that desktop control did nothing. The saved conversations show why:
+- The parser knew five hard-coded names: Notepad, Calculator, Chrome, Edge and Paint. Real requests went to the chat model, which replied that Fairy cannot control the PC:
+  - Spelling slips from speech recognition ("เปิดโน้ตแพท", "กูเกิลโคลม")
+  - "กดเปิด…" and "…พิมพ์ว่า…"
+  - "…และค้นหา…" (search after opening)
+- The persona did not say that Fairy can open apps.
+- One plain launch was refused by the Windows-MCP ownership check while the user was using the PC.
+
+**Fix**
+- `fairy/apps.py` reads every Start menu entry with its AppUserModelID from `shell:AppsFolder`. It skips documents, links and uninstallers; 135 apps were found on this PC in under 1 s. The list loads in the background when the window opens and refreshes after 10 minutes.
+- Names are matched by:
+  - Exact name or every spoken word (fewest extra words wins)
+  - A Thai and spoken alias table
+  - Close spelling, kept strict enough that "เปิดใจ", "เปิดเพลง" and "open source คืออะไร" still go to chat
+- Several equal matches produce a "which one?" reply. A known app that is not installed, or "เปิดโปรแกรม X", replies "not found", and nothing opens.
+- Plain opening no longer uses Windows-MCP. Fairy starts the entry the way the Start menu does. A new or newly focused window must belong to the app within 20 s; otherwise Fairy says the window did not appear.
+- "เปิด <browser> ค้นหา …" opens Google results in Chrome, Edge, Firefox, Brave or Opera. Success needs a window whose title carries the query. A search in another app only opens the app and says so.
+- Opening and searching need only the launch permission. Typing and clicking still need the control permission and go through Windows-MCP.
+- The persona now says Fairy opens installed apps, and asks for the Start menu name when a request reaches the model.
+
+**Live results (this PC)**
+- *Through Fairy's launcher:* opened Notepad from "เปิดโน้ตแพท", Calculator, Paint, Settings ("เปิดการตั้งค่า"), Command Prompt and Spotify, each in under 2 s. "เปิดกูเกิลโคลมค้นหาเพลงไม่เคย" opened a Chrome window titled with the query. "เปิดโปรแกรม photoshop" and "เปิด studio" opened nothing and answered "not found" and "which one?".
+- *Through the real chat window:* "Open notepad.", "ช่วยเปิด google chrome และค้นหาเพลงใหม่ให้ที", "เปิดเครื่องคิดเลข" and "เปิดโปรแกรม photoshop" returned the correct answers. "กดเปิดโน้ตแพดพิมพ์ว่าสวัสดี" typed into a new Notepad tab, confirmed by UI Automation, in 38.6 s with a cold Windows-MCP start.
+- Only windows opened by the test were closed afterwards. The Notepad test tab's save prompt was dismissed with "Don't save" through UI Automation.
+
+**Controlled tests.**
+- New: `tests/test_apps.py`, plus Thai and English routing cases from the user's real requests in `test_desktop_control.py`.
+- The launch tests use a fake launcher and a fixed Start menu. They also confirm that opening an app never starts Windows-MCP.
+- The full README suite with the live opt-ins passed 75 of 75 with none skipped.
+- Ruff, format, `pip check` and `git diff --check` passed.
+
+**Not covered**
+- Discord, Steam and the games were found by name but not opened.
+- Elevated apps such as Registry Editor show Windows' UAC prompt; Fairy reports "no window" if the prompt is declined.
+- Opening through voice uses the same `send` path but was not spoken live this time.
+
+**Next exact task.** Say "เปิด Spotify", "เปิดดิสคอร์ด" and "เปิด Chrome ค้นหา…" to the wake word on the approved microphone. Check each answer and window, then speed up the Notepad typing route by opening Notepad with the new launcher.
+
+## Accessibility pass: names, roles, Tab order and focus (2026-11-21, Claude Code)
 
 **Method.** Three checks were used:
 - *In process:* walked the real windows through `QAccessible`, the data Qt hands to UI Automation: the main window on the dashboard and in chat, the narrow sidebar, the expanded Island and Settings.

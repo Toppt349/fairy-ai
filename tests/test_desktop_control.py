@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+from fairy.apps import App
 from fairy.desktop_control import (
     MCP,
     Command,
@@ -44,22 +45,71 @@ async def start_menu():
     return {"notepad", "calculator", "google chrome", "paint", "microsoft store"}
 
 
+# A fixed Start menu, so routing does not depend on the apps installed on the test machine.
+INSTALLED = (
+    App("Notepad", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
+    App("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"),
+    App("Google Chrome", "Chrome"),
+    App("Paint", "Microsoft.Paint_8wekyb3d8bbwe!App"),
+    App("Microsoft Store", "Microsoft.WindowsStore_8wekyb3d8bbwe!App"),
+    App("Spotify", "SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"),
+    App("Discord", "com.squirrel.Discord.Discord"),
+    App("LM Studio", "ai.elementlabs.lmstudio"),
+    App("Roblox Studio", r"C:\Roblox\RobloxStudioBeta.exe"),
+    App("Python 3.12 (64-bit)", r"C:\Python312\python.exe"),
+    App("Python 3.12 Manuals (64-bit)", r"C:\Python312\Doc\index.html"),
+)
+
+
+def plan(text):
+    return command(text, INSTALLED)
+
+
 class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
     def test_route_is_deterministic_and_targets_are_bounded(self):
         self.assertEqual(
-            command("Fairy เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
+            plan("Fairy เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
             Command("launch", "Notepad", "สวัสดีมาสเตอร์"),
         )
-        self.assertEqual(command("open Chrome"), Command("launch", "Google Chrome"))
-        self.assertEqual(command("แฟรี่ช่วยเปิดแอปโน๊ตแพดให้หน่อยครับ"), Command("launch", "Notepad"))
-        self.assertEqual(command("เปิดโครมได้ไหม?"), Command("launch", "Google Chrome"))
-        self.assertEqual(command("คลิกปุ่มลบ"), Command("unsupported"))
-        self.assertEqual(
-            command("open Notepad and type notes"), Command("launch", "Notepad", "notes")
-        )
-        self.assertIsNone(command("How can I open an app?"))
-        self.assertIsNone(command("Translate the word click"))
+        self.assertEqual(plan("open Chrome"), Command("launch", "Google Chrome"))
+        self.assertEqual(plan("แฟรี่ช่วยเปิดแอปโน๊ตแพดให้หน่อยครับ"), Command("launch", "Notepad"))
+        self.assertEqual(plan("เปิดโครมได้ไหม?"), Command("launch", "Google Chrome"))
+        self.assertEqual(plan("คลิกปุ่มลบ"), Command("unsupported"))
+        self.assertEqual(plan("open Notepad and type notes"), Command("launch", "Notepad", "notes"))
+        self.assertIsNone(plan("How can I open an app?"))
+        self.assertIsNone(plan("Translate the word click"))
         self.assertEqual(focused_window(SNAPSHOT), "Untitled - Notepad")
+
+    def test_any_installed_app_from_real_spoken_requests(self):
+        # Requests the user really made, including speech-to-text spelling slips.
+        cases = {
+            "Open notepad.": Command("launch", "Notepad"),
+            "เปิดโน้ตแพท": Command("launch", "Notepad"),
+            "กดเปิดโน้ตแพดพิมพ์ว่าสวัสดี": Command("launch", "Notepad", "สวัสดี"),
+            "ช่วยเปิด google chrome และค้นหาเพลงใหม่ให้ที": Command("search", "Google Chrome", "เพลงใหม่"),
+            "เปิดกูเกิลโคลมค้นหาเพลงไม่เคย": Command("search", "Google Chrome", "เพลงไม่เคย"),
+            "open Spotify please": Command("launch", "Spotify"),
+            "เปิดดิสคอร์ดให้หน่อย": Command("launch", "Discord"),
+            "start lm studio": Command("launch", "LM Studio"),
+            "run python": Command("launch", "Python 3.12 (64-bit)"),
+            "spotfy": None,
+            "open spotfy": Command("launch", "Spotify"),
+            "เปิด studio": Command("choose", "studio", ("LM Studio", "Roblox Studio")),
+            "เปิดโปรแกรม photoshop": Command("missing", "photoshop"),
+            "open Edge": Command("missing", "Edge"),
+            "เปิด Spotify แล้วพิมพ์ hello": Command("unsupported"),
+            "สลับไปโครม": Command("switch", "Google Chrome"),
+            "open source คืออะไร": None,
+            "เปิดเผยข้อมูลส่วนตัวไหม": None,
+            "เปิดใจ": None,
+            "เปิดเพลง": None,
+        }
+        for text, expected in cases.items():
+            with self.subTest(text):
+                self.assertEqual(plan(text), expected)
+        self.assertEqual(plan("open Spotify").app_id, INSTALLED[5].app_id)
+        self.assertTrue(plan("เปิด Chrome ค้นหา lofi").opens_app)
+        self.assertFalse(plan("เปิด Notepad แล้วพิมพ์ x").opens_app)
         self.assertEqual(target_coordinate(SNAPSHOT, {"view"}), [120, 132])
 
     @staticmethod
@@ -95,7 +145,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         history, progress = [], []
         read, handles = self.editor((3, ["earlier"]), (4, [""]), (4, ["สวัสดีมาสเตอร์"]))
         outcome = await execute(
-            command("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
+            plan("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
             progress.append,
             connect=self.notepad(history),
             apps=start_menu,
@@ -124,7 +174,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
                 read, _ = self.editor(*states)
                 with self.assertRaises(DesktopError) as err:
                     await execute(
-                        command("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
+                        plan("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์"),
                         lambda _: None,
                         connect=self.notepad(history),
                         apps=start_menu,
@@ -151,7 +201,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             yield mcp
 
         with self.assertRaises(DesktopError):
-            await execute(command("open Chrome"), lambda _: None, connect=connect, apps=start_menu)
+            await execute(plan("คลิกปุ่ม View"), lambda _: None, connect=connect)
         mcp.call.assert_not_called()
 
     async def test_resume_rechecks_that_target_is_unchanged(self):
@@ -169,7 +219,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             return True
 
         with self.assertRaises(DesktopError) as err:
-            await execute(command("คลิกปุ่ม View"), lambda _: None, connect=connect, pause=resumed)
+            await execute(plan("คลิกปุ่ม View"), lambda _: None, connect=connect, pause=resumed)
         self.assertEqual(err.exception.reason, "desktop_resume_check")
         self.assertEqual(
             [call.args[0] for call in mcp.call.await_args_list], ["Snapshot", "Snapshot"]
@@ -194,9 +244,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 closed.set()
 
-        task = asyncio.create_task(
-            execute(command("open Chrome"), lambda _: None, connect=connect, apps=start_menu)
-        )
+        task = asyncio.create_task(execute(plan("คลิกปุ่ม View"), lambda _: None, connect=connect))
         await asyncio.wait_for(entered.wait(), 1)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
@@ -204,33 +252,66 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(closed.is_set())
         desktop.call.assert_not_called()
 
-    async def test_launch_respects_mcp_policy_and_needs_no_keyboard_or_snapshot(self):
-        mcp = MCP(None)
-        responses = [
-            {"structuredContent": {"enabled": True, "state": "user", "policy": "relaxed"}},
-            content("Notepad launched."),
-            {"structuredContent": {"enabled": True, "state": "user", "policy": "strict"}},
-        ]
-        mcp.call = AsyncMock(side_effect=responses)
-
+    @staticmethod
+    def unused():
         @asynccontextmanager
         async def connect():
-            yield mcp
+            raise AssertionError("opening an app must not start Windows-MCP")
+            yield
 
-        self.assertEqual(
-            await execute(command("เปิด Notepad"), lambda _: None, connect=connect, apps=start_menu),
-            ("desktop_opened_result", "Notepad"),
+        return connect
+
+    async def test_open_app_uses_start_menu_id_and_checks_for_a_window(self):
+        opened = []
+
+        async def launcher(app, *, url=None, query=None):
+            opened.append((app, url, query))
+            return {"Spotify": "Spotify Premium", "Google Chrome": "lofi - Google Search"}.get(
+                app.name
+            )
+
+        run = lambda text: execute(  # noqa: E731
+            plan(text), lambda _: None, connect=self.unused(), launcher=launcher
         )
-        self.assertEqual(mcp.call.await_args_list[1].kwargs, {"mode": "launch", "name": "notepad"})
+        self.assertEqual(await run("เปิด Spotify"), ("desktop_opened_result", "Spotify"))
+        self.assertEqual(opened[-1], (INSTALLED[5], None, None))
+        self.assertEqual(await run("เปิด Chrome ค้นหา lofi"), ("desktop_search_result", "lofi"))
+        self.assertEqual(opened[-1], (INSTALLED[2], "https://www.google.com/search?q=lofi", "lofi"))
+        # A search in an app that is not a browser only opens the app, and says so.
+        self.assertEqual(
+            await run("เปิด Spotify ค้นหา lofi"), ("desktop_opened_no_search", "Spotify")
+        )
+        self.assertEqual(opened[-1], (INSTALLED[5], None, None))
+        # No window appearing is reported, never claimed as success.
         with self.assertRaises(DesktopError) as err:
-            await execute(command("เปิด Notepad"), lambda _: None, connect=connect, apps=start_menu)
-        self.assertEqual(err.exception.reason, "desktop_takeover")
+            await run("เปิด Discord")
         self.assertEqual(
-            [call.args[0] for call in mcp.call.await_args_list],
-            ["ControlStatus", "App", "ControlStatus"],
+            (err.exception.reason, err.exception.value), ("desktop_launch_unverified", "Discord")
         )
 
-    async def test_launch_requires_exact_start_menu_entry(self):
+    async def test_missing_or_ambiguous_names_open_nothing(self):
+        async def launcher(*args, **kwargs):
+            raise AssertionError("nothing should open")
+
+        for text, reason, value in (
+            ("open Edge", "desktop_app_not_found", "Edge"),
+            ("เปิดโปรแกรม photoshop", "desktop_app_not_found", "photoshop"),
+            ("เปิด studio", "desktop_app_choices", "LM Studio, Roblox Studio"),
+        ):
+            with self.subTest(text), self.assertRaises(DesktopError) as err:
+                await execute(plan(text), lambda _: None, connect=self.unused(), launcher=launcher)
+            self.assertEqual((err.exception.reason, err.exception.value), (reason, value))
+
+        async def failing(app, **kwargs):
+            raise OSError
+
+        with self.assertRaises(DesktopError) as err:
+            await execute(
+                plan("เปิด Paint"), lambda _: None, connect=self.unused(), launcher=failing
+            )
+        self.assertEqual(err.exception.reason, "desktop_launch_failed")
+
+    async def test_typing_route_requires_exact_start_menu_entry(self):
         # Windows-MCP fuzzy-matched a missing Microsoft Edge to Microsoft Store on a real host.
         mcp = MCP(None)
         mcp.call = AsyncMock(
@@ -243,20 +324,13 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         async def connect():
             yield mcp
 
-        for prompt in ("open Edge", "เปิด Edge แล้วพิมพ์ทดสอบ"):
-            plan = command(prompt)
-            if plan.action == "unsupported":
-                continue
-            with self.assertRaises(DesktopError) as err:
-                await execute(plan, lambda _: None, connect=connect, apps=start_menu)
-            self.assertEqual(err.exception.reason, "desktop_app_missing")
-        self.assertEqual([call.args[0] for call in mcp.call.await_args_list], ["ControlStatus"])
-
         async def broken():
             raise OSError
 
         with self.assertRaises(DesktopError) as err:
-            await execute(command("เปิด Paint"), lambda _: None, connect=connect, apps=broken)
+            await execute(
+                plan("เปิด Notepad แล้วพิมพ์ทดสอบ"), lambda _: None, connect=connect, apps=broken
+            )
         self.assertEqual(err.exception.reason, "desktop_app_missing")
         self.assertNotIn("App", [call.args[0] for call in mcp.call.await_args_list])
 
@@ -298,18 +372,18 @@ class DesktopHostTests(unittest.TestCase):
         self.host = DesktopHost(idle=30, opener=opener, closer=closer)
         self.addCleanup(self.host.shutdown)
 
-    def turn(self, prompt="เปิด Notepad"):
+    def turn(self, prompt="สถานะควบคุม windows"):
         # The Qt worker runs every turn in a fresh event loop.
         return asyncio.run(
-            execute(command(prompt), lambda _: None, connect=self.host.connection, apps=start_menu)
+            execute(plan(prompt), lambda _: None, connect=self.host.connection, apps=start_menu)
         )
 
     def releases(self):
         return [entry for entry in self.log if entry[1] == {"release": True}]
 
     def test_consecutive_turns_reuse_one_process_and_release_control_each_time(self):
-        self.assertEqual(self.turn(), ("desktop_opened_result", "Notepad"))
-        self.assertEqual(self.turn(), ("desktop_opened_result", "Notepad"))
+        self.assertEqual(self.turn(), ("desktop_ready", "App, ControlStatus"))
+        self.assertEqual(self.turn(), ("desktop_ready", "App, ControlStatus"))
         self.assertEqual(len(self.opened), 1)
         self.assertEqual(self.closed, [])
         self.assertEqual(len(self.releases()), 2)

@@ -94,7 +94,7 @@ class ChatWorker(RequestWorker):
                     value = ""
                 text = strings(key, value=value)
             except DesktopError as error:
-                text = strings(error.reason)
+                text = strings(error.reason, value=error.value)
             self.parts.append(text)
             self.delta.emit(text)
             return

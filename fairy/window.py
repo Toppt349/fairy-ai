@@ -42,6 +42,8 @@ from PySide6.QtWidgets import (
 )
 
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
+from .apps import BROWSERS
+from .apps import installed as installed_apps
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import command as desktop_command
@@ -82,6 +84,8 @@ from .workspace import Hardware, memory
 class MainWindow(QWidget):
     def __init__(self, store: Storage, credentials: Credentials) -> None:
         super().__init__()
+        # Read the installed apps in the background so the first "open …" request needs no wait.
+        installed_apps.refresh()
         self.store = store
         self.credentials = credentials
         self.conversation: int | None = None
@@ -1103,10 +1107,12 @@ class MainWindow(QWidget):
                 if plan.action == "unsupported":
                     self.status.setText(self.t("desktop_unsupported"))
                     return
-                if mode == "offline" and plan.target in ("Google Chrome", "Microsoft Edge"):
+                if mode == "offline" and plan.target.casefold() in BROWSERS:
                     self.status.setText(self.t("desktop_offline_browser"))
                     return
-                if self.store.preference("desktop_control") != "1":
+                if plan.action in {"missing", "choose"}:
+                    pass  # Only explains that no installed app matched; nothing is opened.
+                elif self.store.preference("desktop_control") != "1":
                     if not plan.opens_app:
                         self.status.setText(self.t("desktop_disabled"))
                         return
