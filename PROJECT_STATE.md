@@ -24,12 +24,15 @@ Narrator itself was not run, so nothing was heard. Doing so would speak through 
 
 **Result.** UI Automation names all 30 focusable controls in the main chat window, 38 in Settings and both Island controls. QAccessible reports no unnamed or mark-containing interactive control on any of the five screens. A new regression test checks names, roles, Tab order, Ctrl+B and Space on a dashboard card.
 
-**Test run.** 68 tests ran: 65 passed and 3 failed for environmental reasons.
-- During the run the user started a full-screen game on the primary display, and the LM Studio server stopped. The live LM Studio and voice-to-model tests could not reach the server.
-- The Island hover test could not receive the pointer because the game window covered the Island area. The same test failed identically on the code before this change (`git stash`).
-- The UI tests move the real cursor, so they were not re-run while the user was playing. Ruff, format, `pip check` and `git diff --check` passed.
+**Test run.** The first run had 68 tests: 65 passed and 3 failed for environmental reasons. During that run, the user started a full-screen game, and the LM Studio server stopped. The game also covered the Island, so the Island hover test failed. It failed the same way on the code before this change.
 
-**Next exact task.** When the machine is idle, start LM Studio and re-run the full README suite with the opt-in variables. Then listen with Narrator at 150%: sidebar, dashboard cards, Settings switches, chat messages, and the Island stop bubble during a real request. Check that "Current", the card details and the switch states are spoken as intended.
+**Re-run, same day.** The full README suite was run again with the opt-in variables: `FAIRY_LM_MODEL=gemma-3-4b-it`, voice fixtures, `FAIRY_TEST_ASR_ROOT=D:\FAIRY` and both microphones. This time no window was full screen and LM Studio was serving `gemma-3-4b-it`.
+- First attempt: 67 of 68 passed. This includes the live LM Studio stream and the live voice-wake-to-model test. The Island hover test timed out because the user was moving the mouse while the real-pointer tests ran.
+- That test passed alone.
+- A second full run passed 68 of 68 with none skipped.
+- Ruff check, format, `pip check` and `git diff --check` passed.
+
+**Next exact task.** Listen with Narrator at 150%: sidebar, dashboard cards, Settings switches, chat messages, and the Island stop bubble during a real request. Check that "Current", the card details and the switch states are spoken as intended.
 
 ## UI redesign round 3: Settings, dialogs and light theme (2026-11-21, Claude Code)
 
