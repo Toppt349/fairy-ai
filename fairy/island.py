@@ -33,6 +33,9 @@ COLLAPSED_WIDTH = 208
 EXPANDED_WIDTH = 384
 ENTRY_HEIGHT = 38
 HEADER_HEIGHT = 44
+CORNER_RADIUS = 21
+HOVER_MARGIN = 8
+HOVER_DELAY = 55
 
 
 class ReplyBrowser(QTextBrowser):
@@ -56,6 +59,9 @@ class FairyIsland(QWidget):
         self.state = "idle"
         self.expanded = False
         self.phase = 0.0
+        self.dismissed_cursor = None
+        self.hover_timer = QTimer(self, singleShot=True)
+        self.hover_timer.timeout.connect(self.open_on_hover)
         self.collapse_timer = QTimer(self, singleShot=True, interval=380)
         self.collapse_timer.timeout.connect(self.collapse_if_outside)
         self.motion = QVariantAnimation(self, duration=240)
@@ -305,9 +311,14 @@ class FairyIsland(QWidget):
         self.expand(not self.expanded)
 
     def expand(self, expanded):
+        self.hover_timer.stop()
         self.collapse_timer.stop()
         self.expanded = expanded
-        if not expanded:
+        if expanded:
+            self.dismissed_cursor = None
+        else:
+            cursor = QCursor.pos()
+            self.dismissed_cursor = cursor if self.isVisible() and self.hit(cursor) else None
             self.reply_timer.stop()
             self.reply_peek = False
             self.entry.clearFocus()
@@ -333,7 +344,9 @@ class FairyIsland(QWidget):
         )
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
         resized = self.width() != width or self.height() != height
-        self.setGeometry(x, area.top() + 8, width, height)
+        y = area.top() + 8
+        if resized or self.x() != x or self.y() != y:
+            self.setGeometry(x, y, width, height)
         self.summary.setGeometry(16, 5, width - 32, 32)
         # Keep inputs at their final size while the native bounds reveal them.
         final_width = round(EXPANDED_WIDTH * self.scale)
@@ -353,25 +366,58 @@ class FairyIsland(QWidget):
         if not resized and not self.mask().isEmpty():
             return
         outline = QPainterPath()
-        outline.addRoundedRect(QRectF(self.rect()), 21, 21)
+        outline.addRoundedRect(QRectF(self.rect()), CORNER_RADIUS, CORNER_RADIUS)
         self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
+    def hit(self, cursor):
+        return self.mask().contains(self.mapFromGlobal(cursor))
+
     def enterEvent(self, event):
-        if self.state != "waiting":
-            self.expand(True)
+        if self.expanded or self.state != "waiting":
+            # Geometry and mask changes can deliver an enter event during a frame.
+            # Recheck after that frame and reverse immediately if already closing.
+            self.hover_timer.start(0 if self.phase > 0 else HOVER_DELAY)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.collapse_timer.start()
+        cursor = QCursor.pos()
+        if not self.hit(cursor):
+            self.hover_timer.stop()
+            if cursor != self.dismissed_cursor:
+                self.dismissed_cursor = None
+            if self.expanded and not self.collapse_timer.isActive():
+                self.collapse_timer.start()
         super().leaveEvent(event)
 
+    def open_on_hover(self):
+        cursor = QCursor.pos()
+        if not self.isVisible() or not self.hit(cursor):
+            return
+        if self.expanded:
+            self.collapse_timer.stop()
+        elif self.state != "waiting" and cursor != self.dismissed_cursor:
+            self.expand(True)
+
     def collapse_if_outside(self):
-        if (
-            not self.reply_peek
-            and not self.geometry().contains(QCursor.pos())
-            and not ((self.entry.hasFocus() or self.reply.hasFocus()) and self.isActiveWindow())
-        ):
-            self.expand(False)
+        if not self.expanded or self.reply_peek:
+            return
+        if self.isActiveWindow() and (self.entry.hasFocus() or self.reply.hasFocus()):
+            return
+        cursor = QCursor.pos()
+        if self.hit(cursor):
+            return
+        margin = HOVER_MARGIN
+        outline = QPainterPath()
+        outline.addRoundedRect(
+            QRectF(self.rect()).adjusted(-margin, -margin, margin, margin),
+            CORNER_RADIUS + margin,
+            CORNER_RADIUS + margin,
+        )
+        if outline.contains(self.mapFromGlobal(cursor)):
+            # The pointer can leave the margin without another native leave event.
+            self.collapse_timer.start()
+            return
+        self.expand(False)
 
     def hideEvent(self, event):
         self.motion.stop()
@@ -389,4 +435,6 @@ class FairyIsland(QWidget):
         base.setAlpha(self.main.glass_alpha if self.main.quality != "Eco" else 255)
         p.setBrush(base)
         p.setPen(QColor(self.main.colors.violet if self.state != "idle" else self.main.colors.line))
-        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), 21, 21)
+        p.drawRoundedRect(
+            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), CORNER_RADIUS, CORNER_RADIUS
+        )

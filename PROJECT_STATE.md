@@ -110,3 +110,11 @@ Start with `fairy/voice_worker.py` for capture and conversation transitions, `fa
 **Next exact task:** evaluate the wake operating point with consented recordings from multiple Thai speakers, near-sounding negatives and sustained room noise. Record misses and false activations per hour on the two physical microphones. Then compare a Thai-tuned checkpoint against the current decoder on held-out human Thai/English technical speech, measuring CER, exact term retention, peak RAM and time to final text. Test acoustic interruption with speakers as well as headphones.
 
 Further UI work includes physical mixed-DPI/fullscreen validation and a screen-reader pass. Earlier provider, chat and mascot handoff details remain above.
+
+## Fairy Island hover stability
+
+Opening from the compact pill validates the pointer after a 55 ms dwell. When the pill is open, an 8 logical-pixel margin around the rounded outline prevents small pointer excursions from triggering a collapse. Returning to the visible area during a collapse reverses the same animation from its current position. A dismissal holds while the pointer stays at the same position. The margin does not extend the native click area.
+
+On Windows, the hover probe exercised all three anchor positions with the main window sized for 1366×768 and 1920×1080 at Qt scale factors 1.0 and 1.5. Inspected rendered compact and expanded reply captures at both sizes and scales. The desktop regression exercises edge retention, departure, mid-collapse reentry and dismissal. Next, use two physical monitors at distinct Windows scales to repeat the edge and reentry checks after moving the main window, and verify the fullscreen setting on each monitor.
+
+The Windows suite passed 24 tests, including live LM Studio. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.

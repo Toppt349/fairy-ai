@@ -7,6 +7,7 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Smooth Fairy Island hover at the edges. Recheck the pointer before opening, tolerate small excursions past the rounded outline, and reverse an in-flight collapse when the pointer returns.
 - Keep Fairy Island compact while thinking and open a smaller, scrollable reply card when answer text arrives.
 - Send from the main chat with Enter and add a line with Shift+Enter.
 

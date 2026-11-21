@@ -9,7 +9,8 @@ from time import monotonic, sleep
 from unittest.mock import patch
 from uuid import uuid4
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtGui import QCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -129,8 +130,11 @@ class DesktopTests(unittest.TestCase):
         island = window.island
         self.assertTrue(island.isWindow())
         self.assertTrue(island.isVisible())
+        QTest.mouseMove(window.input, window.input.rect().center())
+        QTest.qWait(60)
         window.activateWindow()
         window.input.setFocus()
+        until(window.input.hasFocus)
         QTest.mouseMove(island, island.rect().center())
         until(lambda: island.width() == 384)
         self.assertFalse(island.mask().contains(island.rect().topLeft()))
@@ -144,6 +148,44 @@ class DesktopTests(unittest.TestCase):
         window.island_toggle.click()
         self.assertFalse(island.isVisible())
         self.assertEqual(self.store.preference("island"), "0")
+
+    def test_island_hover_edge_and_live_reversal(self):
+        window = self.window()
+        island = window.island
+        away = window.input.mapToGlobal(window.input.rect().center())
+        QCursor.setPos(away)
+        QTest.qWait(70)
+        island.expand(False)
+        until(lambda: island.phase == 0)
+
+        center = island.mapToGlobal(island.rect().center())
+        QCursor.setPos(center)
+        until(lambda: island.phase == 1)
+        fringe = island.mapToGlobal(QPoint(island.width() + 3, 28))
+        QCursor.setPos(fringe)
+        QApplication.sendEvent(island, QEvent(QEvent.Type.Leave))
+        QTest.qWait(island.collapse_timer.interval() + 100)
+        self.assertEqual(island.phase, 1)
+        self.assertTrue(island.collapse_timer.isActive())
+
+        QCursor.setPos(away)
+        until(lambda: 0.15 < island.phase < 0.85 and not island.expanded)
+        phase = island.phase
+        QCursor.setPos(center)
+        until(lambda: island.expanded)
+        self.assertGreater(island.phase, 0)
+        self.assertLess(abs(island.phase - phase), 0.35)
+        until(lambda: island.phase == 1)
+
+        island.expand(False)
+        until(lambda: island.phase == 0)
+        QTest.qWait(120)
+        self.assertFalse(island.expanded)
+        QCursor.setPos(away)
+        QTest.qWait(60)
+        QCursor.setPos(center)
+        until(lambda: island.phase == 1)
+        QCursor.setPos(away)
 
     def test_desktop_setup_chat_switch_cancel_and_history(self):
         server = ThreadingHTTPServer(("127.0.0.1", 0), ChatServer)

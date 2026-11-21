@@ -19,3 +19,5 @@ NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live
 LM Studio discovery and streaming were reverified with a saved server address that omits `/v1`.
 
 Fairy Island stays compact while awaiting a reply and opens a height-limited preview when answer text arrives.
+
+Fairy Island now tolerates small pointer movements past its rounded edge and reverses a collapse when the pointer returns. Next, repeat the hover and fullscreen checks while moving the main window between two physical monitors at different Windows scaling settings.
