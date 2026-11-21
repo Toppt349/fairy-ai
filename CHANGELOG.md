@@ -7,6 +7,8 @@
 
 ## Unreleased — premium workspace and layered eye
 
+- Keep wake-word standby out of the Island label. Add animated activity dots while listening, transcribing, thinking and receiving a reply.
+- Improve detection of quiet “แฟรี่” calls and prefer the Windows WASAPI default microphone.
 - Restyled the latest Fairy Island reply with a translucent surface, cyan-to-violet top edge, roomier Thai text and a brief completion highlight. Long replies and code wrap and scroll in the card.
 - Smooth Fairy Island hover at the edges. Recheck the pointer before opening, tolerate small excursions past the rounded outline, and reverse an in-flight collapse when the pointer returns.
 - Keep Fairy Island compact while thinking and open a smaller, scrollable reply card when answer text arrives.

@@ -1,6 +1,7 @@
 import importlib.util
 import os
 import unittest
+from array import array
 from concurrent.futures import Future
 from pathlib import Path
 from unittest.mock import patch
@@ -65,15 +66,18 @@ class VoiceTests(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("FAIRY_VOICE_FIXTURES"), "Supply controlled PCM fixtures")
     def test_real_keyword_and_background(self):
         base = Path(os.environ["FAIRY_VOICE_FIXTURES"])
-        for name, expected in (
-            ("wake_th", True),
-            ("wake_en", True),
-            ("noise", False),
-            ("other", False),
+        for name, expected, gain in (
+            ("wake_th", True, 1),
+            ("wake_th", True, 0.32),
+            ("wake_en", True, 1),
+            ("noise", False, 1),
+            ("other", False, 1),
         ):
-            with self.subTest(name=name):
+            with self.subTest(name=name, gain=gain):
                 session = self.session(True)
                 pcm = (base / f"fairy_fixture_{name}.pcm").read_bytes()
+                if gain != 1:
+                    pcm = array("h", (int(sample * gain) for sample in array("h", pcm))).tobytes()
                 for i in range(0, len(pcm) - 959, 960):
                     session.feed(pcm[i : i + 960], partial=False)
                 self.assertEqual(("wake",) in self.events, expected)

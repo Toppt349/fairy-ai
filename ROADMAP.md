@@ -14,6 +14,8 @@
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
+Retest the wake-word changes with the user's microphone and spoken “แฟรี่”, then evaluate whether enrollment is needed for other pronunciations.
+
 NVIDIA and Google Gemini discovery and streaming are implemented. Confirm a live Thai chat with an authorized key for each hosted service.
 
 LM Studio discovery and streaming were reverified with a saved server address that omits `/v1`.

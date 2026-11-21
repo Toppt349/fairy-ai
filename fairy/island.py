@@ -105,6 +105,43 @@ class ReplyBrowser(QTextBrowser):
             block = block.next()
 
 
+class ActivityDots(QWidget):
+    def __init__(self, island):
+        super().__init__(island)
+        self.island = island
+        self.setFixedSize(22, 14)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.step = 0
+        self.timer = QTimer(self, interval=85)
+        self.timer.timeout.connect(self.advance)
+        self.hide()
+
+    def advance(self):
+        self.step = (self.step + 1) % 12
+        self.update()
+
+    def sync(self, active):
+        self.setVisible(active)
+        if self.isVisible() and self.island.main.motion_enabled:
+            if not self.timer.isActive():
+                self.timer.start()
+        else:
+            self.timer.stop()
+            self.step = 0
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(3):
+            distance = (self.step - index * 4) % 12
+            ink = QColor(self.island.main.colors.accent)
+            ink.setAlpha(90 + 24 * max(0, 6 - min(distance, 12 - distance)))
+            painter.setBrush(ink)
+            painter.drawEllipse(QRectF(1 + index * 7, 5, 4, 4))
+
+
 class FairyIsland(QWidget):
     def __init__(self, main):
         super().__init__(
@@ -153,6 +190,7 @@ class FairyIsland(QWidget):
         self.summary.setFixedHeight(32)
         self.summary.clicked.connect(self.toggle)
         self.summary.setParent(self)
+        self.activity_dots = ActivityDots(self)
         self.details = QWidget(self)
         self.reveal = QGraphicsOpacityEffect(self.details)
         self.details.setGraphicsEffect(self.reveal)
@@ -260,8 +298,16 @@ class FairyIsland(QWidget):
         self.motion_enabled = self.main.motion_enabled
         status = t("island_thinking" if self.state == "waiting" else self.state)
         voice = getattr(self.main, "voice", None)
-        if voice and voice.state in ("speaking", "listening", "armed") and not self.main.worker:
+        if (
+            voice
+            and voice.state in ("speaking", "listening", "transcribing")
+            and not self.main.worker
+        ):
             status = t("mic_" + voice.state)
+        self.activity_dots.sync(
+            self.state in ("waiting", "streaming")
+            or (voice is not None and voice.state in ("listening", "transcribing"))
+        )
         self.summary.setText(status)
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
@@ -424,6 +470,7 @@ class FairyIsland(QWidget):
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, width, height)
         self.summary.setGeometry(16, 5, width - 32, 32)
+        self.activity_dots.move(width - 35, 14)
         # Keep inputs at their final size while the native bounds reveal them.
         final_width = round(EXPANDED_WIDTH * self.scale)
         self.details.setGeometry(
@@ -496,6 +543,7 @@ class FairyIsland(QWidget):
         self.expand(False)
 
     def hideEvent(self, event):
+        self.activity_dots.timer.stop()
         self.stop_reply_finish()
         self.motion.stop()
         if self.reply_motion.state() == self.reply_motion.State.Running:
@@ -503,6 +551,10 @@ class FairyIsland(QWidget):
             self.reply_motion.setCurrentTime(self.reply_motion.duration())
         self.expand(False)
         super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.sync()
 
     def paintEvent(self, event):
         p = QPainter(self)

@@ -126,3 +126,11 @@ The latest Fairy Island reply uses a translucent gradient, a cyan-to-violet top 
 Inspected rendered Thai one-line replies and longer Markdown replies with code at 1366×768 and 1920×1080 using Qt scales of 100% and 150%. The sample short body measured 33 logical pixels without scrolling. The long body reached the 132-pixel cap and scrolled. Next, check a long code reply with keyboard-only reading and Windows Narrator at 150% scaling.
 
 The Windows suite passed 25 tests, including live LM Studio and the Island hover regression. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.
+
+## Wake-word sensitivity and Island activity
+
+The Island shows the regular idle label when the microphone is armed. The main window still shows the microphone's state. A three-dot animation marks listening, transcription, thinking and streaming. The animation stops when the Island hides and uses static dots with reduced motion. Inspected the compact Island at 1366×768 and 1920×1080 using Qt scales of 100% and 150%.
+
+The default microphone uses the Windows WASAPI default when available. The wake detector uses a shorter voice gate, normalizes quiet candidates and checks phonetic variants. An isolated utterance check still screens conversation and similar words. On synthetic clips evaluated at three input levels, “แฟรี่” improved from 5/15 to 13/15 detections, and “Fairy” held at 9/9. None of 20 comparison phrases triggered a wake. The alternate synthetic spelling “แฟร์รี่” still missed all 15 attempts. Next, test the user's own pronunciation on the selected microphone and evaluate user enrollment if it continues to miss.
+
+All 29 Windows tests passed, including the default and two explicitly selected microphone inputs, quiet wake audio, the Island animation lifecycle, and voice-to-chat streaming through live LM Studio. Ruff, dependency validation and diff whitespace checks passed.

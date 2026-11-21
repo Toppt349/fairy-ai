@@ -187,6 +187,35 @@ class DesktopTests(unittest.TestCase):
         until(lambda: island.phase == 1)
         QCursor.setPos(away)
 
+    def test_island_voice_standby_and_busy_animation(self):
+        window = self.window()
+        island = window.island
+        dots = island.activity_dots
+        window.voice.set_state("armed")
+        self.assertEqual(island.summary.text(), window.t("idle"))
+        self.assertEqual(window.mic_status.text(), window.t("mic_armed"))
+        self.assertFalse(dots.isVisible())
+
+        for state in ("listening", "transcribing"):
+            window.voice.set_state(state)
+            self.assertTrue(dots.timer.isActive())
+        window.voice.set_state("armed")
+        island.set_state("waiting")
+        self.assertEqual(island.summary.text(), window.t("island_thinking"))
+        until(lambda: dots.step > 0)
+        island.set_state("streaming")
+        self.assertTrue(dots.timer.isActive())
+        island.hide()
+        self.assertFalse(dots.timer.isActive())
+        island.show()
+        self.assertTrue(dots.timer.isActive())
+        window.motion_enabled = False
+        island.sync()
+        self.assertTrue(dots.isVisible())
+        self.assertFalse(dots.timer.isActive())
+        island.set_state("complete")
+        self.assertFalse(dots.isVisible())
+
     def test_island_finished_reply_fits_and_preserves_code(self):
         window = self.window()
         island = window.island
@@ -358,7 +387,7 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         devices = os.environ["FAIRY_TEST_MICROPHONES"].split("|")
         self.assertGreaterEqual(len(devices), 2)
-        for device in devices:
+        for device in ("", *devices):
             self.store.set_preference("voice_device", device)
             window.voice.start(True)
             until(lambda: window.voice.state == "armed")

@@ -43,8 +43,10 @@ class Conversation:
             self.partial_job = None
         if self.job and self.job.cancel():
             self.job = None
-        self.endpoint = Endpointer(
-            window=0.36, ratio=0.75 if mode == "listening" else 0.7, vad_mode=1
+        self.endpoint = (
+            Endpointer(window=0.24, ratio=0.625, vad_mode=0)
+            if mode in ("armed", "speaking")
+            else Endpointer(window=0.36, ratio=0.75, vad_mode=1)
         )
         self.audio.clear()
         self.quiet_frames = 0

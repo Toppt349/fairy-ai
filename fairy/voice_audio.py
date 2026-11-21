@@ -27,7 +27,17 @@ def inputs():
 def open_input(device, callback):
     import sounddevice as sd
 
-    index = inputs()[device] if device else None
+    if device:
+        index = inputs()[device]
+    else:
+        index = next(
+            (
+                host["default_input_device"]
+                for host in sd.query_hostapis()
+                if host["name"] == "Windows WASAPI" and host["default_input_device"] >= 0
+            ),
+            None,
+        )
 
     def receive(data, frames, timing, status):
         callback(bytes(data) if frames == 480 and not status.input_overflow else None)
@@ -49,19 +59,40 @@ class Keyword:
     def __init__(self, sensitivity):
         from pocketsphinx import Decoder
 
-        threshold = {"low": 1e-20, "normal": 1e-26, "high": 1e-30}[sensitivity]
-        self.decoder = Decoder(keyphrase="fairy", kws_threshold=threshold, loglevel="ERROR")
+        threshold = {"low": 1e-23, "normal": 1e-29, "high": 1e-33}[sensitivity]
+        self.decoder = decoder = Decoder(
+            keyphrase="fairy", kws_threshold=threshold, loglevel="ERROR"
+        )
+        self.english_search = decoder.current_search()
+        decoder.add_word("fahree", "F AE R IY", False)
+        decoder.add_word("faylee", "F EH L IY", False)
+        self.variants = ("fahree", "faylee")
+        for name in self.variants:
+            decoder.add_keyphrase(name, name)
 
     def matches(self, pcm):
         # Only accept a name spoken on its own. Reject background sentences
         # even if the keyword spotter finds a similar-sounding syllable.
         if not 0.15 * RATE * 2 <= len(pcm) <= 1.8 * RATE * 2:
             return False
+        import numpy as np
+
+        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+        peak = np.abs(samples).max()
+        if peak < 90:
+            return False
+        # Keep quiet and loud microphones comparable without clipping peaks.
+        pcm = (samples * min(8, 14000 / peak)).astype("<i2").tobytes()
         decoder = self.decoder
-        decoder.start_utt()
-        decoder.process_raw(bytes(3200) + pcm + bytes(9600), False, True)
-        decoder.end_utt()
-        if decoder.hyp() is None:
+        candidates = []
+        for search in (self.english_search, *self.variants):
+            decoder.activate_search(search)
+            decoder.start_utt()
+            decoder.process_raw(bytes(3200) + pcm + bytes(9600), False, True)
+            decoder.end_utt()
+            if decoder.hyp():
+                candidates.extend((word.start_frame, word.end_frame) for word in decoder.seg())
+        if not candidates:
             return False
         from pocketsphinx import Decoder
 
@@ -75,18 +106,28 @@ class Keyword:
         name = hypothesis.hypstr.strip() if hypothesis else ""
         if name in {"fairy", "ferry", "faerie", "faye", "fay"}:
             return True
-        if name != "fairly":
+        if name in {"very", "free", "furry", "hello"} or len(name.split()) > 1:
             return False
-        # The final /li/ in "fairly" extends beyond the keyword alignment.
-        import numpy as np
 
-        samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
         blocks = samples[: len(samples) // 160 * 160].reshape(-1, 160)
-        voiced = np.flatnonzero(
-            np.sqrt(np.mean(blocks**2, axis=1)) > max(100, np.abs(samples).max() * 0.035)
+        voiced = np.flatnonzero(np.sqrt(np.mean(blocks**2, axis=1)) > max(35, peak * 0.065))
+        if not len(voiced):
+            return False
+        first, last = voiced[0] + 10, voiced[-1] + 10
+        # Permit an isolated pronunciation even when the English language
+        # model cannot spell it. A trailing syllable still disqualifies it.
+        if name in {"hey", "they"}:
+            # This is how the verifier sometimes spells the stressed Thai
+            # vowel. Require the quieter second syllable as well.
+            if last - first < 24:
+                return False
+            tail = 22
+        else:
+            tail = 7 if name == "fairly" else 13
+        return any(
+            start - first <= 13 and last - end <= tail and end - start >= 18
+            for start, end in candidates
         )
-        word = next(iter(decoder.seg()), None)
-        return bool(len(voiced) and word and voiced[-1] + 10 - word.end_frame <= 7)
 
 
 def speech_model():
