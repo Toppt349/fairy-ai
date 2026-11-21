@@ -6,6 +6,7 @@
 - Fairy checks the screen after every step, stops before risky steps (delete, pay, send, passwords), and reports only the steps it really ran.
 - An online model asks for its own consent before screen text leaves the PC.
 - The agent can click a screen point, drag and hover, for apps and videos that expose no buttons.
+- It uses each provider's native tool calling when available and falls back to plain JSON, and it can send a screenshot to models that accept images.
 
 ## 2026-11-21 — direct website shortcuts
 

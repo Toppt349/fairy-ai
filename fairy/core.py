@@ -107,6 +107,8 @@ class Message:
     content: str
     status: str = "complete"
     sources: tuple[tuple[str, str, str, str], ...] = ()
+    # JPEG screenshots for vision-capable models; never stored in history.
+    images: tuple[bytes, ...] = ()
 
 
 @dataclass(frozen=True)

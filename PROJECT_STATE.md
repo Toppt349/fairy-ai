@@ -15,6 +15,16 @@ Updated 2026-11-21. The native chat app, Island and mascot support optional on-d
 - Routing: a request that starts with a control verb and names a screen target (a UI word, an installed app or a known site) goes to the agent. Examples: "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "play something on Spotify". So does "คุมจอ: …". Questions ("…ได้ยังไง") and plain chat ("เปิดใจ", "หาวิธีทำอาหาร") stay in chat.
 - It needs the Windows-control permission. An online model also needs a separate consent that says window titles and screen text go to its host.
 
+**Screenshots and native tool calls (added after comparing with a desktop companion that already worked)**
+- Each turn Fairy first asks through the provider's own tool calling: OpenAI-compatible APIs (OpenAI, NVIDIA, Gemini, LM Studio), Claude and Ollama. If the server rejects tools or the model answers in text, it falls back to plain JSON for the rest of the turn. Both paths give the same action.
+- Screenshots go to the model only when it asks (`look`) or the screen exposes fewer than 3 controls. They are scaled to 1920 px wide and sent as JPEG. If the model or server refuses images, Fairy remembers and continues with text only.
+- The model can point at what it sees with `image:true` and image pixels. Fairy converts them to screen points, including secondary monitors, and applies the same risky-control check.
+- Live check with a synthetic image and three local models through LM Studio:
+  - `google/gemma-4-e4b` and `gemma-4-e2b-it`: native tool call accepted.
+  - `gemma-3-4b-it`: no native tool call; the text fallback was parsed.
+  - All three accepted the image, but none pointed at the red button correctly (it spans x 400-580, y 120-210). Small local models cannot aim from a screenshot yet, so ids from the control list stay the reliable path. Larger or online vision models were not tested because no cloud credentials were authorized for this.
+- Controlled tests cover the request format for OpenAI-style, Claude and Ollama, fallback on a 400 reply, image conversion on a second monitor, and a model that refuses images.
+
 **Honesty and safety**
 - "Done" is accepted only after at least one real step. The final message lists the steps Fairy actually ran and the window in front at the end.
 - Fairy stops and asks the user to act for:

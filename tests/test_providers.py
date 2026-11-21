@@ -242,3 +242,95 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             await api.models()
         self.assertEqual(error.exception.code, Failure.AUTH)
         self.assertNotIn("secret", str(error.exception))
+
+
+class VisionAndToolTests(unittest.IsolatedAsyncioTestCase):
+    SCHEMA = {"type": "object", "properties": {"do": {"type": "string"}}, "required": ["do"]}
+
+    def provider(self, kind, route):
+        endpoints = {
+            Provider.OPENAI: "https://api.openai.com/v1",
+            Provider.CLAUDE: "https://api.anthropic.com/v1",
+            Provider.OLLAMA: "http://127.0.0.1:11434",
+            Provider.LM_STUDIO: "http://127.0.0.1:1234/v1",
+        }
+        profile = Profile.checked(kind, endpoints[kind], "m")
+        secret = "" if kind in {Provider.OLLAMA, Provider.LM_STUDIO} else "k"
+        return ChatProvider(profile, secret, httpx.MockTransport(route))
+
+    async def act(self, api):
+        shot = Message("user", "look", images=(b"\xff\xd8jpeg",))
+        return await api.act([shot], system="sys", schema=self.SCHEMA, description="d")
+
+    async def test_openai_style_tool_call_and_image(self):
+        seen = {}
+
+        def route(request):
+            seen.update(json.loads(request.content))
+            message = {
+                "content": None,
+                "tool_calls": [{"function": {"name": "act", "arguments": '{"do":"click","id":2}'}}],
+            }
+            return httpx.Response(200, json={"choices": [{"message": message}]})
+
+        for kind in (Provider.OPENAI, Provider.LM_STUDIO):
+            api = self.provider(kind, route)
+            self.assertEqual(await self.act(api), ({"do": "click", "id": 2}, ""))
+            self.assertTrue(api.tools_ok)
+            self.assertEqual(seen["tool_choice"], "required")
+            self.assertEqual(seen["tools"][0]["function"]["parameters"], self.SCHEMA)
+            image = seen["messages"][1]["content"][1]
+            self.assertTrue(image["image_url"]["url"].startswith("data:image/jpeg;base64,"))
+
+    async def test_claude_and_ollama_formats(self):
+        def claude(request):
+            payload = json.loads(request.content)
+            self.assertEqual(payload["tool_choice"], {"type": "tool", "name": "act"})
+            self.assertEqual(payload["messages"][0]["content"][0]["type"], "image")
+            self.assertEqual(payload["system"], "sys")
+            return httpx.Response(
+                200, json={"content": [{"type": "tool_use", "input": {"do": "key", "keys": "tab"}}]}
+            )
+
+        self.assertEqual(
+            await self.act(self.provider(Provider.CLAUDE, claude)),
+            ({"do": "key", "keys": "tab"}, ""),
+        )
+
+        def ollama(request):
+            payload = json.loads(request.content)
+            self.assertEqual(request.url.path, "/api/chat")
+            self.assertEqual(len(payload["messages"][1]["images"]), 1)
+            call = {"function": {"name": "act", "arguments": {"do": "wait"}}}
+            return httpx.Response(200, json={"message": {"content": "", "tool_calls": [call]}})
+
+        self.assertEqual(
+            await self.act(self.provider(Provider.OLLAMA, ollama)), ({"do": "wait"}, "")
+        )
+
+    async def test_unsupported_tools_fall_back_without_raising(self):
+        calls = []
+
+        def refuses(request):
+            calls.append(request)
+            return httpx.Response(400, json={"error": "tools are not supported"})
+
+        api = self.provider(Provider.LM_STUDIO, refuses)
+        self.assertEqual(await self.act(api), (None, ""))
+        self.assertIs(api.tools_ok, False)
+
+        def text_only(request):
+            return httpx.Response(
+                200, json={"choices": [{"message": {"content": '{"do":"wait"}'}}]}
+            )
+
+        api = self.provider(Provider.LM_STUDIO, text_only)
+        self.assertEqual(await self.act(api), (None, '{"do":"wait"}'))
+        self.assertIs(api.tools_ok, False)
+
+        def broken(request):
+            return httpx.Response(401, json={})
+
+        with self.assertRaises(FairyError) as err:
+            await self.act(self.provider(Provider.OPENAI, broken))
+        self.assertEqual(err.exception.code, Failure.AUTH)

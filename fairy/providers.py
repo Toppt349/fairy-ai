@@ -1,3 +1,4 @@
+import base64
 import json
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
@@ -43,6 +44,9 @@ class ChatProvider:
         self.transport = transport
         self.persona = persona
         self.desktop_context = desktop_context
+        # None until tried: whether this model accepts images and native tool calls.
+        self.can_see: bool | None = None
+        self.tools_ok: bool | None = None
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
 
@@ -129,7 +133,7 @@ class ChatProvider:
             system = self.persona.instructions()
             if self.desktop_context:
                 system += "\n\n" + self.desktop_context
-        turns = [{"role": item.role, "content": item.content} for item in messages]
+        turns = self._turns(messages)
         payload = {"model": self.profile.model, "stream": True, "messages": turns}
         claude = self.profile.provider is Provider.CLAUDE
         if claude:
@@ -152,6 +156,106 @@ class ChatProvider:
                             yield content
         if not has_text:
             raise FairyError(Failure.EMPTY)
+
+    def _turns(self, messages: list[Message]) -> list[dict]:
+        """Chat turns in this provider's wire format, with any screenshots attached."""
+        turns = []
+        for item in messages:
+            if not item.images:
+                turns.append({"role": item.role, "content": item.content})
+                continue
+            pictures = [base64.b64encode(image).decode() for image in item.images]
+            if self.profile.provider is Provider.CLAUDE:
+                parts = [
+                    {
+                        "type": "image",
+                        "source": {"type": "base64", "media_type": "image/jpeg", "data": data},
+                    }
+                    for data in pictures
+                ] + [{"type": "text", "text": item.content}]
+                turns.append({"role": item.role, "content": parts})
+            elif self.ollama:
+                turns.append({"role": item.role, "content": item.content, "images": pictures})
+            else:
+                parts = [{"type": "text", "text": item.content}] + [
+                    {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + data}}
+                    for data in pictures
+                ]
+                turns.append({"role": item.role, "content": parts})
+        return turns
+
+    async def act(
+        self, messages: list[Message], *, system: str, schema: dict, description: str
+    ) -> tuple[dict | None, str]:
+        """Ask for one action through the provider's native tool calling.
+
+        Returns (arguments, text). arguments is None when the model or server does not do
+        tool calls, in which case later turns should use plain streamed JSON instead.
+        """
+        if not self.profile.model:
+            raise FairyError(Failure.MODEL)
+        turns = self._turns(messages)
+        claude = self.profile.provider is Provider.CLAUDE
+        if claude:
+            payload = {
+                "model": self.profile.model,
+                "max_tokens": 1024,
+                "system": system,
+                "messages": turns,
+                "tools": [{"name": "act", "description": description, "input_schema": schema}],
+                "tool_choice": {"type": "tool", "name": "act"},
+            }
+            path = "messages"
+        else:
+            turns.insert(0, {"role": "system", "content": system})
+            tool = {
+                "type": "function",
+                "function": {"name": "act", "description": description, "parameters": schema},
+            }
+            payload = {
+                "model": self.profile.model,
+                "stream": False,
+                "messages": turns,
+                "tools": [tool],
+            }
+            if not self.ollama:
+                payload["tool_choice"] = "required"
+            path = "api/chat" if self.ollama else "chat/completions"
+            if self.profile.provider is Provider.GEMINI:
+                path = "openai/chat/completions"
+        with safe_errors():
+            async with self.client(120) as client:
+                response = await client.post(path, json=payload)
+                if response.status_code in {400, 404, 405, 422, 501}:
+                    self.tools_ok = False
+                    return None, ""
+                response.raise_for_status()
+                data = response.json()
+        call, text = self._tool_call(data, claude)
+        self.tools_ok = call is not None
+        return call, text
+
+    def _tool_call(self, data: dict, claude: bool) -> tuple[dict | None, str]:
+        try:
+            if claude:
+                text = ""
+                for block in data.get("content", []):
+                    if block.get("type") == "tool_use" and isinstance(block.get("input"), dict):
+                        return block["input"], ""
+                    if block.get("type") == "text":
+                        text += block.get("text", "")
+                return None, text
+            message = data["message"] if self.ollama else data["choices"][0]["message"]
+            text = message.get("content") or ""
+            for call in message.get("tool_calls") or []:
+                arguments = call["function"]["arguments"]
+                if isinstance(arguments, str):
+                    arguments = json.loads(arguments)
+                if isinstance(arguments, dict):
+                    return arguments, text
+            return None, text
+        except (ValueError, TypeError, KeyError, IndexError, AttributeError):
+            return None, ""
 
     async def _claude_events(self, response: httpx.Response) -> AsyncIterator[str]:
         stop_reason = None

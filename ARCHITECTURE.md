@@ -57,7 +57,7 @@ Only named tools and app targets in the adapter can be called. Web evidence and 
 
 `agent.py` handles free-form screen requests for any chat provider. It does not depend on native tool calling.
 - Each turn the model gets a compact view built from Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements of the front window. It replies with one JSON action; Fairy executes it and observes again.
-- `ChatProvider.stream` accepts a system prompt override, so the loop does not inherit the chat persona.
+- `ChatProvider.stream` accepts a system prompt override, so the loop does not inherit the chat persona. `ChatProvider.act` asks for one action through native tool calling (OpenAI-style `tools`, Claude `tool_use`, Ollama tools) and reports when the server does not support it. `Message.images` carries JPEG screenshots in each provider's format; they are never stored. `vision.py` shrinks a Windows-MCP screenshot to a small JPEG.
 - The loop refuses risky clicks, secret fields and dangerous shortcuts, rejects non-public URLs, and stops on repeats, bad replies, the step cap and the time cap. The ownership check and pause run before every input.
 - The final text is built by Fairy from the executed steps and the front window, not from the model's claim.
 

@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from .apps import installed, resolve
 from .apps import launch as launch_app
-from .core import Message
+from .core import FairyError, Message
 from .desktop_control import (
     Command,
     ControlError,
@@ -25,12 +25,43 @@ from .desktop_control import (
     snapshot_text,
 )
 from .research import public_url
+from .vision import screenshot_jpeg
 
 MAX_STEPS = 14
 MAX_ELEMENTS = 50
 MODEL_TIMEOUT = 120
 TOTAL_TIMEOUT = 420
 SETTLE = 0.9
+
+ACTIONS = ("open_app open_url switch click type key scroll drag hover look wait done stuck").split()
+TOOL_DESCRIPTION = (
+    "Take exactly one step on the Windows PC, or finish with done / stuck. "
+    "Use ids from the latest Elements list."
+)
+ACT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "do": {"type": "string", "enum": ACTIONS},
+        "name": {"type": "string"},
+        "url": {"type": "string"},
+        "id": {"type": "integer"},
+        "x": {"type": "integer"},
+        "y": {"type": "integer"},
+        "image": {"type": "boolean"},
+        "from": {"type": "array", "items": {"type": "integer"}},
+        "to": {"type": "array", "items": {"type": "integer"}},
+        "text": {"type": "string"},
+        "enter": {"type": "boolean"},
+        "clear": {"type": "boolean"},
+        "double": {"type": "boolean"},
+        "right": {"type": "boolean"},
+        "keys": {"type": "string"},
+        "dir": {"type": "string", "enum": ["up", "down", "left", "right"]},
+        "seconds": {"type": "number"},
+        "say": {"type": "string"},
+    },
+    "required": ["do"],
+}
 
 SYSTEM = """You control a Windows PC for the user. You see the screen as text and reply with ONE JSON object per turn, nothing else.
 
@@ -45,12 +76,14 @@ Actions:
 {"do":"drag","from":[300,400],"to":[700,400]}       drag with the mouse between two screen points
 {"do":"hover","id":3}                               move the mouse over element 3 (or give x and y)
 {"do":"scroll","dir":"down","id":4}                 scroll up/down/left/right (id optional)
+{"do":"look"}                                       attach a screenshot to the next screen (only if you can see images)
 {"do":"wait","seconds":2}                           wait for a page or app to load
 {"do":"done","say":"short message to the user"}     the goal is reached AND you can see it on screen
 {"do":"stuck","say":"why you cannot continue"}      you cannot do it or need the user's help
 
 Rules:
 - Use ids from the latest "Elements" list (they change every turn). Use x,y only when nothing in the list fits; they must lie inside the Screen size shown. Each element shows its position as @x,y.
+- When a screenshot is attached, you may point at what you see with "image":true and x,y in IMAGE pixels, e.g. {"do":"click","image":true,"x":412,"y":230}. Otherwise use ids or screen x,y.
 - Do one small step, then look at the new screen. Never claim success before you see it.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
 - Never delete, buy, pay, send messages, change settings or enter passwords. Reply stuck instead.
@@ -243,10 +276,34 @@ class Agent:
         self.launcher = launcher or launch_app
         self.log = []
         self.bounds = []
+        self.look = False
+        self.shot = None
 
-    async def ask(self, messages):
+    async def ask(self, history):
+        messages = [Message(role, text, images=tuple(pictures)) for role, text, pictures in history]
+        try:
+            return await self.request(messages)
+        except FairyError:
+            if not any(message.images for message in messages):
+                raise
+            # The model or server rejected the screenshot: remember it and retry as text.
+            self.provider.can_see = False
+            plain = [Message(m.role, m.content) for m in messages]
+            return await self.request(plain)
+
+    async def request(self, messages):
+        act = getattr(self.provider, "act", None)
+        if act is not None and getattr(self.provider, "tools_ok", None) is not False:
+            async with asyncio.timeout(MODEL_TIMEOUT):
+                call, text = await act(
+                    messages, system=SYSTEM, schema=ACT_SCHEMA, description=TOOL_DESCRIPTION
+                )
+            if call is not None:
+                return json.dumps(call, ensure_ascii=False)
+            if parse_action(text) is not None:
+                return text
         parts, size = [], 0
-        stream = self.provider.stream([Message(*item) for item in messages], system=SYSTEM)
+        stream = self.provider.stream(messages, system=SYSTEM)
         try:
             async with asyncio.timeout(MODEL_TIMEOUT):
                 async for chunk in stream:
@@ -287,15 +344,22 @@ class Agent:
                 state = describe(front, others, elements, self.bounds)
                 # Only the newest screen is kept in full; older ones would crowd a small model.
                 for turn in history:
+                    turn[2] = ()
                     if turn[0] == "user" and turn[1].startswith(("Screen:", "Goal:")):
                         head = f"Goal: {self.goal}\n\n" if turn[1].startswith("Goal:") else ""
                         turn[1] = head + "Screen: (earlier, omitted)"
+                pictures = await self.look_at_screen(mcp, len(elements))
+                if pictures:
+                    state += (
+                        f"\nA screenshot of the whole screen is attached ({self.shot[3]}x{self.shot[4]} px). "
+                        'Point with "image":true and x,y in image pixels.'
+                    )
                 prompt = (
                     f"Goal: {self.goal}\n\nScreen:\n{state}\n\nReply with one JSON action."
                     if not history
                     else f"Screen:\n{state}\n\nReply with one JSON action."
                 )
-                history.append(["user", prompt])
+                history.append(["user", prompt, pictures])
                 self.notify("desktop_agent_thinking")
                 reply = await self.ask(history)
                 step = parse_action(reply)
@@ -303,21 +367,22 @@ class Agent:
                     bad += 1
                     if bad >= 3:
                         raise DesktopError("desktop_agent_bad_reply", self.report())
-                    history.append(["assistant", reply[:300]])
+                    history.append(["assistant", reply[:300], ()])
                     history.append(
                         [
                             "user",
                             'Not valid. Reply with exactly one JSON object like {"do":"click","id":1}.',
+                            (),
                         ]
                     )
                     continue
-                history.append(["assistant", json.dumps(step, ensure_ascii=False)[:400]])
+                history.append(["assistant", json.dumps(step, ensure_ascii=False)[:400], ()])
                 kind = step["do"]
                 say = str(step.get("say") or "").strip()[:600]
                 if kind == "done":
                     if not self.log:
                         history.append(
-                            ["user", "You have not done anything yet. Take a step first."]
+                            ["user", "You have not done anything yet. Take a step first.", ()]
                         )
                         continue
                     return "desktop_agent_done", "\n\n".join(
@@ -340,11 +405,61 @@ class Agent:
                     raise DesktopError(
                         "desktop_agent_stuck", self.report("Fairy หยุดเพราะโมเดลทำขั้นเดิมซ้ำ ๆ")
                     )
+                if kind == "look":
+                    if getattr(self.provider, "can_see", None) is False:
+                        note = "This model cannot see images. Use the Elements list."
+                    else:
+                        self.look = True
+                        note = "A screenshot will be attached to the next screen."
+                    history.append(["user", f"Result: {note}", ()])
+                    continue
                 outcome = await self.act(mcp, step, elements, front)
                 self.log.append(label(step, elements))
-                history.append(["user", f"Result: {outcome}"])
+                history.append(["user", f"Result: {outcome}", ()])
                 await asyncio.sleep(SETTLE)
             raise DesktopError("desktop_agent_limit", self.report())
+
+    async def look_at_screen(self, mcp, count):
+        """A screenshot when the model asked for one or the screen shows too few controls."""
+        wanted = self.look or count < 3
+        self.look = False
+        self.shot = None
+        if not wanted or getattr(self.provider, "can_see", None) is False or not self.bounds:
+            return ()
+        try:
+            found = screenshot_jpeg(await mcp.call("Screenshot", use_annotation=False))
+        except (DesktopError, OSError, ValueError, KeyError, TypeError):
+            return ()
+        if found is None:
+            return ()
+        data, width, height = found
+        left = min(b[0] for b in self.bounds)
+        top = min(b[1] for b in self.bounds)
+        span = max(b[2] for b in self.bounds) - left
+        self.shot = (left, top, span / width, width, height)
+        return (data,)
+
+    def screen_coords(self, step):
+        """The step with image-pixel points converted to screen points, or None."""
+        if self.shot is None:
+            return None
+        left, top, scale, *_ = self.shot
+
+        def point(value):
+            ok = isinstance(value, (list, tuple)) and len(value) == 2
+            return [round(left + value[0] * scale), round(top + value[1] * scale)] if ok else value
+
+        step = dict(step)
+        if "x" in step and "y" in step:
+            try:
+                step["x"], step["y"] = point([step["x"], step["y"]])
+            except TypeError:
+                return None
+        for name in ("from", "to"):
+            if name in step:
+                step[name] = point(step[name])
+        step["image"] = False
+        return step
 
     def check_target(self, where, elements, item):
         """Stop before a click or drag that lands on a risky or secret control."""
@@ -367,6 +482,10 @@ class Agent:
     async def act(self, mcp, step, elements, front):
         kind = step["do"]
         item = pick(step, elements)
+        if step.get("image") is True and kind in {"click", "hover", "drag"}:
+            step = self.screen_coords(step)
+            if step is None:
+                return "No screenshot is attached; use an id or screen x,y"
         self.notify("desktop_acting")
         if kind == "open_app":
             apps = await asyncio.to_thread(installed.get, 10.0)

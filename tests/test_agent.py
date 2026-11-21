@@ -1,9 +1,11 @@
 import asyncio
+import base64
 import unittest
 from contextlib import asynccontextmanager
 
 from fairy import agent
 from fairy.agent import Agent, parse_action, screen_state
+from fairy.core import Failure, FairyError
 from fairy.desktop_control import DesktopError
 
 SNAPSHOT = """Visible Displays: 0:DISPLAY1 (0,0,1920,1080) primary
@@ -220,6 +222,128 @@ class AgentTests(unittest.TestCase):
         )
         self.assertEqual(key, "desktop_agent_done")
         self.assertEqual(desktop.actions(), [("Shortcut", {"shortcut": "ctrl+l"})])
+
+
+def png_result():
+    from PySide6.QtCore import QBuffer, QIODevice
+    from PySide6.QtGui import QColor, QImage
+
+    image = QImage(400, 100, QImage.Format.Format_RGB32)
+    image.fill(QColor("white"))
+    buffer = QBuffer()
+    buffer.open(QIODevice.OpenModeFlag.WriteOnly)
+    image.save(buffer, "PNG")
+    data = base64.b64encode(bytes(buffer.data())).decode()
+    return {"content": [{"type": "image", "mimeType": "image/png", "data": data}]}
+
+
+class SeeingDesktop(FakeDesktop):
+    async def call(self, tool, **args):
+        if tool == "Screenshot":
+            self.calls.append((tool, args))
+            return png_result()
+        return await super().call(tool, **args)
+
+
+class NativeModel:
+    """Answers through native tool calls; counts screenshots; may refuse them."""
+
+    def __init__(self, *calls, sees=True):
+        self.calls = list(calls)
+        self.sees = sees
+        self.tools_ok = None
+        self.can_see = None
+        self.images = []
+
+    async def act(self, messages, *, system, schema, description):
+        count = sum(len(m.images) for m in messages)
+        self.images.append(count)
+        if count and not self.sees:
+            raise FairyError(Failure.UNAVAILABLE)
+        self.tools_ok = True
+        return self.calls.pop(0), ""
+
+
+class VisionAndNativeToolTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control)
+        agent.SETTLE = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(lambda: setattr(agent, "SETTLE", self.saved[0]))
+        self.addCleanup(lambda: setattr(agent, "initial_control", self.saved[1]))
+
+    def test_native_tool_calls_drive_the_loop(self):
+        model = NativeModel({"do": "click", "id": 2}, {"do": "done", "say": "เสร็จ"})
+        desktop, (key, _) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [("Click", {"loc": [1200, 115], "clicks": 1})])
+        # Plenty of controls on screen, so no screenshot was taken or sent.
+        self.assertEqual(model.images, [0, 0])
+        self.assertNotIn("Screenshot", [c[0] for c in desktop.calls])
+
+    def test_text_reply_with_json_is_used_when_the_model_skips_the_tool(self):
+        class Chatty(NativeModel):
+            async def act(self, messages, *, system, schema, description):
+                self.tools_ok = False
+                return None, 'Sure: {"do":"key","keys":"tab"}'
+
+            async def stream(self, messages, *, system=None):
+                yield '{"do":"done","say":"ok"}'
+
+        model = Chatty()
+        desktop, (key, _) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [("Shortcut", {"shortcut": "tab"})])
+
+    def test_screenshot_goes_to_the_model_when_asked_and_points_use_image_pixels(self):
+        model = NativeModel(
+            {"do": "look"},
+            {"do": "click", "image": True, "x": 100, "y": 50, "double": True},
+            {"do": "done", "say": "ok"},
+        )
+        desktop, (key, text) = drive(model, SeeingDesktop())
+        self.assertEqual(key, "desktop_agent_done")
+        # Turn 1: no picture. Turn 2: attached after "look". Turn 3: dropped again.
+        self.assertEqual(model.images, [0, 1, 0])
+        # 400 px wide image of a 1920 px wide screen: factor 4.8, origin 0,0.
+        self.assertEqual(desktop.actions()[-1], ("Click", {"loc": [480, 240], "clicks": 2}))
+        self.assertIn("Screenshot", [c[0] for c in desktop.calls])
+
+    def test_sparse_screens_attach_a_screenshot_and_blind_models_retry_as_text(self):
+        class Sparse(SeeingDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot":
+                    text = result["content"][0]["text"]
+                    keep = text.partition("UI Tree:")[0] + "UI Tree:\n    desktop\n"
+                    return content(keep)
+                return result
+
+        seeing = NativeModel({"do": "done", "say": "x"}, {"do": "stuck", "say": "y"})
+        with self.assertRaises(DesktopError):
+            drive(seeing, Sparse())
+        self.assertEqual(seeing.images[0], 1)
+
+        blind = NativeModel({"do": "key", "keys": "tab"}, {"do": "done", "say": "ok"}, sees=False)
+        desktop, (key, _) = drive(blind, Sparse())
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertIs(blind.can_see, False)
+        # After the first refusal no more pictures are even taken.
+        self.assertEqual(sum(c[0] == "Screenshot" for c in desktop.calls), 1)
+
+    def test_image_points_without_a_screenshot_are_refused(self):
+        model = NativeModel(
+            {"do": "click", "image": True, "x": 1, "y": 1},
+            {"do": "key", "keys": "tab"},
+            {"do": "done"},
+        )
+        desktop, (key, _) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [("Shortcut", {"shortcut": "tab"})])
 
 
 if __name__ == "__main__":
