@@ -62,7 +62,7 @@ class RequestWorker(QThread):
 INTENT_SYSTEM = """You decide what a user wants from a desktop assistant. The user's message is in Thai or English.
 Answer with exactly one word.
 CONTROL = the user asks the assistant to DO something on their own Windows PC right now: open or close an app or website, search in a browser, play or find a video or song, click, type, scroll, switch windows, change the volume or a setting on screen.
-CHAT = anything else: questions, explanations, advice, writing, code help, opinions, small talk, or asking how to do something.
+CHAT = anything else: questions, explanations, advice, writing, code help, opinions, small talk, or asking how to do something. Asking for information, prices, news or facts is CHAT even when the user says "search" or "look up": the assistant looks it up on the web itself and answers in the chat. It is CONTROL only when the user wants a window opened or something done in an app or browser they can see.
 Examples:
 "อยากฟังเพลงเศร้า ๆ หน่อย" -> CONTROL
 "ขอดูคลิปแมวใน youtube ให้หน่อย" -> CONTROL
@@ -70,7 +70,11 @@ Examples:
 "ช่วยอธิบายว่า API คืออะไร" -> CHAT
 "ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน" -> CHAT
 "can you play some lofi on youtube" -> CONTROL
-"how do I open the task manager" -> CHAT"""
+"how do I open the task manager" -> CHAT
+"ช่วยหาข้อมูลราคา RTX 5090 หน่อย" -> CHAT
+"ค้นหาข่าววันนี้ให้หน่อย" -> CHAT
+"เปิด google แล้วค้นหาราคา RTX 5090" -> CONTROL
+"ค้นหา lofi ใน youtube ให้หน่อย" -> CONTROL"""
 
 
 class ChatWorker(RequestWorker):

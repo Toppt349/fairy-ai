@@ -133,3 +133,91 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
                 await task
         self.assertTrue(left.is_set())
         self.assertFalse(engine.cache)
+
+
+class KeylessSearchTests(unittest.IsolatedAsyncioTestCase):
+    PAGE = """<html><body>
+    <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa%3Fx%3D1&amp;rut=abc">One</a>
+    <a class="badge result__a" href="https://duckduckgo.com/y.js?ad_provider=bing">Ad</a>
+    <a class="result__a" href="https://example.net/b">Two</a>
+    <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa%3Fx%3D1">Again</a>
+    <a class="other" href="https://example.com/not-a-result">No</a>
+    </body></html>"""
+
+    def test_asking_to_look_something_up_is_enough_to_search(self):
+        cases = (
+            ("ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย", "auto", "search"),
+            ("ค้นหาราคาการ์ดจอให้หน่อย", "auto", "search"),
+            ("please look up the Python release date", "auto", "search"),
+            ("ใครเป็นผู้กำกับเรื่องนี้", "auto", "classify"),
+            ("ราคาการ์ดจอเท่าไหร่", "auto", "search"),
+            ("ช่วยหาข้อมูลเรื่องกาแฟหน่อย", "offline", "skip"),
+            ("ช่วยหาข้อมูล password ของฉัน", "auto", "skip"),
+        )
+        for prompt, mode, expected in cases:
+            with self.subTest(prompt=prompt):
+                self.assertEqual(decide(prompt, mode), expected)
+
+    async def test_duckduckgo_needs_no_key_and_returns_clean_result_links(self):
+        from fairy.research import duckduckgo
+
+        seen = {}
+
+        def transport(request):
+            seen["form"] = dict(item.split("=", 1) for item in request.content.decode().split("&"))
+            seen["agent"] = request.headers["user-agent"]
+            return httpx.Response(
+                200, text=self.PAGE, headers={"content-type": "text/html; charset=UTF-8"}
+            )
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(transport)) as client:
+            urls = await duckduckgo(client, "ราคา การ์ดจอ", True, True)
+        self.assertEqual(urls, ["https://example.org/a?x=1", "https://example.net/b"])
+        self.assertEqual(seen["form"]["kl"], "th-th")
+        self.assertEqual(seen["form"]["df"], "y")
+        self.assertIn("Mozilla", seen["agent"])
+
+        def refuses(request):
+            return httpx.Response(200, text="{}", headers={"content-type": "application/json"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(refuses)) as client:
+            with self.assertRaises(ValueError):
+                await duckduckgo(client, "q", True, False)
+
+    async def test_a_plain_install_with_no_keys_still_searches_the_web(self):
+        real_client = httpx.AsyncClient
+        posts = []
+
+        def transport(request):
+            posts.append(request.url.host)
+            return httpx.Response(200, text=self.PAGE, headers={"content-type": "text/html"})
+
+        def fake_client(**kwargs):
+            return real_client(transport=httpx.MockTransport(transport), **kwargs)
+
+        async def page(url):
+            return Source(url, url, "Details about " + url)
+
+        status = []
+        with (
+            patch("fairy.research.httpx.AsyncClient", fake_client),
+            patch("fairy.research.read_public", side_effect=page),
+        ):
+            sources = await Research().run("ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย", "auto", status.append)
+        self.assertEqual(posts, ["html.duckduckgo.com"])
+        self.assertEqual(
+            {source.url for source in sources},
+            {"https://example.org/a?x=1", "https://example.net/b"},
+        )
+        self.assertIn("web_search", status)
+        self.assertIn("web_read", status)
+
+    def test_the_model_is_told_todays_date_so_it_need_not_search_for_it(self):
+        from datetime import datetime, timedelta, timezone
+
+        from fairy.persona import clock_note
+
+        moment = datetime(2026, 11, 21, 23, 58, tzinfo=timezone(timedelta(hours=7)))
+        note = clock_note(moment)
+        self.assertIn("Saturday 21 November 2026, 23:58", note)
+        self.assertIn("UTC+0700", note)

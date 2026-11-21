@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — web search with no keys
+
+- Fairy can now search the web without any account or key (DuckDuckGo), and searches when you ask it to look something up. Keys or a SearXNG address in Settings are still used first.
+- Fairy knows today's date and time from your PC.
+
 ## 2026-11-21 — the microphone goes back to waiting
 
 - After you say the name and Fairy answers, the microphone goes back to waiting for the name instead of staying open.

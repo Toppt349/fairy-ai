@@ -59,6 +59,7 @@ from .island import FairyIsland
 from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .model_browser import ModelBrowser
+from .persona import clock_note
 from .providers import ChatProvider
 from .reply_sound import play_reply_sound
 from .research import KEY_PROFILES, Research, decide
@@ -1244,7 +1245,9 @@ class MainWindow(QWidget):
             desktop_context=model_capabilities(
                 control=self.store.preference("desktop_control") == "1",
                 launch=self.store.preference("desktop_launch") == "1",
-            ),
+            )
+            + "\n\n"
+            + clock_note(),
         )
         if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
             if quick_prompt is not None:

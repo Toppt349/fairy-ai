@@ -2,6 +2,22 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Web search without keys (2026-11-21, Claude Code)
+
+**Reported.** Fairy seemed never to search the internet.
+
+**Cause.** The user's settings were right (Auto mode, consent on, 30 s budget), but no general search engine was configured: the search step used only a SearXNG address or a Brave or Tavily key, and there were none. The only fallback was a Wikipedia lookup, so questions about prices, news or the date ended with "I cannot verify this yet". The search trigger also missed plain requests such as "ช่วยหาข้อมูล…".
+
+**Fix**
+- DuckDuckGo's plain HTML results are now the last search tool and need no account. A configured SearXNG, Brave or Tavily is still used first. Result links are cleaned of redirects and ads, and every page still goes through the public-URL, robots and size checks before it is read.
+- Phrases such as "ช่วยหาข้อมูล…", "ค้นหา…", "look up" and "google" now trigger a search directly. Who, when, where and how-much questions go to the existing model check that decides whether evidence is needed.
+- When a message asks for facts or prices, the intent check treats "search" as chat, so Fairy looks it up and answers. "เปิด google แล้วค้นหา…" still opens the browser.
+- The model is told today's date and time from the PC, so "วันนี้วันที่เท่าไหร่" needs no search.
+- Live check with no keys: four queries, three returned one or two sources in 2.5-4 s with Thai results; a question about the prime minister returned none. In the real chat window with `gemma-3-4b-it`, "ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย" and "วันนี้วันที่เท่าไหร่" each finished in 9-19 s, cited sources [1] and [2], and saved the sources with the reply.
+- Controlled tests cover the search policy, link cleaning, the form sent, a plain install with no keys, and the date note.
+
+**Limits.** DuckDuckGo may rate-limit or change its page; Fairy then falls back as before and says it cannot verify. A key or a SearXNG instance in Settings is more reliable. Search queries go to DuckDuckGo only when the user has allowed web search and the message passes the existing privacy filter.
+
 ## The microphone goes back to waiting (2026-11-21, Claude Code)
 
 **Reported.** After saying the name, asking and hearing the answer, the microphone stayed open, and wind or noise was typed into the chat on its own. The user wants everything to return to normal until the name is said again.

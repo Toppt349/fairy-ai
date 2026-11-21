@@ -75,3 +75,14 @@ class Persona:
                 CARE_AND_VERIFICATION,
             )
         )
+
+
+def clock_note(now=None):
+    """Today's date and time from this PC, so a question like "วันนี้วันที่เท่าไหร่" needs no search."""
+    from datetime import datetime
+
+    now = now or datetime.now().astimezone()
+    return (
+        f"Current local date and time on the user's PC: {now:%A} {now:%d %B %Y}, {now:%H:%M} "
+        f"(UTC{now:%z}). Use it for questions about today's date, the day of the week or the time."
+    )

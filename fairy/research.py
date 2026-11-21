@@ -6,9 +6,10 @@ import json
 import re
 from dataclasses import asdict, dataclass
 from datetime import date
+from html import unescape
 from html.parser import HTMLParser
 from time import monotonic
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -40,6 +41,11 @@ PRIVATE = re.compile(
     r"รหัสผ่าน|เลขบัตร|ข้อมูลส่วนตัว|[A-Z]:\\|\\\\|\b\d{9,}\b",
     re.I,
 )
+# Plainly asking Fairy to look something up on the web.
+ASKS_TO_SEARCH = re.compile(
+    r"ค้นหา|ค้นข้อมูล|หาข้อมูล|สืบค้น|เสิร์ช|ช่วยหา|ลองหา|หาให้|\b(?:search|look up|look it up|google|find out)\b",
+    re.I,
+)
 GITHUB_REPO = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)(?=$|[/\s?#])", re.I | re.ASCII)
 OFFICIAL_RELEASE_REPOS = {"ollama": "ollama/ollama", "llama.cpp": "ggml-org/llama.cpp"}
 RELEASE_REQUEST = re.compile(r"release|version|รุ่น|เวอร์ชัน", re.I)
@@ -50,9 +56,16 @@ def decide(prompt, mode):
         return "skip"
     if SIMPLE.search(prompt.strip()):
         return "skip"
-    if mode in ("verify", "deep") or FRESH.search(prompt) or "https://" in prompt:
+    if mode in ("verify", "deep") or FRESH.search(prompt) or ASKS_TO_SEARCH.search(prompt):
         return "search"
-    if re.search(r"\?|คืออะไร|ยังไง|อย่างไร|ทำไม|\b(what|why|how|who|which)\b", prompt, re.I):
+    if "https://" in prompt:
+        return "search"
+    if re.search(
+        r"\?|คืออะไร|ยังไง|อย่างไร|ทำไม|ใคร|เมื่อไร|เมื่อไหร่|ที่ไหน|เท่าไร|เท่าไหร่|กี่|"
+        r"\b(what|why|how|who|which|when|where)\b",
+        prompt,
+        re.I,
+    ):
         return "classify"
     return "skip"
 
@@ -270,6 +283,43 @@ async def searxng(client, query, endpoint, fresh):
     return [item.get("url") for item in data.get("results", [])[:8] if isinstance(item, dict)]
 
 
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) FairyAI-Research/0.1"
+RESULT_ANCHOR = re.compile(r"<a\b[^>]*\bclass=\"[^\"]*\bresult__a\b[^\"]*\"[^>]*>", re.I)
+HREF = re.compile(r"\bhref=\"([^\"]+)\"", re.I)
+
+
+async def duckduckgo(client, query, _configuration, fresh):
+    """General web results with no account or key, from DuckDuckGo's plain HTML page."""
+    form = {"q": query, "kl": "th-th" if re.search(r"[ก-๙]", query) else "wt-wt"}
+    if fresh:
+        form["df"] = "y"
+    page = await bounded(
+        client,
+        "POST",
+        "https://html.duckduckgo.com/html/",
+        kinds={"text/html"},
+        limit=400_000,
+        data=form,
+        headers={"User-Agent": BROWSER_UA},
+    )
+    found = []
+    for anchor in RESULT_ANCHOR.findall(page):
+        href = HREF.search(anchor)
+        if not href:
+            continue
+        address = unescape(href[1])
+        if address.startswith("//"):
+            address = "https:" + address
+        target = parse_qs(urlsplit(address).query).get("uddg")
+        address = target[0] if target else address
+        host = urlsplit(address).hostname or ""
+        # Skip the search engine's own links and its ads.
+        if host.endswith("duckduckgo.com") or address in found:
+            continue
+        found.append(address)
+    return found[:8]
+
+
 SEARCH_TOOLS = {"brave": brave, "tavily": tavily}
 
 
@@ -431,9 +481,13 @@ class Research:
                     queries.append(
                         f"{query} official sources {date.today().year if fresh else ''}".strip()
                     )
-                tools = [("searxng", searxng, self.searx)] + [
-                    (name, search, self.keys.get(name)) for name, search in SEARCH_TOOLS.items()
-                ]
+                # Keyed engines and a configured SearXNG come first; DuckDuckGo needs nothing, so
+                # a plain install can still search the web.
+                tools = (
+                    [("searxng", searxng, self.searx)]
+                    + [(name, search, self.keys.get(name)) for name, search in SEARCH_TOOLS.items()]
+                    + [("duckduckgo", duckduckgo, True)]
+                )
                 for search_query in queries:
                     for name, search, configuration in tools:
                         if len(sources) >= target:
