@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — aiming grid, zoom, batches
+
+- Screenshots carry a labelled grid so the model can point at a cell, and can zoom into one to aim precisely.
+- The model can send several certain steps at once, so simple tasks finish faster.
+
 ## 2026-11-21 — natural requests, free mouse
 
 - You no longer have to say "คุมจอ". If a message sounds like a request but matches no known pattern, the chat model decides from context whether to act on the screen or just answer. An online model asks you to confirm first.

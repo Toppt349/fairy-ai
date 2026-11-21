@@ -2,6 +2,13 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Aiming grid, zoom and batches (2026-11-21, Claude Code)
+
+- Every screenshot sent to the model has a labelled grid (columns A-J, rows 1-N, near-square cells). The model points with a cell ("click the centre of C4") instead of guessing pixels. A `zoom` step captures that cell enlarged (Windows-MCP `region`, enlarged to 640 px wide, with its own grid) so the model can aim again inside it. Points map back to the screen for zoomed images too.
+- A `batch` step lets the model send up to 6 certain steps in one reply, for example click a search box, type, press Enter. Only the first step may point; later steps are type (at the last click), key, scroll, wait, open_app, open_url or switch. Risky-control checks, bounds, takeover checks and the pointer effects run on every step. The loop looks at the screen once at the end instead of after each step.
+- Controlled tests cover cell maths, the grid drawing, zoom regions and mapping, batches and their limits. A rendered grid on a synthetic 1920 x 1080 screen was checked by eye.
+- Not measured live: whether the grid makes the small local models aim better. The earlier synthetic test missed the target with all three; the grid was not re-run on them because that would be a long model run.
+
 ## Natural requests and a free mouse (2026-11-21, Claude Code)
 
 **The user asked** why they must say "ควบคุมจอ" every time, and to let the model understand from context that a sentence is a request.

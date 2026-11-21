@@ -3,10 +3,14 @@ import base64
 import unittest
 from contextlib import asynccontextmanager
 
+from PySide6.QtWidgets import QApplication
+
 from fairy import agent
 from fairy.agent import Agent, parse_action, screen_state
 from fairy.core import Failure, FairyError
 from fairy.desktop_control import DesktopError
+
+QApplication.instance() or QApplication([])  # Grid labels need Qt's font database
 
 SNAPSHOT = """Visible Displays: 0:DISPLAY1 (0,0,1920,1080) primary
 
@@ -502,6 +506,133 @@ class DisplayAndPointerTests(unittest.TestCase):
         desktop = FakeDesktop()
         self.run_agent(FakeModel('{"do":"click","id":2}', '{"do":"done"}'), desktop)
         self.assertEqual(desktop.actions(), [("Click", {"loc": [1200, 115], "clicks": 1})])
+
+
+class AimingAndBatchTests(unittest.TestCase):
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control, agent.GLIDE, agent.SUBSTEP)
+        agent.SETTLE = agent.GLIDE = agent.SUBSTEP = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(self.restore)
+
+    def restore(self):
+        agent.SETTLE, agent.initial_control, agent.GLIDE, agent.SUBSTEP = self.saved
+
+    def test_grid_cells_map_to_image_boxes_and_bad_cells_are_refused(self):
+        from fairy.vision import cell_box, grid_size
+
+        self.assertEqual(grid_size(1920, 1080), (10, 6))
+        self.assertEqual(grid_size(400, 100), (6, 2))
+        self.assertEqual(cell_box("A1", 1920, 1080), (0, 0, 192, 180))
+        self.assertEqual(cell_box(" j6 ", 1920, 1080), (1728, 900, 1920, 1080))
+        for bad in ("K1", "A7", "A0", "AA", "", None, 3):
+            self.assertIsNone(cell_box(bad, 1920, 1080), bad)
+
+    def test_screenshot_gets_a_grid_and_small_captures_are_enlarged(self):
+        from PySide6.QtGui import QImage
+
+        from fairy.vision import screenshot_jpeg
+
+        plain, width, height = screenshot_jpeg(png_result())
+        gridded, _, _ = screenshot_jpeg(png_result(), grid=True)
+        self.assertNotEqual(plain, gridded)
+        data, width, height = screenshot_jpeg(png_result(), grid=True, min_width=640)
+        self.assertEqual((width, height), (640, 160))
+        self.assertEqual(QImage.fromData(data).width(), 640)
+
+    def test_a_grid_cell_becomes_a_screen_click(self):
+        model = NativeModel(
+            {"do": "look"}, {"do": "click", "cell": "C1"}, {"do": "done", "say": "ok"}
+        )
+        desktop, (key, text) = drive(model, SeeingDesktop())
+        self.assertEqual(key, "desktop_agent_done")
+        # A 6 x 2 grid over a 400 px image of a 1920 px screen: C1 is centred at (166.5, 25).
+        self.assertEqual(desktop.actions()[-1], ("Click", {"loc": [799, 120], "clicks": 1}))
+        self.assertIn("ช่อง C1", text)
+
+    def test_zoom_captures_a_region_and_aiming_inside_it_maps_back(self):
+        model = NativeModel(
+            {"do": "look"},
+            {"do": "zoom", "cell": "C1"},
+            {"do": "click", "cell": "A1"},
+            {"do": "done", "say": "ok"},
+        )
+        desktop, _ = drive(model, SeeingDesktop())
+        shots = [args for tool, args in desktop.calls if tool == "Screenshot"]
+        self.assertNotIn("region", shots[0])
+        # C1 grown by 15%, clamped to the screen: 590,0 to 1008,276.
+        self.assertEqual(shots[1]["region"], [590, 0, 1008, 276])
+        # The zoomed picture is enlarged to 640 px, so each image pixel is 418/640 screen pixels.
+        x = round(590 + (0 + 106.5 / 2 + 0) * 418 / 640 * 1)
+        self.assertEqual(model.images, [0, 1, 1, 0])
+        click = desktop.actions()[-1]
+        self.assertEqual(click[0], "Click")
+        self.assertAlmostEqual(click[1]["loc"][0], 625, delta=2)
+        self.assertAlmostEqual(click[1]["loc"][1], 26, delta=2)
+        del x
+
+    def test_zoom_without_a_screenshot_or_on_a_bad_cell_is_explained(self):
+        model = FakeModel('{"do":"zoom","cell":"A1"}', '{"do":"stuck","say":"x"}')
+        with self.assertRaises(DesktopError):
+            drive(model)
+        self.assertIn("Cannot zoom", model.seen[1][0][-2])
+
+    def test_a_batch_runs_several_steps_and_looks_at_the_screen_once(self):
+        model = FakeModel(
+            '{"do":"batch","steps":[{"do":"click","id":1},{"do":"type","text":"lofi","enter":true},'
+            '{"do":"key","keys":"tab"}]}',
+            '{"do":"done","say":"ok"}',
+        )
+        desktop, (key, text) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(
+            desktop.actions(),
+            [
+                ("Click", {"loc": [900, 115], "clicks": 1}),
+                ("Type", {"text": "lofi", "loc": [900, 115], "press_enter": True}),
+                ("Shortcut", {"shortcut": "tab"}),
+            ],
+        )
+        self.assertEqual(sum(tool == "Snapshot" for tool, _ in desktop.calls), 2)
+        self.assertEqual(text.count("คลิก"), 1)
+        self.assertIn("พิมพ์ “lofi”", text)
+        self.assertIn("กดปุ่ม tab", text)
+
+    def test_only_the_first_batch_step_may_point_and_risky_steps_still_stop(self):
+        model = FakeModel(
+            '{"do":"batch","steps":[{"do":"click","id":1},{"do":"click","id":2}]}',
+            '{"do":"batch","steps":[{"do":"key","keys":"tab"},{"do":"scroll","id":1}]}',
+            '{"do":"done","say":"ok"}',
+        )
+        desktop, _ = drive(model)
+        self.assertEqual(
+            desktop.actions(),
+            [("Click", {"loc": [900, 115], "clicks": 1}), ("Shortcut", {"shortcut": "tab"})],
+        )
+        self.assertIn("only the first step may", model.seen[1][0][-2])
+        self.assertIn("only the first step may", model.seen[2][0][-2])
+        risky = FakeModel('{"do":"batch","steps":[{"do":"click","id":3}]}')
+        guarded = FakeDesktop()
+        with self.assertRaises(DesktopError) as err:
+            drive(risky, guarded)
+        self.assertEqual(err.exception.reason, "desktop_agent_risky")
+        self.assertEqual(guarded.actions(), [])
+
+    def test_batch_size_and_shape_are_bounded_and_the_tool_schema_lists_the_new_actions(self):
+        steps = ",".join(['{"do":"key","keys":"tab"}'] * 7)
+        model = FakeModel('{"do":"batch","steps":[' + steps + "]}", '{"do":"stuck","say":"x"}')
+        desktop = FakeDesktop()
+        with self.assertRaises(DesktopError):
+            drive(model, desktop)
+        self.assertEqual(desktop.actions(), [])
+        self.assertIn("Rejected", model.seen[1][0][-2])
+        properties = agent.ACT_SCHEMA["properties"]
+        self.assertTrue({"batch", "zoom"} <= set(properties["do"]["enum"]))
+        self.assertTrue({"cell", "from_cell", "to_cell", "steps"} <= set(properties))
 
 
 if __name__ == "__main__":

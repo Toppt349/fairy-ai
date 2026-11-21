@@ -25,7 +25,7 @@ from .desktop_control import (
     snapshot_text,
 )
 from .research import public_url
-from .vision import screenshot_jpeg
+from .vision import cell_box, grid_size, screenshot_jpeg
 
 MAX_STEPS = 14
 MAX_ELEMENTS = 50
@@ -33,8 +33,15 @@ MODEL_TIMEOUT = 120
 TOTAL_TIMEOUT = 420
 SETTLE = 0.9
 GLIDE = 0.35  # Time the on-screen AI cursor gets to travel before the real click
+SUBSTEP = 0.4  # Pause between the steps of one batch
+MAX_BATCH = 6
+LATER_STEPS = {"type", "key", "scroll", "wait", "open_app", "open_url", "switch"}
+POINTING = ("id", "x", "y", "cell", "image", "from", "to", "from_cell", "to_cell")
+FAILED = ("Failed", "Give", "No such", "Rejected", "Unknown", "No screenshot", "Only ")
 
-ACTIONS = ("open_app open_url switch click type key scroll drag hover look wait done stuck").split()
+ACTIONS = (
+    "open_app open_url switch click type key scroll drag hover look zoom batch wait done stuck"
+).split()
 TOOL_DESCRIPTION = (
     "Take exactly one step on the Windows PC, or finish with done / stuck. "
     "Use ids from the latest Elements list."
@@ -49,6 +56,10 @@ ACT_SCHEMA = {
         "x": {"type": "integer"},
         "y": {"type": "integer"},
         "image": {"type": "boolean"},
+        "cell": {"type": "string"},
+        "from_cell": {"type": "string"},
+        "to_cell": {"type": "string"},
+        "steps": {"type": "array", "items": {"type": "object"}},
         "from": {"type": "array", "items": {"type": "integer"}},
         "to": {"type": "array", "items": {"type": "integer"}},
         "text": {"type": "string"},
@@ -78,12 +89,17 @@ Actions:
 {"do":"hover","id":3}                               move the mouse over element 3 (or give x and y)
 {"do":"scroll","dir":"down","id":4}                 scroll up/down/left/right (id optional)
 {"do":"look"}                                       attach a screenshot to the next screen (only if you can see images)
+{"do":"click","cell":"C4"}                          click the centre of grid cell C4 on the attached screenshot (also hover)
+{"do":"zoom","cell":"C4"}                           show cell C4 enlarged on the next screen, then aim again inside it
+{"do":"batch","steps":[{"do":"click","id":3},{"do":"type","text":"lofi","enter":true}]}   several certain steps in one reply
 {"do":"wait","seconds":2}                           wait for a page or app to load
 {"do":"done","say":"short message to the user"}     the goal is reached AND you can see it on screen
 {"do":"stuck","say":"why you cannot continue"}      you cannot do it or need the user's help
 
 Rules:
 - Use ids from the latest "Elements" list (they change every turn). Use x,y only when nothing in the list fits; they must lie inside the Screen size shown. Each element shows its position as @x,y.
+- A screenshot has a grid: columns A, B, C... and rows 1, 2, 3... Prefer a cell ("cell":"C4") to guessing pixels. If the target is small, zoom into its cell first.
+- Use batch only when the next steps are certain, for example click a search box, type and press Enter. In a batch only the first step may point at something (id, x/y, cell); later steps can only be type (it types where the last click was), key, scroll, wait, open_app, open_url or switch. At most 6 steps.
 - When a screenshot is attached, you may point at what you see with "image":true and x,y in IMAGE pixels, e.g. {"do":"click","image":true,"x":412,"y":230}. Otherwise use ids or screen x,y.
 - Do one small step, then look at the new screen. Never claim success before you see it.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
@@ -251,6 +267,13 @@ def parse_action(text):
     return None
 
 
+def spot(step):
+    """Where a pointed step aims, for the log: a grid cell or a point."""
+    if step.get("cell"):
+        return f"ช่อง {step['cell']}"
+    return f"({step.get('x')},{step.get('y')})"
+
+
 def label(step, elements):
     """A short human description of a step, for the log shown to the user."""
     kind = step["do"]
@@ -260,11 +283,9 @@ def label(step, elements):
         "open_app": lambda: f"เปิดแอป “{step.get('name', '')}”",
         "open_url": lambda: f"เปิดเว็บ {step.get('url', '')}",
         "switch": lambda: f"สลับไป “{step.get('name', '')}”",
-        "click": lambda: f"คลิก {name or '(' + str(step.get('x')) + ',' + str(step.get('y')) + ')'}",
+        "click": lambda: f"คลิก {name or spot(step)}",
         "drag": lambda: f"ลากเมาส์จาก {step.get('from')} ไป {step.get('to')}",
-        "hover": lambda: (
-            f"วางเมาส์บน {name or '(' + str(step.get('x')) + ',' + str(step.get('y')) + ')'}"
-        ),
+        "hover": lambda: f"วางเมาส์บน {name or spot(step)}",
         "type": lambda: f"พิมพ์ “{str(step.get('text', ''))[:40]}”" + (f" ใน {name}" if name else ""),
         "key": lambda: f"กดปุ่ม {step.get('keys', '')}",
         "scroll": lambda: f"เลื่อน{'ลง' if step.get('dir') != 'up' else 'ขึ้น'}",
@@ -304,6 +325,9 @@ class Agent:
         self.bounds = []
         self.look = False
         self.shot = None
+        self.zoom = None
+        self.zoomed = False
+        self.last_point = None
         self.failures = 0
         # displays: allowed Windows device names, or None for every screen.
         self.displays = displays
@@ -411,9 +435,12 @@ class Agent:
                         turn[1] = head + "Screen: (earlier, omitted)"
                 pictures = await self.look_at_screen(mcp, len(elements))
                 if pictures:
+                    columns, rows = self.shot[5], self.shot[6]
                     state += (
-                        f"\nA screenshot of the whole screen is attached ({self.shot[3]}x{self.shot[4]} px). "
-                        'Point with "image":true and x,y in image pixels.'
+                        f"\nA screenshot of {'the zoomed area' if self.zoomed else 'the whole screen'} "
+                        f"is attached ({self.shot[3]}x{self.shot[4]} px) with a grid: columns "
+                        f"A-{chr(64 + columns)}, rows 1-{rows}. Point with a cell, for example "
+                        '{"do":"click","cell":"C4"}, or zoom into one with {"do":"zoom","cell":"C4"}.'
                     )
                 prompt = (
                     f"Goal: {self.goal}\n\nScreen:\n{state}\n\nReply with one JSON action."
@@ -474,8 +501,18 @@ class Agent:
                         note = "A screenshot will be attached to the next screen."
                     history.append(["user", f"Result: {note}", ()])
                     continue
+                if kind == "zoom":
+                    region = self.zoom_region(step)
+                    if region is None:
+                        note = "Cannot zoom: take a look first and name a cell on the screenshot."
+                    else:
+                        self.zoom, self.look = region, True
+                        note = "The next screenshot shows that area enlarged, with its own grid."
+                    history.append(["user", f"Result: {note}", ()])
+                    continue
                 outcome = await self.act(mcp, step, elements, front)
-                self.log.append(label(step, elements))
+                if kind != "batch":
+                    self.log.append(label(step, elements))
                 history.append(["user", f"Result: {outcome}", ()])
                 await asyncio.sleep(SETTLE)
             raise DesktopError("desktop_agent_limit", self.report())
@@ -485,23 +522,65 @@ class Agent:
         wanted = self.look or count < 3
         self.look = False
         self.shot = None
+        zoom, self.zoom = self.zoom, None
         if not wanted or getattr(self.provider, "can_see", None) is False or not self.bounds:
             return ()
         try:
             shot = {"use_annotation": False}
-            if self.indices:
+            if zoom:
+                shot["region"] = list(zoom)
+            elif self.indices:
                 shot["display"] = self.indices
-            found = screenshot_jpeg(await mcp.call("Screenshot", **shot))
+            found = screenshot_jpeg(
+                await mcp.call("Screenshot", **shot), grid=True, min_width=640 if zoom else 0
+            )
         except (DesktopError, OSError, ValueError, KeyError, TypeError):
             return ()
         if found is None:
             return ()
         data, width, height = found
-        left = min(b[0] for b in self.bounds)
-        top = min(b[1] for b in self.bounds)
-        span = max(b[2] for b in self.bounds) - left
-        self.shot = (left, top, span / width, width, height)
+        if zoom:
+            left, top, span = zoom[0], zoom[1], zoom[2] - zoom[0]
+        else:
+            left = min(b[0] for b in self.bounds)
+            top = min(b[1] for b in self.bounds)
+            span = max(b[2] for b in self.bounds) - left
+        self.shot = (left, top, span / width, width, height, *grid_size(width, height))
+        self.zoomed = bool(zoom)
         return (data,)
+
+    def zoom_region(self, step):
+        """The screen rectangle to enlarge for a zoom step, or None. Needs this turn's screenshot."""
+        if self.shot is None:
+            return None
+        left, top, scale, width, height, *_ = self.shot
+        box = cell_box(step.get("cell"), width, height)
+        if box is None and step.get("image") is True:
+            x, y = step.get("x"), step.get("y")
+            if all(isinstance(v, int) and not isinstance(v, bool) for v in (x, y)):
+                box = (x - width // 10, y - height // 6, x + width // 10, y + height // 6)
+        if box is None:
+            return None
+        grow_x, grow_y = (box[2] - box[0]) * 0.15, (box[3] - box[1]) * 0.15
+        region = [
+            round(left + (box[0] - grow_x) * scale),
+            round(top + (box[1] - grow_y) * scale),
+            round(left + (box[2] + grow_x) * scale),
+            round(top + (box[3] + grow_y) * scale),
+        ]
+        edges = (
+            min(b[0] for b in self.bounds),
+            min(b[1] for b in self.bounds),
+            max(b[2] for b in self.bounds),
+            max(b[3] for b in self.bounds),
+        )
+        region = [
+            max(edges[0], region[0]),
+            max(edges[1], region[1]),
+            min(edges[2], region[2]),
+            min(edges[3], region[3]),
+        ]
+        return region if region[2] - region[0] >= 120 and region[3] - region[1] >= 60 else None
 
     def screen_coords(self, step):
         """The step with image-pixel points converted to screen points, or None."""
@@ -514,6 +593,18 @@ class Agent:
             return [round(left + value[0] * scale), round(top + value[1] * scale)] if ok else value
 
         step = dict(step)
+        width, height = self.shot[3], self.shot[4]
+        for source, target in (("cell", None), ("from_cell", "from"), ("to_cell", "to")):
+            if source not in step:
+                continue
+            box = cell_box(step[source], width, height)
+            if box is None:
+                return None
+            centre = [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]
+            if target:
+                step[target] = centre
+            else:
+                step["x"], step["y"] = centre
         if "x" in step and "y" in step:
             try:
                 step["x"], step["y"] = point([step["x"], step["y"]])
@@ -558,13 +649,54 @@ class Agent:
                 ) from None
             return f"Failed: {error.value or 'the tool reported an error'}. Try a different way."
 
+    async def run_batch(self, mcp, step, elements, front):
+        """Several certain steps from one reply, with one look at the screen at the end."""
+        steps = step.get("steps")
+        if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_BATCH:
+            return f"Rejected: a batch needs 1 to {MAX_BATCH} steps"
+        done = []
+        for index, sub in enumerate(steps):
+            kind = sub.get("do") if isinstance(sub, dict) else None
+            if not isinstance(kind, str) or kind in {
+                "done",
+                "stuck",
+                "look",
+                "zoom",
+                "batch",
+                "ask",
+            }:
+                return self.batch_report(done, f"Rejected: step {index + 1} is not a plain action")
+            if index and (kind not in LATER_STEPS or any(k in sub for k in POINTING)):
+                return self.batch_report(
+                    done,
+                    f"Rejected: step {index + 1} may not point at something; only the first step may",
+                )
+            outcome = await self.run_step(mcp, sub, elements, front)
+            if outcome.startswith(FAILED):
+                return self.batch_report(done, f"Step {index + 1} failed: {outcome}")
+            self.log.append(label(sub, elements))
+            done.append(outcome)
+            if index + 1 < len(steps):
+                await asyncio.sleep(SUBSTEP)
+        return self.batch_report(done, "")
+
+    @staticmethod
+    def batch_report(done, problem):
+        text = f"Ran {len(done)} step(s)" + (": " + "; ".join(done) if done else "")
+        return f"{text}. {problem}".strip() if problem else text
+
     async def run_step(self, mcp, step, elements, front):
         kind = step["do"]
+        if kind == "batch":
+            return await self.run_batch(mcp, step, elements, front)
         item = pick(step, elements)
-        if step.get("image") is True and kind in {"click", "hover", "drag"}:
+        aimed = step.get("image") is True or any(
+            k in step for k in ("cell", "from_cell", "to_cell")
+        )
+        if aimed and kind in {"click", "hover", "drag"}:
             step = self.screen_coords(step)
             if step is None:
-                return "No screenshot is attached; use an id or screen x,y"
+                return "No screenshot is attached, or that cell does not exist; use an id or screen x,y"
         self.notify("desktop_acting")
         if kind == "open_app":
             apps = await asyncio.to_thread(installed.get, 10.0)
@@ -627,6 +759,7 @@ class Agent:
                 args["button"] = "right"
             self.point("click", where)
             await mcp.call("Click", **args)
+            self.last_point = (int(where[0]), int(where[1]))
             return f"Clicked {item.name if item else where}"
         if kind == "drag":
             start, end = step.get("from"), step.get("to")
@@ -649,10 +782,13 @@ class Agent:
                 )
             # Windows-MCP can only type at a place: a clicked box, or the one that has focus.
             target = item or next((e for e in elements if e.focused), None)
+            if target is None and self.last_point is not None:
+                target = Element(*self.last_point, "text box", "(last click)")
             if target is None:
                 return "Give the id of the text box to type into"
             await self.glide([target.x, target.y])
             self.point("click", [target.x, target.y])
+            self.last_point = (target.x, target.y)
             args = {"text": text, "loc": [target.x, target.y]}
             if step.get("clear") is True:
                 args["clear"] = True
