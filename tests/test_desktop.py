@@ -288,6 +288,19 @@ class DesktopTests(unittest.TestCase):
                 until(lambda: window.worker is None)
                 play.assert_called_once_with()
 
+    def test_island_opens_on_the_main_window_screen(self):
+        # On a two-monitor host Windows opened the main window on the secondary display.
+        window = self.window()
+        area = window.screen().availableGeometry()
+        self.assertTrue(area.contains(window.island.geometry().center()))
+        for screen in QApplication.screens():
+            window.move(screen.availableGeometry().topLeft() + QPoint(40, 40))
+            until(lambda screen=screen: window.screen() is screen)
+            self.assertTrue(
+                screen.availableGeometry().contains(window.island.geometry().center()),
+                screen.name(),
+            )
+
     def test_island_header_drag_springs_home_without_submitting(self):
         window = self.window()
         island = window.island

@@ -239,6 +239,8 @@ class MainWindow(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        # Windows may open the main window on another monitor without a later screen change.
+        self.island.place(self.island.phase)
         if self.island_toggle.isChecked():
             self.island.show()
 
