@@ -42,6 +42,7 @@ class Voice(QObject):
         self.start_queue = []
         self.pressed_at = 0
         self.original = self.preview = None
+        self.island_draft = False
         self.pending = self.voice_turn = False
         self.turn_result = None
 
@@ -140,13 +141,26 @@ class Voice(QObject):
             self.start(True)
         else:
             self.stop()
+        self.island_draft = False
+
+    def draft_text(self):
+        if self.island_draft:
+            return self.main.island.entry.text()
+        return self.main.input.toPlainText()
+
+    def write_draft(self, text):
+        if self.island_draft:
+            self.main.island.entry.setText(text)
+        else:
+            self.main.input.setPlainText(text)
+            self.main.input.moveCursor(QTextCursor.MoveOperation.End)
 
     def cancel_draft(self):
-        if self.preview is not None and self.main.input.toPlainText() == self.preview:
-            self.main.input.setPlainText(self.original)
+        if self.preview is not None and self.draft_text() == self.preview:
+            self.write_draft(self.original)
         self.original = self.preview = None
 
-    def press(self):
+    def press(self, *, island=False):
         if self.main.worker is not None:
             return
         self.pressed_at = monotonic()
@@ -155,6 +169,7 @@ class Voice(QObject):
         else:
             self.cancel_draft()
             self.write("listen")
+        self.island_draft = island
 
     def release(self):
         if self.process and monotonic() - self.pressed_at > 0.45:
@@ -172,6 +187,8 @@ class Voice(QObject):
             self.start(True)
             self.pending = pending
         elif event == "wake":
+            self.cancel_draft()
+            self.island_draft = self.main.island.isVisible() and not self.main.input.toPlainText()
             greeting = self.greeting()
             self.main.status.setText(greeting)
             if self.main.island.isVisible():
@@ -179,13 +196,12 @@ class Voice(QObject):
             if self.main.store.preference("voice_tts") == "1":
                 self.write("speak", greeting)
         elif event == "begin":
-            self.original = self.preview = self.main.input.toPlainText()
+            self.original = self.preview = self.draft_text()
             self.pending = False
         elif event in ("partial", "final"):
-            if self.original is not None and self.main.input.toPlainText() == self.preview:
+            if self.original is not None and self.draft_text() == self.preview:
                 self.preview = self.original + (" " if self.original and value else "") + value
-                self.main.input.setPlainText(self.preview)
-                self.main.input.moveCursor(QTextCursor.MoveOperation.End)
+                self.write_draft(self.preview)
                 self.pending = event == "final" and bool(value)
             if event == "final":
                 auto = (
@@ -204,7 +220,10 @@ class Voice(QObject):
                     and self.main.worker is None
                     and self.main.profile.model
                 ):
-                    self.main.send()
+                    if self.island_draft:
+                        self.main.island.submit()
+                    else:
+                        self.main.send()
                 if self.main.worker is None:
                     self.after_phrase()
         elif event in ("notice", "error"):
@@ -226,7 +245,7 @@ class Voice(QObject):
             self.pending = pending
 
     def submitted(self, from_input):
-        self.voice_turn = self.pending and from_input
+        self.voice_turn = self.pending and from_input != self.island_draft
         self.pending = False
         self.original = self.preview = None
         if self.process and not self.armed:

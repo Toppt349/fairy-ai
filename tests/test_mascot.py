@@ -2,14 +2,58 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor, QPainter, QPixmap
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fairy.eye_motion import AnimatedEye, eye_layers
+from fairy.eye_motion import AnimatedEye, eye_layers, island_layers
+from fairy.spring import Spring
 
 
 class MascotTests(unittest.TestCase):
+    def test_spring_retarget_preserves_momentum_and_settles(self):
+        spring = Spring(490, 33)
+        spring.target = 1
+        spring.advance(0.064)
+        velocity = spring.velocity
+        spring.target = 0
+        self.assertGreater(velocity, 0)
+        self.assertEqual(spring.velocity, velocity)
+        for _ in range(90):
+            spring.advance(1 / 60)
+        self.assertTrue(spring.settled)
+        self.assertEqual(spring.value, 0)
+
+    def test_pointer_gaze_returns_to_source_and_stops(self):
+        app = QApplication.instance() or QApplication([])
+        main = SimpleNamespace(worker=None, motion_enabled=True, quality="Balanced")
+        parent = QWidget()
+        eye = AnimatedEye(parent, main, interactive=True)
+        eye.resize(36, 36)
+        art = QPixmap(200, 200)
+        art.fill(Qt.GlobalColor.blue)
+        with patch("fairy.eye_motion.eye_image", return_value=art):
+            island_layers.cache_clear()
+            try:
+                parent.show()
+                app.processEvents()
+                still = eye.grab().toImage()
+                eye.look_at(eye.mapToGlobal(QPoint(155, -40)))
+                QTest.qWait(750)
+                self.assertGreater(eye.gaze_x.value, 0.5)
+                self.assertLess(eye.gaze_y.value, 0)
+                self.assertFalse(eye.gaze_timer.isActive())
+                eye.look_at(None)
+                QTest.qWait(750)
+                self.assertEqual(eye.grab().toImage(), still)
+                self.assertFalse(eye.gaze_timer.isActive())
+                eye.hide()
+                self.assertFalse(eye.rest.isActive())
+            finally:
+                parent.close()
+                island_layers.cache_clear()
+
     def test_motion_rest_and_timer_lifecycle(self):
         app = QApplication.instance() or QApplication([])
         art = QPixmap(200, 200)

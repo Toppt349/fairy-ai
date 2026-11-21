@@ -8,6 +8,7 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPixmap, QRadi
 from PySide6.QtWidgets import QWidget
 
 from .mascot import eye_image
+from .spring import Spring
 
 # Positions measured on the supplied square image. Keep the outer silhouette registered.
 CENTER = (0.491, 0.492)
@@ -36,7 +37,10 @@ def cut(source, path):
 
 @lru_cache(maxsize=1)
 def eye_layers():
-    source = eye_image()
+    return split_layers(eye_image())
+
+
+def split_layers(source):
     if source.isNull():
         return ()
     width, height = source.width(), source.height()
@@ -102,16 +106,27 @@ def eye_layers():
 
 @lru_cache(maxsize=1)
 def island_layers():
-    return tuple(
-        layer.scaledToWidth(72, Qt.TransformationMode.SmoothTransformation)
-        for layer in eye_layers()
+    source = eye_image()
+    return (
+        split_layers(source.scaledToWidth(72, Qt.TransformationMode.SmoothTransformation))
+        if not source.isNull()
+        else ()
     )
 
 
 class AnimatedEye(QWidget):
-    def __init__(self, parent, main):
+    def __init__(self, parent, main, *, interactive=False):
         super().__init__(parent)
         self.main = main
+        self.still_key = None
+        self.still = QPixmap()
+        self.interactive = interactive
+        self.tracking = False
+        self.gaze_x = Spring(360, 37, tolerance=0.004)
+        self.gaze_y = Spring(360, 37, tolerance=0.004)
+        self.gaze_clock = QElapsedTimer()
+        self.gaze_timer = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
+        self.gaze_timer.timeout.connect(self.advance_gaze)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.progress = 0.0
         self.sequence = 0
@@ -124,7 +139,7 @@ class AnimatedEye(QWidget):
     def allowed(self):
         return (
             self.main.motion_enabled
-            and (self.main.worker is None or not self.main.profile.local)
+            and (self.interactive or self.main.worker is None or not self.main.profile.local)
             and self.isVisible()
             and not self.window().isMinimized()
             and not eye_image().isNull()
@@ -135,15 +150,68 @@ class AnimatedEye(QWidget):
         self.rest.stop()
         self.progress = 0.0
         self.update()
-        if self.allowed() and self.main.worker is None:
+        if not self.allowed():
+            self.clear_gaze()
+        active = self.interactive and getattr(getattr(self.main, "voice", None), "state", "") in (
+            "listening",
+            "speaking",
+            "transcribing",
+        )
+        if (
+            self.allowed()
+            and self.main.worker is None
+            and (not self.interactive or self.tracking or active)
+        ):
             self.rest.start(6300 if self.main.quality == "Premium" else 10000)
+
+    def clear_gaze(self):
+        self.gaze_timer.stop()
+        self.gaze_x.snap(0)
+        self.gaze_y.snap(0)
+        self.tracking = False
+
+    def look_at(self, global_pos):
+        if not self.allowed():
+            return
+        self.tracking = global_pos is not None
+        dx = dy = 0
+        if self.tracking:
+            offset = global_pos - self.mapToGlobal(self.rect().center())
+            distance = hypot(offset.x(), offset.y()) + 26
+            dx, dy = offset.x() / distance, offset.y() / distance
+            if not self.rest.isActive() and not self.frames.isActive():
+                self.schedule()
+        elif self.interactive and getattr(getattr(self.main, "voice", None), "state", "") not in (
+            "listening",
+            "speaking",
+            "transcribing",
+        ):
+            self.rest.stop()
+        self.gaze_x.target, self.gaze_y.target = dx, dy
+        if not self.gaze_timer.isActive() and not (self.gaze_x.settled and self.gaze_y.settled):
+            self.gaze_clock.start()
+            self.gaze_timer.start()
+
+    def advance_gaze(self):
+        if not self.allowed():
+            self.clear_gaze()
+        else:
+            seconds = min(self.gaze_clock.restart() / 1000, 0.08)
+            self.gaze_x.advance(seconds)
+            self.gaze_y.advance(seconds)
+            if self.gaze_x.settled and self.gaze_y.settled:
+                self.gaze_timer.stop()
+        self.update()
 
     def start_motion(self):
         if not self.allowed():
             self.schedule()
             return
         self.rest.stop()
-        eye_layers()
+        if self.interactive and self.width() * self.devicePixelRatioF() <= 72:
+            island_layers()
+        else:
+            eye_layers()
         self.sequence += 1
         self.elapsed.start()
         self.frames.start(33 if self.main.quality == "Premium" else 42)
@@ -160,6 +228,7 @@ class AnimatedEye(QWidget):
         self.schedule()
 
     def hideEvent(self, event):
+        self.clear_gaze()
         self.frames.stop()
         self.rest.stop()
         self.progress = 0.0
@@ -173,20 +242,26 @@ class AnimatedEye(QWidget):
         source = eye_image()
         if source.isNull():
             return
-        p.scale(self.width() / source.width(), self.height() / source.height())
         t = self.progress
-        if t <= 0 or t >= 1:
-            p.drawPixmap(0, 0, source)
+        if (t <= 0 or t >= 1) and not (self.gaze_x.value or self.gaze_y.value):
+            physical_width = max(1, round(self.width() * self.devicePixelRatioF()))
+            key = (source.cacheKey(), physical_width)
+            if key != self.still_key:
+                self.still_key = key
+                self.still = source.scaledToWidth(
+                    physical_width, Qt.TransformationMode.SmoothTransformation
+                )
+            p.drawPixmap(self.rect(), self.still)
             return
         outer, iris, pupil, glint, glow = (
             island_layers() if self.width() * self.devicePixelRatioF() <= 72 else eye_layers()
         )
-        p.scale(source.width() / outer.width(), source.height() / outer.height())
+        p.scale(self.width() / outer.width(), self.height() / outer.height())
         envelope = sin(pi * t) ** 2
         w, h = outer.width(), outer.height()
         cx, cy = CENTER[0] * w, CENTER[1] * h
-        dx = w * 0.013 * envelope * cos(self.sequence * 2.4)
-        dy = h * 0.009 * envelope * sin(self.sequence * 2.4)
+        dx = w * (0.048 * self.gaze_x.value + 0.013 * envelope * cos(self.sequence * 2.4))
+        dy = h * (0.048 * self.gaze_y.value + 0.009 * envelope * sin(self.sequence * 2.4))
         blink = 0.62 * exp(-(((t - 0.66) / 0.051) ** 2)) if self.sequence % 3 != 0 else 0
         voice = getattr(self.main, "voice", None)
         island = getattr(self.main, "island", None)
@@ -200,6 +275,9 @@ class AnimatedEye(QWidget):
             glow_strength = 0.48 + 0.28 * sin(4 * pi * t)
         elif task == "waiting":
             turn = 3.5 * envelope
+        elif task == "streaming" or (voice and voice.state == "transcribing"):
+            turn = -3.2 * envelope
+            glow_strength = 0.6
         elif task == "complete":
             glow_strength = 0.9
         elif task == "error":

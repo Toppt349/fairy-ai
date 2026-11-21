@@ -35,7 +35,11 @@ Use HTTPX async and SQLite from Python's standard library. The current lifecycle
 
 MainWindow owns a separate top-level Qt tool window. Showing or hovering the Island preserves the active application. Explicit activation enables keyboard entry. Quick chat and cancellation go through MainWindow's regular send and stop methods. Window bounds and the rounded native hit mask track the size transition. Idle geometry is event-driven. The reference asset is decoded to a bounded pixmap and shared across both windows. Preferences use the existing SQLite table.
 
+The Island uses three elapsed-time springs in `spring.py` for opening and resisted drag on two axes. The top-level geometry and native rounded input region follow the painted capsule. Header gestures use global pointer coordinates so the moving window cannot feed its own displacement back into the gesture. Pointer gaze uses the same spring equations and cached layers of the user's image. The Island receives local Qt pointer events and runs frame timers only during movement. Eco and the motion toggle bypass the springs. The visible model and activity come from MainWindow's selected profile and request worker.
+
 ## Local voice
+
+Dictation keeps one draft owner per utterance. Pressing either microphone selects that editor. A wake event selects the visible Island when the main draft is empty. Partial recognition, user edits, final submission and optional readback retain that choice.
 
 If a supported `D:\FAIRY\assets` installation is present, the dictation decoder starts Qwen3-ASR with the installed llama.cpp engine on CPU. It uses an authenticated loopback-only endpoint with audio encoded from memory. A Windows job object ties the engine process to the lifetime of the voice worker. The engine stays loaded during active follow-ups. Whisper takes over if the installed engine cannot decode or start. The wake word and endpoints of speech still use the existing capture path.
 

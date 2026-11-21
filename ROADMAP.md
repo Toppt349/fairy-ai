@@ -14,6 +14,8 @@
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
+The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.
+
 Retest the wake-word changes with the user's microphone and spoken “แฟรี่”, then evaluate whether enrollment is needed for other pronunciations.
 
 Use the locally installed Qwen3-ASR engine for faster mixed-language dictation when available. Next, compare time from end of speaking to editable text on the user's microphone across first and follow-up turns.

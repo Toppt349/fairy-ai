@@ -137,8 +137,16 @@ class Hero(QWidget):
     def __init__(self, main):
         super().__init__()
         self.patch_key = None
+        self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.eye = AnimatedEye(self, main)
         self.eye.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.HoverMove:
+            self.eye.look_at(self.mapToGlobal(event.position().toPoint()))
+        elif event.type() == QEvent.Type.HoverLeave:
+            self.eye.look_at(None)
+        return super().event(event)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

@@ -2,6 +2,27 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
 
+## Current handoff — spring motion and pointer-following eye
+
+The native Island stretches under a header drag, opens after a 36-DIP downward pull and springs back to its saved anchor. Hover reversals preserve velocity. The model name, microphone, active request and latest answer use the same profile, voice worker and chat lifecycle as the main window. A wake event opens the Island. Tapping its microphone directs editable Thai-English dictation to quick chat. A pre-existing dashboard draft is retained. The original eye asset matched the supplied download by SHA-256. The pupil follows pointer events over the Island and the dashboard hero. It eases back to center on exit. The Island uses small cached raster layers and suspends frame updates when settled or hidden.
+
+The interaction reference was the public [Kai project](https://github.com/RicoMitra/Kai). The springs, gestures and painting are original Qt Widgets code. This milestone added no dependencies.
+
+| Windows UI process, Balanced, mic off | Prior Island | Spring Island |
+| --- | ---: | ---: |
+| Working set after five idle seconds | 103.7 MiB | 102.3 MiB |
+| Process CPU time / Island paint events in those five seconds | 0 ms / 0 | 0 ms / 0 |
+| Median interval between active Island paints | 15.9 ms | 16.1 ms |
+| 95th percentile interval between active Island paints | 46.4 ms | 32.1 ms |
+
+One sample per revision used a fresh temporary database and four open/close cycles on the same Windows host. The interval calculation included paint gaps of 2–120 ms (135 and 159 samples respectively). Measurements exclude the model server. Separate live inference with a 16 ms UI heartbeat yielded a 17.5 ms median, 19.3 ms 95th percentile and an 86.3 ms maximum over 2,921 intervals. These timings measure Qt events. Process-specific GPU and dedicated VRAM counters returned no matching samples.
+
+All 39 Windows tests passed in 97.69 seconds, including live voice-to-LM-Studio chat, microphone switching, drag release, keyboard focus, hover reversal, editing a transcription and gaze settling. The exact-edge regression supplies pointer events at fixed coordinates so other desktop movement cannot change the three-pixel test. Separate native hover and drag probes exercised physical pointer positioning. Windows hit testing returned the overlay at its center and other windows at the transparent top-left corner and just outside the capsule. Ruff lint, formatting, dependency checks and diff whitespace checks passed.
+
+Inspected native Thai rendering at 1366×768 and 1920×1080 window sizes using Qt scale factors 1 and 1.5. A short reply used a 33-DIP body. A long code reply stayed at the 132-DIP cap with vertical scrolling. Inspection prompted filtering the still eye at its displayed pixel size. Also captured the collapsed and expanded Island with a real local model reply.
+
+For Codex, start in `fairy/island.py` for gesture and hit-test behavior, `fairy/spring.py` for stiffness, damping and mass, and `fairy/eye_motion.py` for pupil travel, blink and quality limits. `fairy/voice_ui.py` selects the draft receiving each utterance. Run the README checks with the existing live model, voice fixture and microphone environment variables. Then move the main window between physical monitors at different scaling and repeat header dragging, fullscreen return and keyboard focus checks. Physical mixed-DPI and Narrator acceptance remain open.
+
 ## Working
 
 - `Start Fairy.cmd` opens a native Windows chat window. The default interface is Thai, with English and light and dark themes available in settings.

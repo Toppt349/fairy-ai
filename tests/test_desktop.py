@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QCursor
+from PySide6.QtGui import QCursor, QEnterEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -131,7 +131,7 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         island = window.island
         island.expand(True)
-        island.motion.setCurrentTime(110)
+        until(lambda: 0.1 < island.phase < 0.85)
         phase = island.phase
         island.entry.setText("draft")
         island.expand(False)
@@ -171,29 +171,40 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(island.isVisible())
         self.assertEqual(self.store.preference("island"), "0")
 
-    def test_island_hover_edge_and_live_reversal(self):
+    @patch("fairy.island.QCursor")
+    def test_island_hover_edge_and_live_reversal(self, pointer):
+        pointer.pos.return_value = QCursor.pos()
         window = self.window()
         island = window.island
         away = window.input.mapToGlobal(window.input.rect().center())
-        QCursor.setPos(away)
+
+        def move_to(point):
+            # Drive an exact three-pixel boundary even on a shared interactive desktop.
+            pointer.pos.return_value = point
+            if island.hit(point):
+                local = island.mapFromGlobal(point)
+                QApplication.sendEvent(island, QEnterEvent(local, local, point))
+            else:
+                QApplication.sendEvent(island, QEvent(QEvent.Type.Leave))
+
+        move_to(away)
         QTest.qWait(70)
         island.expand(False)
         until(lambda: island.phase == 0)
 
         center = island.mapToGlobal(island.rect().center())
-        QCursor.setPos(center)
+        move_to(center)
         until(lambda: island.phase == 1)
         fringe = island.mapToGlobal(QPoint(island.width() + 3, 28))
-        QCursor.setPos(fringe)
-        QApplication.sendEvent(island, QEvent(QEvent.Type.Leave))
+        move_to(fringe)
         QTest.qWait(island.collapse_timer.interval() + 100)
         self.assertEqual(island.phase, 1)
         self.assertTrue(island.collapse_timer.isActive())
 
-        QCursor.setPos(away)
+        move_to(away)
         until(lambda: 0.15 < island.phase < 0.85 and not island.expanded)
         phase = island.phase
-        QCursor.setPos(center)
+        move_to(center)
         until(lambda: island.expanded)
         self.assertGreater(island.phase, 0)
         self.assertLess(abs(island.phase - phase), 0.35)
@@ -203,11 +214,11 @@ class DesktopTests(unittest.TestCase):
         until(lambda: island.phase == 0)
         QTest.qWait(120)
         self.assertFalse(island.expanded)
-        QCursor.setPos(away)
+        move_to(away)
         QTest.qWait(60)
-        QCursor.setPos(center)
+        move_to(center)
         until(lambda: island.phase == 1)
-        QCursor.setPos(away)
+        move_to(away)
 
     def test_island_voice_standby_and_busy_animation(self):
         window = self.window()
@@ -237,6 +248,55 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(dots.timer.isActive())
         island.set_state("complete")
         self.assertFalse(dots.isVisible())
+
+    def test_island_header_drag_springs_home_without_submitting(self):
+        window = self.window()
+        island = window.island
+        away = window.input.mapToGlobal(window.input.rect().center())
+        QCursor.setPos(away)
+        island.expand(False)
+        until(lambda: island.phase == 0)
+        anchor = island.geometry().center().x()
+        header = island.summary
+        start = QPoint(38, 16)
+        end = header.mapToGlobal(start + QPoint(54, 64))
+        QTest.mousePress(header, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(header, header.mapFromGlobal(end))
+        until(
+            lambda: island.dragging and island.y() > window.screen().availableGeometry().top() + 12
+        )
+        self.assertTrue(island.expanded)
+        QTest.mouseRelease(header, Qt.MouseButton.LeftButton, pos=header.mapFromGlobal(end))
+        until(lambda: not island.motion.isActive())
+        self.assertFalse(island.dragging)
+        self.assertLessEqual(abs(island.geometry().center().x() - anchor), 1)
+        self.assertEqual(island.y(), window.screen().availableGeometry().top() + 8)
+        self.assertIsNone(window.worker)
+        QTest.mouseClick(header, Qt.MouseButton.LeftButton)
+        until(lambda: island.phase == 0)
+        island.expand(True)
+        island.hide()
+        self.assertFalse(island.motion.isActive())
+        self.assertFalse(island.eye.gaze_timer.isActive())
+
+    def test_island_voice_edits_and_microphone_control(self):
+        window = self.window()
+        island = window.island
+        voice = window.voice
+        window.input.setPlainText("main draft")
+        island.expand(True)
+        until(lambda: island.phase == 1)
+        with patch.object(voice, "start") as start:
+            QTest.mouseClick(island.mic, Qt.MouseButton.LeftButton)
+            start.assert_called_once_with(False)
+        island.entry.setText("Island")
+        voice.handle_event("begin", "")
+        voice.handle_event("partial", "ช่วยดู Python")
+        self.assertEqual(island.entry.text(), "Island ช่วยดู Python")
+        island.entry.setText("Island ช่วยดู Python 3")
+        voice.handle_event("final", "Python")
+        self.assertEqual(island.entry.text(), "Island ช่วยดู Python 3")
+        self.assertEqual(window.input.toPlainText(), "main draft")
 
     def test_island_finished_reply_fits_and_preserves_code(self):
         window = self.window()

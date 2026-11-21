@@ -2,15 +2,27 @@
 
 import ctypes
 from ctypes import wintypes
+from math import tanh
 
-from PySide6.QtCore import QEasingCurve, QRectF, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import (
+    QEasingCurve,
+    QElapsedTimer,
+    QEvent,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QIcon,
     QKeySequence,
     QLinearGradient,
     QPainter,
     QPainterPath,
+    QPen,
+    QPixmap,
     QRegion,
     QShortcut,
     QTextBlockFormat,
@@ -30,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from .appearance import stylesheet
 from .eye_motion import AnimatedEye
+from .spring import Spring
 from .widgets import button, label
 
 COLLAPSED_WIDTH = 208
@@ -40,6 +53,21 @@ CORNER_RADIUS = 21
 HOVER_MARGIN = 8
 HOVER_DELAY = 55
 REPLY_MAX_HEIGHT = 132
+
+
+def microphone_icon(color, dpr):
+    pix = QPixmap(round(20 * dpr), round(20 * dpr))
+    pix.setDevicePixelRatio(dpr)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    p.drawRoundedRect(QRectF(7, 2, 6, 10), 3, 3)
+    p.drawArc(QRectF(4, 3, 12, 12), 180 * 16, 180 * 16)
+    p.drawLine(10, 15, 10, 18)
+    p.drawLine(7, 18, 13, 18)
+    p.end()
+    return QIcon(pix)
 
 
 class ReplyCard(QWidget):
@@ -163,13 +191,18 @@ class FairyIsland(QWidget):
         self.hover_timer.timeout.connect(self.open_on_hover)
         self.collapse_timer = QTimer(self, singleShot=True, interval=380)
         self.collapse_timer.timeout.connect(self.collapse_if_outside)
-        self.motion = QVariantAnimation(self, duration=240)
-        self.motion.setEasingCurve(QEasingCurve.Type.InOutSine)
-        self.motion.setStartValue(0.0)
-        self.motion.setEndValue(1.0)
-        self.motion.valueChanged.connect(self.place)
-        self.eye = AnimatedEye(self, main)
-        self.eye.setGeometry(15, 5, 32, 32)
+        self.opening = Spring(490, 33)
+        self.offset_x = Spring(420, 31, tolerance=0.09)
+        self.offset_y = Spring(380, 29, tolerance=0.09)
+        self.springs = (self.opening, self.offset_x, self.offset_y)
+        self.motion = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
+        self.clock = QElapsedTimer()
+        self.motion.timeout.connect(self.advance_motion)
+        self.press_at = None
+        self.dragging = False
+        self.setMouseTracking(True)
+        self.eye = AnimatedEye(self, main, interactive=True)
+        self.eye.setGeometry(12, 4, 36, 36)
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
         self.reply_peek = False
@@ -187,9 +220,24 @@ class FairyIsland(QWidget):
         self.reply_finish.valueChanged.connect(self.paint_reply_finish)
 
         self.summary = button("", flat=True)
+        self.summary.setObjectName("islandHeader")
+        self.summary.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.summary.setFixedHeight(32)
         self.summary.clicked.connect(self.toggle)
         self.summary.setParent(self)
+        self.summary.setMouseTracking(True)
+        self.summary.installEventFilter(self)
+        self.model_name = label("", muted=True)
+        self.model_name.setObjectName("islandModel")
+        self.model_name.setTextFormat(Qt.TextFormat.PlainText)
+        self.model_name.setParent(self)
+        self.model_name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.mic = button("")
+        self.mic.setObjectName("islandMic")
+        self.mic.setParent(self)
+        self.mic.pressed.connect(lambda: self.main.voice.press(island=True))
+        self.mic.released.connect(lambda: self.main.voice.release())
+        self.mic_style = None
         self.activity_dots = ActivityDots(self)
         self.details = QWidget(self)
         self.reveal = QGraphicsOpacityEffect(self.details)
@@ -231,6 +279,9 @@ class FairyIsland(QWidget):
         self.reply_card.hide()
         details.addWidget(self.reply_card)
         self.details.hide()
+        for control in (self.mic, self.entry, self.action, self.open_main, self.reply.viewport()):
+            control.setMouseTracking(True)
+            control.installEventFilter(self)
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
         self.watch = QTimer(self, interval=1200)
         self.watch.timeout.connect(self.check_fullscreen)
@@ -296,6 +347,8 @@ class FairyIsland(QWidget):
             self.applied_colors = self.main.colors
             self.setStyleSheet(stylesheet(self.main.colors))
         self.motion_enabled = self.main.motion_enabled
+        if not self.motion_enabled and self.motion.isActive():
+            self.settle_motion()
         status = t("island_thinking" if self.state == "waiting" else self.state)
         voice = getattr(self.main, "voice", None)
         if (
@@ -311,6 +364,28 @@ class FairyIsland(QWidget):
         self.summary.setText(status)
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
+        model = self.main.profile.model or t("unconfigured")
+        self.model_name.setToolTip(model)
+        self.model_name.setAccessibleName(model)
+        self.fit_model()
+        mic_on = bool(voice and not voice.read_only and voice.state not in ("off", "paused"))
+        mic_style = (self.main.colors, mic_on, self.devicePixelRatioF())
+        if mic_style != self.mic_style:
+            self.mic_style = mic_style
+            self.mic.setIcon(
+                microphone_icon(
+                    self.main.colors.accent if mic_on else self.main.colors.text,
+                    self.devicePixelRatioF(),
+                )
+            )
+        mic_state = t(
+            "voice_output_only"
+            if voice and voice.read_only
+            else "mic_" + (voice.state if voice else "off")
+        )
+        self.mic.setToolTip(t("voice_hold") + " · " + mic_state)
+        self.mic.setAccessibleName(t("voice_talk") + " · " + mic_state)
+        self.mic.setEnabled(self.main.worker is None)
         self.entry.setPlaceholderText(
             voice.greeting() if voice and voice.state == "listening" else t("prompt")
         )
@@ -432,6 +507,44 @@ class FairyIsland(QWidget):
     def toggle(self):
         self.expand(not self.expanded)
 
+    def fit_model(self):
+        self.model_name.setText(
+            self.model_name.fontMetrics().elidedText(
+                self.model_name.toolTip(), Qt.TextElideMode.ElideMiddle, self.model_name.width()
+            )
+        )
+
+    def settle_motion(self):
+        self.motion.stop()
+        self.opening.snap(float(self.expanded))
+        self.offset_x.snap(0)
+        self.offset_y.snap(0)
+        self.place(self.opening.value)
+
+    def drive_motion(self):
+        if not self.motion.isActive() and any(not s.settled for s in self.springs):
+            self.clock.start()
+            self.motion.start()
+
+    def advance_motion(self):
+        if (
+            not self.expanded
+            and self.opening.value > 0
+            and self.state != "waiting"
+            and self.press_at is None
+            and self.dismissed_cursor is None
+        ):
+            # Windows can coalesce enter events during consecutive native resizes.
+            cursor = QCursor.pos()
+            if self.hit(cursor):
+                self.expand(True)
+        dt = min(self.clock.restart() / 1000, 0.08)
+        for spring in self.springs:
+            spring.advance(dt)
+        self.place(self.opening.value)
+        if all(s.settled for s in self.springs):
+            self.motion.stop()
+
     def expand(self, expanded):
         self.hover_timer.stop()
         self.collapse_timer.stop()
@@ -445,37 +558,47 @@ class FairyIsland(QWidget):
             self.reply_peek = False
             self.entry.clearFocus()
         self.details.setEnabled(expanded)
-        direction = self.motion.Direction.Forward if expanded else self.motion.Direction.Backward
-        self.motion.setDirection(direction)
-        if self.main.motion_enabled and self.isVisible() and self.phase != float(expanded):
-            self.details.show()
-            if self.motion.state() != self.motion.State.Running:
-                self.motion.start()
+        self.opening.target = float(expanded)
+        self.opening.damping = (31 if self.main.quality == "Premium" else 33) if expanded else 43
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
         else:
-            self.motion.stop()
-            self.motion.setCurrentTime(self.motion.duration() if expanded else 0)
-            self.place(float(expanded))
+            self.settle_motion()
 
     def place(self, phase):
         self.phase = phase
         screen = self.main.screen() or QApplication.primaryScreen()
         area = screen.availableGeometry()
-        width = round((COLLAPSED_WIDTH + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)) * self.scale)
+        pull = abs(self.offset_y.value)
+        stretch = abs(self.offset_x.value) * 0.17 - pull * 0.16
+        width = round(
+            (COLLAPSED_WIDTH + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)) * self.scale + stretch
+        )
         height = round(
-            HEADER_HEIGHT + phase * (ENTRY_HEIGHT + 12 + self.reply_motion.currentValue())
+            HEADER_HEIGHT
+            + phase * (ENTRY_HEIGHT + 30 + self.reply_motion.currentValue())
+            + pull * 0.20
         )
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
         resized = self.width() != width or self.height() != height
-        y = area.top() + 8
+        x = max(area.left(), min(area.right() - width + 1, x + round(self.offset_x.value)))
+        y = max(area.top(), area.top() + 8 + round(self.offset_y.value))
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, width, height)
-        self.summary.setGeometry(16, 5, width - 32, 32)
-        self.activity_dots.move(width - 35, 14)
+        header_open = phase >= 0.78
+        self.summary.setGeometry(7, 3, width - (58 if header_open else 14), 32)
+        self.model_name.setGeometry(54, 31, width - 130, 20)
+        self.fit_model()
+        self.model_name.setVisible(header_open)
+        self.mic.setGeometry(width - 50, 10, 34, 34)
+        self.mic.setVisible(header_open and self.expanded)
+        self.activity_dots.move(width - (81 if header_open else 37), 16)
+        self.eye.move(12, 4 + round(5 * phase))
         # Keep inputs at their final size while the native bounds reveal them.
         final_width = round(EXPANDED_WIDTH * self.scale)
         self.details.setGeometry(
             (width - final_width) // 2 + 16,
-            40 + round(5 * (1 - phase)),
+            57 + round(5 * (1 - phase)),
             final_width - 32,
             ENTRY_HEIGHT
             + (
@@ -485,6 +608,7 @@ class FairyIsland(QWidget):
             ),
         )
         self.reveal.setOpacity(max(0.0, min(1.0, (phase - 0.12) / 0.8)))
+        self.reveal.setEnabled(self.reveal.opacity() < 1.0)
         self.details.setVisible(phase > 0 or self.expanded)
         if not resized and not self.mask().isEmpty():
             return
@@ -492,19 +616,95 @@ class FairyIsland(QWidget):
         outline.addRoundedRect(QRectF(self.rect()), CORNER_RADIUS, CORNER_RADIUS)
         self.setMask(QRegion(outline.toFillPolygon().toPolygon()))
 
+    def pointer_move(self, pos):
+        self.eye.look_at(pos)
+        if self.press_at is None:
+            return
+        delta = pos - self.press_at
+        if not self.dragging and delta.manhattanLength() < QApplication.startDragDistance():
+            return
+        self.dragging = True
+        self.hover_timer.stop()
+        self.collapse_timer.stop()
+        if delta.y() >= 36 and not self.expanded:
+            self.expand(True)
+        if self.main.motion_enabled:
+            self.offset_x.target = 60 * tanh(delta.x() / 92)
+            self.offset_y.target = 46 * tanh(delta.y() / 76)
+            self.drive_motion()
+
+    def handle_pointer(self, event):
+        kind = event.type()
+        if kind == QEvent.Type.MouseMove:
+            self.pointer_move(event.globalPosition().toPoint())
+            return self.dragging
+        if (
+            kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonRelease)
+            or event.button() != Qt.MouseButton.LeftButton
+        ):
+            return False
+        if kind == QEvent.Type.MouseButtonPress:
+            self.press_at = event.globalPosition().toPoint()
+            self.hover_timer.stop()
+            return False
+        dragged = self.dragging
+        self.press_at = None
+        self.dragging = False
+        self.offset_x.target = self.offset_y.target = 0
+        self.drive_motion()
+        if dragged:
+            self.summary.setDown(False)
+            self.collapse_timer.start()
+        return dragged
+
+    def eventFilter(self, obj, event):
+        if obj is self.summary:
+            return self.handle_pointer(event)
+        if event.type() == QEvent.Type.MouseMove:
+            self.eye.look_at(event.globalPosition().toPoint())
+        return super().eventFilter(obj, event)
+
+    def nativeEvent(self, event_type, message):
+        # Permit gestures on the header while another Windows app keeps typing focus.
+        if event_type == b"windows_generic_MSG":
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0021:  # WM_MOUSEACTIVATE
+                child = self.childAt(self.mapFromGlobal(QCursor.pos()))
+                if child in (None, self.summary, self.model_name, self.activity_dots, self.eye):
+                    return True, 3  # MA_NOACTIVATE, still deliver the mouse event
+        return super().nativeEvent(event_type, message)
+
+    def mouseMoveEvent(self, event):
+        self.handle_pointer(event)
+        super().mouseMoveEvent(event)
+
+    def mousePressEvent(self, event):
+        self.handle_pointer(event)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if not self.handle_pointer(event) and event.button() == Qt.MouseButton.LeftButton:
+            self.toggle()
+        super().mouseReleaseEvent(event)
+
     def hit(self, cursor):
         return self.mask().contains(self.mapFromGlobal(cursor))
 
     def enterEvent(self, event):
-        if self.expanded or self.state != "waiting":
+        if self.press_at is None and (self.expanded or self.state != "waiting"):
+            self.eye.look_at(event.globalPosition().toPoint())
             # Geometry and mask changes can deliver an enter event during a frame.
             # Recheck after that frame and reverse immediately if already closing.
-            self.hover_timer.start(0 if self.phase > 0 else HOVER_DELAY)
+            if self.phase > 0:
+                self.open_on_hover()
+            else:
+                self.hover_timer.start(HOVER_DELAY)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         cursor = QCursor.pos()
         if not self.hit(cursor):
+            self.eye.look_at(None)
             self.hover_timer.stop()
             if cursor != self.dismissed_cursor:
                 self.dismissed_cursor = None
@@ -514,7 +714,7 @@ class FairyIsland(QWidget):
 
     def open_on_hover(self):
         cursor = QCursor.pos()
-        if not self.isVisible() or not self.hit(cursor):
+        if self.press_at is not None or not self.isVisible() or not self.hit(cursor):
             return
         if self.expanded:
             self.collapse_timer.stop()
@@ -522,7 +722,15 @@ class FairyIsland(QWidget):
             self.expand(True)
 
     def collapse_if_outside(self):
-        if not self.expanded or self.reply_peek:
+        if not self.expanded or self.reply_peek or self.press_at is not None:
+            return
+        voice = getattr(self.main, "voice", None)
+        if (
+            voice
+            and voice.island_draft
+            and voice.state in ("starting", "listening", "transcribing")
+        ):
+            self.collapse_timer.start()
             return
         if self.isActiveWindow() and (self.entry.hasFocus() or self.reply.hasFocus()):
             return
@@ -543,6 +751,9 @@ class FairyIsland(QWidget):
         self.expand(False)
 
     def hideEvent(self, event):
+        self.press_at = None
+        self.dragging = False
+        self.summary.setDown(False)
         self.activity_dots.timer.stop()
         self.stop_reply_finish()
         self.motion.stop()
@@ -560,10 +771,31 @@ class FairyIsland(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        base = QColor(self.main.colors.sidebar)
+        colors = self.main.colors
+        base = QColor(colors.sidebar)
         base.setAlpha(self.main.glass_alpha if self.main.quality != "Eco" else 255)
-        p.setBrush(base)
-        p.setPen(QColor(self.main.colors.violet if self.state != "idle" else self.main.colors.line))
-        p.drawRoundedRect(
-            QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), CORNER_RADIUS, CORNER_RADIUS
-        )
+        rect = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+        shape = QPainterPath()
+        shape.addRoundedRect(rect, CORNER_RADIUS, CORNER_RADIUS)
+        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
+        for stop, tone in ((0, colors.hover), (0.48, colors.sidebar), (1, colors.hero_end)):
+            shade = QColor(tone)
+            shade.setAlpha(base.alpha())
+            fill.setColorAt(stop, shade)
+        edge.setColorAt(0, QColor(colors.accent))
+        edge.setColorAt(0.38, QColor(colors.line))
+        edge.setColorAt(1, QColor(colors.violet))
+        p.fillPath(shape, fill)
+        if self.main.quality != "Eco":
+            sheen = QLinearGradient(0, 0, 18, HEADER_HEIGHT)
+            sheen.setColorAt(0, QColor(196, 241, 255, 23))
+            sheen.setColorAt(1, QColor(196, 241, 255, 0))
+            p.fillPath(shape, sheen)
+        p.setPen(QPen(edge, 1))
+        p.drawPath(shape)
+        if self.phase < 0.78 and self.activity_dots.isHidden():
+            ink = QColor(colors.muted)
+            ink.setAlpha(165)
+            p.setPen(QPen(ink, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            p.drawLine(self.width() - 29, 22, self.width() - 19, 22)

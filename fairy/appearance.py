@@ -107,6 +107,10 @@ def stylesheet(p: Palette) -> str:
         QPushButton[flat="true"] {{ background: transparent; border-color: transparent; }}
         QPushButton[flat="true"]:hover {{ background: {p.hover}; }}
         QPushButton[flat="true"]:focus {{ border-color: {p.accent}; }}
+        QPushButton#islandHeader {{ text-align: left; padding: 0px 0px 0px 46px;
+            background: transparent; font-weight: 600; min-height: 0px; }}
+        QLabel#islandModel {{ font-size: 12px; color: {p.muted}; }}
+        QPushButton#islandMic {{ border-radius: 16px; padding: 0px; min-height: 0px; }}
         QPushButton[chrome="true"] {{ border-radius: 0; padding: 0; font-family: "Segoe UI"; }}
         QTextEdit#composer {{ background: transparent; border: none; padding: 5px 6px; }}
         QWidget#composeCard {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.surface},stop:1 {p.hero_start}); border: 1px solid {p.line}; border-radius: 17px; }}

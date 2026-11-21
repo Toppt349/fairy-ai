@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — spring-driven Fairy Island
+
+- Added a cyan glass rim, compact microphone control and the selected model to the native Island. Dragging the header stretches the capsule and releasing it returns it to its saved anchor. Pulling down opens quick chat.
+- Preserved velocity when hover changes direction. The original emblem now tracks the pointer over the Island and dashboard hero, blinks and responds to voice and request states. The geometry and gaze frame timers stop on settling.
+- Island dictation uses the existing speech worker and chat consent path. An Island microphone session writes editable partial and final text to quick chat while preserving the dashboard draft.
+
 ## 2026-11-21 — local voice chat
 
 - Added optional wake listening for “Fairy” and “แฟรี่”, push-to-talk, live editable Thai/English transcription, automatic end-of-speech detection and a timed follow-up window.
