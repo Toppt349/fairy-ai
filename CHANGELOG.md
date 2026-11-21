@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — Fairy's reply chime and thinking animation
+
+- Added a soft two-note pixel chime for successful text replies and a preference to mute it.
+- Updated the compact thinking pill with a cyan and violet orbit around a small animated sparkle. The icon stays still with reduced motion and stops immediately when Fairy leaves the thinking state.
+
 ## 2026-11-21 — scoped Windows control
 
 - Added an opt-in, deterministic Thai and English desktop-command route using the local Windows-MCP stdio protocol.

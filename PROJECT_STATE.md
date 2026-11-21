@@ -2,6 +2,14 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
 
+## Pixel reply chime and thinking indicator
+
+`fairy/reply_sound.py` synthesizes a 235 ms, two-note chime and plays it through Windows on a short background thread. The WAV stays in memory and the measured digital peak was −19.8 dBFS. The Windows audio API completed playback on the test host. Successful, nonempty text replies use the sound once. The preference starts enabled and can be turned off under Appearance and language. Spoken readback takes precedence for voice turns. Cancelled requests, errors and desktop-operation reports do not play the chime.
+
+The compact Island uses a small orbit and pixel sparkle during the waiting state. Qt renders the 36×24 DIP indicator only while visible, at about 29 updates per second while animation is enabled. Reduced motion shows a static version. Other activity states retain their three-dot pattern. Inspected the Windows Island and settings at 1366×768 and 1920×1080 with Qt scales of 100% and 150%.
+
+The standard Windows suite passed 48 tests with five opt-in checks skipped. Targeted regressions confirmed one sound per completed reply, mute, error suppression and switching out of the orbit when streaming starts. An optional run passed native microphone and speech recognition checks, with the two live LM Studio checks failing because the local model server was unavailable for that run. Ruff lint, format, dependency and diff checks passed. Next, compare the chime at the user's normal speaker and headset volume and check the handoff to spoken voice replies.
+
 ## Windows-MCP desktop commands
 
 The optional desktop route checks explicit Thai or English commands and authorization before contacting any model. It starts Windows-MCP 0.8.9 over stdio in an independent Python 3.14 environment. The app negotiates the protocol, discovers actual input schemas, checks desktop ownership, restricts targets and releases the session after execution. The Chat and Island use live task states. Chat offers pause/resume and stop. The upstream takeover hotkey remains available during actions. The local rotating log records tool names and coarse outcomes without inputs or screen contents.

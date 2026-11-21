@@ -30,6 +30,8 @@ LM Studio discovery and streaming were reverified with a saved server address th
 
 Fairy Island stays compact while awaiting a reply and opens a height-limited preview when answer text arrives.
 
+The thinking indicator now uses a small orbital sparkle. Successful text replies use a short optional pixel chime. The next acceptance check is listening at the user's normal speaker and headset volume and checking the transition from dictation to spoken readback.
+
 The latest-reply card now fits short answers and wraps long code lines in a scrollable body. The next accessibility check is to read and scroll a long reply using only the keyboard and Windows Narrator at 150% scaling.
 
 Fairy Island now tolerates small pointer movements past its rounded edge and reverses a collapse when the pointer returns. Next, repeat the hover and fullscreen checks while moving the main window between two physical monitors at different Windows scaling settings.

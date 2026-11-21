@@ -43,6 +43,7 @@ from .mascot import eye_image
 from .material import apply_backdrop
 from .model_browser import ModelBrowser
 from .providers import ChatProvider
+from .reply_sound import play_reply_sound
 from .research import KEY_PROFILES, Research, decide
 from .settings import Settings
 from .storage import Storage
@@ -108,6 +109,7 @@ class MainWindow(QWidget):
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
 
     def load_preferences(self) -> None:
+        self.reply_sound = self.store.preference("reply_sound", "1") == "1"
         self.motion_enabled = self.store.preference("motion", "1") == "1"
         self.quality = self.store.preference("quality", "Balanced")
         self.glass_alpha = int(self.store.preference("glass", "245"))
@@ -874,6 +876,14 @@ class MainWindow(QWidget):
         self.island.finish_reply(state, tail="".join(self.parts), sources=sources)
         self.island.set_state(state)
         self.voice.turn_result = content if state == "complete" else None
+        reading_aloud = self.voice.voice_turn and self.store.preference("voice_tts") == "1"
+        if (
+            self.reply_sound
+            and state == "complete"
+            and content.strip()
+            and not (reading_aloud or self.worker.research_failed or self.worker.desktop)
+        ):
+            play_reply_sound()
         if state == "complete" and not (self.worker.research_failed or self.worker.desktop):
             self.seen_endpoints.add(self.profile.endpoint)
         self.refresh_dashboard()

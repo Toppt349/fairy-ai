@@ -80,6 +80,7 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.db = Path(self.folder.name) / "fairy.sqlite3"
         self.store = Storage(self.db)
+        self.store.set_preference("reply_sound", "0")
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
 
@@ -236,8 +237,13 @@ class DesktopTests(unittest.TestCase):
         window.voice.set_state("armed")
         island.set_state("waiting")
         self.assertEqual(island.summary.text(), window.t("island_thinking"))
+        self.assertTrue(dots.thinking)
+        self.assertEqual(dots.timer.interval(), 34)
+        first = dots.grab().toImage()
         until(lambda: dots.step > 0)
+        self.assertNotEqual(first, dots.grab().toImage())
         island.set_state("streaming")
+        self.assertFalse(dots.thinking)
         self.assertTrue(dots.timer.isActive())
         island.hide()
         self.assertFalse(dots.timer.isActive())
@@ -249,6 +255,38 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(dots.timer.isActive())
         island.set_state("complete")
         self.assertFalse(dots.isVisible())
+
+    def test_reply_sound_runs_once_only_for_completed_chat_and_can_be_muted(self):
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234", "test"), "th", "dark"
+        )
+        self.store.set_preference("reply_sound", "1")
+        window = self.window()
+
+        async def stream(provider, messages):
+            yield "ได้เลยค่ะ"
+            yield " 🌟"
+
+        async def failed_stream(provider, messages):
+            raise FairyError(Failure.PROTOCOL)
+            yield
+
+        with patch("fairy.window.play_reply_sound") as play:
+            with patch.object(ChatProvider, "stream", stream):
+                self.assertTrue(window.send(quick_prompt="ทดสอบ"))
+                until(lambda: window.worker is None)
+                play.assert_called_once_with()
+                self.store.set_preference("reply_sound", "0")
+                window.load_preferences()
+                self.assertTrue(window.send(quick_prompt="ทดสอบปิดเสียง"))
+                until(lambda: window.worker is None)
+                play.assert_called_once_with()
+            self.store.set_preference("reply_sound", "1")
+            window.load_preferences()
+            with patch.object(ChatProvider, "stream", failed_stream):
+                self.assertTrue(window.send(quick_prompt="ทดสอบข้อผิดพลาด"))
+                until(lambda: window.worker is None)
+                play.assert_called_once_with()
 
     def test_island_header_drag_springs_home_without_submitting(self):
         window = self.window()

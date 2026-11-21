@@ -113,6 +113,9 @@ class Settings(QDialog):
         self.motion = QCheckBox(t("animate"))
         self.motion.setChecked(store.preference("motion", "1") == "1")
         form.addRow(t("motion"), self.motion)
+        self.reply_sound = QCheckBox(t("reply_sound"))
+        self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
+        form.addRow(self.reply_sound)
         self.quality = Select()
         self.quality.addItems(["Eco", "Balanced", "Premium"])
         self.quality.setCurrentText(parent.quality)
@@ -300,6 +303,7 @@ class Settings(QDialog):
                     self.credentials.write(KEY_PROFILES[name], field.text().strip())
             for key, value in (
                 ("quality", self.quality.currentText()),
+                ("reply_sound", int(self.reply_sound.isChecked())),
                 ("glass", self.glass.value()),
                 ("pin", int(self.pin.isChecked())),
                 ("align", self.align.currentIndex()),

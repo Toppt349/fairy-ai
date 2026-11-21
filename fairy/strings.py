@@ -1,6 +1,10 @@
 from .core import Failure
 
 STRINGS = {
+    "reply_sound": (
+        "เล่นเสียงเบา ๆ เมื่อ Fairy ตอบเสร็จ",
+        "Play a soft sound when Fairy finishes answering",
+    ),
     "desktop_pause": ("พักควบคุม", "Pause control"),
     "desktop_resume": ("ทำต่อ", "Resume"),
     "desktop_paused": ("พักการควบคุมแล้ว", "Desktop control paused"),
