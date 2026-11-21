@@ -1,8 +1,19 @@
-from PySide6.QtWidgets import QDialog, QLineEdit, QListWidget, QVBoxLayout
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QLineEdit,
+    QListWidget,
+    QListWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 from .core import FairyError, Profile
+from .icons import icon
+from .material import style_titlebar
 from .providers import ChatProvider
-from .widgets import button, label
+from .widgets import button, dialog_header, label
 from .worker import RequestWorker
 
 
@@ -12,25 +23,50 @@ class ModelBrowser(QDialog):
         self.main = main
         self.worker = None
         self.t = main.t
+        self.colors = main.colors
+        self.motion_enabled = main.motion_enabled
         self.setWindowTitle(self.t("models"))
-        self.resize(490, 430)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(22, 22, 22, 22)
-        layout.addWidget(label(self.t("models"), heading=True))
+        self.resize(520, 520)
+        dpr = main.devicePixelRatioF()
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        layout = QVBoxLayout()
+        layout.setContentsMargins(22, 20, 22, 16)
+        layout.setSpacing(12)
+        root.addLayout(layout, 1)
         layout.addWidget(
-            label(str(main.profile.provider) + "   ·   " + main.profile.endpoint, muted=True)
+            dialog_header(
+                "models",
+                self.t("models"),
+                f"{main.profile.provider}  ·  {main.profile.endpoint}",
+                self.colors,
+                dpr,
+            )
         )
         self.search = QLineEdit(placeholderText=self.t("model_search"))
         self.search.setAccessibleName(self.t("model_search"))
+        self.search.addAction(
+            icon("search", self.colors.muted, 16, dpr), QLineEdit.ActionPosition.LeadingPosition
+        )
         layout.addWidget(self.search)
         self.list = QListWidget()
+        self.list.setIconSize(QSize(16, 16))
         layout.addWidget(self.list, 1)
+        footer = QWidget()
+        footer.setObjectName("dialogFooter")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        bar = QHBoxLayout(footer)
+        bar.setContentsMargins(22, 12, 18, 12)
+        bar.setSpacing(10)
         self.status = label("", muted=True)
-        layout.addWidget(self.status)
-        self.refresh = button(self.t("fetch"))
+        bar.addWidget(self.status, 1)
+        self.refresh = button(self.t("fetch"), flat=True)
+        self.refresh.setIcon(icon("refresh", self.colors.accent, 16, dpr))
         self.use = button(self.t("save"), primary=True)
-        layout.addWidget(self.refresh)
-        layout.addWidget(self.use)
+        bar.addWidget(self.refresh)
+        bar.addWidget(self.use)
+        root.addWidget(footer)
         self.search.textChanged.connect(self.filter)
         self.refresh.clicked.connect(self.discover)
         self.use.clicked.connect(self.choose)
@@ -40,6 +76,10 @@ class ModelBrowser(QDialog):
         )
         self.use.setEnabled(False)
         self.discover()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        style_titlebar(self, self.colors)
 
     def discover(self):
         try:
@@ -62,7 +102,15 @@ class ModelBrowser(QDialog):
         if state == "complete":
             self.main.seen_endpoints.add(self.main.profile.endpoint)
             self.list.clear()
-            self.list.addItems(result)
+            current = self.main.profile.model
+            mark = icon("check", self.colors.accent, 16, self.devicePixelRatioF())
+            for name in result:
+                item = QListWidgetItem(name)
+                if name == current:
+                    # The saved model from the active profile, not a guess.
+                    item.setIcon(mark)
+                    item.setToolTip(self.t("model_current"))
+                self.list.addItem(item)
             self.filter(self.search.text())
             self.status.setText(
                 self.t("model_count", count=len(result)) if result else self.t("no_models")

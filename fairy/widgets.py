@@ -31,12 +31,16 @@ from PySide6.QtGui import (
     QTextFormat,
 )
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
+    QFormLayout,
     QGraphicsOpacityEffect,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QTextBrowser,
     QTextEdit,
+    QVBoxLayout,
     QWidget,
 )
 
@@ -332,6 +336,170 @@ def eye_avatar(size, dpr):
         scaled.setDevicePixelRatio(dpr)
         holder.setPixmap(scaled)
     return holder
+
+
+class Toggle(QCheckBox):
+    """A switch that keeps the QCheckBox API; the knob slides when motion is on."""
+
+    TRACK_WIDTH = 40
+    TRACK_HEIGHT = 22
+    GAP = 12
+
+    def __init__(self, text=""):
+        super().__init__(word_breaks(text))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.position = 0.0
+        self.slide = QVariantAnimation(self, duration=160)
+        self.slide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.slide.valueChanged.connect(self.moved)
+        self.toggled.connect(self.animate)
+        policy = self.sizePolicy()
+        policy.setHeightForWidth(True)
+        self.setSizePolicy(policy)
+
+    def setText(self, text):
+        super().setText(word_breaks(text))
+
+    def moved(self, value):
+        self.position = float(value)
+        self.update()
+
+    def animate(self, on):
+        target = float(on)
+        if getattr(self.window(), "motion_enabled", True) and self.isVisible():
+            self.slide.stop()
+            self.slide.setStartValue(self.position)
+            self.slide.setEndValue(target)
+            self.slide.start()
+        else:
+            self.moved(target)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.slide.state() != QVariantAnimation.State.Running:
+            self.moved(float(self.isChecked()))
+
+    def text_rect(self, width):
+        left = self.TRACK_WIDTH + self.GAP
+        return self.fontMetrics().boundingRect(
+            0, 0, max(40, width - left), 2000, Qt.TextFlag.TextWordWrap, self.text()
+        )
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return max(self.TRACK_HEIGHT + 6, self.text_rect(width).height() + 6)
+
+    def sizeHint(self):
+        width = (
+            self.TRACK_WIDTH
+            + self.GAP
+            + min(420, self.fontMetrics().horizontalAdvance(self.text()))
+        )
+        return QSize(width, self.heightForWidth(width))
+
+    def minimumSizeHint(self):
+        return QSize(self.TRACK_WIDTH + self.GAP + 80, self.TRACK_HEIGHT + 6)
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+    def paintEvent(self, event):
+        colors = self.window().colors
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setOpacity(1.0 if self.isEnabled() else 0.5)
+        top = min(3.0, (self.height() - self.TRACK_HEIGHT) / 2)
+        track = QRectF(0.5, top, self.TRACK_WIDTH, self.TRACK_HEIGHT)
+        off, on = QColor(colors.line), QColor(colors.accent)
+        t = self.position
+        fill = QColor(
+            round(off.red() + (on.red() - off.red()) * t),
+            round(off.green() + (on.green() - off.green()) * t),
+            round(off.blue() + (on.blue() - off.blue()) * t),
+        )
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(track, self.TRACK_HEIGHT / 2, self.TRACK_HEIGHT / 2)
+        knob = self.TRACK_HEIGHT - 6
+        x = track.left() + 3 + t * (self.TRACK_WIDTH - knob - 6)
+        shell = QColor(colors.shell)
+        light = shell.lightness() > 128
+        # An "off" knob is white on light themes and soft text-coloured on dark ones.
+        p.setBrush(QColor(colors.ink if t > 0.5 else "#FFFFFF" if light else colors.text))
+        p.drawEllipse(QRectF(x, track.top() + 3, knob, knob))
+        if self.hasFocus():
+            p.setPen(QPen(QColor(colors.accent), 1.5))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawRoundedRect(track.adjusted(-2.5, -2.5, 2.5, 2.5), 13, 13)
+        p.setPen(QColor(colors.text))
+        left = self.TRACK_WIDTH + self.GAP
+        p.drawText(
+            QRectF(left, 0, self.width() - left, self.height()),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
+            self.text(),
+        )
+
+
+def icon_badge(name, colors, dpr, size=34):
+    badge = QLabel()
+    badge.setObjectName("iconBadge")
+    badge.setFixedSize(size, size)
+    badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    badge.setPixmap(pixmap(name, colors.accent, 18, dpr))
+    return badge
+
+
+def dialog_header(name, title, subtitle, colors, dpr):
+    """Icon badge, heading and an optional muted subtitle for every Fairy dialog."""
+    header = QWidget()
+    row = QHBoxLayout(header)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(12)
+    row.addWidget(icon_badge(name, colors, dpr, 40), 0, Qt.AlignmentFlag.AlignTop)
+    text = QVBoxLayout()
+    text.setSpacing(2)
+    heading = label(title, heading=True)
+    text.addWidget(heading)
+    header.subtitle = label(subtitle, muted=True)
+    header.subtitle.setWordWrap(True)
+    header.subtitle.setVisible(bool(subtitle))
+    text.addWidget(header.subtitle)
+    row.addLayout(text, 1)
+    return header
+
+
+def section_card(name, title, colors, dpr):
+    """A glass card with an icon title and a form for one group of settings."""
+    card = QWidget()
+    card.setObjectName("settingsCard")
+    card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+    body = QVBoxLayout(card)
+    body.setContentsMargins(20, 16, 20, 18)
+    body.setSpacing(12)
+    head = QHBoxLayout()
+    head.setSpacing(10)
+    head.addWidget(icon_badge(name, colors, dpr, 32))
+    head.addWidget(label(title, cardTitle=True), 1)
+    body.addLayout(head)
+    form = QFormLayout()
+    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    form.setHorizontalSpacing(18)
+    form.setVerticalSpacing(10)
+    body.addLayout(form)
+    return card, form
+
+
+def center_labels(form):
+    """Give each form label its field's height so the text sits on the field's centre line."""
+    for row in range(form.rowCount()):
+        name = form.itemAt(row, QFormLayout.ItemRole.LabelRole)
+        field = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
+        if name and field and name.widget() and field.widget():
+            name.widget().setMinimumHeight(field.widget().sizeHint().height())
+            name.widget().setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
 
 class TitleBar(QWidget):

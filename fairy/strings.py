@@ -19,6 +19,24 @@ STRINGS = {
     "desktop_pause": ("พักควบคุม", "Pause control"),
     "island_elapsed": ("{seconds} วิ", "{seconds}s"),
     "nav_main": ("หลัก", "Main"),
+    "settings_short": ("ตั้งค่า", "Settings"),
+    "hardware_note": (
+        "ค่าทั้งเครื่องจาก Windows ณ ตอนที่กดรีเฟรช ไม่ได้แยกเฉพาะ Fairy",
+        "Whole-machine readings from Windows at the moment you refresh, not Fairy alone.",
+    ),
+    "cpu_sample": ("วัด 0.35 วินาที", "0.35-second sample"),
+    "model_current": ("โมเดลที่ใช้อยู่ตอนนี้", "Model in use"),
+    "settings_models": ("โมเดลและผู้ให้บริการ", "Models and providers"),
+    "desktop_settings_note": (
+        "สิทธิ์เปิดโปรแกรมใช้ได้แม้คุณใช้เครื่องอยู่ การคลิกและพิมพ์ต้องใช้สิทธิ์ควบคุม Windows "
+        "และจะเริ่มเมื่อคุณไม่ได้ใช้เมาส์หรือคีย์บอร์ด กด Ctrl+Alt+Shift+Backspace เพื่อรับการควบคุมคืนได้ทุกเมื่อ",
+        "Opening apps works while you use the computer. Clicking and typing need Windows control "
+        "and start only when you are away from the mouse and keyboard. Press Ctrl+Alt+Shift+Backspace "
+        "to take control back at any time.",
+    ),
+    "align_left": ("ซ้ายบน", "Top left"),
+    "align_center": ("กลางบน", "Top center"),
+    "align_right": ("ขวาบน", "Top right"),
     "nav_tools": ("เครื่องมือ", "Tools"),
     "nav_system": ("ระบบ", "System"),
     "nav_desktop": ("ควบคุม Windows", "Windows control"),

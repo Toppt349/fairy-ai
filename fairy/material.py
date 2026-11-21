@@ -5,6 +5,31 @@ import sys
 from ctypes import wintypes
 
 
+def _colorref(color):
+    color = color.lstrip("#")
+    red, green, blue = (int(color[index : index + 2], 16) for index in (0, 2, 4))
+    return red | green << 8 | blue << 16
+
+
+def style_titlebar(window, colors):
+    """Match a native dialog caption to the Fairy palette on Windows 11."""
+    if sys.platform != "win32" or sys.getwindowsversion().build < 22000:
+        return
+    hwnd = wintypes.HWND(int(window.winId()))
+    shell = colors.shell.lstrip("#")
+    dark = sum(int(shell[index : index + 2], 16) for index in (0, 2, 4)) < 384
+    for attribute, value in (
+        (20, int(dark)),  # DWMWA_USE_IMMERSIVE_DARK_MODE
+        (34, _colorref(colors.line)),  # DWMWA_BORDER_COLOR
+        (35, _colorref(colors.shell)),  # DWMWA_CAPTION_COLOR
+        (36, _colorref(colors.text)),  # DWMWA_TEXT_COLOR
+    ):
+        setting = ctypes.c_int(value)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            hwnd, attribute, ctypes.byref(setting), ctypes.sizeof(setting)
+        )
+
+
 def apply_backdrop(window):
     if sys.getwindowsversion().build < 22621:
         return

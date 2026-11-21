@@ -11,6 +11,7 @@ from PySide6.QtGui import (
     QKeySequence,
     QLinearGradient,
     QPainter,
+    QPalette,
     QPixmap,
     QRadialGradient,
     QShortcut,
@@ -48,7 +49,7 @@ from .desktop_control import shared as desktop_host
 from .icons import icon
 from .island import FairyIsland
 from .mascot import eye_image
-from .material import apply_backdrop
+from .material import apply_backdrop, style_titlebar
 from .model_browser import ModelBrowser
 from .providers import ChatProvider
 from .reply_sound import play_reply_sound
@@ -68,6 +69,7 @@ from .widgets import (
     TitleBar,
     append_sources,
     button,
+    dialog_header,
     eye_avatar,
     fade_in,
     label,
@@ -130,6 +132,11 @@ class MainWindow(QWidget):
         self.t = Strings(self.store.preference("language", "th"))
         self.persona = self.store.persona()
         self.colors = LIGHT if self.store.preference("theme") == "light" else DARK
+        # Markdown links use the palette, so keep them readable in both themes.
+        palette = QApplication.palette()
+        for role in (QPalette.ColorRole.Link, QPalette.ColorRole.LinkVisited):
+            palette.setColor(role, QColor(self.colors.accent))
+        QApplication.setPalette(palette)
         provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
         self.profile = self.store.profile(provider)
         self.setStyleSheet(stylesheet(self.colors))
@@ -633,24 +640,7 @@ class MainWindow(QWidget):
                 self.refresh_controls()
             dialog.deleteLater()
         elif route == "activity":
-            dialog = QDialog(self)
-            dialog.setWindowTitle(self.t("activity"))
-            layout = QVBoxLayout(dialog)
-            layout.addWidget(label(self.t("activity"), heading=True))
-            layout.addWidget(label(self.t("session"), muted=True))
-            rows = QListWidget()
-            for stamp, state in reversed(self.events):
-                rows.addItem(stamp + "   " + self.t(state))
-            if not self.events:
-                rows.addItem(self.t("empty_activity"))
-            layout.addWidget(rows)
-            if self.worker is not None:
-                stop = button(self.t("stop"))
-                stop.clicked.connect(self.stop_response)
-                stop.clicked.connect(dialog.accept)
-                self.worker.finished.connect(dialog.accept)
-                layout.addWidget(stop)
-            dialog.resize(430, 320)
+            dialog = self.activity_dialog()
             dialog.exec()
             dialog.deleteLater()
         elif route in {"providers", "settings"}:
@@ -666,6 +656,41 @@ class MainWindow(QWidget):
             if self.conversation is None:
                 self.switch_page(1)
             self.input.setFocus()
+
+    def activity_dialog(self) -> QDialog:
+        """This session's real request and tool steps, newest first."""
+        dialog = QDialog(self)
+        dialog.colors = self.colors
+        dialog.motion_enabled = self.motion_enabled
+        dialog.setWindowTitle(self.t("activity"))
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(22, 20, 22, 20)
+        layout.setSpacing(12)
+        dpr = self.devicePixelRatioF()
+        layout.addWidget(
+            dialog_header("activity", self.t("activity"), self.t("session"), self.colors, dpr)
+        )
+        rows = QListWidget()
+        rows.setIconSize(QSize(14, 14))
+        failed = {"error", "cancelled", "interrupted", "web_unavailable"}
+        for stamp, state in reversed(self.events):
+            glyph = "close" if state in failed else "check" if state == "complete" else "spark"
+            tone = self.colors.danger if state in failed else self.colors.accent
+            row = QListWidgetItem(icon(glyph, tone, 14, dpr), f"{stamp}    {self.t(state)}")
+            rows.addItem(row)
+        if not self.events:
+            rows.addItem(self.t("empty_activity"))
+        layout.addWidget(rows, 1)
+        if self.worker is not None:
+            stop = button(self.t("stop"))
+            stop.setIcon(icon("stop", self.colors.danger, 16, dpr))
+            stop.clicked.connect(self.stop_response)
+            stop.clicked.connect(dialog.accept)
+            self.worker.finished.connect(dialog.accept)
+            layout.addWidget(stop)
+        dialog.resize(460, 380)
+        style_titlebar(dialog, self.colors)
+        return dialog
 
     def chat_page(self) -> QWidget:
         self.scroll = QScrollArea()
@@ -978,6 +1003,7 @@ class MainWindow(QWidget):
         yes = dialog.addButton(proceed, QMessageBox.ButtonRole.AcceptRole)
         cancel = dialog.addButton(self.t("cancel"), QMessageBox.ButtonRole.RejectRole)
         dialog.setDefaultButton(cancel)
+        style_titlebar(dialog, self.colors)
         dialog.exec()
         return dialog.clickedButton() is yes
 

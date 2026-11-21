@@ -39,7 +39,7 @@ The Island uses three elapsed-time springs in `spring.py` for opening and resist
 
 The Island silhouette is the union of the capsule, an optional stop bubble and a metaball Bézier neck. The same path drives painting and the native mask, so only visible glass receives input. Press, hover and bubble springs share the Island's motion timer, which stops when every spring settles. Browser-only animation libraries such as Motion, fluidkit and gooey-react were evaluated. They need a DOM, so their techniques are reimplemented with `QPainterPath` and `Spring`. The eye's reaction springs move the whole layered emblem. Its state animations reuse the existing layers, and the glint returns to its original position after each lap.
 
-Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn in `icons.py` and cached per colour, size and device pixel ratio. Dashboard cards paint their content from live state, so there are no placeholder values. Thai wrapping relies on zero-width spaces from Windows ICU word boundaries. They exist only in rendered documents; persistence and copy paths use the original text.
+Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn in `icons.py` and cached per colour, size and device pixel ratio. Dashboard cards paint their content from live state, so there are no placeholder values. Dialogs are composed from `dialog_header`, `section_card` and `Toggle` in `widgets.py`; `material.style_titlebar` colours the native caption. Thai wrapping relies on zero-width spaces from Windows ICU word boundaries. They exist only in rendered documents; persistence and copy paths use the original text.
 
 ## Web research
 

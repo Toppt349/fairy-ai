@@ -2,7 +2,38 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Windows-MCP app launching and Notepad typing are verified on the real desktop.
 
-## Latest handoff — UI redesign round 2: design system, shell, dashboard and chat (2026-11-21, Claude Code)
+## Latest handoff — UI redesign round 3: Settings, dialogs and light theme (2026-11-21, Claude Code)
+
+**Shared pieces.**
+- `Toggle` is a switch that keeps the `QCheckBox` API. Its knob slides with motion enabled, it wraps Thai text at word boundaries and shows a focus ring.
+- `dialog_header`, `icon_badge`, `section_card` and `center_labels` give every dialog the same header, card and form alignment.
+- `style_titlebar` sets native caption, border and text colours from the palette on Windows 11. It applies to Settings, model browser, hardware, activity, voice and confirmation dialogs.
+- The global style now covers sliders, spin boxes, progress meters and dialog lists.
+
+**Settings.**
+- A section index on the left (models and providers, web research, Windows control, appearance, Fairy Island, personality) glides to the matching card and follows scrolling.
+- Every existing control, permission and save path is unchanged. Opening apps and clicking/typing remain two separate switches, with a note explaining the difference and the takeover hotkey.
+- The status message moved to an always-visible footer, so errors from Save are no longer scrolled out of view.
+- Island position uses named choices instead of arrows. The minimum size adapts to small screens.
+
+**Dialogs.**
+- *Model browser:* a search icon, and a check mark on the profile's saved model.
+- *Hardware:* CPU and RAM cards with large live numbers and meters, plus a GPU/VRAM card from `nvidia-smi`. A note says the values are whole-machine readings.
+- *Activity:* now `MainWindow.activity_dialog()`, a timeline of this session's real steps with outcome icons.
+- *Voice options:* toggles and the shared header.
+- The retired 22-item navigation catalog was removed from `workspace.py`.
+
+**Light theme.**
+- Inspected the main window, chat with a live reply, the Island and every dialog.
+- Fixed Markdown links, which were light cyan on white, by setting the palette's link colours from the theme. Fixed the "off" switch knob, which read as "on" in light mode.
+
+**Verified** (isolated profile, live LM Studio): every dialog captured dark and light at 100%, and Settings and hardware at Qt 150%. Main window construction plus show took 0.31 s, idle Balanced used 0.31% of one core, and the working set was about 111 MiB. 67 tests passed with every opt-in enabled. The new test covers the section index and focus from `show_section`, toggle state and saving the two separate Windows permissions, marking the current model and the activity timeline.
+
+**Not verified.** Native title-bar colours appear only on a real window frame, so the captures (client area only) do not show them. Physical mixed-DPI monitors and Narrator are still open.
+
+**Next exact task.** Accessibility pass: walk Settings, the sidebar, dashboard cards and the Island with only the keyboard, then with Windows Narrator at 150% scaling. Fix tab order, accessible names on painted widgets (`StatusCard`, `Toggle`, the stop bubble) and focus visibility. Then do the remaining physical checks on two monitors at different scaling.
+
+## UI redesign round 2: design system, shell, dashboard and chat (2026-11-21, Claude Code)
 
 **Design system.** `appearance.py` defines spacing, radii, a type ramp and motion durations. It adds an `rgba()` helper for translucent glass and a deeper navy palette that keeps the existing roles. `icons.py` draws 24 original line icons from paths, so they stay sharp at any scale. The bundled IBM Plex Sans Thai is the UI face.
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — Settings and dialogs, redesign round 3
+
+- Settings now has a section index and grouped cards, and uses switches instead of checkboxes. Messages show in a footer that is always visible.
+- The model, hardware, activity and voice windows share the new header and card style. The model list marks the model in use. Native title bars match the theme on Windows 11.
+- Light theme: links in replies are readable and switches show their "off" state clearly.
+
 ## 2026-11-21 — new look for the main window, redesign round 2
 
 - Thai text in chat and the Island now wraps between words, using Windows' own Thai dictionary. Copied text stays clean.

@@ -157,6 +157,27 @@ def _path(name):
         f.cubicTo(12.4, 10.6, 10.6, 12.4, 10, 17)
         f.cubicTo(9.4, 12.4, 7.6, 10.6, 3, 10)
         f.cubicTo(7.6, 9.4, 9.4, 7.6, 10, 3)
+    elif name == "theme":
+        s.addEllipse(QPointF(10, 10), 6.6, 6.6)
+        f.moveTo(10, 3.4)
+        f.arcTo(QRectF(3.4, 3.4, 13.2, 13.2), 90, 180)
+        f.closeSubpath()
+    elif name == "persona":
+        s.addEllipse(QPointF(10, 10), 7, 7)
+        s.moveTo(7, 11.8)
+        s.cubicTo(8.4, 13.6, 11.6, 13.6, 13, 11.8)
+        f.addEllipse(QPointF(7.6, 8.4), 1, 1)
+        f.addEllipse(QPointF(12.4, 8.4), 1, 1)
+    elif name == "refresh":
+        s.arcMoveTo(QRectF(4, 4, 12, 12), 40)
+        s.arcTo(QRectF(4, 4, 12, 12), 40, 290)
+        s.moveTo(14.8, 3.6)
+        s.lineTo(14.6, 7.4)
+        s.lineTo(10.9, 6.8)
+    elif name == "check":
+        s.moveTo(5, 10.4)
+        s.lineTo(8.6, 14)
+        s.lineTo(15.2, 6.4)
     elif name in ("minimize", "maximize", "close"):
         if name == "minimize":
             s.moveTo(5.5, 10.5)

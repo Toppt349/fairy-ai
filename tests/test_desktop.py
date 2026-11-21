@@ -12,7 +12,7 @@ from uuid import uuid4
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QCursor, QEnterEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QTextBrowser
+from PySide6.QtWidgets import QApplication, QListWidget, QTextBrowser
 
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
@@ -391,6 +391,47 @@ class DesktopTests(unittest.TestCase):
         eye.react("success")
         self.assertEqual(eye.pop.value, 0)
         self.assertFalse(eye.gaze_timer.isActive())
+
+    def test_settings_sections_toggles_and_dialogs_use_real_state(self):
+        from fairy.model_browser import ModelBrowser
+        from fairy.widgets import Toggle
+
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        dialog.show()
+        self.addCleanup(dialog.close)
+        QTest.qWait(30)
+        self.assertEqual(
+            list(dialog.index_buttons),
+            ["provider", "web", "desktop", "appearance", "island", "persona"],
+        )
+        for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
+            self.assertIsInstance(toggle, Toggle)
+        dialog.show_section("desktop")
+        until(lambda: dialog.desktop_launch.hasFocus())
+        until(lambda: dialog.index_buttons["desktop"].isChecked())
+        self.assertFalse(dialog.index_buttons["provider"].isChecked())
+        window.motion_enabled = dialog.motion_enabled = False
+        dialog.desktop_launch.setChecked(True)
+        self.assertEqual(dialog.desktop_launch.position, 1.0)
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("desktop_launch"), "1")
+        self.assertNotEqual(self.store.preference("desktop_control"), "1")
+
+        window.profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:9/v1", "beta")
+        browser = ModelBrowser(window)
+        self.addCleanup(browser.close)
+        browser.result("complete", ["alpha", "beta"])
+        self.assertTrue(browser.list.item(0).icon().isNull())
+        self.assertFalse(browser.list.item(1).icon().isNull())
+        until(lambda: browser.worker is None)
+
+        window.events.extend([("10:00:01", "waiting"), ("10:00:03", "error")])
+        activity = window.activity_dialog()
+        self.addCleanup(activity.deleteLater)
+        rows = activity.findChild(QListWidget)
+        self.assertEqual(rows.count(), 2)
+        self.assertIn("10:00:03", rows.item(0).text())
 
     def test_island_opens_on_the_main_window_screen(self):
         # On a two-monitor host Windows opened the main window on the secondary display.

@@ -140,13 +140,38 @@ def stylesheet(p: Palette) -> str:
         QPushButton[nav="true"] {{ text-align: left; padding-left: 14px; font-weight: 600; }}
         QPushButton[card="true"] {{ text-align: left; padding: 15px; border-radius: 13px; background: {p.hero_start}; }}
         QPushButton[card="true"]:hover {{ border-color: {p.violet}; }}
-        QProgressBar {{ background: {p.surface}; color: {p.text}; text-align:center; border: 1px solid {p.line}; }}
-        QProgressBar::chunk {{ background: {p.hover}; }}
+        QProgressBar {{ background: {p.line}; color: {p.text}; border: none; border-radius: 4px;
+            max-height: 8px; min-height: 8px; }}
+        QProgressBar::chunk {{ border-radius: 4px;
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {p.accent},stop:1 {p.violet}); }}
         QDialog#voiceOptions QCheckBox::indicator {{ width: 15px; height: 15px;
             border-radius: 4px; border: 1px solid {p.muted}; background: {p.surface}; }}
         QDialog#voiceOptions QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; }}
         QDialog#voiceOptions QCheckBox:focus {{ color: {p.accent}; }}
-        QDialog {{ background: {p.shell}; }}
+        QDialog {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:1 {p.sidebar}); }}
+        QLabel#iconBadge {{ background: {rgba(p.accent, 0.12)}; border-radius: 11px; }}
+        QWidget#settingsIndex {{ background: {rgba(p.sidebar, 0.85)}; border-right: 1px solid {rgba(p.line, 0.8)}; }}
+        QWidget#settingsCard {{ border: 1px solid {rgba(p.line, 0.95)}; border-radius: 16px;
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {rgba(p.surface, 0.94)},stop:1 {rgba(p.hero_start, 0.94)}); }}
+        QWidget#settingsCard QLabel {{ color: {p.muted}; font-size: 13px; }}
+        QWidget#settingsCard QLabel[cardTitle="true"] {{ color: {p.text}; font-size: 16px; font-weight: 600; }}
+        QWidget#settingsCard QLabel[note="true"] {{ color: {p.muted}; font-size: 12px; }}
+        QWidget#dialogFooter {{ border-top: 1px solid {rgba(p.line, 0.8)}; background: {rgba(p.sidebar, 0.6)}; }}
+        QWidget#meterCard {{ border: 1px solid {rgba(p.line, 0.95)}; border-radius: 16px;
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {rgba(p.surface, 0.94)},stop:1 {rgba(p.hero_start, 0.94)}); }}
+        QLabel[metric="true"] {{ font-size: 28px; font-weight: 600; color: {p.text}; }}
+        QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: {p.line}; }}
+        QSlider::sub-page:horizontal {{ border-radius: 3px;
+            background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {p.accent},stop:1 {p.violet}); }}
+        QSlider::handle:horizontal {{ width: 18px; height: 18px; margin: -6px 0; border-radius: 9px;
+            background: {p.text}; border: 2px solid {p.accent}; }}
+        QSlider:focus {{ outline: none; }}
+        QSpinBox {{ background: {p.surface}; border: 1px solid {p.line}; border-radius: 10px; padding: 7px 10px; }}
+        QSpinBox:focus {{ border-color: {p.accent}; }}
+        QSpinBox::up-button, QSpinBox::down-button {{ width: 18px; border: none; background: transparent; }}
+        QDialog QListWidget {{ background: {rgba(p.surface, 0.7)}; border: 1px solid {p.line}; border-radius: 14px; padding: 6px; }}
+        QDialog QListWidget::item {{ padding: 9px 10px; border-radius: 9px; }}
+        QDialog QListWidget::item:selected {{ background: {rgba(p.accent, 0.16)}; color: {p.text}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}
         QLabel[heading="true"] {{ font-size: 22px; font-weight: 600; }}

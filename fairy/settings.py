@@ -1,9 +1,8 @@
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEasingCurve, Qt, QTimer, QVariantAnimation
 from PySide6.QtWidgets import (
-    QCheckBox,
     QComboBox,
     QDialog,
-    QFormLayout,
+    QFrame,
     QHBoxLayout,
     QLineEdit,
     QScrollArea,
@@ -15,16 +14,36 @@ from PySide6.QtWidgets import (
 
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
+from .icons import icon
+from .material import style_titlebar
 from .persona import ADDRESS, DETAIL, HUMOR, Persona
 from .providers import ChatProvider
 from .research import KEY_PROFILES, MODES, searx_endpoint
 from .storage import Storage
 from .strings import Strings
-from .widgets import Select, button, label
+from .widgets import (
+    NavButton,
+    Select,
+    Toggle,
+    button,
+    center_labels,
+    dialog_header,
+    label,
+    section_card,
+)
 from .worker import RequestWorker
 
 
 class Settings(QDialog):
+    SECTIONS = (
+        ("provider", "models", "settings_models"),
+        ("web", "web", "web_settings"),
+        ("desktop", "desktop", "nav_desktop"),
+        ("appearance", "theme", "appearance"),
+        ("island", "island", "island_size"),
+        ("persona", "persona", "persona"),
+    )
+
     def __init__(
         self, parent, store: Storage, credentials: Credentials, provider: Provider, t: Strings
     ) -> None:
@@ -36,26 +55,69 @@ class Settings(QDialog):
         self.motion_enabled = parent.motion_enabled
         self.worker: RequestWorker | None = None
         self.setWindowTitle(t("settings"))
-        self.setMinimumWidth(530)
+        space = parent.screen().availableGeometry()
+        self.setMinimumSize(min(720, space.width() - 40), min(500, space.height() - 40))
+        dpr = parent.devicePixelRatioF()
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(26, 23, 26, 23)
-        layout.setSpacing(14)
-        layout.addWidget(label(t("settings"), heading=True))
-        self.help = label("", muted=True)
-        self.help.setWordWrap(True)
-        layout.addWidget(self.help)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        root.addLayout(body, 1)
+
+        index = QWidget()
+        index.setObjectName("settingsIndex")
+        index.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        index.setFixedWidth(214)
+        side = QVBoxLayout(index)
+        side.setContentsMargins(14, 20, 14, 16)
+        side.setSpacing(3)
+        side.addWidget(dialog_header("settings", t("settings_short"), "", self.colors, dpr))
+        side.addSpacing(14)
+        self.index_buttons = {}
+        for key, glyph, title in self.SECTIONS:
+            item = NavButton(glyph, checkable=True)
+            item.set_label(t(title) if title != "island_size" else "Fairy Island")
+            item.clicked.connect(lambda checked=False, name=key: self.scroll_to(name))
+            self.index_buttons[key] = item
+            side.addWidget(item)
+        side.addStretch(1)
+        body.addWidget(index)
+
+        content = QVBoxLayout()
+        content.setContentsMargins(0, 0, 0, 0)
+        body.addLayout(content, 1)
         self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         panel = QWidget()
-        panel.setObjectName("settingsFields")
+        panel.setObjectName("feed")
         scroll.setWidget(panel)
-        form = QFormLayout(panel)
-        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        form.setSpacing(10)
+        scroll.viewport().setAutoFillBackground(False)
+        cards = QVBoxLayout(panel)
+        cards.setContentsMargins(22, 20, 22, 22)
+        cards.setSpacing(14)
+        content.addWidget(scroll, 1)
+        self.cards = {}
+        self.forms = []
 
-        form.addRow(label(t("provider"), accent=True))
+        def section(key):
+            glyph, title = next((g, n) for k, g, n in self.SECTIONS if k == key)
+            card, form = section_card(
+                glyph, t(title) if title != "island_size" else "Fairy Island", self.colors, dpr
+            )
+            self.cards[key] = card
+            self.forms.append(form)
+            cards.addWidget(card)
+            return card, form
+
+        # Model and provider.
+        card, form = section("provider")
+        self.help = label("", note=True)
+        self.help.setWordWrap(True)
+        form.addRow(self.help)
         self.provider = Select()
         for available in Provider:
             self.provider.addItem(available, available)
@@ -71,7 +133,18 @@ class Settings(QDialog):
         self.secret.setEchoMode(QLineEdit.EchoMode.Password)
         self.secret.setPlaceholderText(t("key_hint"))
         form.addRow(t("key"), self.secret)
-        form.addRow(label(t("web_settings"), accent=True))
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.discover = button(t("fetch"))
+        self.discover.setIcon(icon("refresh", self.colors.accent, 16, dpr))
+        self.remove_secret = button(t("clear_key"), flat=True)
+        actions.addWidget(self.discover)
+        actions.addWidget(self.remove_secret)
+        actions.addStretch(1)
+        form.addRow(actions)
+
+        # Web research.
+        card, form = section("web")
         self.web_mode = Select()
         for mode in MODES:
             self.web_mode.addItem(t("web_" + mode), mode)
@@ -79,15 +152,9 @@ class Settings(QDialog):
             max(0, self.web_mode.findData(store.preference("web_mode", "auto")))
         )
         form.addRow(t("web_settings"), self.web_mode)
-        self.web_consent = QCheckBox(t("web_consent"))
+        self.web_consent = Toggle(t("web_consent"))
         self.web_consent.setChecked(store.preference("web_consent", "0") == "1")
         form.addRow(self.web_consent)
-        self.desktop_control = QCheckBox(t("desktop_consent"))
-        self.desktop_control.setChecked(store.preference("desktop_control") == "1")
-        form.addRow(self.desktop_control)
-        self.desktop_launch = QCheckBox(t("desktop_launch_enable"))
-        self.desktop_launch.setChecked(store.preference("desktop_launch") == "1")
-        form.addRow(self.desktop_launch)
         self.web_budget = QSpinBox()
         self.web_budget.setRange(5, 30)
         self.web_budget.setValue(int(store.preference("web_budget", "16")))
@@ -102,7 +169,21 @@ class Settings(QDialog):
             field.setPlaceholderText(t("key_hint") if credentials.read(key_profile) else t("key"))
             self.search_keys[name] = field
             form.addRow(name.title() + " API key", field)
-        form.addRow(label(t("appearance"), accent=True))
+
+        # Windows control: two separate permissions.
+        card, form = section("desktop")
+        self.desktop_launch = Toggle(t("desktop_launch_enable"))
+        self.desktop_launch.setChecked(store.preference("desktop_launch") == "1")
+        form.addRow(self.desktop_launch)
+        self.desktop_control = Toggle(t("desktop_consent"))
+        self.desktop_control.setChecked(store.preference("desktop_control") == "1")
+        form.addRow(self.desktop_control)
+        note = label(t("desktop_settings_note"), note=True)
+        note.setWordWrap(True)
+        form.addRow(note)
+
+        # Appearance and language.
+        card, form = section("appearance")
         self.language = Select()
         self.language.addItem("ไทย", "th")
         self.language.addItem("English", "en")
@@ -113,12 +194,6 @@ class Settings(QDialog):
         self.theme.addItem(t("light"), "light")
         self.theme.setCurrentIndex(max(0, self.theme.findData(store.preference("theme", "dark"))))
         form.addRow(t("theme"), self.theme)
-        self.motion = QCheckBox(t("animate"))
-        self.motion.setChecked(store.preference("motion", "1") == "1")
-        form.addRow(t("motion"), self.motion)
-        self.reply_sound = QCheckBox(t("reply_sound"))
-        self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
-        form.addRow(self.reply_sound)
         self.quality = Select()
         self.quality.addItems(["Eco", "Balanced", "Premium"])
         self.quality.setCurrentText(parent.quality)
@@ -127,25 +202,36 @@ class Settings(QDialog):
         self.glass.setRange(195, 255)
         self.glass.setValue(parent.glass_alpha)
         form.addRow(t("opacity"), self.glass)
-        form.addRow(label("Fairy Island", accent=True))
-        self.pin = QCheckBox(t("pin"))
+        self.motion = Toggle(t("animate"))
+        self.motion.setChecked(store.preference("motion", "1") == "1")
+        form.addRow(self.motion)
+        self.reply_sound = Toggle(t("reply_sound"))
+        self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
+        form.addRow(self.reply_sound)
+
+        # Fairy Island.
+        card, form = section("island")
+        self.pin = Toggle(t("pin"))
         self.pin.setChecked(store.preference("pin", "1") == "1")
-        form.addRow("Fairy Island", self.pin)
+        form.addRow(self.pin)
+        self.full = Toggle(t("hide_full"))
+        self.full.setChecked(store.preference("hide_full", "0") == "1")
+        form.addRow(self.full)
         self.align = Select()
-        self.align.addItems(["↖", "↑", "↗"])
+        for key in ("align_left", "align_center", "align_right"):
+            self.align.addItem(t(key))
         self.align.setCurrentIndex(int(store.preference("align", "1")))
         form.addRow(t("position"), self.align)
         self.island_size = QSlider(Qt.Orientation.Horizontal)
         self.island_size.setRange(90, 125)
         self.island_size.setValue(int(store.preference("island_scale", "100")))
         form.addRow(t("island_size"), self.island_size)
-        self.full = QCheckBox(t("hide_full"))
-        self.full.setChecked(store.preference("hide_full", "0") == "1")
-        form.addRow(self.full)
         reset = button(t("reset_ui"), flat=True)
         reset.clicked.connect(self.reset_appearance)
         form.addRow(reset)
-        form.addRow(label(t("persona"), accent=True))
+
+        # Personality.
+        card, form = section("persona")
         persona = store.persona()
         self.address = Select()
         self.humor = Select()
@@ -160,30 +246,30 @@ class Settings(QDialog):
             value = getattr(persona, field)
             control.setCurrentIndex(control.findData(value if value in choices else default))
             form.addRow(t("persona_" + field), control)
-        layout.addWidget(scroll, 1)
-        self.resize(
-            570, min(640, parent.height() - 30, parent.screen().availableGeometry().height() - 50)
-        )
+        cards.addStretch(1)
+        for form in self.forms:
+            center_labels(form)
 
-        actions = QHBoxLayout()
-        self.discover = button(t("fetch"))
-        self.remove_secret = button(t("clear_key"), flat=True)
-        actions.addWidget(self.discover)
-        actions.addWidget(self.remove_secret)
-        layout.addLayout(actions)
+        footer = QWidget()
+        footer.setObjectName("dialogFooter")
+        footer.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        bar = QHBoxLayout(footer)
+        bar.setContentsMargins(22, 12, 18, 12)
+        bar.setSpacing(10)
         self.status = label("", accent=True)
         self.status.setWordWrap(True)
-        self.status.setMinimumHeight(36)
-        layout.addWidget(self.status)
-
-        footer = QHBoxLayout()
+        bar.addWidget(self.status, 1)
         self.dismiss = button(t("cancel"), flat=True)
         self.save = button(t("save"), primary=True)
         self.save.setDefault(True)
-        footer.addStretch(1)
-        footer.addWidget(self.dismiss)
-        footer.addWidget(self.save)
-        layout.addLayout(footer)
+        bar.addWidget(self.dismiss)
+        bar.addWidget(self.save)
+        root.addWidget(footer)
+
+        available = parent.screen().availableGeometry()
+        self.resize(min(900, available.width() - 60), min(680, available.height() - 60))
+        scroll.verticalScrollBar().valueChanged.connect(self.follow_scroll)
+        self.index_buttons["provider"].setChecked(True)
         self.provider.currentIndexChanged.connect(self.load_profile)
         self.discover.clicked.connect(self.fetch)
         self.remove_secret.clicked.connect(self.forget_key)
@@ -192,14 +278,50 @@ class Settings(QDialog):
         self.provider.setCurrentIndex(self.provider.findData(provider))
         self.load_profile()
 
+    def showEvent(self, event):
+        super().showEvent(event)
+        style_titlebar(self, self.colors)
+        for item in self.index_buttons.values():
+            item.recolor()
+
+    def scroll_to(self, name):
+        bar = self.scroll.verticalScrollBar()
+        target = min(bar.maximum(), max(0, self.cards[name].y() - 12))
+        for key, item in self.index_buttons.items():
+            item.setChecked(key == name)
+        self.pinned = name
+        if not self.motion_enabled:
+            bar.setValue(target)
+            return
+        glide = QVariantAnimation(self, duration=260)
+        glide.setEasingCurve(QEasingCurve.Type.OutCubic)
+        glide.setStartValue(bar.value())
+        glide.setEndValue(target)
+        glide.valueChanged.connect(bar.setValue)
+        glide.finished.connect(lambda: setattr(self, "pinned", None))
+        glide.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
+
+    def follow_scroll(self, value):
+        # Highlight the card at the top of the view unless a click is still gliding there.
+        if getattr(self, "pinned", None):
+            return
+        bar = self.scroll.verticalScrollBar()
+        current = "persona" if value >= bar.maximum() - 2 else "provider"
+        if value < bar.maximum() - 2:
+            for key, _, _ in self.SECTIONS:
+                if self.cards[key].y() - 40 <= value:
+                    current = key
+        for key, item in self.index_buttons.items():
+            item.setChecked(key == current)
+
     def show_section(self, name):
         """Scroll to and focus the control for a sidebar shortcut."""
-        target = {"web": self.web_mode, "desktop": self.desktop_control}.get(name)
+        target = {"web": self.web_mode, "desktop": self.desktop_launch}.get(name)
         if target is None:
             return
 
         def reveal():
-            self.scroll.ensureWidgetVisible(target, 0, 90)
+            self.scroll_to(name)
             target.setFocus(Qt.FocusReason.OtherFocusReason)
 
         QTimer.singleShot(0, self, reveal)

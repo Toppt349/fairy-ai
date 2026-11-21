@@ -9,14 +9,14 @@ from PySide6.QtCore import QObject, QProcess, QProcessEnvironment
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDialog,
     QFormLayout,
     QHBoxLayout,
     QVBoxLayout,
 )
 
-from .widgets import Select, button, label
+from .material import style_titlebar
+from .widgets import Select, Toggle, button, center_labels, dialog_header
 
 
 def launch(proc, *args):
@@ -274,6 +274,10 @@ class Voice(QObject):
 
 
 class VoiceOptions(QDialog):
+    def showEvent(self, event):
+        super().showEvent(event)
+        style_titlebar(self, self.colors)
+
     def __init__(self, voice):
         main = voice.main
         super().__init__(main)
@@ -282,15 +286,20 @@ class VoiceOptions(QDialog):
         self.colors = main.colors
         self.motion_enabled = main.motion_enabled
         self.setObjectName("voiceOptions")
-        self.setMinimumWidth(445)
+        self.setMinimumWidth(480)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(12)
-        layout.addWidget(label(t("voice_options"), heading=True))
-        info = label(t("voice_privacy"), muted=True)
-        info.setWordWrap(True)
-        layout.addWidget(info)
-        on = QCheckBox(t("voice_arm"))
+        layout.addWidget(
+            dialog_header(
+                "voice",
+                t("voice_options"),
+                t("voice_privacy"),
+                self.colors,
+                main.devicePixelRatioF(),
+            )
+        )
+        on = Toggle(t("voice_arm"))
         on.setChecked(bool(voice.process and voice.armed))
         layout.addWidget(on)
         form = QFormLayout()
@@ -309,6 +318,7 @@ class VoiceOptions(QDialog):
         )
         form.addRow(t("voice_device"), device)
         form.addRow(t("voice_sensitivity"), sensitivity)
+        center_labels(form)
         layout.addLayout(form)
         self.devices = probe = QProcess(self)
 
@@ -329,8 +339,8 @@ class VoiceOptions(QDialog):
                 probe.waitForFinished(1000)
 
         self.finished.connect(end_probe)
-        auto = QCheckBox(t("voice_auto"))
-        speak = QCheckBox(t("voice_read"))
+        auto = Toggle(t("voice_auto"))
+        speak = Toggle(t("voice_read"))
         auto.setChecked(store.preference("voice_auto") == "1")
         speak.setChecked(store.preference("voice_tts") == "1")
         layout.addWidget(auto)
