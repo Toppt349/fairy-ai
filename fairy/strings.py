@@ -1,6 +1,17 @@
 from .core import Failure
 
 STRINGS = {
+    "desktop_launch_title": ("เปิดโปรแกรมใน Windows", "Open Windows apps"),
+    "desktop_launch_enable": ("อนุญาตให้เปิดโปรแกรมเมื่อฉันสั่ง", "Allow opening apps on request"),
+    "desktop_launch_allow": (
+        "อนุญาตให้ Fairy เปิด {app} ตอนนี้ และเปิดโปรแกรมที่รองรับเมื่อคุณสั่งในครั้งถัดไปไหมคะ?",
+        "Allow Fairy to open {app} now and open supported apps on future requests?",
+    ),
+    "desktop_opened_result": ("เปิด {value} แล้วค่ะ", "Opened {value}."),
+    "desktop_app_missing": (
+        "Windows-MCP หาโปรแกรมนี้ในเมนู Start ไม่เจอค่ะ",
+        "Windows-MCP could not find this app in the Start menu.",
+    ),
     "reply_sound": (
         "เล่นเสียงเบา ๆ เมื่อ Fairy ตอบเสร็จ",
         "Play a soft sound when Fairy finishes answering",

@@ -85,6 +85,9 @@ class Settings(QDialog):
         self.desktop_control = QCheckBox(t("desktop_consent"))
         self.desktop_control.setChecked(store.preference("desktop_control") == "1")
         form.addRow(self.desktop_control)
+        self.desktop_launch = QCheckBox(t("desktop_launch_enable"))
+        self.desktop_launch.setChecked(store.preference("desktop_launch") == "1")
+        form.addRow(self.desktop_launch)
         self.web_budget = QSpinBox()
         self.web_budget.setRange(5, 30)
         self.web_budget.setValue(int(store.preference("web_budget", "16")))
@@ -312,6 +315,7 @@ class Settings(QDialog):
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),
                 ("desktop_control", int(self.desktop_control.isChecked())),
+                ("desktop_launch", int(self.desktop_launch.isChecked())),
                 ("web_budget", self.web_budget.value()),
                 ("web_searx", searx),
             ):

@@ -41,6 +41,8 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             Command("launch", "Notepad", "สวัสดีมาสเตอร์"),
         )
         self.assertEqual(command("open Chrome"), Command("launch", "Google Chrome"))
+        self.assertEqual(command("แฟรี่ช่วยเปิดแอปโน๊ตแพดให้หน่อยครับ"), Command("launch", "Notepad"))
+        self.assertEqual(command("เปิดโครมได้ไหม?"), Command("launch", "Google Chrome"))
         self.assertEqual(command("คลิกปุ่มลบ"), Command("unsupported"))
         self.assertEqual(
             command("open Notepad and type notes"), Command("launch", "Notepad", "notes")
@@ -123,7 +125,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         entered, closed = asyncio.Event(), asyncio.Event()
 
         class Desktop:
-            async def status(self):
+            async def status(self, **kwargs):
                 entered.set()
                 await asyncio.Event().wait()
 
@@ -145,3 +147,28 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
             await task
         self.assertTrue(closed.is_set())
         desktop.call.assert_not_called()
+
+    async def test_launch_respects_mcp_policy_and_needs_no_keyboard_or_snapshot(self):
+        mcp = MCP(None)
+        responses = [
+            {"structuredContent": {"enabled": True, "state": "user", "policy": "relaxed"}},
+            content("Notepad launched."),
+            {"structuredContent": {"enabled": True, "state": "user", "policy": "strict"}},
+        ]
+        mcp.call = AsyncMock(side_effect=responses)
+
+        @asynccontextmanager
+        async def connect():
+            yield mcp
+
+        self.assertEqual(
+            await execute(command("เปิด Notepad"), lambda _: None, connect=connect),
+            ("desktop_opened_result", "Notepad"),
+        )
+        with self.assertRaises(DesktopError) as err:
+            await execute(command("เปิด Notepad"), lambda _: None, connect=connect)
+        self.assertEqual(err.exception.reason, "desktop_takeover")
+        self.assertEqual(
+            [call.args[0] for call in mcp.call.await_args_list],
+            ["ControlStatus", "App", "ControlStatus"],
+        )

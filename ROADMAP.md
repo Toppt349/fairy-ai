@@ -14,6 +14,8 @@
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
+The launch-only route has real Windows verification for Notepad and Calculator. Next, verify all remaining supported apps and measure cold Windows-MCP startup without changing keyboard or mouse permissions.
+
 Next for web research, run Brave and Tavily with authorized test keys and SearXNG with a configured instance on the same Thai and English corpus. Compare source relevance, duplicated reporting, publication dates, and behavior when a provider exhausts quota. Browser automation remains a separate milestone.
 
 The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.

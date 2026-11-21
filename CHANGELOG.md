@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-21 — Windows app launch reliability
+
+- Ask for app-launch permission in chat on the first supported request. Keep keyboard and mouse permission separate.
+- Use the Windows-MCP launch policy and its verified launch result. Accept conversational Thai requests and avoid unnecessary desktop snapshots for launch-only commands.
+
 ## 2026-11-21 — Fairy's reply chime and thinking animation
 
 - Added a soft two-note pixel chime for successful text replies and a preference to mute it.

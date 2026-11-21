@@ -725,15 +725,27 @@ class MainWindow(QWidget):
         try:
             mode = self.store.preference("web_mode", "auto")
             if plan is not None:
-                if self.store.preference("desktop_control") != "1":
-                    self.status.setText(self.t("desktop_disabled"))
-                    return
                 if plan.action == "unsupported":
                     self.status.setText(self.t("desktop_unsupported"))
                     return
                 if mode == "offline" and plan.target in ("Google Chrome", "Microsoft Edge"):
                     self.status.setText(self.t("desktop_offline_browser"))
                     return
+                if self.store.preference("desktop_control") != "1":
+                    if not plan.opens_app:
+                        self.status.setText(self.t("desktop_disabled"))
+                        return
+                    if self.store.preference("desktop_launch") != "1":
+                        if quick_prompt is not None:
+                            self.island.open_chat()
+                        if not self.confirm(
+                            self.t("desktop_launch_title"),
+                            self.t("desktop_launch_allow", app=plan.target),
+                            self.t("desktop_launch_enable"),
+                        ):
+                            self.status.setText(self.t("desktop_disabled"))
+                            return
+                        self.store.set_preference("desktop_launch", "1")
                 profile = None
                 api, context, research = None, [], None
             else:

@@ -635,18 +635,24 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         with (
             patch("fairy.window.ChatProvider") as provider,
+            patch.object(window, "confirm", side_effect=[False, True]) as confirm,
             patch(
                 "fairy.worker.execute",
-                new=AsyncMock(return_value=("desktop_window_result", "Notepad")),
+                new=AsyncMock(return_value=("desktop_opened_result", "Notepad")),
             ) as run,
         ):
             self.assertFalse(window.send(quick_prompt="เปิด Notepad"))
             self.assertEqual(window.status.text(), window.t("desktop_disabled"))
             run.assert_not_called()
-            self.store.set_preference("desktop_control", "1")
+            self.assertTrue(window.send(quick_prompt="ช่วยเปิดโปรแกรมโน้ตแพดให้หน่อยครับ"))
+            until(lambda: window.worker is None)
+            self.assertEqual(self.store.preference("desktop_launch"), "1")
+            self.assertNotEqual(self.store.preference("desktop_control"), "1")
+            self.assertFalse(window.send(quick_prompt="เปิด Notepad แล้วพิมพ์ทดสอบ"))
             self.assertTrue(window.send(quick_prompt="เปิด Notepad"))
             until(lambda: window.worker is None)
-            run.assert_awaited_once()
+            self.assertEqual(run.await_count, 2)
+            self.assertEqual(confirm.call_count, 2)
             provider.assert_not_called()
         answer = self.store.messages(window.conversation)[-1]
         self.assertIn("Notepad", answer.content)

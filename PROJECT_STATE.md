@@ -2,6 +2,14 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
 
+## Latest handoff — app launching
+
+The installed Fairy preferences showed general Windows control disabled. The prior launch route also required idle desktop ownership before taking a full snapshot. Launch-only commands now offer a separate permission in chat. The user can revoke it in settings. The adapter delegates to the Windows-MCP launch tool and checks the verified result. It respects relaxed, balanced and strict desktop policies. Common Thai phrasing and spoken app names now route correctly.
+
+End-to-end Windows tests used the real Qt chat, Windows-MCP 0.8.9 and an isolated profile without a model. Notepad opened in 19.8 seconds after accepting the launch-only prompt. Calculator opened in 17.1 seconds on the next request without asking again. General keyboard and mouse permission remained off. Both tests started a new MCP process. The full standard suite passed 49 tests and skipped five opt-in checks. Ruff, formatting, pip and diff checks passed. The user's installed profile preferences were preserved.
+
+Next, verify the remaining app aliases and an actual Notepad typing turn on an idle desktop, then profile cold launch startup. See [CLAUDE.md](CLAUDE.md) for the full continuation order.
+
 ## Pixel reply chime and thinking indicator
 
 `fairy/reply_sound.py` synthesizes a 235 ms, two-note chime and plays it through Windows on a short background thread. The WAV stays in memory and the measured digital peak was −19.8 dBFS. The Windows audio API completed playback on the test host. Successful, nonempty text replies use the sound once. The preference starts enabled and can be turned off under Appearance and language. Spoken readback takes precedence for voice turns. Cancelled requests, errors and desktop-operation reports do not play the chime.

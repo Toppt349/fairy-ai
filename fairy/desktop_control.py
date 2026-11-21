@@ -32,18 +32,24 @@ TOOLS = {
 APPS = {
     "notepad": "Notepad",
     "โน้ตแพด": "Notepad",
+    "โน๊ตแพด": "Notepad",
     "calculator": "Calculator",
     "เครื่องคิดเลข": "Calculator",
     "chrome": "Google Chrome",
     "google chrome": "Google Chrome",
+    "โครม": "Google Chrome",
     "edge": "Microsoft Edge",
     "microsoft edge": "Microsoft Edge",
     "paint": "Paint",
+    "เครื่องมือระบายสี": "Paint",
 }
 APP_PATTERN = "|".join(sorted(map(re.escape, APPS), key=len, reverse=True))
 APP_COMMAND = re.compile(
-    rf"^(เปิด(?:โปรแกรม)?|open\s+|launch\s+|สลับไป(?:ที่)?|switch to\s+)\s*({APP_PATTERN})"
-    r"(?=$|\s|แล้ว)(?:\s*(?:แล้ว\s*พิมพ์|and\s+type\b)\s*(.+))?$",
+    rf"^(เปิด(?:\s*(?:โปรแกรม|แอป))?|open\s+(?:(?:the\s+)?(?:app|program)\s+)?|"
+    rf"launch\s+|สลับไป(?:ที่)?|switch to\s+)\s*({APP_PATTERN})"
+    r"(?:\s*(?:แล้ว\s*พิมพ์|and\s+type\b)\s*(.+)|"
+    r"\s*(?:(?:ให้(?:หน่อย|ที)|หน่อย|ที|ได้ไหม|ได้มั้ย|please)\s*)?"
+    r"(?:ครับ|ค่ะ|คะ)?\s*[.!?。？]?)$",
     re.I,
 )
 CLICK_COMMAND = re.compile(
@@ -85,9 +91,14 @@ class Command:
     target: str = ""
     value: str | tuple = ""
 
+    @property
+    def opens_app(self):
+        return self.action == "launch" and not self.value
+
 
 def command(text):
-    text = re.sub(r"^(?:fairy|แฟรี่)[, ]*\s+|^(?:ช่วย|please\s+)", "", text.strip(), flags=re.I)
+    text = re.sub(r"^(?:fairy|แฟรี่|แฟร์รี่)(?:[, ]+|(?=(?:ช่วย|เปิด)))", "", text.strip(), flags=re.I)
+    text = re.sub(r"^(?:ช่วย\s*|please\s+)", "", text, flags=re.I)
     match = APP_COMMAND.fullmatch(text)
     if match:
         verb, target, value = match.groups()
@@ -180,7 +191,7 @@ class MCP:
         self.sequence = 0
         self.tools = {}
 
-    async def send(self, method, params=None, response=True):
+    async def send(self, method, params=None, response=True, *, timeout=12):
         self.sequence += 1
         packet = {"jsonrpc": "2.0", "method": method}
         if params is not None:
@@ -191,7 +202,7 @@ class MCP:
         await self.process.stdin.drain()
         if not response:
             return None
-        async with asyncio.timeout(12):
+        async with asyncio.timeout(timeout):
             while line := await self.process.stdout.readline():
                 incoming = json.loads(line)
                 if incoming.get("id") == self.sequence:
@@ -245,18 +256,24 @@ class MCP:
             for key, value in arguments.items()
         ):
             raise DesktopError("desktop_capability")
-        result = await self.send("tools/call", {"name": tool, "arguments": arguments})
+        timeout = 28 if tool == "App" and arguments.get("mode") == "launch" else 12
+        result = await self.send(
+            "tools/call", {"name": tool, "arguments": arguments}, timeout=timeout
+        )
         LOG.info("Windows-MCP %s %s", tool, "error" if result.get("isError") else "returned")
         if result.get("isError"):
             raise DesktopError("desktop_tool_error")
         return result
 
-    async def status(self):
+    async def status(self, *, launching=False):
         result = await self.call("ControlStatus")
         state = result.get("structuredContent")
         if not isinstance(state, dict):
             state = json.loads(text_content(result))
-        if not state.get("enabled") or state.get("state") not in {"ready", "ai"}:
+        allowed = state.get("state") in {"ready", "ai"} or (
+            launching and state.get("policy") == "relaxed" and state.get("state") == "user"
+        )
+        if not state.get("enabled") or not allowed:
             raise DesktopError("desktop_takeover")
 
 
@@ -370,6 +387,22 @@ async def execute(plan, notify, *, connect=connection, pause=None):
     notify("desktop_connecting")
     try:
         async with asyncio.timeout(39), connect() as mcp:
+            if plan.opens_app:
+                if pause:
+                    await pause(mcp)
+                await mcp.status(launching=True)
+                notify("desktop_acting")
+                result = text_content(
+                    await mcp.call("App", mode="launch", name=plan.target)
+                ).strip()
+                # Windows-MCP reports "launched" after finding the process window.
+                if result.casefold() == f"{plan.target} launched.".casefold():
+                    return "desktop_opened_result", plan.target
+                if "not found in start menu" in result.casefold():
+                    raise DesktopError("desktop_app_missing")
+                if result.casefold().startswith("launching "):
+                    raise DesktopError("desktop_unverified")
+                raise DesktopError("desktop_tool_error")
             await mcp.status()
             if plan.action == "status":
                 return "desktop_ready", ", ".join(sorted(mcp.tools))
