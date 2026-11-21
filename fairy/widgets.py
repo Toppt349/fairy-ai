@@ -7,11 +7,13 @@ from PySide6.QtCore import (
     QPropertyAnimation,
     QRectF,
     Qt,
+    QUrl,
     QVariantAnimation,
     Signal,
 )
 from PySide6.QtGui import (
     QColor,
+    QDesktopServices,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -19,6 +21,8 @@ from PySide6.QtGui import (
     QPixmap,
     QRadialGradient,
     QSyntaxHighlighter,
+    QTextCharFormat,
+    QTextCursor,
     QTextDocument,
     QTextFormat,
 )
@@ -33,6 +37,40 @@ from PySide6.QtWidgets import (
 )
 
 from .eye_motion import AnimatedEye
+from .research import public_url
+
+
+def enable_source_links(browser):
+    browser.source_urls = set()
+    browser.anchorClicked.connect(
+        lambda url: QDesktopServices.openUrl(url) if url in browser.source_urls else None
+    )
+
+
+def append_sources(browser, sources, t):
+    browser.source_urls.clear()
+    if not sources:
+        return
+    cursor = QTextCursor(browser.document())
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    cursor.insertBlock()
+    cursor.insertText(t("web_sources"), QTextCharFormat())
+    for index, (title, raw, date, kind) in enumerate(sources, 1):
+        if public_url(raw) is None:
+            continue
+        browser.source_urls.add(QUrl(raw))
+        link = QTextCharFormat()
+        link.setAnchor(True)
+        link.setAnchorHref(raw)
+        link.setFontUnderline(True)
+        window = browser.window()
+        colors = window.main.colors if hasattr(window, "main") else window.colors
+        link.setForeground(QColor(colors.accent))
+        cursor.insertBlock()
+        stamp = f" · {t('web_' + kind)} {date}" if date and kind in ("published", "updated") else ""
+        cursor.insertText(f"[{index}] {title}{stamp}", link)
+        cursor.insertBlock()
+        cursor.insertText(raw, link)
 
 
 def label(text: str, **properties: bool) -> QLabel:
@@ -288,6 +326,7 @@ class RenderedMessage(QTextBrowser):
         super().__init__(parent)
         self.setOpenLinks(False)
         self.setOpenExternalLinks(False)
+        enable_source_links(self)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.document().setDocumentMargin(0)

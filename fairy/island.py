@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (
 from .appearance import stylesheet
 from .eye_motion import AnimatedEye
 from .spring import Spring
-from .widgets import button, label
+from .widgets import append_sources, button, enable_source_links, label
 
 COLLAPSED_WIDTH = 208
 EXPANDED_WIDTH = 384
@@ -271,6 +271,7 @@ class FairyIsland(QWidget):
         self.reply.setObjectName("islandReplyBody")
         self.reply.setOpenLinks(False)
         self.reply.setOpenExternalLinks(False)
+        enable_source_links(self.reply)
         self.reply.document().setDocumentMargin(1)
         self.reply.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.reply.setTabChangesFocus(True)
@@ -358,7 +359,8 @@ class FairyIsland(QWidget):
         ):
             status = t("mic_" + voice.state)
         self.activity_dots.sync(
-            self.state in ("waiting", "streaming")
+            self.state
+            in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
             or (voice is not None and voice.state in ("listening", "transcribing"))
         )
         self.summary.setText(status)
@@ -392,9 +394,10 @@ class FairyIsland(QWidget):
         self.entry.setAccessibleName(t("prompt"))
         busy = self.main.worker is not None
         self.entry.setEnabled(not busy)
-        self.action.setText(
-            t("stop" if busy else "island_send" if self.main.profile.model else "connect")
-        )
+        action = "island_send" if self.main.profile.model else "connect"
+        if busy:
+            action = "web_stop" if self.main.research_state else "stop"
+        self.action.setText(t(action))
         self.open_main.setToolTip(t("chat"))
         self.open_main.setAccessibleName(t("chat"))
         self.reply_title.setText(t("island_latest_reply"))
@@ -402,6 +405,7 @@ class FairyIsland(QWidget):
         self.update()
 
     def begin_reply(self):
+        self.reply.source_urls.clear()
         self.stop_reply_finish()
         self.expand(False)
         self.reply.clear()
@@ -448,10 +452,11 @@ class FairyIsland(QWidget):
         if follow:
             scroll.setValue(scroll.maximum())
 
-    def finish_reply(self, state, *, tail):
+    def finish_reply(self, state, *, tail, sources=()):
         self.append_reply(tail)
         if state == "complete":
             self.reply.finish_markdown()
+            append_sources(self.reply, sources, self.main.t)
             self.fit_reply()
             self.reply.verticalScrollBar().setValue(0)
             if self.reply_card.isVisible() and self.expanded and self.main.motion_enabled:

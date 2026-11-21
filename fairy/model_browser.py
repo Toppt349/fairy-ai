@@ -44,6 +44,9 @@ class ModelBrowser(QDialog):
     def discover(self):
         try:
             profile = self.main.profile
+            if self.main.store.preference("web_mode") == "offline" and not profile.local:
+                self.status.setText(self.t("web_local_only"))
+                return
             client = ChatProvider(profile, self.main.credentials.read(profile))
         except FairyError as exc:
             self.status.setText(self.t.error(exc.code))

@@ -1,6 +1,31 @@
 from .core import Failure
 
 STRINGS = {
+    "web_settings": ("ค้นข้อมูลออนไลน์", "Web research"),
+    "web_auto": ("อัตโนมัติ", "Auto"),
+    "web_verify": ("ตรวจสอบคำถามข้อเท็จจริง", "Always verify"),
+    "web_deep": ("ค้นเชิงลึก", "Deep research"),
+    "web_offline": ("ออฟไลน์", "Offline"),
+    "web_consent": (
+        "อนุญาตให้ส่งคำถามปัจจุบันไปยังบริการค้นหาออนไลน์",
+        "Allow the current question to be sent to online search services",
+    ),
+    "web_budget": ("เวลาค้นสูงสุด (วินาที)", "Research time limit (seconds)"),
+    "web_classify": ("กำลังพิจารณาว่าต้องค้นหรือไม่…", "Checking whether to research…"),
+    "web_search": ("กำลังค้นหาข้อมูล…", "Searching the web…"),
+    "web_read": ("กำลังอ่านเว็บไซต์…", "Reading sources…"),
+    "web_compare": ("กำลังเปรียบเทียบแหล่งข้อมูล…", "Comparing sources…"),
+    "web_ready": ("อ่านแหล่งข้อมูลแล้ว", "Sources retrieved"),
+    "web_unavailable": ("ยังยืนยันข้อมูลจากเว็บไม่ได้", "Could not verify online"),
+    "web_no_evidence": (
+        "ฉันยังยืนยันคำตอบจากแหล่งข้อมูลออนไลน์ไม่ได้ค่ะ ลองระบุชื่อเรื่องหรือส่งลิงก์แหล่งข้อมูลทางการมาให้ตรวจได้",
+        "I couldn't verify this with online sources. Try naming the subject more precisely or providing an official link.",
+    ),
+    "web_sources": ("แหล่งข้อมูลที่อ่าน", "Retrieved sources"),
+    "web_published": ("เผยแพร่", "Published"),
+    "web_updated": ("อัปเดต", "Updated"),
+    "web_local_only": ("โหมดออฟไลน์ต้องใช้โมเดลในเครื่อง", "Offline mode requires a local model"),
+    "web_stop": ("หยุดค้น", "Stop research"),
     "voice_output_only": ("กำลังอ่าน · ไมค์ปิด", "Speaking · mic off"),
     "voice_long": (
         "ประโยคยาวเกินไป กรุณาแบ่งพูดทีละประโยค",

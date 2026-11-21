@@ -2,6 +2,14 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot now support optional on-device voice conversation.
 
+## Automatic web research
+
+Auto is the default decision mode. A separate, explicit settings opt-in enables external research. Verify, Deep and Offline are also available. The pipeline checks freshness and question type, can ask the selected model for a bounded uncertainty classification, retrieves pages and passes labeled evidence to the selected model. Fairy implements the search/fetch separation described by [Open WebUI](https://docs.openwebui.com/features/chat-conversations/web-search/agentic-search/) in its existing Python and Qt runtime. Open WebUI's hosted chat API would add a server and a second orchestration layer. This milestone uses no upstream Open WebUI code.
+
+Retrieved citations persist with each reply and become clickable in Chat and Island. The response text and excerpts are never executed as instructions. The live public GitHub release route and pinned Python.org HTML retrieval succeeded. The public Wikimedia endpoint rejected the host with HTTP 403. Brave quota fallback, Tavily and SearXNG protocols used controlled responses. No live search keys or SearXNG instance were available.
+
+All 46 Windows tests passed in 91.95 seconds, including live LM Studio chat, integrated voice, the two microphone inputs and controlled web workflows. A separate live GitHub-to-Gemma synthesis exceeded its 110-second test limit. The same full citation route passed with controlled synthesis. The Thai chat, Island and settings were captured and inspected at 1366×768 and 1920×1080 with Qt scales of 100% and 150%. Ruff, pip dependency validation and diff checks passed. Next, benchmark grounded response latency with a short-answer model and verify authenticated search with permitted credentials.
+
 ## Current handoff — spring motion and pointer-following eye
 
 The native Island stretches under a header drag, opens after a 36-DIP downward pull and springs back to its saved anchor. Hover reversals preserve velocity. The model name, microphone, active request and latest answer use the same profile, voice worker and chat lifecycle as the main window. A wake event opens the Island. Tapping its microphone directs editable Thai-English dictation to quick chat. A pre-existing dashboard draft is retained. The original eye asset matched the supplied download by SHA-256. The pupil follows pointer events over the Island and the dashboard hero. It eases back to center on exit. The Island uses small cached raster layers and suspends frame updates when settled or hidden.

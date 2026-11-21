@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-21 — automatic web research
+
+- Added automatic, verify, deep and offline research modes with separate search consent and a time limit.
+- The Qt chat and Island show actual search activity and support cancellation. Retrieved source links, titles and available publication or update dates travel with the stored reply.
+- Added Brave and Tavily adapters, public GitHub release lookup, bounded HTTPS reading and credential storage for optional search keys.
+
 ## 2026-11-21 — spring-driven Fairy Island
 
 - Added a cyan glass rim, compact microphone control and the selected model to the native Island. Dragging the header stretches the capsule and releasing it returns it to its saved anchor. Pulling down opens quick chat.

@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QScrollArea,
     QSlider,
+    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -16,6 +17,7 @@ from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provi
 from .credentials import Credentials
 from .persona import ADDRESS, DETAIL, HUMOR, Persona
 from .providers import ChatProvider
+from .research import KEY_PROFILES, MODES, searx_endpoint
 from .storage import Storage
 from .strings import Strings
 from .widgets import Select, button, label
@@ -69,6 +71,31 @@ class Settings(QDialog):
         self.secret.setEchoMode(QLineEdit.EchoMode.Password)
         self.secret.setPlaceholderText(t("key_hint"))
         form.addRow(t("key"), self.secret)
+        form.addRow(label(t("web_settings"), accent=True))
+        self.web_mode = Select()
+        for mode in MODES:
+            self.web_mode.addItem(t("web_" + mode), mode)
+        self.web_mode.setCurrentIndex(
+            max(0, self.web_mode.findData(store.preference("web_mode", "auto")))
+        )
+        form.addRow(t("web_settings"), self.web_mode)
+        self.web_consent = QCheckBox(t("web_consent"))
+        self.web_consent.setChecked(store.preference("web_consent", "0") == "1")
+        form.addRow(self.web_consent)
+        self.web_budget = QSpinBox()
+        self.web_budget.setRange(5, 30)
+        self.web_budget.setValue(int(store.preference("web_budget", "16")))
+        form.addRow(t("web_budget"), self.web_budget)
+        self.searx = QLineEdit(store.preference("web_searx"))
+        self.searx.setPlaceholderText("http://127.0.0.1:8080")
+        form.addRow("SearXNG", self.searx)
+        self.search_keys = {}
+        for name, key_profile in KEY_PROFILES.items():
+            field = QLineEdit()
+            field.setEchoMode(QLineEdit.EchoMode.Password)
+            field.setPlaceholderText(t("key_hint") if credentials.read(key_profile) else t("key"))
+            self.search_keys[name] = field
+            form.addRow(name.title() + " API key", field)
         form.addRow(label(t("appearance"), accent=True))
         self.language = Select()
         self.language.addItem("ไทย", "th")
@@ -183,6 +210,12 @@ class Settings(QDialog):
     def fetch(self) -> None:
         try:
             profile = self.profile()
+            if (
+                self.web_mode.currentData() == "offline"
+                or self.store.preference("web_mode") == "offline"
+            ) and not profile.local:
+                self.status.setText(self.t("web_local_only"))
+                return
             secret = self.secret.text().strip() or self.credentials.read(profile)
             api = ChatProvider(profile, secret)
         except FairyError as error:
@@ -252,12 +285,16 @@ class Settings(QDialog):
     def save_profile(self) -> None:
         try:
             profile = self.profile()
+            searx = searx_endpoint(self.searx.text())
             secret = self.secret.text().strip()
             saved = secret or self.credentials.read(profile)
             if profile.model or secret:
                 ChatProvider(profile, saved)
             if secret:
                 self.credentials.write(profile, secret)
+            for name, field in self.search_keys.items():
+                if field.text().strip():
+                    self.credentials.write(KEY_PROFILES[name], field.text().strip())
             for key, value in (
                 ("quality", self.quality.currentText()),
                 ("glass", self.glass.value()),
@@ -265,6 +302,10 @@ class Settings(QDialog):
                 ("align", self.align.currentIndex()),
                 ("island_scale", self.island_size.value()),
                 ("hide_full", int(self.full.isChecked())),
+                ("web_mode", self.web_mode.currentData()),
+                ("web_consent", int(self.web_consent.isChecked())),
+                ("web_budget", self.web_budget.value()),
+                ("web_searx", searx),
             ):
                 self.store.set_preference(key, str(value))
             self.store.set_preference("motion", str(int(self.motion.isChecked())))

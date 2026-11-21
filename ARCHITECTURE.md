@@ -37,6 +37,12 @@ MainWindow owns a separate top-level Qt tool window. Showing or hovering the Isl
 
 The Island uses three elapsed-time springs in `spring.py` for opening and resisted drag on two axes. The top-level geometry and native rounded input region follow the painted capsule. Header gestures use global pointer coordinates so the moving window cannot feed its own displacement back into the gesture. Pointer gaze uses the same spring equations and cached layers of the user's image. The Island receives local Qt pointer events and runs frame timers only during movement. Eco and the motion toggle bypass the springs. The visible model and activity come from MainWindow's selected profile and request worker.
 
+## Web research
+
+`research.py` owns the question policy, provider registry, HTTPS reader, evidence budget and short in-memory cache. The ordinary cancellable chat worker handles optional model classification and research before invoking the selected provider for synthesis. No model-generated URL or tool call is executed. The website reader validates the resolved public address, pins the TLS connection, honors robots rules and rejects redirects, compressed responses and non-HTML content. It does not load subresources or execute scripts. Only titles, URLs and known dates from retrieved evidence are written with the final response. The Qt view accepts link clicks by checking that response's retrieved URLs.
+
+The settings consent covers the current eligible question sent to search services. Existing remote-model consent covers sending chat context and retrieved evidence to the selected inference endpoint. Offline mode permits loopback inference and disables remote discovery and requests.
+
 ## Local voice
 
 Dictation keeps one draft owner per utterance. Pressing either microphone selects that editor. A wake event selects the visible Island when the main draft is empty. Partial recognition, user edits, final submission and optional readback retain that choice.

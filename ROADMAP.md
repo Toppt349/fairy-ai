@@ -6,13 +6,15 @@
 | 1 | Native Thai desktop app, guided setup, local/cloud text adapters, switching, streaming, cancellation and persistent history | First functional milestone complete. Live LM Studio verified. Authenticated cloud, live Ollama and Windows 10 validation remain open. |
 | 2 | User-provided Fairy eye, event-driven mascot and independent Fairy Island with settings and resource measurements | Native Island, the supplied eye, real status transitions and reduced motion implemented. Layered mascot, configurable overlay and optional fullscreen hiding implemented. Physical mixed-monitor, fullscreen and GPU attribution validation remain open. |
 | 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | Planned |
-| 4 | Research, browser tasks, grounded citations, documents, file workspace and selective memory retrieval | Planned |
+| 4 | Research, browser tasks, grounded citations, documents, file workspace and selective memory retrieval | First web research milestone implemented. Authenticated broad search, multilingual relevance evaluation and richer document retrieval remain open. |
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |
 | 6 | Optional Thai voice, notification and overlay accessibility improvements | Local wake, dictation, readback and voice controls implemented. Native-speaker wake/false-alarm trials, broader technical vocabulary and room echo tests remain open. |
 | 7 | Capability-aware routing, memory pressure management and model benchmarks | Planned |
 | 8 | Plugins, MCP, shared workflows, installer, updates and backup/migration | Planned |
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
+
+Next for web research, run Brave and Tavily with authorized test keys and SearXNG with a configured instance on the same Thai and English corpus. Compare source relevance, duplicated reporting, publication dates, and behavior when a provider exhausts quota. Browser automation remains a separate milestone.
 
 The spring-driven Island and pointer-following eye are implemented. Next, drag the header while moving the main window between physical monitors at different scaling, then verify the anchor, rounded click-through corners and keyboard focus after leaving a fullscreen application.
 

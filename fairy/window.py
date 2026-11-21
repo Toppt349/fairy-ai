@@ -39,6 +39,7 @@ from .mascot import eye_image
 from .material import apply_backdrop
 from .model_browser import ModelBrowser
 from .providers import ChatProvider
+from .research import KEY_PROFILES, Research, decide
 from .settings import Settings
 from .storage import Storage
 from .strings import Strings
@@ -48,6 +49,7 @@ from .widgets import (
     Hero,
     RenderedMessage,
     TitleBar,
+    append_sources,
     button,
     fade_in,
     label,
@@ -69,6 +71,8 @@ class MainWindow(QWidget):
         self.closing = False
         self.active_message: RenderedMessage | None = None
         self.parts: list[str] = []
+        self.research = Research()
+        self.research_state = ""
         self.events = deque(maxlen=80)
         self.recent_files = deque(maxlen=6)
         self.seen_endpoints = set()
@@ -533,6 +537,7 @@ class MainWindow(QWidget):
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
         self.stop.setVisible(busy)
+        self.stop.setText(self.t("web_stop" if self.research_state else "stop"))
         self.submit.setVisible(not busy)
         self.submit.setText(self.t("send" if self.profile.model else "connect"))
         self.submit.setEnabled(not busy and (not self.profile.model or bool(self.prompt())))
@@ -629,6 +634,7 @@ class MainWindow(QWidget):
         if message.status in {"cancelled", "error", "interrupted"}:
             content += ("\n\n" if content else "") + self.t(message.status)
         text.display(content, markdown=message.role == "assistant" and message.status == "complete")
+        append_sources(text, message.sources, self.t)
         if animate:
             bubble.show()
             reveal_label(header, self.motion_enabled)
@@ -696,6 +702,10 @@ class MainWindow(QWidget):
             profile = Profile.checked(
                 self.profile.provider, self.profile.endpoint, self.profile.model
             )
+            mode = self.store.preference("web_mode", "auto")
+            if mode == "offline" and not profile.local:
+                self.status.setText(self.t("web_local_only"))
+                return
             api = ChatProvider(profile, self.credentials.read(profile), persona=self.persona)
             if (
                 not profile.local
@@ -709,6 +719,19 @@ class MainWindow(QWidget):
                     self.t("allow"),
                 ):
                     return
+            research = None
+            decision = decide(prompt, mode)
+            if decision != "skip" and self.store.preference("web_consent", "0") == "1":
+                keys = {
+                    name: token
+                    for name, key in KEY_PROFILES.items()
+                    if (token := self.credentials.read(key))
+                }
+                searx = self.store.preference("web_searx")
+                if self.research.keys != keys or self.research.searx != searx:
+                    self.research = Research(keys, searx)
+                budget = int(self.store.preference("web_budget", "16"))
+                research = (self.research, mode, decision, budget, self.t("web_no_evidence"))
             context = chat_context(self.store.messages(self.conversation, limit=30), prompt)
             self.conversation, self.response_id = self.store.begin_turn(self.conversation, prompt)
         except FairyError as error:
@@ -718,8 +741,9 @@ class MainWindow(QWidget):
             self.cloud_consents.add((self.conversation, profile.endpoint))
         self.voice.submitted(quick_prompt is None)
         self.parts.clear()
-        self.worker = ChatWorker(api, context, self)
+        self.worker = ChatWorker(api, context, self, research=research)
         self.worker.delta.connect(self.show_delta)
+        self.worker.research_step.connect(self.show_research_step)
         self.worker.outcome.connect(self.finalize)
         self.worker.finished.connect(self.request_finished)
         self.heading.setText(self.t("chat"))
@@ -741,12 +765,23 @@ class MainWindow(QWidget):
         self.worker.start()
         return True
 
+    def show_research_step(self, step):
+        if self.closing:
+            return
+        self.research_state = step if step not in ("web_ready", "web_unavailable") else ""
+        self.events.append((datetime.now().strftime("%H:%M:%S"), step))
+        self.status.setText(self.t(step))
+        self.island.set_state(step)
+        self.refresh_controls()
+
     def show_delta(self, text: str) -> None:
         if self.closing:
             return
-        if self.island.state == "waiting":
+        if self.island.state != "streaming":
+            self.research_state = ""
             self.island.set_state("streaming")
             self.status.setText(self.t("streaming"))
+            self.refresh_controls()
         self.parts.append(text)
         if not self.update_stream.isActive():
             self.update_stream.start()
@@ -772,22 +807,26 @@ class MainWindow(QWidget):
         previous = self.scroll.verticalScrollBar()
         follow = previous.maximum() - previous.value() < 42
         content = self.worker.answer()
-        self.status.setText(self.t.error(result) if state == "error" else self.t(state))
+        sources = self.worker.sources if state == "complete" else ()
+        self.research_state = ""
+        status = "web_unavailable" if state == "complete" and self.worker.research_failed else state
+        self.status.setText(self.t.error(result) if state == "error" else self.t(status))
         reveal_label(self.status, self.motion_enabled)
         try:
-            self.store.finish_turn(self.response_id, content, state)
+            self.store.finish_turn(self.response_id, content, state, sources=sources)
         except FairyError as error:
             self.say_error(error)
         if self.active_message is not None:
             if state != "complete":
                 content += ("\n\n" if content else "") + self.t(state)
             self.active_message.display(content, markdown=state == "complete")
+            append_sources(self.active_message, sources, self.t)
             self.active_message = None
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
-        self.island.finish_reply(state, tail="".join(self.parts))
+        self.island.finish_reply(state, tail="".join(self.parts), sources=sources)
         self.island.set_state(state)
         self.voice.turn_result = content if state == "complete" else None
-        if state == "complete":
+        if state == "complete" and not self.worker.research_failed:
             self.seen_endpoints.add(self.profile.endpoint)
         self.refresh_dashboard()
         self.response_id = None

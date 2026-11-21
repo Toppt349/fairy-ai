@@ -106,6 +106,7 @@ class Message:
     role: str
     content: str
     status: str = "complete"
+    sources: tuple[tuple[str, str, str, str], ...] = ()
 
 
 @dataclass(frozen=True)

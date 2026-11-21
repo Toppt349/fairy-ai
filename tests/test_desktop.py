@@ -6,18 +6,19 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 from time import monotonic, sleep
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QCursor, QEnterEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QTextBrowser
 
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
 from fairy.persona import Persona
 from fairy.providers import ChatProvider
+from fairy.research import Source
 from fairy.settings import Settings
 from fairy.storage import Storage
 from fairy.window import MainWindow
@@ -520,6 +521,77 @@ class DesktopTests(unittest.TestCase):
             stream.assert_not_called()
         self.assertEqual(window.input.toPlainText(), "ช่วยอธิบาย Python")
         self.assertEqual(self.store.conversations(), [])
+
+    def test_research_route_persists_only_retrieved_citations(self):
+        profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234", "test")
+        self.store.save_settings(profile, "th", "dark")
+        self.store.set_preference("web_consent", "1")
+        window = self.window()
+        evidence = (
+            Source(
+                "Official documentation",
+                "https://example.org/official",
+                "Version 3 is stable.",
+                "2026-02-10",
+                "published",
+            ),
+            Source(
+                "Independent article",
+                "https://example.net/article",
+                "The article mentions Version 2.",
+            ),
+        )
+        received = []
+
+        async def stream(provider, messages):
+            received.append(messages)
+            if len(received) == 1:
+                yield "WEB"
+            else:
+                yield "รายงานต่างกัน [1] [2] [untrusted](https://bad.example/link)"
+
+        async def research(prompt, mode, notify, budget):
+            self.assertEqual(prompt, "Zorblax คืออะไร")
+            notify("web_search")
+            notify("web_read")
+            return evidence
+
+        with (
+            patch.object(ChatProvider, "stream", stream),
+            patch.object(window.research, "run", new=AsyncMock(side_effect=research)),
+        ):
+            self.assertTrue(window.send(quick_prompt="Zorblax คืออะไร"))
+            until(lambda: window.worker is None)
+        self.assertEqual(len(received), 2)
+        self.assertIn("Version 3", received[-1][-1].content)
+        self.assertIn("Identify disagreements", received[-1][-1].content)
+        answer = self.store.messages(window.conversation)[-1]
+        self.assertEqual([source[1] for source in answer.sources], [item.url for item in evidence])
+        self.assertEqual(
+            {url.toString() for url in window.island.reply.source_urls},
+            {item.url for item in evidence},
+        )
+        window.render_chat()
+        self.assertIn(
+            "Official documentation",
+            window.feed.itemAt(1).widget().findChild(QTextBrowser).toPlainText(),
+        )
+        self.assertIn("web_compare", [step for _, step in window.events])
+
+    def test_offline_rejects_a_remote_model_without_request(self):
+        self.store.save_settings(
+            Profile.checked(Provider.COMPATIBLE, "https://offline.example.test", "test"),
+            "th",
+            "dark",
+        )
+        self.store.set_preference("web_mode", "offline")
+        self.store.set_preference("web_consent", "1")
+        window = self.window()
+        with patch("fairy.window.ChatProvider") as provider:
+            self.assertFalse(window.send(quick_prompt="ข่าวล่าสุด"))
+            provider.assert_not_called()
+        self.assertEqual(window.status.text(), window.t("web_local_only"))
+        self.assertFalse(self.store.conversations())
 
     @unittest.skipUnless(
         os.environ.get("FAIRY_LM_MODEL") and os.environ.get("FAIRY_VOICE_FIXTURES"),

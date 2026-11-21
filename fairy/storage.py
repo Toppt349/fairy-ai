@@ -1,3 +1,4 @@
+import json
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -30,6 +31,11 @@ class Storage:
                     ON messages(conversation, id);
                 """)
             with self.db:
+                columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
+                if "sources" not in columns:
+                    self.db.execute(
+                        "ALTER TABLE messages ADD COLUMN sources TEXT NOT NULL DEFAULT '[]'"
+                    )
                 self.db.execute(
                     "UPDATE messages SET status = 'interrupted' WHERE status = 'active'"
                 )
@@ -109,12 +115,15 @@ class Storage:
         with self.transaction() as db:
             rows = db.execute(
                 """
-                SELECT role, content, status FROM messages WHERE conversation = ?
+                SELECT role, content, status, sources FROM messages WHERE conversation = ?
                 ORDER BY id DESC LIMIT ?
                 """,
                 (conversation, -1 if limit is None else limit),
             ).fetchall()
-        return [Message(*row) for row in reversed(rows)]
+        return [
+            Message(role, content, status, tuple(map(tuple, json.loads(sources))))
+            for role, content, status, sources in reversed(rows)
+        ]
 
     def begin_turn(self, conversation: int | None, prompt: str) -> tuple[int, int]:
         with self.transaction() as db:
@@ -135,11 +144,11 @@ class Storage:
         assert response is not None
         return conversation, response
 
-    def finish_turn(self, response: int, content: str, status: str) -> None:
+    def finish_turn(self, response: int, content: str, status: str, *, sources=()) -> None:
         with self.transaction() as db:
             db.execute(
-                "UPDATE messages SET content = ?, status = ? WHERE id = ? AND status = 'active'",
-                (content, status, response),
+                "UPDATE messages SET content = ?, status = ?, sources = ? WHERE id = ? AND status = 'active'",
+                (content, status, json.dumps(sources, ensure_ascii=False), response),
             )
 
     def delete(self, conversation: int) -> None:
