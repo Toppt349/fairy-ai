@@ -11,6 +11,7 @@ from time import monotonic
 import httpx
 
 from .local_asr import LocalASR
+from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
 
 def emit(event, value=""):
@@ -24,6 +25,9 @@ class Conversation:
         self.notify = notify
         self.armed = options["armed"]
         self.keyword = Keyword(options["sensitivity"]) if self.armed else None
+        # The user's own way of saying the name, if they taught it to Fairy.
+        self.personal = PersonalWake.load() if self.armed else None
+        self.samples = []
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.job = None
         self.partial_job = None
@@ -51,7 +55,7 @@ class Conversation:
             self.job = None
         self.endpoint = (
             Endpointer(window=0.24, ratio=0.625, vad_mode=0)
-            if mode in ("armed", "speaking")
+            if mode in ("armed", "speaking", "calibrating")
             else Endpointer(window=0.36, ratio=0.75, vad_mode=1)
         )
         self.audio.clear()
@@ -67,6 +71,15 @@ class Conversation:
             self.enter("listening")
         elif action == "arm":
             self.enter("armed")
+        elif action == "calibrate" and self.armed:
+            self.enter("calibrating")
+            self.samples = []
+            self.deadline = monotonic() + 45
+            self.notify("calibration", f"0/{SAMPLES_NEEDED}")
+        elif action == "forget_voice":
+            PersonalWake.forget()
+            self.personal = None
+            self.notify("calibration", "cleared")
         elif action == "pause":
             self.enter("paused")
         elif action == "release" and self.mode == "listening":
@@ -113,6 +126,9 @@ class Conversation:
                 self.mute_until = monotonic() + 0.25
                 if status != "done":
                     self.notify("notice", status)
+        if self.mode == "calibrating" and monotonic() > self.deadline:
+            self.notify("calibration", "timeout")
+            self.enter("armed")
         if self.mode == "listening" and not self.audio and monotonic() > self.deadline:
             if not self.armed:
                 self.notify("notice", "voice_unclear")
@@ -148,7 +164,10 @@ class Conversation:
             self.local_asr.close()
 
     def feed(self, block, partial=True):
-        if self.mode not in ("armed", "speaking", "listening") or monotonic() < self.mute_until:
+        if (
+            self.mode not in ("armed", "speaking", "listening", "calibrating")
+            or monotonic() < self.mute_until
+        ):
             return
         if block is None:
             self.enter(self.mode if self.mode != "speaking" else "listening")
@@ -161,15 +180,20 @@ class Conversation:
                 self.notify("begin")
             self.audio.extend(data)
         duration = len(self.audio) / 32000
-        if self.mode in ("armed", "speaking"):
+        if self.mode in ("armed", "speaking", "calibrating"):
             # Cap memory on continuous background conversation.
             if len(self.audio) > 64000:
                 del self.audio[64000:]
             if self.audio and not self.endpoint.in_speech:
-                if self.keyword and self.keyword.matches(bytes(self.audio)):
+                heard = bytes(self.audio)
+                self.audio.clear()
+                if self.mode == "calibrating":
+                    self.take_sample(heard)
+                elif (self.keyword and self.keyword.matches(heard)) or (
+                    self.personal and self.personal.matches(heard)
+                ):
                     self.enter("listening")
                     self.notify("wake")
-                self.audio.clear()
         elif duration >= 24:
             self.enter("armed" if self.armed else "off")
             self.notify("notice", "voice_long")
@@ -184,6 +208,25 @@ class Conversation:
             self.partial_job = self.executor.submit(
                 self.decode, bytes(self.audio), self.generation, True
             )
+
+    def take_sample(self, pcm):
+        """One spoken sample of the name while the user is teaching it to Fairy."""
+        if not 0.25 * 32000 <= len(pcm) <= 2.0 * 32000 or features(pcm) is None:
+            self.notify("calibration", "retry")
+            return
+        self.samples.append(pcm)
+        self.notify("calibration", f"{len(self.samples)}/{SAMPLES_NEEDED}")
+        if len(self.samples) < SAMPLES_NEEDED:
+            return
+        learned = PersonalWake.learn(self.samples)
+        self.samples = []
+        if learned is None:
+            self.notify("calibration", "failed")
+        else:
+            learned.save()
+            self.personal = learned
+            self.notify("calibration", "done")
+        self.enter("armed")
 
     def finish(self):
         pcm = bytes(self.audio)

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFormLayout,
     QHBoxLayout,
+    QLabel,
     QVBoxLayout,
 )
 
@@ -41,6 +42,7 @@ class Voice(QObject):
         self.armed = False
         self.read_only = False
         self.start_queue = []
+        self.calibration_listener = None
         self.pressed_at = 0
         self.original = self.preview = None
         self.island_draft = False
@@ -227,10 +229,39 @@ class Voice(QObject):
                         self.main.send()
                 if self.main.worker is None:
                     self.after_phrase()
+        elif event == "calibration":
+            text = self.calibration_text(value)
+            self.main.status.setText(text)
+            if self.calibration_listener is not None:
+                self.calibration_listener(text)
         elif event in ("notice", "error"):
             if value in ("voice_overflow", "voice_long"):
                 self.cancel_draft()
             self.main.status.setText(self.main.t(value))
+
+    def calibration_text(self, value):
+        t = self.main.t
+        if "/" in value:
+            done, total = value.split("/")
+            return t(
+                "voice_calibrate_step", done=int(done) + 1 if done != total else total, total=total
+            )
+        return t("voice_calibrate_" + value)
+
+    def calibrate(self):
+        """Teach Fairy how this user says the name. Opens the microphone if it is not open."""
+        if self.process is None or not self.armed:
+            self.start(True)
+        self.write("calibrate")
+
+    def forget_voice(self):
+        if self.process is None or not self.armed:
+            from .wake_voice import PersonalWake
+
+            PersonalWake.forget()
+            self.handle_event("calibration", "cleared")
+        else:
+            self.write("forget_voice")
 
     def greeting(self):
         t = self.main.t
@@ -346,6 +377,28 @@ class VoiceOptions(QDialog):
         speak.setChecked(store.preference("voice_tts") == "1")
         layout.addWidget(auto)
         layout.addWidget(speak)
+        learn = QHBoxLayout()
+        teach = button(t("voice_calibrate"))
+        forget = button(t("voice_forget"))
+        progress = QLabel(t("voice_calibrate_hint"))
+        progress.setWordWrap(True)
+
+        def start_teaching():
+            voice.calibration_listener = progress.setText
+            voice.calibrate()
+
+        def clear_teaching():
+            voice.calibration_listener = progress.setText
+            voice.forget_voice()
+
+        teach.clicked.connect(start_teaching)
+        forget.clicked.connect(clear_teaching)
+        self.finished.connect(lambda *_: setattr(voice, "calibration_listener", None))
+        learn.addWidget(teach)
+        learn.addWidget(forget)
+        learn.addStretch()
+        layout.addLayout(learn)
+        layout.addWidget(progress)
         row = QHBoxLayout()
         row.addStretch()
         cancel = button(t("cancel"))

@@ -276,6 +276,30 @@ STRINGS = {
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
     "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
     "voice_read": ("อ่านคำทักทายและคำตอบออกเสียง", "Speak the greeting and voice chat replies"),
+    "voice_calibrate": ("ฝึกเสียงเรียกชื่อ “แฟรี่”", "Teach Fairy my voice"),
+    "voice_forget": ("ลบเสียงที่ฝึกไว้", "Forget my voice"),
+    "voice_calibrate_hint": (
+        "ถ้าพูดว่า “แฟรี่” แล้วไม่ตอบ ให้กดฝึกเสียง แล้วพูดชื่อทีละครั้ง 4 ครั้ง ในที่เงียบ ๆ พูดให้เหมือนกันทุกครั้ง",
+        "If saying the name does not wake Fairy, teach it: say the name once at a time, 4 times, in a quiet place, the same way each time.",
+    ),
+    "voice_calibrate_step": (
+        "พูดว่า “แฟรี่” ครั้งที่ {done} จาก {total}",
+        "Say the name: time {done} of {total}",
+    ),
+    "voice_calibrate_done": (
+        "จำเสียงเรียกของคุณแล้วค่ะ ลองเรียกชื่อได้เลย",
+        "Learned your voice. Try saying the name now.",
+    ),
+    "voice_calibrate_failed": (
+        "เสียงแต่ละครั้งต่างกันมากเกินไป ลองใหม่ในที่เงียบ ๆ พูดให้เหมือนกันทุกครั้ง",
+        "The samples differ too much. Try again somewhere quiet and say it the same way.",
+    ),
+    "voice_calibrate_timeout": ("หมดเวลา กดฝึกเสียงใหม่อีกครั้ง", "Timed out. Press teach again."),
+    "voice_calibrate_retry": (
+        "สั้นหรือยาวเกินไป พูดคำว่า “แฟรี่” คำเดียวค่ะ",
+        "Too short or too long. Say just the name.",
+    ),
+    "voice_calibrate_cleared": ("ลบเสียงที่ฝึกไว้แล้ว", "Removed the learned voice."),
     "voice_apply": ("ใช้การตั้งค่า", "Apply"),
     "voice_greeting": ("มีอะไรให้ช่วยคะ?", "How can I help?"),
     "voice_greeting_address": ("มีอะไรให้ช่วยคะ {title}?", "How can I help, {title}?"),

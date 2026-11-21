@@ -66,7 +66,12 @@ class Keyword:
         self.english_search = decoder.current_search()
         decoder.add_word("fahree", "F AE R IY", False)
         decoder.add_word("faylee", "F EH L IY", False)
-        self.variants = ("fahree", "faylee")
+        # Thai "แฟรี่" is said with a long vowel and a rolled or soft r; spoken English spells it
+        # several ways too, so a few close pronunciations are tried as well.
+        decoder.add_word("fehree", "F EH R IY", False)
+        decoder.add_word("faaree", "F AA R IY", False)
+        decoder.add_word("falee", "F AE L IY", False)
+        self.variants = ("fahree", "faylee", "fehree", "faaree", "falee")
         for name in self.variants:
             decoder.add_keyphrase(name, name)
 

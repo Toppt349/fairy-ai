@@ -2,6 +2,25 @@
 
 Updated 2026-11-21. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Wake word that learns the user's own voice (2026-11-21, Claude Code)
+
+**Problem reported.** Saying "แฟรี่" did not wake Fairy. The built-in spotter (pocketsphinx) only knows English pronunciations of "Fairy"; its Thai test file passed, but a real voice, accent or microphone can differ.
+
+**Check of the alternatives.** Transcribing short clips with the local Qwen3-ASR does not help: it heard the Thai fixture as "say", though it read the English one as "Fairy". So a text-based fallback was not built.
+
+**What was added**
+- `fairy/wake_voice.py`: Fairy can learn the name from the user's own voice. Settings → Voice → "ฝึกเสียงเรียกชื่อ" asks for four spoken samples. It keeps only small MFCC feature templates and a threshold in `%LOCALAPPDATA%\Fairy AI\wake-voice.npz`, never audio. Later, a short isolated sound (0.2-2 s) that is close enough to a template, by dynamic time warping, wakes Fairy, alongside the built-in spotter. "ลบเสียงที่ฝึกไว้" removes it.
+- The threshold is the user's own variation times 1.3, never below 0.25. Samples that disagree too much (above 0.7) are refused, because other speech lies near 0.65-1.0 in the same units.
+- The built-in spotter also tries three more close pronunciations of the name.
+
+**Measured on the recorded fixtures (not on the user's voice)**
+- Four takes of the Thai fixture varied in level, speed and noise gave a threshold of 0.54.
+- The same word at 0.32 gain, with noise, or at 0.9x to 1.1x speed matched (0.00-0.25).
+- Rejected: the English "Fairy" fixture (0.65), another phrase (0.86), noise (0.85) and long human speech (about 1.0). A check takes about 3 ms.
+- The built-in spotter still rejects the other-phrase and noise fixtures with the new pronunciations; all 15 voice tests passed with the opt-in fixtures.
+
+**Not verified.** It has not been tried with the user's real voice and microphone. The user has to teach it once. If their four samples are too different, Fairy says so and asks again somewhere quiet.
+
 ## Aiming grid, zoom and batches (2026-11-21, Claude Code)
 
 - Every screenshot sent to the model has a labelled grid (columns A-J, rows 1-N, near-square cells). The model points with a cell ("click the centre of C4") instead of guessing pixels. A `zoom` step captures that cell enlarged (Windows-MCP `region`, enlarged to 640 px wide, with its own grid) so the model can aim again inside it. Points map back to the screen for zoomed images too.
