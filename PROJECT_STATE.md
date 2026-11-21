@@ -50,7 +50,7 @@ The standard suite passed 72 tests with five opt-in checks skipped. Tests cover 
 - Ruff, format, `pip check` and `git diff --check` passed.
 
 **Not covered**
-- Discord, Steam and the games were found by name but not opened.
+- Already-running apps (Discord, Steam, LM Studio, ChatGPT) opened and came to the front in under 3 s. An app already in front counts as open. The games were found by name but not opened.
 - Elevated apps such as Registry Editor show Windows' UAC prompt; Fairy reports "no window" if the prompt is declined.
 - Opening through voice uses the same `send` path but was not spoken live this time.
 

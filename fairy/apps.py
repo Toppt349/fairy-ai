@@ -373,6 +373,9 @@ async def launch(app, *, url=None, query=None, timeout=20.0):
     """Open an app and return the title of the window it showed. None if no window appeared."""
     before, front = app_windows(), foreground()
     start(app, url)
+    if query is None and front in before and belongs(app, *before[front]):
+        # Already the window in front: nothing new can appear, and the user can see it.
+        return before[front][0]
     deadline = time.monotonic() + timeout
     seen_new = None
     while time.monotonic() < deadline:

@@ -1,10 +1,11 @@
+import asyncio
 import json
 import os
 import subprocess
 import unittest
 from unittest.mock import patch
 
-from fairy.apps import App, Catalog, belongs, known, read_installed, resolve
+from fairy.apps import App, Catalog, belongs, known, launch, read_installed, resolve
 
 INSTALLED = (
     App("Notepad", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"),
@@ -66,6 +67,16 @@ class AppCatalogTests(unittest.TestCase):
         self.assertTrue(belongs(INSTALLED[2], "Friends List", r"C:\Program Files\Steam\steam.exe"))
         self.assertTrue(belongs(INSTALLED[1], "lofi - Google Chrome", r"C:\x\chrome.exe"))
         self.assertFalse(belongs(INSTALLED[0], "Calculator", r"C:\x\ApplicationFrameHost.exe"))
+
+    def test_app_already_in_front_counts_as_open(self):
+        windows = {7: ("Steam", r"C:\Steam\steam.exe")}
+        with (
+            patch("fairy.apps.app_windows", return_value=windows),
+            patch("fairy.apps.foreground", return_value=7),
+            patch("fairy.apps.start") as start,
+        ):
+            self.assertEqual(asyncio.run(launch(INSTALLED[2])), "Steam")
+        start.assert_called_once()
 
     @unittest.skipUnless(os.name == "nt", "Windows Start menu")
     def test_reads_this_pcs_start_menu(self):
