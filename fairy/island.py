@@ -11,6 +11,7 @@ from PySide6.QtCore import (
     QMimeData,
     QPointF,
     QRectF,
+    QSize,
     Qt,
     QTimer,
     QVariantAnimation,
@@ -37,6 +38,7 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLineEdit,
+    QPushButton,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -48,6 +50,7 @@ from .attachments import chip_text
 from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
+from .icons import icon
 from .spring import Spring
 from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links, label
@@ -66,7 +69,9 @@ HEADER_HEIGHT = 44
 CORNER_RADIUS = 21
 HOVER_MARGIN = 8
 HOVER_DELAY = 55
-REPLY_MAX_HEIGHT = 132
+REPLY_MAX_HEIGHT = 100
+ANSWER_HEIGHT = 28  # One answer button of a question
+QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
 # Press compression in logical pixels, and the companion bubble that buds off the capsule.
 SQUISH_WIDTH = 14
 SQUISH_HEIGHT = 5
@@ -142,6 +147,12 @@ class ReplyCard(QWidget):
         super().__init__()
         self.main = main
         self.highlight = 0.0
+        self.corner = None  # A small button kept in the top right corner
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.corner is not None:
+            self.corner.move(self.width() - self.corner.width() - 6, 6)
 
     def paintEvent(self, event):
         colors = self.main.colors
@@ -340,7 +351,6 @@ class FairyIsland(QWidget):
         self.wide = Spring(380, 30, tolerance=0.09)
         self.drop = Spring(420, 24, tolerance=0.003)
         self.files_open = Spring(380, 30, tolerance=0.003)
-        self.ask_open = Spring(380, 30, tolerance=0.003)
         self.bud = Spring(330, 19, tolerance=0.003)
         self.springs = (
             self.opening,
@@ -352,7 +362,6 @@ class FairyIsland(QWidget):
             self.wide,
             self.drop,
             self.files_open,
-            self.ask_open,
         )
         self.align = 1
         self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
@@ -403,6 +412,8 @@ class FairyIsland(QWidget):
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
         self.reply_peek = False
+        self.copy_flash = QTimer(self, singleShot=True, interval=1300)
+        self.copy_flash.timeout.connect(self.sync)
         self.reply_timer = QTimer(self, singleShot=True, interval=7500)
         self.reply_timer.timeout.connect(self.end_reply_peek)
         self.reply_motion = QVariantAnimation(self, duration=200)
@@ -455,6 +466,14 @@ class FairyIsland(QWidget):
         self.entry.setFixedHeight(ENTRY_HEIGHT)
         self.entry.returnPressed.connect(self.submit)
         row.addWidget(self.entry, 1)
+        self.files_button = button("", qbtn=True)
+        self.files_button.setCheckable(True)
+        self.files_button.setFixedSize(ENTRY_HEIGHT, ENTRY_HEIGHT)
+        self.files_button.setIconSize(QSize(18, 18))
+        self.files_button.clicked.connect(self.toggle_files)
+        self.files_button.hide()
+        row.addWidget(self.files_button)
+        self.files_shown = False  # Whether the list of attached files is open under the entry
         self.pause = button("")
         self.pause.setFixedHeight(ENTRY_HEIGHT)
         self.pause.clicked.connect(self.main.pause_desktop)
@@ -469,25 +488,33 @@ class FairyIsland(QWidget):
         self.open_main.clicked.connect(self.open_chat)
         row.addWidget(self.open_main)
         details.addLayout(row)
-        quick = QHBoxLayout()
-        quick.setSpacing(6)
         self.quick_buttons = []
-        for name, checkable, action in (
-            ("q_mic", True, lambda: self.main.toggle_mic()),
-            ("q_control", True, lambda: self.main.toggle_desktop_control()),
-            ("q_web", True, lambda: self.main.toggle_web()),
-            ("q_models", False, lambda: self.open_models()),
+        for name, glyph, action in (
+            ("q_mic", "listen", lambda: self.main.toggle_mic()),
+            ("q_control", "desktop", lambda: self.main.toggle_desktop_control()),
+            ("q_web", "web", lambda: self.main.toggle_web()),
         ):
-            chip = button("", quick=True)
-            chip.setCheckable(checkable)
-            chip.setFixedHeight(QUICK_HEIGHT)
+            chip = button("", qbtn=True)
+            chip.setCheckable(True)
+            chip.setFixedSize(QUICK_ICON, QUICK_ICON)
+            chip.setIconSize(QSize(16, 16))
+            chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+            chip.glyph = glyph
+            chip.setParent(self)
+            chip.hide()
             chip.clicked.connect(lambda _=False, run=action: run())
             setattr(self, name, chip)
             self.quick_buttons.append(chip)
-            quick.addWidget(chip)
-        quick.addStretch()
-        details.addLayout(quick)
+        # The model's name under "Fairy" is the way to the models page.
+        self.q_models = button("", flat=True)
+        self.q_models.setObjectName("islandModelLink")
+        self.q_models.setParent(self)
+        self.q_models.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        self.q_models.clicked.connect(lambda: self.open_models())
+        self.q_models.hide()
+        self.quick_buttons.append(self.q_models)
         self.file_bar = QWidget()
+        self.file_bar.setObjectName("islandFileBar")
         QHBoxLayout(self.file_bar).setContentsMargins(0, 0, 0, 0)
         self.file_bar.layout().setSpacing(6)
         self.file_bar.setFixedHeight(QUICK_HEIGHT)
@@ -495,22 +522,14 @@ class FairyIsland(QWidget):
         details.addWidget(self.file_bar)
         self.reply_card = ReplyCard(main)
         reply_layout = QVBoxLayout(self.reply_card)
-        reply_layout.setContentsMargins(14, 10, 11, 11)
-        reply_layout.setSpacing(4)
-        header = QHBoxLayout()
-        header.setSpacing(6)
-        self.reply_title = label("")
-        self.reply_title.setObjectName("islandReplyTitle")
-        header.addWidget(self.reply_title, 1)
-        self.reply_copy = button("", quick=True)
-        self.reply_copy.setFixedHeight(22)
+        reply_layout.setContentsMargins(13, 8, 32, 9)
+        reply_layout.setSpacing(5)
+        self.reply_copy = button("", qbtn=True)
+        self.reply_copy.setFixedSize(24, 24)
+        self.reply_copy.setIconSize(QSize(14, 14))
+        self.reply_copy.setParent(self.reply_card)
         self.reply_copy.clicked.connect(self.copy_reply)
-        header.addWidget(self.reply_copy)
-        self.reply_chat = button("", quick=True)
-        self.reply_chat.setFixedHeight(22)
-        self.reply_chat.clicked.connect(self.open_chat)
-        header.addWidget(self.reply_chat)
-        reply_layout.addLayout(header)
+        self.reply_card.corner = self.reply_copy
         self.reply = ReplyBrowser()
         self.reply.setObjectName("islandReplyBody")
         self.reply.setOpenLinks(False)
@@ -521,14 +540,13 @@ class FairyIsland(QWidget):
         self.reply.setTabChangesFocus(True)
         self.reply.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         reply_layout.addWidget(self.reply)
+        self.ask_bar = QWidget()  # The answers to a question, inside the reply card
+        QVBoxLayout(self.ask_bar).setContentsMargins(0, 2, 0, 0)
+        self.ask_bar.layout().setSpacing(4)
+        self.ask_bar.hide()
+        reply_layout.addWidget(self.ask_bar)
         self.reply_card.hide()
         details.addWidget(self.reply_card)
-        self.ask_bar = QWidget()
-        QHBoxLayout(self.ask_bar).setContentsMargins(0, 0, 0, 0)
-        self.ask_bar.layout().setSpacing(6)
-        self.ask_bar.setFixedHeight(QUICK_HEIGHT)
-        self.ask_bar.hide()
-        details.addWidget(self.ask_bar)
         self.details.hide()
         # Drops reach the island itself, not the text fields inside it.
         for inner in (self.entry, self.reply, self.reply.viewport()):
@@ -540,7 +558,7 @@ class FairyIsland(QWidget):
             self.action,
             self.open_main,
             self.reply_copy,
-            self.reply_chat,
+            self.files_button,
             *self.quick_buttons,
             self.reply.viewport(),
         ):
@@ -657,7 +675,7 @@ class FairyIsland(QWidget):
                     40,
                     self.summary.width()
                     + int(self.wide.target)
-                    - (92 if self.summary.property("centered") else 62),
+                    - (92 if self.summary.property("centered") else 62 + 3 * (QUICK_ICON + 4) + 40),
                 ),
             )
         )
@@ -699,19 +717,24 @@ class FairyIsland(QWidget):
         self.mic.setAccessibleName(t("voice_talk") + " · " + mic_state)
         self.mic.setEnabled(self.main.worker is None)
         idle = self.main.worker is None
+        colors, dpr = self.main.colors, self.devicePixelRatioF()
         for chip, text, checked in (
             (self.q_mic, "island_q_mic", mic_on),
             (self.q_control, "island_q_control", self.pref("desktop_control") == "1"),
             (self.q_web, "island_q_web", self.pref("web_mode", "auto") != "offline"),
-            (self.q_models, "island_q_models", False),
         ):
-            chip.setText(t(text))
+            chip.setToolTip(t(text))
             chip.setAccessibleName(t(text))
-            if chip.isCheckable():
-                chip.setChecked(checked)
+            chip.setChecked(checked)
+            chip.setIcon(icon(chip.glyph, colors.accent if checked else colors.muted, 16, dpr))
             chip.setEnabled(idle)
-        self.reply_copy.setText(t("island_copy"))
-        self.reply_chat.setText(t("chat"))
+        self.q_models.setToolTip(t("island_q_models"))
+        self.q_models.setAccessibleName(t("island_q_models"))
+        self.q_models.setEnabled(idle)
+        if not self.copy_flash.isActive():
+            self.reply_copy.setToolTip(t("island_copy"))
+            self.reply_copy.setAccessibleName(t("island_copy"))
+            self.reply_copy.setIcon(icon("copy", colors.muted, 14, dpr))
         self.entry.setPlaceholderText(
             voice.greeting() if voice and voice.state == "listening" else t("prompt")
         )
@@ -742,7 +765,6 @@ class FairyIsland(QWidget):
         self.set_bud(busy and not self.expanded)
         self.open_main.setToolTip(t("chat"))
         self.open_main.setAccessibleName(t("chat"))
-        self.reply_title.setText(t("island_latest_reply"))
         self.reply.setAccessibleName(t("island_latest_reply"))
         self.update()
 
@@ -956,6 +978,11 @@ class FairyIsland(QWidget):
         self.notice = ""
         self.sync()
 
+    def toggle_files(self):
+        """Open or close the list of attached files, where each can be taken off."""
+        self.files_shown = bool(self.main.attachments) and not self.files_shown
+        self.sync_files()
+
     def sync_files(self):
         """Chips for the attached files inside the expanded island; the island grows to fit."""
         layout = self.file_bar.layout()
@@ -964,7 +991,7 @@ class FairyIsland(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         for index, item in enumerate(self.main.attachments):
-            chip = button(f"{chip_text(item, 18)}  ✕", quick=True)
+            chip = button(f"{chip_text(item, 18)}  ×", quick=True)
             chip.setProperty("warn", item.secret)
             chip.setToolTip(self.main.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.main.t("attach_remove", name=item.name))
@@ -972,8 +999,20 @@ class FairyIsland(QWidget):
             layout.addWidget(chip)
         layout.addStretch()
         has_files = bool(self.main.attachments)
-        self.file_bar.setVisible(has_files)
-        self.files_open.target = 1.0 if has_files else 0.0
+        if not has_files:
+            self.files_shown = False
+        count = len(self.main.attachments)
+        self.files_button.setVisible(has_files)
+        self.files_button.setChecked(self.files_shown)
+        self.files_button.setIcon(
+            icon("attach", self.main.colors.accent, 18, self.devicePixelRatioF())
+        )
+        self.files_button.setText(str(count) if count > 1 else "")
+        names = ", ".join(item.name for item in self.main.attachments)
+        self.files_button.setToolTip(self.main.t("island_files", n=count, names=names))
+        self.files_button.setAccessibleName(self.main.t("island_files", n=count, names=names))
+        self.file_bar.setVisible(has_files and self.files_shown)
+        self.files_open.target = 1.0 if has_files and self.files_shown else 0.0
         if self.main.motion_enabled and self.isVisible():
             self.drive_motion()
         else:
@@ -1015,26 +1054,45 @@ class FairyIsland(QWidget):
         """Pop open with the question and up to three answer buttons; it stays until answered."""
         self.question = question
         layout = self.ask_bar.layout()
+        for old in self.ask_bar.findChildren(QPushButton):
+            old.hide()
+            old.setParent(None)
+            old.deleteLater()
         while layout.count():
-            widget = layout.takeAt(0).widget()
-            if widget is not None:
-                widget.hide()
-                widget.setParent(None)
-                widget.deleteLater()
-        shown = question.options[:3]
+            layout.takeAt(0)
+        shown = question.options[:4]
+        short = all(len(option) <= 12 for option in shown) and len(shown) <= 3
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        buttons = []
         for option in shown:
-            chip = button(option if len(option) <= 14 else option[:13] + "…", quick=True)
+            chip = button(option, quick=True, answer=not short)
             chip.setToolTip(option)
             chip.setAccessibleName(option)
+            chip.setFixedHeight(ANSWER_HEIGHT)
             chip.clicked.connect(lambda _=False, answer=option: self.main.answer_question(answer))
-            layout.addWidget(chip)
+            buttons.append(chip)
         if len(question.options) != len(shown) or not question.options:
-            other = button(self.main.t("ask_other"), quick=True)
+            other = button(self.main.t("ask_other"), quick=True, answer=not short)
+            other.setFixedHeight(ANSWER_HEIGHT)
             other.clicked.connect(lambda: (self.expand(True), self.entry.setFocus()))
-            layout.addWidget(other)
-        layout.addStretch()
+            buttons.append(other)
+        if short:
+            for chip in buttons:
+                row.addWidget(chip)
+            row.addStretch()
+            layout.addLayout(row)
+        else:
+            for chip in buttons:
+                layout.addWidget(chip)
+        self.ask_bar.setFixedHeight(
+            (
+                ANSWER_HEIGHT * (1 if short else len(buttons))
+                + 4 * (0 if short else len(buttons) - 1)
+            )
+            + 2
+        )
         self.ask_bar.setVisible(True)
-        self.ask_open.target = 1.0
         self.attention = "ask"
         self.sync()
         if self.isVisible():
@@ -1044,30 +1102,25 @@ class FairyIsland(QWidget):
             self.reply_peek = True
             self.attention = "ask"
             self.sync()
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.ask_open.snap(1.0)
-            self.place(self.phase)
+        self.fit_reply()
 
     def clear_question(self):
-        if self.question is None and self.ask_open.target == 0.0:
+        if self.question is None:
             return
         self.question = None
         self.ask_bar.setVisible(False)
-        self.ask_open.target = 0.0
         if self.attention == "ask":
             self.attention = ""
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.ask_open.snap(0.0)
-            self.place(self.phase)
+        if not self.reply_card.isHidden():
+            self.fit_reply()
 
     def copy_reply(self):
         QApplication.clipboard().setText(plain(self.reply.toPlainText()))
-        self.reply_copy.setText(self.main.t("island_copied"))
-        QTimer.singleShot(1300, lambda: self.reply_copy.setText(self.main.t("island_copy")))
+        colors, dpr = self.main.colors, self.devicePixelRatioF()
+        self.reply_copy.setToolTip(self.main.t("island_copied"))
+        self.reply_copy.setAccessibleName(self.main.t("island_copied"))
+        self.reply_copy.setIcon(icon("check", colors.accent, 14, dpr))
+        self.copy_flash.start()
 
     def open_models(self):
         self.open_chat()
@@ -1095,7 +1148,13 @@ class FairyIsland(QWidget):
 
     def fit_reply(self):
         text_height = self.reply.document().size().height()
-        self.reply.setFixedHeight(max(26, min(REPLY_MAX_HEIGHT, round(text_height) + 3)))
+        self.reply.setFixedHeight(max(26, min(REPLY_MAX_HEIGHT, round(text_height) + 4)))
+        # A scroll bar only when the text really is longer than the card can show.
+        self.reply.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+            if text_height + 4 > REPLY_MAX_HEIGHT
+            else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
         card_height = self.reply_card.layout().sizeHint().height()
         self.reply_card.setFixedHeight(card_height)
         self.resize_reply_extent(card_height + self.details.layout().spacing())
@@ -1314,11 +1373,9 @@ class FairyIsland(QWidget):
             + phase
             * (
                 ENTRY_HEIGHT
-                + QUICK_ROW
                 + 30
                 + self.reply_motion.currentValue()
                 + self.files_open.value * QUICK_ROW
-                + self.ask_open.value * QUICK_ROW
             )
             + self.drop.value * DROP_HEIGHT * (1 - phase)
             + pull * 0.20
@@ -1370,12 +1427,19 @@ class FairyIsland(QWidget):
         self.summary.setVisible(not stretching)
         if stretching:
             self.activity_dots.hide()
-        self.model_name.setGeometry(left + 54, 31, width - 130, 20)
+        self.model_name.setGeometry(left + 54, 31, width - 208, 20)
+        self.q_models.setGeometry(left + 54, 31, width - 208, 20)
         self.fit_model()
         self.model_name.setVisible(header_open)
+        self.q_models.setVisible(header_open and self.expanded)
         self.mic.setGeometry(left + width - 50, 10, 34, 34)
         self.mic.setVisible(header_open and self.expanded)
-        self.activity_dots.move(left + width - (88 if header_open else 44), 11)
+        # The three switches sit left of the microphone, nearest the mic first: web, screen, mic.
+        for step, chip in enumerate((self.q_web, self.q_control, self.q_mic)):
+            chip.move(left + width - 50 - 6 - (QUICK_ICON + 4) * (step + 1) + 4, 13)
+            chip.setVisible(header_open and self.expanded)
+        dots_x = width - 50 - 6 - (QUICK_ICON + 4) * 3 - self.activity_dots.width() - 2
+        self.activity_dots.move(left + (dots_x if header_open else width - 44), 11)
         self.eye.move(left + 12, 4 + round(5 * phase))
         size = round(2 * r2)
         self.bud_button.setGeometry(
@@ -1389,9 +1453,7 @@ class FairyIsland(QWidget):
             57 + round(5 * (1 - phase)),
             final_width - 32,
             ENTRY_HEIGHT
-            + QUICK_ROW
             + round(self.files_open.value * QUICK_ROW)
-            + round(self.ask_open.value * QUICK_ROW)
             + (
                 0
                 if self.reply_card.isHidden()

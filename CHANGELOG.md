@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — a more compact Dynamic Island
+
+- The expanded island is about 25 to 35 percent shorter: the quick switches moved into the header as icons, attached files became a paperclip with a count, and the answers to a question sit inside the reply card, where long answers are no longer cut off.
+
 ## 2026-11-22 — Fairy asks questions with answer buttons
 
 - When Fairy truly does not know something, in a chat or while controlling the screen, it asks one question with likely answers. It pops out on the Dynamic Island and shows in the chat with buttons; press one, or type your own answer. It does not ask twice in a row.

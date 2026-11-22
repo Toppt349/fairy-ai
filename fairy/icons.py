@@ -81,6 +81,12 @@ def _path(name):
         s.moveTo(10, 11.5)
         s.lineTo(13.2, 8.2)
         f.addEllipse(QPointF(10, 11.5), 1.3, 1.3)
+    elif name == "listen":
+        for radius in (3.5, 6.5, 9.5):
+            wave = QRectF(4.5 - radius, 10 - radius, 2 * radius, 2 * radius)
+            s.arcMoveTo(wave, -42)
+            s.arcTo(wave, -42, 84)
+        f.addEllipse(QPointF(4.5, 10), 1.4, 1.4)
     elif name == "memory":
         s.addRoundedRect(QRectF(4, 3.5, 12, 13), 2.5, 2.5)
         s.moveTo(7.2, 8)

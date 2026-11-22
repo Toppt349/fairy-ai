@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QApplication, QListWidget, QPushButton, QTextBrows
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
+from fairy.island import REPLY_MAX_HEIGHT
 from fairy.persona import Persona
 from fairy.providers import ChatProvider
 from fairy.research import Source
@@ -614,7 +615,7 @@ class DesktopTests(unittest.TestCase):
         self.assertIn(code, island.reply.toPlainText())
         self.assertNotIn("ได้เลยค่ะ", plain(island.reply.toPlainText()))
         self.assertGreater(island.reply.height(), short_height)
-        self.assertEqual(island.reply.height(), 132)
+        self.assertEqual(island.reply.height(), REPLY_MAX_HEIGHT)
         self.assertGreater(island.reply.verticalScrollBar().maximum(), 0)
         self.assertEqual(island.reply.verticalScrollBar().value(), 0)
         self.assertEqual(island.reply.horizontalScrollBar().maximum(), 0)
@@ -1081,7 +1082,8 @@ class DesktopTests(unittest.TestCase):
         island.append_reply("คำตอบทดสอบ")
         island.reply_copy.click()
         self.assertEqual(QApplication.clipboard().text(), "คำตอบทดสอบ")
-        self.assertEqual(island.reply_copy.text(), window.t("island_copied"))
+        self.assertEqual(island.reply_copy.toolTip(), window.t("island_copied"))
+        until(lambda: island.reply_copy.toolTip() == window.t("island_copy"))  # Back after a moment
 
     def test_steps_and_alerts_from_the_agent_reach_the_island(self):
         from fairy.desktop_control import DesktopError
@@ -1589,7 +1591,10 @@ class DesktopTests(unittest.TestCase):
                 ["รายงาน2025.docx", "รายงานร่าง.docx"],
             )
             self.assertEqual(island.summary.text(), window.t("island_attention_ask"))
-            self.assertEqual(island.ask_open.target, 1.0)
+            self.assertTrue(
+                island.reply_card.isVisibleTo(island)
+            )  # The answers sit inside the card
+            self.assertIs(island.ask_bar.parentWidget(), island.reply_card)
             # Pressing a button sends that text as the answer; the buttons go away.
             bars[0].findChildren(QPushButton)[0].click()
             until(lambda: window.worker is None)
@@ -1598,7 +1603,7 @@ class DesktopTests(unittest.TestCase):
             any(b.property("askBar") and b.isVisible() for b in window.findChildren(QWidget))
         )
         self.assertIsNone(window.island.question)
-        self.assertEqual(window.island.ask_open.target, 0.0)
+        self.assertFalse(window.island.ask_bar.isVisibleTo(window.island))
         # A question straight after an answer is shown as plain text, with no buttons.
         self.assertTrue(self.store.messages(window.conversation)[-1].content.startswith("ASK:"))
         self.assertFalse(
@@ -1650,6 +1655,56 @@ class DesktopTests(unittest.TestCase):
         self.assertIn("User's answer to your question: Edge", goals[1])
         self.assertEqual(window.ask_goal, "")
         self.assertEqual(self.store.messages(window.conversation)[-1].content, "เปิดแล้ว")
+
+    def test_the_expanded_island_is_compact_with_switches_in_its_header(self):
+        from PySide6.QtCore import QRect
+
+        from fairy import asking
+
+        window = self.window()
+        window.motion_enabled = False
+        island = window.island
+        island.expand(True)
+        until(lambda: island.phase == 1)
+        QTest.qWait(80)
+        self.assertLessEqual(island.height(), 120)  # It was 147 before the switches moved up
+        switches = [island.q_mic, island.q_control, island.q_web]
+        boxes = [QRect(b.pos(), b.size()) for b in (*switches, island.mic)]
+        for box in boxes:
+            self.assertTrue(island.rect().contains(box), box)
+        for first in range(len(boxes)):
+            for second in range(first + 1, len(boxes)):
+                self.assertFalse(boxes[first].intersects(boxes[second]), (first, second))
+        for switch in switches:
+            self.assertTrue(switch.isVisibleTo(island))
+            self.assertFalse(switch.icon().isNull())
+            self.assertTrue(switch.toolTip())  # Icons alone need a name
+            self.assertEqual(switch.accessibleName(), switch.toolTip())
+        self.assertFalse(hasattr(island, "reply_title"))  # The card has no title row any more
+        # A question's answers sit inside the reply card: short ones in a row, long ones in a list.
+        island.begin_reply()
+        island.append_reply("x")
+        island.finish_reply(
+            "complete", tail="", question=asking.parse("ASK: Which?\n- Chrome\n- Edge")
+        )
+        QTest.qWait(80)
+        first, second = island.ask_bar.findChildren(QPushButton)
+        self.assertEqual(first.y(), second.y())
+        self.assertIs(island.ask_bar.parentWidget(), island.reply_card)
+        island.begin_reply()
+        island.append_reply("x")
+        island.finish_reply(
+            "complete",
+            tail="",
+            question=asking.parse(
+                "ASK: Which?\n- A much longer first answer\n- Another long answer"
+            ),
+        )
+        QTest.qWait(80)
+        first, second = island.ask_bar.findChildren(QPushButton)
+        self.assertLess(first.y(), second.y())
+        self.assertEqual(first.width(), second.width())
+        self.assertLessEqual(island.reply_card.height(), island.height())
 
     def chat_model(self):
         self.store.save_settings(
@@ -1846,6 +1901,13 @@ class DesktopTests(unittest.TestCase):
         until(lambda: island.phase == 1)
         before = island.height()
         window.add_attachments(self.files(a__txt="x", secrets__txt="y"))
+        # Collapsed, the files are a clip with a count in the entry row and take no extra row.
+        self.assertTrue(island.files_button.isVisibleTo(island))
+        self.assertEqual(island.files_button.text(), "2")
+        self.assertIn("a.txt", island.files_button.toolTip())
+        self.assertFalse(island.file_bar.isVisibleTo(island))
+        self.assertAlmostEqual(island.height(), before, delta=2)
+        island.files_button.click()
         until(lambda: island.files_open.value > 0.99)
         until(lambda: island.height() > before + 20)
         chips = [
@@ -1860,6 +1922,8 @@ class DesktopTests(unittest.TestCase):
         window.remove_attachment(0)
         until(lambda: island.files_open.value < 0.01)
         self.assertFalse(island.file_bar.isVisible())
+        self.assertFalse(island.files_button.isVisibleTo(island))
+        self.assertFalse(island.files_shown)
 
     def test_an_island_near_a_held_and_moved_pointer_opens_early_and_relaxes(self):
         from PySide6.QtCore import QPoint

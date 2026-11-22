@@ -141,7 +141,21 @@ def stylesheet(p: Palette) -> str:
         QWidget#settingsFields {{ background: {p.shell}; }}
         QLabel#islandReplyTitle {{ color: {p.muted}; font-size: 12px; font-weight: 700; }}
         QTextBrowser#islandReplyBody {{ background: transparent; border: 0; font-size: 15px; }}
-        QTextBrowser#islandReplyBody QScrollBar::handle:vertical {{ background: {p.muted}; }}
+        QTextBrowser#islandReplyBody QScrollBar:vertical {{ width: 5px; background: transparent; margin: 2px 0px; border: 0; }}
+        QTextBrowser#islandReplyBody QScrollBar::handle:vertical {{ background: {rgba(p.muted, 0.45)}; border-radius: 2px; min-height: 18px; }}
+        QTextBrowser#islandReplyBody QScrollBar::add-line:vertical, QTextBrowser#islandReplyBody QScrollBar::sub-line:vertical {{ height: 0px; }}
+        QTextBrowser#islandReplyBody QScrollBar::add-page:vertical, QTextBrowser#islandReplyBody QScrollBar::sub-page:vertical {{ background: transparent; }}
+        QWidget#islandFileBar {{ background: transparent; }}
+        QPushButton[qbtn="true"] {{ border: 1px solid transparent; background: transparent; border-radius: 14px;
+            padding: 0px; min-height: 0px; color: {p.accent}; font-size: 12px; font-weight: 700; }}
+        QPushButton[qbtn="true"]:hover {{ background: {rgba(p.accent, 0.14)}; }}
+        QPushButton[qbtn="true"]:checked {{ background: {rgba(p.accent, 0.18)}; border-color: {rgba(p.accent, 0.55)}; }}
+        QPushButton[qbtn="true"]:disabled {{ background: transparent; }}
+        QPushButton[qbtn="true"]:focus {{ border: 1px solid {p.accent}; }}
+        QPushButton[answer="true"] {{ text-align: left; padding: 3px 12px; border-radius: 10px; font-size: 13px; }}
+        QPushButton#islandModelLink {{ background: transparent; border: 0; padding: 0px; min-height: 0px; }}
+        QPushButton#islandModelLink:hover {{ background: {rgba(p.accent, 0.12)}; border-radius: 7px; }}
+        QPushButton#islandModelLink:focus {{ border: 1px solid {p.accent}; border-radius: 7px; }}
         QLineEdit#islandPrompt {{ background: {p.shell}; border-radius: 12px; }}
         QLineEdit#islandPrompt:focus {{ border-color: {p.accent}; }}
         QMenu {{ background: {p.surface}; border: 1px solid {p.line}; padding: 6px; }}

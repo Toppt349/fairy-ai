@@ -2,6 +2,24 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## A more compact Dynamic Island (2026-11-22, Claude Code)
+
+**Why.** The expanded island had grown to 300 to 340 px tall (half of a 1366×768 screen) because every feature added a row. The user asked for it to be tidier and more compact; the changes below were proposed first and then built as agreed.
+
+**What changed**
+- The four quick buttons are no longer a row. The microphone-listening, screen-control and web switches are small icons in the header, left of the hold-to-talk microphone (tooltips and accessible names carry their words; the listening switch has a new sound-waves icon so it is not confused with the microphone). The model's name under "Fairy" is itself the link to the models page.
+- Attached files are a paperclip with a count in the entry row (tooltip lists the names). Click it to open the chip list where each file can be removed. The list closes by itself when no files remain.
+- The reply card lost its title row and its "chat" button (the ↗ button already opens the chat). Only a small copy icon is left in the card's corner, which shows a check mark for a moment after copying.
+- A question's answers are now inside the reply card: one row when all are short (up to three, 12 characters each), otherwise a list of full-width buttons, so long answers are no longer cut off. The extra row spring for answers is gone.
+- The reply card's text is at most 100 px high (was 132) with a thin translucent scroll bar that only exists when the text is longer than that; the white bar that showed on short replies is gone. The chips' close mark is now "×", which every font has.
+- Spacing in the card is tighter. The collapsed pill is unchanged.
+
+**Measured** (island height in px, offscreen, before → after): expanded and empty 147 → 112; short reply 240 → 172; long reply 337 → 236; short reply with 2 files 275 → 172; question with two short answers 270 → 202; question with three long answers and 2 files 305 → 266. These are real measurements of the same scenarios on the previous commit and this one, not estimates.
+
+**Verified, controlled.** Island tests were updated for the new layout and a new one checks the header switches (inside the island, not overlapping each other or the microphone, with icons, tooltips and accessible names), the compact height, answers inside the card as a row or a list. Rendered the empty, short and long reply, both kinds of question, files collapsed and opened, a listening state, an alert, and the collapsed pill, in dark and light themes and in Thai and English. The whole suite passes offscreen except the same hover test as before.
+
+**Not done / not seen.** Seen offscreen only, not on the real screen or at other scalings. A faint lighter band can still show behind the opened chip list; its cause was not found. Icon-only switches rely on hovering for their names. Narrator was not tried. The idea to hide switches while a question is open became unnecessary once they moved into the header. Fairy must be restarted.
+
 ## Fairy asks when it truly does not know (2026-11-22, Claude Code)
 
 **What it does.** In the chat and while controlling the screen, Fairy can stop and ask one question with likely answers instead of guessing. The question pops out on the Dynamic Island (it stays open, headed "Fairy มีคำถามค่ะ", until answered) and appears in the chat, each with answer buttons. Pressing a button sends that text as the user's next message; typing an answer works too. The buttons exist only on the newest reply.

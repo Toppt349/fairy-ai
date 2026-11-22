@@ -978,7 +978,7 @@ class MainWindow(QWidget):
             if item.widget() is not None:
                 item.widget().deleteLater()
         for index, item in enumerate(self.attachments):
-            chip = button(f"{chip_text(item)}  ✕", quick=True)
+            chip = button(f"{chip_text(item)}  ×", quick=True)
             chip.setProperty("warn", item.secret)
             chip.setToolTip(self.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.t("attach_remove", name=item.name))
