@@ -14,6 +14,7 @@ import httpx
 from .core import LISTEN_WINDOW
 from .local_asr import LocalASR
 from .voice_audio import junk_transcript, mostly_rumble
+from .wake_judge import WakeJudge
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
 
@@ -30,6 +31,7 @@ class Conversation:
         self.keyword = Keyword(options["sensitivity"]) if self.armed else None
         # The user's own way of saying the name, if they taught it to Fairy.
         self.personal = PersonalWake.load() if self.armed else None
+        self.judge = WakeJudge()  # Clear call, close call, said again: see wake_judge.py
         self.samples = []
         self.next_level = 0.0
         # After a spoken greeting the user answers; after a spoken reply Fairy goes back to waiting.
@@ -197,18 +199,22 @@ class Conversation:
         duration = len(self.audio) / 32000
         if self.mode in ("armed", "speaking", "calibrating"):
             # Cap memory on continuous background conversation.
-            if len(self.audio) > 64000:
-                del self.audio[64000:]
+            if (
+                len(self.audio) > 104000
+            ):  # About 3.2 s: room for "hey Fairy" and a few words after it
+                del self.audio[104000:]
             if self.audio and not self.endpoint.in_speech:
                 heard = bytes(self.audio)
                 self.audio.clear()
                 if self.mode == "calibrating":
                     self.take_sample(heard)
-                elif (self.keyword and self.keyword.matches(heard)) or (
-                    self.personal and self.personal.matches(heard)
-                ):
-                    self.enter("listening")
-                    self.notify("wake")
+                else:
+                    decision = self.judge.consider(heard, self.keyword, self.personal)
+                    if decision.wake:
+                        self.enter("listening")
+                        self.notify("wake")
+                    elif decision.hint:
+                        self.notify("notice", "voice_nearmiss")
         elif duration >= 24:
             self.enter("armed" if self.armed else "off")
             self.notify("notice", "voice_long")

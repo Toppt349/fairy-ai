@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-22 — Fairy Vision, phase 2: hands, gestures, body and face, and a wake word that is easier to call
+
+- On the Vision page there are three switches, all off by default and all running on the computer: hands and gestures, body pose, and face points. When on, the page shows what is seen (which fingers are out, palm or back of the hand towards the camera, the gesture that has held for several pictures, how many arms are raised, and whether the face looks at the camera) and can draw the points and lines over the picture (a separate switch). A gesture counts only after several pictures in a row with enough confidence, and cannot fire again for a short cooldown, so a hand merely moving past is not taken for a command. Gestures it knows: open palm, fist, point up, thumb up, thumb down, victory, I-love-you, plus its own wave and pinch.
+- The faces are geometry only: no identification and no reading of expressions. Nothing is saved; the analysis stops when the camera closes. A performance profile (ประหยัด 4 / สมดุล 8 / เต็มที่ 14 looks per second) sets the pace, and a model is loaded only while its switch is on.
+- The model files (MediaPipe, Apache-2.0 per their model cards) are downloaded only after you say yes in a dialog that lists each file, its size and where it comes from (25.8 MB in all, from Google's MediaPipe storage); the download is written in the audit trail.
+- Calling Fairy by voice: it used to need a very clear, isolated "Fairy", and a slightly different way of saying it was thrown away without a word. Now there are steps: a clear call wakes at once (as before, and "hey Fairy"-style greetings now count); a close call is no longer silent: Fairy says it heard something like its name and asks you to say it once more normally; and a second close call that sounds like the first within 8 seconds wakes Fairy, and (if you taught it your voice) adds that way of saying it to your voice. A single close call alone never wakes it. The listening buffer is also long enough for "hey Fairy" (about 3 seconds).
+
 ## 2026-11-22 — Fairy Vision, phase 1: the camera
 
 - A new page "กล้องและการมองเห็น — Fairy Vision" (Tools group): open and close the webcam, see the live picture, pick the camera, the size (320×240, 640×480, 1280×720) and the speed, mirror view, and save a photo only where you choose. Needs `pip install -e .[vision]` (OpenCV).

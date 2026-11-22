@@ -757,6 +757,10 @@ STRINGS = {
     "persona_adaptive": ("ตามคำถาม", "Match the question"),
     "persona_detailed": ("ละเอียด", "Detailed"),
     "voice_review": ("แก้ข้อความได้ แล้วกด Enter เพื่อส่ง", "Review your words, then press Enter to send"),
+    "voice_nearmiss": (
+        "ได้ยินคล้ายเรียก Fairy แต่ยังไม่แน่ใจ ลองเรียกอีกครั้งได้เลย พูดปกติก็พอ ไม่ต้องชัดมาก",
+        "That sounded like Fairy but I am not sure. Say it once more, normally.",
+    ),
     "voice_unclear": ("ฟังไม่ชัด ลองพูดอีกครั้ง", "Speech was unclear. Please try again."),
     "voice_setup": (
         "ยังขาดชุดเสียงในเครื่อง ดูวิธีติดตั้งใน README หัวข้อสนทนาด้วยเสียง",

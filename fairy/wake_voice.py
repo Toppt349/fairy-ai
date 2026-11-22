@@ -18,6 +18,9 @@ SAMPLES_NEEDED = 4
 MARGIN = 1.3  # How far past the user's own spread a new utterance may be and still count
 MIN_THRESHOLD = 0.25  # Even very steady takes must leave room for tomorrow's slightly different one
 MAX_THRESHOLD = 0.7  # Other speech sits near 0.65 to 1.0, so looser samples cannot be trusted
+CLOSE_FACTOR = 1.25  # A take up to this many times the threshold away is a close call, not a wake
+CLOSE_LIMIT = 0.6  # ...but never as far as ordinary speech (it starts near 0.63)
+MAX_TEMPLATES = 12
 
 
 def storage_path():
@@ -144,7 +147,32 @@ class PersonalWake:
 
     def matches(self, pcm):
         """True for a short, isolated utterance that sounds like the learned name."""
-        if not MIN_SECONDS * RATE * 2 <= len(pcm) <= MAX_SECONDS * RATE * 2:
-            return False
+        return self.verdict(pcm) == "yes"
+
+    def verdict(self, pcm):
+        """ "yes" for a close match, "maybe" for a take that is only a little too far (said casually, or a
+        quieter room cut a syllable), "no" for anything else.
+
+        Searching for the name inside a longer sentence was tried and left out: with real speech it could not tell
+        the name from other words (the same distances for both), so it would only have added false wake-ups."""
+        if not MIN_SECONDS * RATE * 2 <= len(pcm) <= (MAX_SECONDS + 0.6) * RATE * 2:
+            return "no"
         score = self.score(pcm)
-        return score is not None and score <= self.threshold
+        if score is None:
+            return "no"
+        if score <= self.threshold and len(pcm) <= MAX_SECONDS * RATE * 2:
+            return "yes"
+        return "maybe" if score <= min(CLOSE_LIMIT, self.threshold * CLOSE_FACTOR) else "no"
+
+    def add(self, found, path=None) -> bool:
+        """Remember one more way the user says the name (from a call they repeated). False when it is full."""
+        if len(self.templates) >= MAX_TEMPLATES:
+            return False
+        self.templates.append(found)
+        # More takes show more of the user's own variation, so the limit may widen a little but never narrows.
+        self.threshold = max(self.threshold, min(MAX_THRESHOLD, spread(self.templates) * MARGIN))
+        try:
+            self.save(path)
+        except OSError:
+            pass  # Not being able to save only means it is forgotten at the next start
+        return True

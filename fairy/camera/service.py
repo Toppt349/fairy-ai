@@ -11,6 +11,7 @@ from pathlib import Path
 from PySide6.QtCore import QEventLoop, QObject, QTimer, Signal
 from PySide6.QtGui import QImage
 
+from .analysis import VisionAnalysis
 from .camera import (
     DEFAULT_FPS,
     DEFAULT_RESOLUTION,
@@ -22,6 +23,7 @@ from .camera import (
     opencv,
     to_image,
 )
+from .models import ModelStore
 from .privacy import AuditLog, Privacy
 
 STATES = ("closed", "opening", "live", "reconnecting", "error")
@@ -66,6 +68,10 @@ class CameraService(QObject):
         self.size = (0, 0)
         self.cameras: list[CameraInfo] = []
         self.last_frame: QImage | None = None
+        self.models = ModelStore(self.folder / "models")
+        self.vision = VisionAnalysis(
+            self, store, self.models, parent=self
+        )  # Hands, pose and face, when asked for
         self.ticker = QTimer(self, interval=1000)
         self.ticker.timeout.connect(self.publish_stats)
 
@@ -236,6 +242,7 @@ class CameraService(QObject):
 
     def shutdown(self) -> None:
         """The app is closing: the camera is given back."""
+        self.vision.shutdown()
         if self.active:
             self.close("ปิดโปรแกรม")
         else:

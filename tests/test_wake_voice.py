@@ -69,7 +69,7 @@ class PersonalWakeTests(unittest.TestCase):
         )
         self.assertFalse(model.matches(bytes(20000)))
         # Only short, isolated sounds count: a long phrase is never a wake word.
-        self.assertFalse(model.matches(word(NAME, seconds=3.0)))
+        self.assertFalse(model.matches(word(NAME, seconds=3.6)))
 
     def test_too_few_or_inconsistent_samples_are_refused(self):
         self.assertIsNone(PersonalWake.learn(self.takes()[:2]))

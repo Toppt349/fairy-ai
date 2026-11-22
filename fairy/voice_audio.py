@@ -91,16 +91,19 @@ class Keyword:
             decoder.add_keyphrase(name, name)
 
     def matches(self, pcm):
-        # Only accept a name spoken on its own. Reject background sentences
-        # even if the keyword spotter finds a similar-sounding syllable.
-        if not 0.15 * RATE * 2 <= len(pcm) <= 1.8 * RATE * 2:
-            return False
+        return self.verdict(pcm) == "yes"
+
+    def verdict(self, pcm):
+        """ "yes" when it was the name (said alone, or with a greeting like "hey"), "maybe" when the spotter heard
+        the name but the rest does not fit cleanly (a mis-spelt word, extra words, odd timing), else "no"."""
+        if not 0.15 * RATE * 2 <= len(pcm) <= 2.6 * RATE * 2:
+            return "no"
         import numpy as np
 
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
         peak = np.abs(samples).max()
         if peak < 90:
-            return False
+            return "no"
         # Keep quiet and loud microphones comparable without clipping peaks.
         pcm = (samples * min(8, 14000 / peak)).astype("<i2").tobytes()
         decoder = self.decoder
@@ -113,7 +116,7 @@ class Keyword:
             if decoder.hyp():
                 candidates.extend((word.start_frame, word.end_frame) for word in decoder.seg())
         if not candidates:
-            return False
+            return "no"
         from pocketsphinx import Decoder
 
         # A keyword search alone also fires on words embedded in a sentence.
@@ -124,30 +127,56 @@ class Keyword:
         verifier.end_utt()
         hypothesis = verifier.hyp()
         name = hypothesis.hypstr.strip() if hypothesis else ""
-        if name in {"fairy", "ferry", "faerie", "faye", "fay"}:
-            return True
-        if name in {"very", "free", "furry", "hello"} or len(name.split()) > 1:
-            return False
-
         blocks = samples[: len(samples) // 160 * 160].reshape(-1, 160)
         voiced = np.flatnonzero(np.sqrt(np.mean(blocks**2, axis=1)) > max(35, peak * 0.065))
-        if not len(voiced):
-            return False
-        first, last = voiced[0] + 10, voiced[-1] + 10
-        # Permit an isolated pronunciation even when the English language
-        # model cannot spell it. A trailing syllable still disqualifies it.
-        if name in {"hey", "they"}:
-            # This is how the verifier sometimes spells the stressed Thai
-            # vowel. Require the quieter second syllable as well.
-            if last - first < 24:
-                return False
-            tail = 22
-        else:
-            tail = 7 if name == "fairly" else 13
-        return any(
-            start - first <= 13 and last - end <= tail and end - start >= 18
-            for start, end in candidates
+        span = (voiced[0] + 10, voiced[-1] + 10) if len(voiced) else None
+        return classify(name, candidates, span, len(samples) / RATE)
+
+
+# Words the unrestricted decoder writes for a spoken "Fairy", and greetings people put in front of it.
+FAIRY_WORDS = {"fairy", "ferry", "faerie", "faye", "fay", "fairly", "fairie", "ferri", "fari"}
+MISHEARD = {"very", "free", "furry", "hello", "fair", "fare", "fur", "far"}
+GREETINGS = {"hey", "hi", "hello", "okay", "ok", "oh", "yo", "a", "hay"}
+
+
+def classify(name, candidates, span, seconds):
+    """Pure decision from what the decoders reported: "yes", "maybe" or "no" (a keyword candidate exists)."""
+    words = name.split()
+    if name in {"fairy", "ferry", "faerie", "faye", "fay"} and seconds <= 1.8:
+        return "yes"
+    if len(words) > 1:
+        # "hey fairy": a greeting and the name, short, with the name first or last.
+        if (
+            seconds <= 2.4
+            and len(words) <= 3
+            and (words[-1] in FAIRY_WORDS or words[0] in FAIRY_WORDS)
+            and all(w in FAIRY_WORDS or w in GREETINGS for w in words)
+        ):
+            return "yes"
+        return (
+            "maybe" if seconds <= 2.6 and any(w in FAIRY_WORDS | MISHEARD for w in words) else "no"
         )
+    if name in MISHEARD:
+        return "maybe"
+    if span is None:
+        return "no"
+    first, last = span
+    # Permit an isolated pronunciation even when the English language
+    # model cannot spell it. A trailing syllable still disqualifies it.
+    if name in {"hey", "they"}:
+        # This is how the verifier sometimes spells the stressed Thai
+        # vowel. Require the quieter second syllable as well.
+        if last - first < 24:
+            return "maybe"
+        tail = 22
+    else:
+        tail = 7 if name == "fairly" else 13
+    if seconds <= 1.8 and any(
+        start - first <= 13 and last - end <= tail and end - start >= 18
+        for start, end in candidates
+    ):
+        return "yes"
+    return "maybe"
 
 
 def speech_model():

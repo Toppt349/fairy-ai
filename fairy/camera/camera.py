@@ -153,6 +153,16 @@ class CameraWorker(QThread):
                 return None
             return frame.copy(), age
 
+    def latest_stamped(self, max_age: float = 1.0):
+        """(frame copy, time stamp) of the newest picture, or None when there is none or it is too old."""
+        with self.lock:
+            if self.newest is None:
+                return None
+            frame, stamp = self.newest
+            if time.monotonic() - stamp > max_age:
+                return None
+            return frame.copy(), stamp
+
     def stats(self) -> dict:
         with self.lock:
             recent = [t for t in self.recent if time.monotonic() - t <= 2.0]

@@ -18,7 +18,10 @@ from PySide6.QtWidgets import (
 
 from ..appearance import rgba, scaled
 from ..widgets import Select, Toggle, button, label
+from .analysis import LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
+from .gestures import gesture_name
+from .models import LICENCE, MODELS, Downloader, total_megabytes
 from .privacy import PERMISSIONS
 from .service import ERRORS
 
@@ -49,6 +52,31 @@ PROMISES = (
     "ไม่ส่งภาพออกอินเทอร์เน็ต (ส่วนให้ AI อธิบายภาพยังไม่เปิดใช้ และจะถามก่อนเสมอเมื่อมี)",
     "ปิดได้ทันทีด้วยปุ่ม × ข้าง Island หรือปุ่ม “ปิดกล้อง” ในหน้านี้",
 )
+
+
+def place(
+    point, mirrored: bool, left: float, top: float, width: float, height: float
+) -> tuple[float, float]:
+    """Where a landmark (0..1 in the mirror view) falls on the shown picture, which may not be mirrored."""
+    x = point[0] if mirrored else 1.0 - point[0]
+    return left + x * width, top + point[1] * height
+
+
+HAND_SIDES = {"Left": "มือซ้าย", "Right": "มือขวา"}
+_LINES: dict | None = None
+
+
+def lines() -> dict:
+    """The lines drawn between landmarks (loaded once; empty if MediaPipe is not there)."""
+    global _LINES
+    if _LINES is None:
+        try:
+            from .trackers import connections
+
+            _LINES = connections()
+        except Exception:
+            _LINES = {"hand": [], "pose": [], "face": []}
+    return _LINES
 
 
 class Preview(QWidget):
@@ -85,10 +113,9 @@ class Preview(QWidget):
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
-            painter.drawImage(
-                QPointF((self.width() - fitted.width()) / 2, (self.height() - fitted.height()) / 2),
-                fitted,
-            )
+            left, top = (self.width() - fitted.width()) / 2, (self.height() - fitted.height()) / 2
+            painter.drawImage(QPointF(left, top), fitted)
+            self.draw_overlay(painter, left, top, fitted.width(), fitted.height())
             painter.restore()
         else:
             painter.setPen(QColor(colors.muted))
@@ -113,6 +140,59 @@ class Preview(QWidget):
             painter.drawText(
                 QRectF(42, 14, 100, 28), int(Qt.AlignmentFlag.AlignVCenter), "กล้องเปิดอยู่"
             )
+
+    def draw_overlay(self, painter, left, top, width, height) -> None:
+        """Hand, body and face points over the picture, only for the layers that are on and only if lines are wanted."""
+        vision = self.page.camera.vision
+        found = vision.last
+        if found is None or not vision.overlay:
+            return
+        mirrored = (
+            self.page.camera.mirror
+        )  # The points are in the mirror view; the picture may not be
+
+        def at(point):
+            return QPointF(*place(point, mirrored, left, top, width, height))
+
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if "pose" in found.layers and found.pose is not None:
+            painter.setPen(QPen(QColor(168, 139, 255, 230), 2.4))
+            points = found.pose.points
+            for start, end in lines()["pose"]:
+                if min(points[start][2], points[end][2]) > 0.5:
+                    painter.drawLine(at(points[start]), at(points[end]))
+        if "face" in found.layers and found.face is not None:
+            painter.setPen(QPen(QColor(98, 230, 255, 150), 1.2))
+            points = found.face.points
+            for start, end in lines()["face"]:
+                painter.drawLine(at(points[start]), at(points[end]))
+        if "hands" in found.layers:
+            for hand in found.hands:
+                painter.setPen(QPen(QColor(98, 230, 255, 235), 2.6))
+                for start, end in lines()["hand"]:
+                    painter.drawLine(at(hand.points[start]), at(hand.points[end]))
+                painter.setPen(Qt.PenStyle.NoPen)
+                painter.setBrush(QColor("#FFFFFF"))
+                for point in hand.points:
+                    painter.drawEllipse(at(point), 3.0, 3.0)
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                if hand.stable:
+                    self.tag(
+                        painter, at(min(hand.points, key=lambda p: p[1])), gesture_name(hand.stable)
+                    )
+
+    def tag(self, painter, above, text: str) -> None:
+        font = QFont(self.font())
+        font.setPixelSize(14)
+        font.setBold(True)
+        painter.setFont(font)
+        box = painter.fontMetrics().boundingRect(text).adjusted(-8, -3, 8, 3)
+        box.moveCenter(QPointF(above.x(), above.y() - 22).toPoint())
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(0, 0, 0, 170))
+        painter.drawRoundedRect(QRectF(box), 9, 9)
+        painter.setPen(QColor("#FFFFFF"))
+        painter.drawText(box, int(Qt.AlignmentFlag.AlignCenter), text)
 
     def message(self) -> str:
         camera = self.page.camera
@@ -189,6 +269,10 @@ class VisionPage(QWidget):
         controls.addWidget(self.snap)
         controls.addWidget(self.status, 1)
         left.addLayout(controls)
+        self.seen = label("", muted=True)  # What the detectors see right now
+        self.seen.setWordWrap(True)
+        self.seen.setAccessibleName("สิ่งที่ตรวจจับได้ตอนนี้")
+        left.addWidget(self.seen)
         body.addLayout(left, 1)
 
         # Right: settings, privacy and the audit trail, in a column that can scroll.
@@ -238,6 +322,35 @@ class VisionPage(QWidget):
         column.addWidget(self.mirror)
         side.addWidget(settings)
 
+        detect, column = card("การตรวจจับ (ทำงานในเครื่อง)")
+        self.layer_toggles = {}
+        for layer in LAYERS:
+            toggle = Toggle(LAYER_NAMES[layer])
+            toggle.toggled.connect(lambda on, name=layer: self.layer_toggled(name, on))
+            self.layer_toggles[layer] = toggle
+            column.addWidget(toggle)
+        self.overlay_toggle = Toggle("แสดงเส้นและจุดบนภาพ")
+        self.overlay_toggle.toggled.connect(self.camera.vision.set_overlay)
+        column.addWidget(self.overlay_toggle)
+        self.profile = narrow(Select())
+        for key, item in PROFILES.items():
+            self.profile.addItem(f"{item.name} ({item.hertz:g} รอบ/วินาที)", key)
+        self.profile.setAccessibleName("ความเร็วการตรวจจับ")
+        self.profile.activated.connect(
+            lambda _: self.camera.vision.set_profile(self.profile.currentData())
+        )
+        column.addLayout(row("ความเร็ว", self.profile))
+        self.models_note = label("", note=True)
+        self.models_note.setWordWrap(True)
+        column.addWidget(self.models_note)
+        self.download_button = button("ดาวน์โหลดโมเดล", quick=True)
+        self.download_button.clicked.connect(lambda: self.ask_download(None))
+        column.addWidget(self.download_button)
+        self.detect_note = label("", note=True)
+        self.detect_note.setWordWrap(True)
+        column.addWidget(self.detect_note)
+        side.addWidget(detect)
+
         privacy, column = card("ความเป็นส่วนตัว")
         self.permission = narrow(Select())
         for key in PERMISSIONS:
@@ -273,6 +386,10 @@ class VisionPage(QWidget):
         self.camera.stats_changed.connect(lambda _s: self.refresh_status())
         self.camera.cameras_changed.connect(self.fill_cameras)
         self.camera.audit_changed.connect(self.fill_audit)
+        self.camera.vision.result.connect(self.on_analysis)
+        self.camera.vision.changed.connect(self.fill_detection)
+        self.downloader = None
+        self.download_result = ""  # The outcome of the last download, shown for a few seconds
         self.restyle()
         self.retranslate()
 
@@ -308,6 +425,7 @@ class VisionPage(QWidget):
         self.mirror.blockSignals(False)
         self.permission.setCurrentIndex(max(0, self.permission.findData(self.camera.privacy.mode)))
         self.fill_audit()
+        self.fill_detection()
         self.on_state(self.camera.state, self.camera.detail)
 
     def fill_cameras(self) -> None:
@@ -338,6 +456,155 @@ class VisionPage(QWidget):
         self.clear_button.setEnabled(bool(entries))
 
     # -- state and actions --------------------------------------------------------------------------
+
+    # -- detection ----------------------------------------------------------------------------------------
+
+    def fill_detection(self) -> None:
+        vision = self.camera.vision
+        on = vision.layers()
+        for layer, toggle in self.layer_toggles.items():
+            toggle.blockSignals(True)
+            toggle.setChecked(layer in on)
+            toggle.blockSignals(False)
+        self.overlay_toggle.blockSignals(True)
+        self.overlay_toggle.setChecked(vision.overlay)
+        self.overlay_toggle.blockSignals(False)
+        self.profile.setCurrentIndex(max(0, self.profile.findData(vision.profile)))
+        lines_ = []
+        for key, model in MODELS.items():
+            if key == "hands":
+                continue  # The gesture model contains the hand model; this one is not used
+            mark = "✓" if vision.models.has(key) else "○"
+            lines_.append(f"{mark} {model.use} — {model.filename} ({model.megabytes:g} MB)")
+        self.models_note.setText("\n".join(lines_) + f"\nสัญญาอนุญาต: {LICENCE}")
+        missing = [k for k in ("gestures", "pose", "face") if not vision.models.has(k)]
+        self.download_button.setVisible(bool(missing))
+        self.download_button.setEnabled(self.downloader is None)
+        self.download_button.setText(
+            f"ดาวน์โหลดโมเดลที่ยังไม่มี ({total_megabytes(missing)} MB)" if missing else ""
+        )
+        problems = vision.last.problems if vision.last is not None else {}
+        text = self.download_result
+        if text:
+            pass
+        elif on and not self.camera.state == "live":
+            text = "จะเริ่มตรวจจับเมื่อเปิดกล้อง"
+        elif problems:
+            text = "ตรวจจับบางส่วนไม่ได้: " + ", ".join(
+                f"{LAYER_NAMES[k]} ({v})" for k, v in problems.items()
+            )
+        self.detect_note.setText(text)
+        self.show_seen(vision.last)
+
+    def layer_toggled(self, layer: str, on: bool) -> None:
+        vision = self.camera.vision
+        if on and vision.missing_for(layer):
+            self.layer_toggles[layer].blockSignals(True)
+            self.layer_toggles[layer].setChecked(False)
+            self.layer_toggles[layer].blockSignals(False)
+            self.ask_download(layer)
+            return
+        vision.set_layer(layer, on, "ผู้ใช้ (หน้ากล้อง)")
+
+    def ask_download(self, layer) -> None:
+        """Ask before fetching model files, and say exactly what, from where and how big."""
+        vision = self.camera.vision
+        keys = [
+            k
+            for k in (LAYER_MODELS[layer] if layer else ("gestures", "pose", "face"))
+            if not vision.models.has(k)
+        ]
+        if not keys or self.downloader is not None:
+            return
+        files = "\n".join(
+            f"• {MODELS[k].filename} ({MODELS[k].megabytes:g} MB) — {MODELS[k].use}" for k in keys
+        )
+        if not self.main.confirm(
+            "ดาวน์โหลดโมเดลตรวจจับ?",
+            f"จะดาวน์โหลดไฟล์โมเดล MediaPipe ทางการ รวม {total_megabytes(keys)} MB\n{files}\n\n"
+            f"จาก storage.googleapis.com/mediapipe-models/ เก็บในโฟลเดอร์ข้อมูลของแอป ไม่ส่งภาพหรือข้อมูลใดออกไป "
+            f"(ใช้อินเทอร์เน็ตเฉพาะตอนดาวน์โหลด) สัญญาอนุญาต: {LICENCE}",
+            "ดาวน์โหลด",
+        ):
+            return
+        self.camera.log(
+            "download",
+            "ผู้ใช้ (หน้ากล้อง)",
+            "ดาวน์โหลดโมเดล: " + ", ".join(MODELS[k].filename for k in keys),
+        )
+        self.pending_layer = layer
+        self.downloader = Downloader(vision.models, keys, self)
+        self.downloader.progress.connect(self.download_progress)
+        self.downloader.finished_all.connect(self.download_done)
+        self.download_button.setEnabled(False)
+        self.detect_note.setText("กำลังดาวน์โหลด…")
+        self.downloader.start()
+
+    def download_progress(self, key: str, done: int, total: int) -> None:
+        share = f" {done * 100 // total}%" if total else ""
+        self.detect_note.setText(f"กำลังดาวน์โหลด {MODELS[key].filename}{share}")
+
+    def download_done(self, fetched: list, errors: dict) -> None:
+        downloader, self.downloader = self.downloader, None
+        if downloader is not None:
+            downloader.deleteLater()
+        if errors:
+            self.camera.log(
+                "error", "ดาวน์โหลดโมเดล", "; ".join(f"{k}: {v}" for k, v in errors.items())
+            )
+            self.download_result = "ดาวน์โหลดไม่สำเร็จ: " + "; ".join(
+                f"{MODELS[k].filename} ({v})" for k, v in errors.items()
+            )
+        else:
+            self.download_result = "ดาวน์โหลดเสร็จแล้ว"
+            layer = getattr(self, "pending_layer", None)
+            if layer and not self.camera.vision.missing_for(layer):
+                self.camera.vision.set_layer(layer, True, "ผู้ใช้ (หน้ากล้อง)")
+        QTimer.singleShot(8000, self.clear_download_result)
+        self.fill_detection()
+
+    def clear_download_result(self) -> None:
+        self.download_result = ""
+        self.fill_detection()
+
+    def on_analysis(self, analysis) -> None:
+        self.show_seen(analysis)
+        self.preview.update()
+
+    def show_seen(self, found) -> None:
+        if found is None or not self.camera.vision.layers():
+            self.seen.setText("")
+            return
+        rows = []
+        if "hands" in found.layers:
+            if found.hands:
+                for hand in found.hands:
+                    side = HAND_SIDES.get(hand.label, hand.label)
+                    toward = "ฝ่ามือ" if hand.palm_faces_camera else "หลังมือ"
+                    shown = gesture_name(hand.stable) or "ยังไม่ชัดเจน"
+                    rows.append(
+                        f"{side}: {describe_fingers(hand)} · {toward}หันเข้ากล้อง · ท่า: {shown}"
+                    )
+            else:
+                rows.append("ไม่เห็นมือ")
+        if "pose" in found.layers:
+            rows.append(
+                "ไม่เห็นร่างกาย"
+                if found.pose is None
+                else f"เห็นร่างกาย · ยกแขน {found.pose.stable_raised} ข้าง"
+            )
+        if "face" in found.layers:
+            if found.face is None:
+                rows.append("ไม่เห็นใบหน้า")
+            else:
+                facing = {True: "หันตรงกล้อง", False: "หันไปทางอื่น", None: ""}[found.face.facing_camera]
+                rows.append(f"เห็นใบหน้า (ตำแหน่งเท่านั้น ไม่ระบุตัวตน) {facing}".strip())
+        if found.latency:
+            rows.append(
+                "เวลาประมวลผล: "
+                + " · ".join(f"{LAYER_NAMES[k]} {v:g} ms" for k, v in found.latency.items())
+            )
+        self.seen.setText("\n".join(rows))
 
     def refresh_status(self) -> None:
         self.status.setText(self.camera.status_text())
