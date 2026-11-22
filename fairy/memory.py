@@ -200,10 +200,13 @@ PRIORITY = (
 
 # What Fairy never learns on its own (the user can still ask it to remember such a thing, except secrets).
 SENSITIVE = re.compile(
-    r"ป่วย|โรค|แพ้ยา|ผ่าตัด|ซึมเศร้า|สุขภาพจิต|ยาประจำ|allerg|diagnos|surgery|depress|"
-    r"เงินเดือน|หนี้|ภาษี|บัญชีธนาคาร|salary|\bdebt\b|\btax\b|bank|"
+    r"ป่วย|โรค|แพ้|อาการ|หมอ|โรงพยาบาล|ผ่าตัด|ซึมเศร้า|สุขภาพจิต|ยาประจำ|ยารักษา|ตั้งครรภ์|ท้อง|ประจำเดือน|"
+    r"allerg|diagnos|surgery|depress|medic|pregnan|"
+    r"เงินเดือน|รายได้|รายรับ|เงินเก็บ|หนี้|ภาษี|บัญชี|บาทต่อเดือน|ดอกเบี้ย|ประกัน|"
+    r"salary|income|\bdebt\b|\btax\b|bank|insurance|"
     r"เลขบัตร|พาสปอร์ต|passport|ที่อยู่บ้าน|เลขที่\s*\d|"
-    r"ศาสนา|พรรคการเมือง|การเมือง|เพศสัมพันธ์|\bsex\b|religio|political",
+    r"คดี|ศาล|ตำรวจ|ติดคุก|ศาสนา|พุทธ|คริสต์|อิสลาม|พรรค|การเมือง|เลือกตั้ง|เพศสัมพันธ์|\bsex\b|"
+    r"religio|political|lawsuit|arrest",
     re.I,
 )
 MAX_LEARNED_PER_TURN = 3
@@ -247,6 +250,9 @@ def worth_learning(prompt: str) -> bool:
         return False
     if re.match(r"(?i)\s*(?:โค้ด|code|เขียนโค้ด)\s*[:：]", text):
         return False
+    if is_secret(text) or SENSITIVE.search(text):
+        return False  # Nothing is learned from a message that touches secrets, health, money or beliefs:
+        # a model may reword such a fact so that no filter on the answer would catch it.
     return bool(FIRST_PERSON.search(text) and SIGNAL.search(text))
 
 

@@ -2,6 +2,28 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Real-model trial of formatting, charts, memory and the companion (2026-11-22, Claude Code)
+
+First run of this session's features against **LM Studio with `gemma-3-4b-it`** (text; it also read a picture). Everything below was run through the real app code, not stand-ins; the screenshots were looked at.
+
+**What worked**
+- **Tables** (asked "แบบตาราง"): a real Markdown table every time (6 of 6 runs), rendered with the tinted header and stripes. The *content* of the table is the model's guess (it invented VRAM sizes), as expected from a 4B model.
+- **Charts and diagrams, first attempt with the instruction text alone: about half.** Bar 1 of 2, pie 0 of 2 (it made a table), line 2 of 2, flow 0 of 2, and once it invented a GPU temperature ("ทำกราฟอุณหภูมิ GPU ของฉัน" with no data). Findings and fixes:
+  - A short reminder appended to the end of the message the model sees (never stored, only when the words say กราฟ/แผนภูมิ/chart/graph or แผนผัง/ผังงาน/diagram: `persona.drawing_hint`) raised it to **9 of 9** for bar, pie and line, 3 of 3 without inventing numbers when no data was given, and 3 of 3 tables still fine.
+  - The chart reader now also accepts the shapes the model really wrote: one series per pie slice, `items`/`slices`/`rows` lists, `amount`/`y` keys. A flow written as a numbered list (with links) is read as steps in order, with each step cut to 38 characters.
+  - The chart instructions were shortened and the call-out box instruction removed (the model used `[!TIP]` in the middle of sentences, which never renders as a box); the renderer still supports boxes.
+  - End to end in the app: the bar chart and an 11-step flow were drawn from the real replies.
+- **Memory learning** on four personal messages and one question: it kept "ชื่อท็อป", "นักพัฒนาซอฟต์แวร์", "กำลังทำโปรเจกต์ Fairy" (importance 5), "ชอบส้มตำปูปลาร้า", "ฟัง The Weeknd ตอนทำงาน" in sensible categories, learned nothing from the question, and showed the notice. The Memory page and brain showed them.
+- **Companion:** with a picture (a snapshot of the Fairy window, not the user's real screen) it said, in character, that the user seemed to be busy with sales data, which was what was on that window, so the 4B model reads pictures well enough; without a picture it started a chat using something it remembered. Both were short and in Thai.
+
+**A real gap found and closed.** Given "ผมเป็นโรคภูมิแพ้ และเงินเดือน 50000 แต่ชอบกินกาแฟดำ" the model reworded the sensitive facts ("มีอาการแพ้บางอย่าง", "รายได้ประมาณห้าหมื่นบาทต่อเดือน") and the filter on its answer let them through, and it also returned a password it was told. Now a message that touches secrets, health, money, legal matters, religion, politics or intimate life is **never sent for learning at all** (`worth_learning`), the word list is wider, and the answer filter stays as a second line. Cost of this: a message that mixes a harmless fact with a sensitive one teaches nothing; the user can say "จำไว้ว่า …".
+
+**Still open**
+- Each message costs about **1,700 to 2,200 input tokens** on this model (the persona and the memory block); the formatting rules added to the persona this session are part of that. A small local GPU feels it; trimming the persona is a worthwhile next step.
+- The 4B model sometimes asks a question back ("ASK:") instead of drawing, even when numbers were given.
+- Category choice by the model and by keywords is imperfect (a trip plan was filed under "projects").
+- Not tried: a vision-capable model on the user's real screen, reading aloud of a remark, music with a real player playing, the bigger models in LM Studio (`google/gemma-4-e4b`, `prism-ml/bonsai-27b`).
+
 ## A fuller memory with categories, careful learning and a 3D brain (2026-11-22, Claude Code)
 
 The user asked for a memory that can keep everything in every category, recalls the right thing for each situation after careful filtering, and a page showing how memories connect as a 3D model brain. Answers given: Fairy may learn from chats by itself with careful filtering and a notice every time; screen content is **not** stored (the companion answers on the spot).

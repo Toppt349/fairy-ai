@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — tried with a real model, and what that fixed
+
+- Charts and diagrams now appear far more reliably with a small local model (about half before, nine of nine after a short reminder added to what the model sees), and the reader accepts the shapes the model actually writes.
+- Fairy no longer learns anything from a message that mentions secrets, health, money, legal matters, religion, politics or intimate life, even when the model rewords them.
+
 ## 2026-11-22 — memory in categories, careful learning, and a 3D brain
 
 - Memories now have 12 categories, an importance and a use count, and up to 600 can be kept. Fairy brings forward the ones that fit what you are talking about.

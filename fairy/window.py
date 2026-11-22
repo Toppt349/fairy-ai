@@ -86,7 +86,7 @@ from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
 from .memory_page import MemoryPage
 from .model_browser import ModelBrowser
-from .persona import DRAWINGS, clock_note, wants_drawing
+from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
 from .providers import ChatProvider
 from .reply_sound import play_reply_sound
 from .research import KEY_PROFILES, Research, decide
@@ -2141,6 +2141,8 @@ class MainWindow(QWidget):
             if not desktop_turn:
                 ordinary_turns.append(message)
         context = chat_context(ordinary_turns, prompt)
+        if hint := drawing_hint(prompt):  # For the model only; the chat keeps what the user typed
+            context[-1] = replace(context[-1], content=context[-1].content + hint)
         return profile, api, context, research
 
     def show_research_step(self, step):

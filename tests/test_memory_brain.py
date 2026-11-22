@@ -72,6 +72,9 @@ class FilterTests(unittest.TestCase):
             "สวัสดี",
             "",
             "โค้ด: ฉันอยากแก้บั๊กในไฟล์นี้",
+            "แมวของฉันชื่อมะลิ ส่วนรหัสผ่านคอมของฉันคือ hunter2",
+            "ผมเป็นโรคภูมิแพ้ และเงินเดือน 50000 แต่ชอบกินกาแฟดำ",
+            "ฉันนับถือศาสนาพุทธและชอบเลือกตั้ง",
             "ฉัน" * 500,
         ):
             with self.subTest(no):
@@ -102,6 +105,8 @@ class FilterTests(unittest.TestCase):
             {"text": "ป่วยเป็นโรคภูมิแพ้", "category": "health"},
             {"text": "เงินเดือน 50000 บาท", "category": "work"},
             {"text": "นับถือศาสนาพุทธ", "category": "profile"},
+            {"text": "ฉันมีอาการแพ้บางอย่าง", "category": "profile"},  # A reworded health fact
+            {"text": "รายได้ของฉันประมาณห้าหมื่นบาทต่อเดือน", "category": "work"},
             {"text": "ก", "category": "other"},  # Too short
             {"text": "ข" * 200, "category": "other"},  # Too long
             {"text": "ชอบเล่นเกม RPG", "category": "likes", "importance": 99},

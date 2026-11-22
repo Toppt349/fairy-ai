@@ -70,6 +70,10 @@ SERIES_LIGHT = (
     "#52709A",
 )
 
+LABEL_KEYS = ("label", "name", "category", "x", "month", "item", "key", "title")
+VALUE_KEYS = ("values", "value", "data", "y", "amount", "count", "total", "percent")
+ROW_KEYS = ("data", "items", "slices", "rows", "points", "entries")
+
 KIND_NAMES = {
     "bar": "bar", "column": "bar", "columns": "bar", "bars": "bar",
     "line": "line", "lines": "line",
@@ -147,6 +151,49 @@ def number(value) -> str:
     return f"{value:,.2f}".rstrip("0").rstrip(".")
 
 
+def first_of(row: dict, keys):
+    """The value of the first of these keys the row has."""
+    for key in keys:
+        if key in row:
+            return row[key]
+    return None
+
+
+def shape(spec: dict):
+    """(labels, series) from the forms a model is likely to write, not only the one it was told.
+
+    Handled: labels with series; labels with values; a mapping of label to number; a list of rows such as
+    {"label": "a", "value": 3} under data, items or slices; and one series per slice that each hold a single
+    number (the usual slip for a pie).
+    """
+    labels, series = spec.get("labels"), spec.get("series")
+    if series is None:
+        for key in ROW_KEYS:
+            rows = spec.get(key)
+            if isinstance(rows, dict):
+                return list(rows), [{"name": "", "values": list(rows.values())}]
+            if isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows):
+                return (
+                    [first_of(row, LABEL_KEYS) for row in rows],
+                    [{"name": "", "values": [first_of(row, VALUE_KEYS) for row in rows]}],
+                )
+        if isinstance(spec.get("values"), list):
+            return labels, [{"name": "", "values": spec["values"]}]
+        return labels, None
+    if isinstance(series, list) and series and all(isinstance(item, dict) for item in series):
+        singles = [first_of(item, VALUE_KEYS) for item in series]
+        one_each = all(
+            (isinstance(v, list) and len(v) == 1) or isinstance(v, int | float | str)
+            for v in singles
+        )
+        if one_each and (not labels or len(labels) == len(series)):
+            names = [first_of(item, LABEL_KEYS) for item in series]
+            if all(name is not None for name in names):
+                values = [v[0] if isinstance(v, list) else v for v in singles]
+                return list(labels or names), [{"name": "", "values": values}]
+    return labels, series
+
+
 def parse_chart(text: str) -> Chart:
     try:
         spec = json.loads(text)
@@ -157,15 +204,7 @@ def parse_chart(text: str) -> Chart:
     kind = KIND_NAMES.get(str(spec.get("type", "bar")).strip().lower())
     if kind is None:
         raise ChartError("unknown type")
-    labels, series = spec.get("labels"), spec.get("series")
-    data = spec.get("data")
-    if series is None and isinstance(data, dict):
-        labels, series = list(data), [{"name": "", "values": list(data.values())}]
-    elif series is None and isinstance(data, list) and all(isinstance(row, dict) for row in data):
-        labels = [row.get("label", row.get("name", "")) for row in data]
-        series = [{"name": "", "values": [row.get("value") for row in data]}]
-    elif series is None and isinstance(spec.get("values"), list):
-        series = [{"name": "", "values": spec["values"]}]
+    labels, series = shape(spec)
     if not isinstance(labels, list) or not isinstance(series, list) or not labels or not series:
         raise ChartError("needs labels and series")
     if len(labels) > MAX_LABELS or len(series) > MAX_SERIES:
@@ -174,7 +213,9 @@ def parse_chart(text: str) -> Chart:
     drawn = []
     for item in series:
         if isinstance(item, dict):
-            name, values = clean(item.get("name", ""), 24), item.get("values")
+            name, values = clean(item.get("name", ""), 24), first_of(item, VALUE_KEYS)
+            if not isinstance(values, list) and values is not None:
+                values = [values]
         else:
             name, values = "", item
         if not isinstance(values, list):
@@ -546,20 +587,43 @@ class Flow:
         )
 
 
+LIST_MARK = re.compile(r"^\s*(?:\d+\s*[.)]|[-*•])\s*")
+LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+NODE_TEXT = 38  # A step is a short label in a box, not a sentence
+
+
+def step_text(text: str) -> str:
+    """One step as a short label: no list number, no link address, cut short."""
+    text = LINK.sub(r"\1", LIST_MARK.sub("", text))
+    return clean(re.sub(r"https?://\S+", "", text).strip(" :-"), NODE_TEXT)
+
+
 def parse_flow(text: str) -> Flow:
-    """Lines such as "A -> B -> C" (an arrow may also be → or -->); a name may be used on many lines."""
+    """Lines such as "A -> B -> C" (an arrow may also be → or -->); a name may be used on many lines.
+
+    A block with no arrows at all, such as a numbered list, is read as steps in order.
+    """
+    lines = [line for line in text.splitlines() if line.strip()]
+    lines = [
+        line
+        for line in lines
+        if not line.strip().lower().startswith(("flowchart", "graph", "direction"))
+    ]
+    if lines and not any(ARROW.search(line) for line in lines):
+        steps = [step_text(line) for line in lines]
+        steps = [step for step in steps if step]
+        if len(steps) > MAX_NODES:
+            raise ChartError("too many steps")
+        if len(steps) < 2:
+            raise ChartError("needs at least two steps")
+        return Flow(steps, [(i, i + 1) for i in range(len(steps) - 1)])
     nodes, edges = [], []
-    for line in text.splitlines():
-        parts = [
-            clean(part, MAX_TEXT)
-            for part in ARROW.split(line.strip().lstrip("-*•").strip())
-            if part.strip()
-        ]
+    for line in lines:
+        parts = [step_text(part) for part in ARROW.split(line.strip()) if part.strip()]
+        parts = [part for part in parts if part]
         if not parts:
             continue
         if len(parts) == 1 and not ARROW.search(line):
-            if parts[0].lower().startswith(("flowchart", "graph", "direction")):
-                continue
             raise ChartError("a line needs an arrow")
         ids = []
         for part in parts:

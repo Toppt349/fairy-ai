@@ -14,7 +14,7 @@ from fairy.charts import (
     parse_flow,
     short,
 )
-from fairy.persona import DRAWINGS, Persona, wants_drawing
+from fairy.persona import DRAWINGS, Persona, drawing_hint, wants_drawing
 from fairy.rich_text import show_markdown
 from fairy.thai_speech import prepare
 
@@ -123,6 +123,63 @@ class ParseTests(unittest.TestCase):
             (short(950), short(12000), short(1500000), short(-2500)),
             ("950", "12k", "1.5M", "-2.5k"),
         )
+
+
+class RealModelSlipTests(unittest.TestCase):
+    """Shapes a real small model (gemma-3-4b-it) actually wrote instead of the one it was told."""
+
+    def test_a_pie_written_as_one_series_per_slice_is_read(self):
+        text = '{"type":"pie","title":"เวลา","series":[{"name":"นอน","values":[8]},{"name":"ทำงาน","values":[9]}]}'
+        chart = parse_chart(text)
+        self.assertEqual(
+            (chart.labels, chart.series[0][1]), (["ทำงาน", "นอน"], [9.0, 8.0])
+        )  # Biggest first
+
+    def test_labels_with_matching_one_number_series_are_read_as_a_single_series(self):
+        chart = parse_chart(
+            '{"type":"bar","labels":["a","b"],"series":[{"name":"a","value":3},{"name":"b","value":"4"}]}'
+        )
+        self.assertEqual((chart.labels, chart.series[0][1]), (["a", "b"], [3.0, 4.0]))
+
+    def test_rows_under_other_names_and_other_keys_are_read(self):
+        for key in ("data", "items", "slices", "rows", "points"):
+            with self.subTest(key):
+                chart = parse_chart(
+                    json.dumps(
+                        {
+                            "type": "bar",
+                            key: [{"name": "a", "amount": "1,200"}, {"category": "b", "y": 3}],
+                        }
+                    )
+                )
+                self.assertEqual(chart.series[0][1], [1200.0, 3.0])
+                self.assertEqual(chart.labels, ["a", "b"])
+
+    def test_a_flow_written_as_a_numbered_list_with_links_is_read_as_steps_in_order(self):
+        flow = parse_flow(
+            "1. ดาวน์โหลด LM Studio: [https://lmstudio.ai/](https://lmstudio.ai/)\n"
+            "2. ติดตั้งโปรแกรมบน Windows ตามคำแนะนำบนหน้าจอให้เรียบร้อยทุกขั้นตอน\n"
+            "- เปิดโปรแกรม\n"
+        )
+        self.assertEqual(len(flow.nodes), 3)
+        self.assertEqual(flow.edges, [(0, 1), (1, 2)])
+        self.assertNotIn("https", flow.nodes[0])
+        self.assertNotRegex(flow.nodes[0], r"^\d")
+        self.assertLessEqual(max(len(n) for n in flow.nodes), 38)
+        with self.assertRaises(ChartError):
+            parse_flow("\n".join(f"ขั้น {i}" for i in range(20)))
+        with self.assertRaises(ChartError):
+            parse_flow("ขั้นเดียว")
+
+
+class HintTests(unittest.TestCase):
+    def test_a_reminder_is_added_only_when_the_words_ask_for_a_chart_or_a_diagram(self):
+        self.assertIn("```chart", drawing_hint("ทำกราฟยอดขายให้หน่อย"))
+        self.assertIn("```chart", drawing_hint("draw a bar chart"))
+        self.assertIn("```flow", drawing_hint("ขอแผนผังขั้นตอนติดตั้ง"))
+        for plain in ("สวัสดีค่ะ", "เปรียบเทียบสองโมเดลแบบตาราง", "อธิบายขั้นตอนติดตั้ง", "", None):
+            with self.subTest(plain):
+                self.assertEqual(drawing_hint(plain), "")
 
 
 class DrawTests(unittest.TestCase):
@@ -308,7 +365,7 @@ class AskingForDrawingsTests(unittest.TestCase):
             with self.subTest(prompt):
                 self.assertFalse(wants_drawing(prompt))
         self.assertNotIn("```chart", Persona().instructions())  # Not sent with every message
-        for word in ("```chart", "```flow", "[!TIP]", "ห้ามแต่งตัวเลข"):
+        for word in ("```chart", "```flow", "ห้ามแต่งหรือเดาตัวเลข", "ห้ามทำเป็นตารางข้อความ"):
             self.assertIn(word, DRAWINGS)
 
     def test_a_chart_block_and_a_call_out_mark_are_not_read_aloud(self):
