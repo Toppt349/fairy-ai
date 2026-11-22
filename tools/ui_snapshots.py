@@ -115,9 +115,28 @@ def main() -> int:
             save(island, f"island-open-{theme}")
             island.set_state("waiting")
             save(island, f"island-thinking-{theme}")
-            island.set_state("idle")
+            island.begin_reply()
             island.append_reply(REPLY)
+            island.finish_reply("complete", tail="")
+            island.set_state("complete")
+            island.expand(True)
             save(island, f"island-reply-{theme}")
+            island.expand(False)
+            save(island, f"island-complete-pill-{theme}")
+            island.set_state("error")
+            save(island, f"island-error-pill-{theme}")
+            island.set_state("idle")
+            voice = window.voice
+            voice.armed, voice.state = True, "listening"
+            voice.listening_since = time.monotonic()
+            island.sync()
+            save(island, f"island-listening-pill-{theme}")
+            voice.armed, voice.state = False, "off"
+            window.camera.state = "live"  # Only the rim's colour is drawn: no camera is opened
+            island.sync()
+            save(island, f"island-camera-pill-{theme}")
+            window.camera.state = "closed"
+            island.sync()
             window.close()
             store.close()
     (out / "index.txt").write_text(

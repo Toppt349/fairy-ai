@@ -65,7 +65,22 @@ speakers and headset, and whether it looks good.
   preview card, and the “ถ่ายภาพ…” button is clipped. The page needs a layout that stacks at narrow widths.
 - Sidebar at 1366x768 (100 % and 150 %): the conversation list at the bottom is squeezed to a sliver behind the
   “Fairy Island” and Settings buttons, and at 150 % the last menu items are cut.
-- Island reply card: the preview starts scrolled into the list, so the first line of the reply is hidden in the picture.
+- (Not a problem after all: the island's reply card looked scrolled in the first pictures only because the tool had not
+  finished the reply; a finished reply starts at its first line. The tool now finishes it.)
+- Fixed: the status line kept the length that fitted the open pill after the pill closed, so long words were cut at the
+  left edge (“ได้รับคำตอบแล้ว”). It is shortened again whenever the pill opens or closes.
+
+## Island design language (first pass, 2026-11-24)
+
+- The rim tells the state by colour, fading in and out with a spring: green when a reply has just finished, red after
+  an error, mint while the microphone takes requests without the name, amber while the camera is live; otherwise the
+  usual cyan-to-violet rim. The light theme uses deeper tones of the same colours. Priority: error, listening, camera,
+  complete.
+- The collapsed pill ends in a small presence dot (muted when idle, the state's colour with a soft halo otherwise),
+  in place of the old dash; while Fairy works the activity dots take its place as before.
+- A reply that completes sends one soft band of light across the pill (950 ms), never with reduced motion or Eco.
+- The camera being on is also said in words on the idle pill (“กล้องเปิดอยู่”), not only by colour.
+- Nothing new runs while idle: the colour fade is a spring that stops when settled, the shine is one animation.
 
 ## How to work
 

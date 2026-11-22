@@ -2,6 +2,19 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Fairy Island redesign, first pass (2026-11-24, Claude Code, Opus 5.5)
+
+- Code: `fairy/island.py` (`AURA`, `AURA_LIGHT`, `mix`, `aura_for`, `set_aura`, `camera_live`, `tint` spring, `shine`
+  animation and `paint_shine`, presence dot, `fit_summary`), `window.py` (camera state repaints the island),
+  `strings.island_camera_live`. Verified: three new tests in `tests/test_desktop.py` (colours per state in both themes,
+  camera words, painting with the halo, shine once and never with reduced motion, status line re-shortened), the whole
+  desktop suite, layout, wheel, mascot, sounds, camera and Vision suites. Looked at with the snapshot tool in both
+  themes (pills for idle, complete, error, listening and camera; the reply card now starts at its first line).
+- NOT verified: how the animations feel (the spring fade and the shine were only checked to start, paint and stop);
+  whether the colours suit the user's taste; mixed DPI, full screen and Narrator.
+- Next exact acceptance task: the user looks at the island in the app: idle, after a reply (shine and green), with the
+  microphone listening, with the camera on, after an error, and says what to change.
+
 ## Preparation for the UI redesign (2026-11-24, Claude Code)
 
 - Added `UI_REDESIGN.md` and `tools/ui_snapshots.py` (see CHANGELOG). Ran the snapshot tool at 100 % (both themes) and

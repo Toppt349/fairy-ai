@@ -218,6 +218,7 @@ class MainWindow(QWidget):
             self.store, Path(self.code_data_dir()).parent / "vision", parent=self
         )
         self.camera.ask_permission = self.ask_camera_permission
+        self.camera.state_changed.connect(self.island.sync)  # The rim shows when the camera is live
         self.island_camera = IslandCamera(
             self.island, self.camera
         )  # The small camera beside the island

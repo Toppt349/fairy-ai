@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-24 — Fairy Island redesign, first pass: state colours, presence dot, completion shine
+
+- The island's rim now takes the colour of what matters: green just after a reply, red after an error, mint while the
+  microphone listens without the name, amber while the camera is live (with “กล้องเปิดอยู่” written on the idle pill);
+  the colour fades in and out with a spring and has deeper tones in the light theme.
+- The collapsed pill shows a small presence dot (with a soft halo in the state's colour) instead of the dash.
+- When a reply completes, one soft band of light crosses the pill (not with reduced motion or Eco).
+- Fixed: a long status line was cut at the left edge after the pill closed (it is shortened again on every open/close).
+- `tools/ui_snapshots.py` also draws the complete, error, listening and camera pills and finishes the sample reply.
+
 ## 2026-11-24 — Ready for the UI redesign
 
 - `UI_REDESIGN.md`: what a redesign of the main window and Fairy Island must keep (each island behaviour with the test

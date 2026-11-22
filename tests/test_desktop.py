@@ -235,6 +235,74 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(island.isVisible())
         self.assertEqual(self.store.preference("island"), "0")
 
+    def test_island_rim_takes_the_colour_of_what_matters_and_says_the_camera_is_on(self):
+        from fairy import island as island_module
+
+        window = self.window()
+        island = window.island
+        window.motion_enabled = False
+        island.sync()
+        self.assertIsNone(island.aura_for(window.voice))
+        self.assertAlmostEqual(island.tint.value, 0.0)
+        island.set_state("complete")
+        self.assertEqual(island.aura_color.name().upper(), island_module.AURA["complete"].upper())
+        self.assertAlmostEqual(island.tint.value, 1.0)  # Reduced motion: no fade, straight to it
+        island.set_state("error")
+        self.assertEqual(island.aura_color.name(), window.colors.danger.lower())
+        island.set_state("idle")
+        self.assertAlmostEqual(island.tint.value, 0.0)
+        window.voice.state = "listening"
+        island.sync()
+        self.assertEqual(island.aura_color.name().upper(), island_module.AURA["listening"].upper())
+        window.voice.state = "off"
+        window.camera.state = (
+            "live"  # Only the colour and the words are checked; no camera is opened
+        )
+        island.sync()
+        self.assertEqual(island.aura_color.name().upper(), island_module.AURA["camera"].upper())
+        self.assertIn(window.t("island_camera_live"), island.status_text)
+        self.assertFalse(
+            island.grab().isNull()
+        )  # The rim, the dot and the halo paint without error
+        window.camera.state = "closed"
+        island.sync()
+        self.assertEqual(island.status_text, window.t("idle"))
+        # The light theme uses deeper tones so the rim still shows on a pale pill.
+        self.store.set_preference("theme", "light")
+        window.load_preferences()
+        island.set_state("complete")
+        self.assertEqual(
+            island.aura_color.name().upper(), island_module.AURA_LIGHT["complete"].upper()
+        )
+
+    def test_island_shines_once_when_a_reply_completes_and_never_with_reduced_motion(self):
+        window = self.window()
+        island = window.island
+        window.motion_enabled = True
+        island.sync()
+        island.set_state("waiting")
+        self.assertFalse(island.shine.state() == island.shine.State.Running)
+        island.set_state("complete")
+        self.assertTrue(island.shine.state() == island.shine.State.Running)
+        self.assertFalse(island.grab().isNull())  # Painting mid-shine
+        until(lambda: island.shine.state() != island.shine.State.Running)
+        island.set_state("idle")
+        window.motion_enabled = False
+        island.sync()
+        island.set_state("complete")
+        self.assertFalse(island.shine.state() == island.shine.State.Running)
+
+    def test_island_status_line_is_shortened_again_when_the_pill_closes(self):
+        window = self.window()
+        island = window.island
+        window.motion_enabled = False
+        island.expand(True)
+        island.set_state("complete")
+        island.expand(False)
+        text = island.summary.text()
+        metrics = island.summary.fontMetrics()
+        self.assertLessEqual(metrics.horizontalAdvance(text), island.summary.width() - 90)
+
     @patch("fairy.island.QCursor")
     def test_island_hover_edge_and_live_reversal(self, pointer):
         pointer.pos.return_value = QCursor.pos()

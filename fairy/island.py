@@ -72,6 +72,15 @@ CORNER_RADIUS = 21
 HOVER_MARGIN = 8
 HOVER_DELAY = 55
 REPLY_MAX_HEIGHT = 100
+# The rim takes the colour of what matters right now; nothing pulses while Fairy is idle.
+AURA = {
+    "listening": "#5EE6B0",  # The microphone takes requests without the name
+    "camera": "#FFC457",  # The camera is live (a privacy signal, with the small camera beside the island)
+    "complete": "#7CE38B",  # A reply just finished (fades back after a few seconds)
+}
+# Deeper tones for the light theme, where the bright ones would barely show on a pale pill.
+AURA_LIGHT = {"listening": "#0E9C74", "camera": "#C27F00", "complete": "#2B9A4C"}
+SHINE_MS = 950
 ANSWER_HEIGHT = 28  # One answer button of a question
 QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
 HEADER_TEXT_CUT = (
@@ -145,6 +154,20 @@ def stop_icon(color, dpr):
     p.drawRoundedRect(QRectF(4, 4, 8, 8), 2.2, 2.2)
     p.end()
     return QIcon(pix)
+
+
+def mix(base, other, amount):
+    """`base` moved `amount` (0..1) of the way toward `other`; `base` itself when there is no other colour."""
+    if other is None or amount <= 0:
+        return QColor(base)
+    a, b = QColor(base).toRgb(), QColor(other).toRgb()
+    k = min(1.0, amount)
+    return QColor(
+        round(a.red() + (b.red() - a.red()) * k),
+        round(a.green() + (b.green() - a.green()) * k),
+        round(a.blue() + (b.blue() - a.blue()) * k),
+        round(a.alpha() + (b.alpha() - a.alpha()) * k),
+    )
 
 
 class ReplyCard(QWidget):
@@ -344,6 +367,10 @@ class FairyIsland(QWidget):
         self.drop = Spring(420, 24, tolerance=0.003)
         self.files_open = Spring(380, 30, tolerance=0.003)
         self.bud = Spring(330, 19, tolerance=0.003)
+        self.tint = Spring(
+            240, 26, tolerance=0.004
+        )  # How strongly the rim shows the state's colour
+        self.aura_color = None
         self.springs = (
             self.opening,
             self.offset_x,
@@ -354,6 +381,7 @@ class FairyIsland(QWidget):
             self.wide,
             self.drop,
             self.files_open,
+            self.tint,
         )
         self.align = 1
         self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
@@ -387,6 +415,12 @@ class FairyIsland(QWidget):
         self.ripple.setEndValue(1.0)
         self.ripple.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.ripple.valueChanged.connect(lambda _: self.update())
+        # One soft band of light crosses the pill when a reply is complete.
+        self.shine = QVariantAnimation(self, duration=SHINE_MS)
+        self.shine.setStartValue(0.0)
+        self.shine.setEndValue(1.0)
+        self.shine.setEasingCurve(QEasingCurve.Type.InOutCubic)
+        self.shine.valueChanged.connect(lambda _: self.update())
         self.drop_clock = QElapsedTimer()
         self.drop_clock.start()
         self.drop_tick = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
@@ -654,6 +688,8 @@ class FairyIsland(QWidget):
                 status = t("mic_armed")
         if music and self.state in ("idle", "complete") and not self.live:
             status = "♪ " + track.line()
+        elif self.state == "idle" and self.camera_live() and status == t("idle"):
+            status = t("island_camera_live")  # Said in words too, not only by the rim's colour
         if self.main.worker and self.live:
             done, total = self.step
             # The count comes first so a long step name is the part that gets shortened.
@@ -667,6 +703,7 @@ class FairyIsland(QWidget):
             self.mic_tick.start()
         else:
             self.mic_tick.stop()
+        self.set_aura(self.aura_for(voice))
         shows_song = music and self.state in ("idle", "complete") and not self.live
         shows_more = (self.main.worker and self.live) or self.attention or self.notice or shows_song
         self.set_wide(LIVE_EXTRA if shows_more else 0)
@@ -674,18 +711,8 @@ class FairyIsland(QWidget):
             busy or music,
             mode="music" if music else ("thinking" if self.state == "waiting" else "working"),
         )
-        self.summary.setText(
-            self.summary.fontMetrics().elidedText(
-                status,
-                Qt.TextElideMode.ElideRight,
-                max(
-                    40,
-                    self.summary.width()
-                    + int((self.wide.target - self.wide.value) * (1 - self.phase))
-                    - (100 if self.summary.property("centered") else 84),
-                ),
-            )
-        )
+        self.status_text = status
+        self.fit_summary()
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
         model = (
@@ -839,6 +866,23 @@ class FairyIsland(QWidget):
         message = self.main.t("drop_release" if self.drop_over else "drop_hint")
         box = QRectF(centre.x() + 14, centre.y() - 12, self.pill.width() - 80, 24)
         p.drawText(box, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, message)
+
+    def paint_shine(self, p, shape):
+        """A soft diagonal band of light that crosses the pill once."""
+        t = self.shine.currentValue()
+        width = max(60.0, self.pill.width() * 0.28)
+        x = self.pill.left() - width + (self.pill.width() + 2 * width) * t
+        band = QLinearGradient(
+            x, self.pill.top(), x + width, self.pill.top() + self.pill.height() * 0.6
+        )
+        peak = round(70 * sin(pi * t))
+        band.setColorAt(0.0, QColor(255, 255, 255, 0))
+        band.setColorAt(0.5, QColor(255, 255, 255, peak))
+        band.setColorAt(1.0, QColor(255, 255, 255, 0))
+        p.save()
+        p.setClipPath(shape)
+        p.fillPath(shape, band)
+        p.restore()
 
     def paint_ripple(self, p, shape):
         """Two rings that spread from the place the file was dropped."""
@@ -1142,6 +1186,51 @@ class FairyIsland(QWidget):
         self.open_chat()
         self.main.navigate("models")
 
+    def fit_summary(self):
+        """Shorten the status line to the room the pill has now (it changes when the pill opens or closes)."""
+        self.summary.setText(
+            self.summary.fontMetrics().elidedText(
+                getattr(self, "status_text", ""),
+                Qt.TextElideMode.ElideRight,
+                max(
+                    40,
+                    self.summary.width()
+                    + int((self.wide.target - self.wide.value) * (1 - self.phase))
+                    - (100 if self.summary.property("centered") else 84),
+                ),
+            )
+        )
+
+    def aura_for(self, voice):
+        """The colour the rim should take now, or None for the normal accent rim."""
+        tones = AURA_LIGHT if QColor(self.main.colors.shell).lightness() > 128 else AURA
+        if self.state == "error":
+            return QColor(self.main.colors.danger)
+        if voice is not None and voice.state in ("listening", "transcribing"):
+            return QColor(tones["listening"])
+        if self.camera_live():
+            return QColor(tones["camera"])
+        if self.state == "complete":
+            return QColor(tones["complete"])
+        return None
+
+    def camera_live(self):
+        camera = getattr(self.main, "camera", None)
+        return camera is not None and getattr(camera, "state", "") == "live"
+
+    def set_aura(self, color):
+        if color is not None:
+            self.aura_color = color
+        target = 1.0 if color is not None else 0.0
+        if self.tint.target == target and (color is None or color == self.aura_color):
+            return
+        self.tint.target = target
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.tint.snap(target)
+            self.update()
+
     def set_wide(self, extra):
         if self.wide.target == float(extra):
             return
@@ -1244,6 +1333,14 @@ class FairyIsland(QWidget):
         self.reset.stop()
         if state != self.state and state in ("complete", "error"):
             self.eye.react("success" if state == "complete" else "error")
+            if (
+                state == "complete"
+                and self.isVisible()
+                and self.main.motion_enabled
+                and self.main.quality != "Eco"
+            ):
+                self.shine.stop()
+                self.shine.start()
         self.state = state
         self.sync()
         if self.isVisible() and self.main.motion_enabled:
@@ -1327,6 +1424,8 @@ class FairyIsland(QWidget):
         self.squish.snap(0)
         self.glow.snap(0)
         self.bud.snap(self.bud.target)
+        self.tint.snap(self.tint.target)
+        self.shine.stop()
         self.place(self.opening.value)
 
     def drive_motion(self):
@@ -1440,6 +1539,7 @@ class FairyIsland(QWidget):
             self.summary.setProperty("centered", centered)
             self.summary.style().unpolish(self.summary)
             self.summary.style().polish(self.summary)
+            self.fit_summary()  # A line that fitted the open pill may not fit the closed one
         stretching = self.drop.value > 0.35 and not header_open
         self.summary.setVisible(not stretching)
         if stretching:
@@ -1699,7 +1799,8 @@ class FairyIsland(QWidget):
         glow = max(0.0, min(1.0, self.glow.value))
         line = QColor(colors.line).toRgb()
         lit = QColor(colors.accent).toRgb()
-        edge.setColorAt(0, QColor(colors.accent))
+        tint = max(0.0, min(1.0, self.tint.value)) if self.aura_color is not None else 0.0
+        edge.setColorAt(0, mix(QColor(colors.accent), self.aura_color, tint))
         edge.setColorAt(
             0.38,
             QColor(
@@ -1708,7 +1809,7 @@ class FairyIsland(QWidget):
                 round(line.blue() + (lit.blue() - line.blue()) * 0.45 * glow),
             ),
         )
-        edge.setColorAt(1, QColor(colors.violet))
+        edge.setColorAt(1, mix(QColor(colors.violet), self.aura_color, tint * 0.8))
         p.fillPath(shape, fill)
         if self.main.quality != "Eco":
             sheen = QLinearGradient(0, 0, 18, HEADER_HEIGHT)
@@ -1724,8 +1825,19 @@ class FairyIsland(QWidget):
                 p.setPen(QPen(rim, 4))
                 p.drawPath(shape)
                 p.restore()
-        p.setPen(QPen(edge, 1))
+        if tint > 0.01 and self.main.quality != "Eco":
+            # The state's colour also lights a soft inner rim, so it reads at a glance.
+            rim = QColor(self.aura_color)
+            rim.setAlphaF(0.30 * tint)
+            p.save()
+            p.setClipPath(shape)
+            p.setPen(QPen(rim, 3.5))
+            p.drawPath(shape)
+            p.restore()
+        p.setPen(QPen(edge, 1.0 + 0.4 * tint))
         p.drawPath(shape)
+        if self.shine.state() == QVariantAnimation.State.Running:
+            self.paint_shine(p, shape)
         if self.drop.value > 0.02:
             self.paint_drop(p, shape)
         if self.ripple.state() == QVariantAnimation.State.Running:
@@ -1745,8 +1857,16 @@ class FairyIsland(QWidget):
                 QPointF(start, y), QPointF(start + (end - start) * min(1.0, done / total), y)
             )
         if self.phase < 0.78 and self.activity_dots.isHidden():
-            ink = QColor(colors.muted)
-            ink.setAlpha(165)
-            p.setPen(QPen(ink, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            right = self.pill.right()
-            p.drawLine(round(right - 29), 22, round(right - 19), 22)
+            # A small presence dot: muted when idle, the state's colour (with a soft halo) otherwise.
+            centre = QPointF(self.pill.right() - 24, 22)
+            p.setPen(Qt.PenStyle.NoPen)
+            if tint > 0.01:
+                halo = QColor(self.aura_color)
+                halo.setAlphaF(0.22 * tint)
+                p.setBrush(halo)
+                p.drawEllipse(centre, 7.5, 7.5)
+            dot = mix(QColor(colors.muted), self.aura_color, tint)
+            dot.setAlpha(round(170 + 85 * tint))
+            p.setBrush(dot)
+            p.drawEllipse(centre, 3.4, 3.4)
+            p.setBrush(Qt.BrushStyle.NoBrush)
