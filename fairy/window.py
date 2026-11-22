@@ -1,4 +1,5 @@
 import re
+import shutil
 import time
 from collections import deque
 from dataclasses import replace
@@ -17,6 +18,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor,
+    QDesktopServices,
     QIcon,
     QImage,
     QKeySequence,
@@ -54,6 +56,8 @@ from PySide6.QtWidgets import (
 
 from . import (
     asking,
+    deck_agent,
+    deck_store,
     desktop_control,
     looking,
     screen_ask,
@@ -72,6 +76,8 @@ from .code_ui import Approval
 from .companion import Companion
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
+from .deck_model import THEMES, pick_count
+from .deck_ui import DeckWorker
 from .desktop_control import Command, model_capabilities
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
@@ -164,6 +170,9 @@ class MainWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowIcon(QIcon(eye_image()))
         self.music_on = False
+        self.deck_worker = None  # The request that is making a presentation, while it runs
+        self.deck_goal = ""  # A presentation request waiting for its topic
+        self.deck_consents: set[str] = set()
         self.turn_prompt = ""  # What the user wrote in the turn being answered
         self.last_reply = None  # The message view of the newest finished reply
         self.learning = None  # The request that picks memories out of a chat, while it runs
@@ -1079,6 +1088,201 @@ class MainWindow(QWidget):
             self.status.setText(self.t("screen_failed"))
         self.send(quick_prompt=quick_prompt, looked=True)
 
+    DECK_BLOCK = re.compile(r"```deck\s*\n\s*\{\s*\"id\"\s*:\s*\"([0-9A-Za-z-]+)\"", re.S)
+
+    def last_deck_id(self) -> str:
+        """The newest presentation made in this chat, or ""."""
+        if self.conversation is None:
+            return ""
+        try:
+            for message in reversed(self.store.messages(self.conversation, limit=30)):
+                found = self.DECK_BLOCK.search(message.content or "")
+                if found and deck_store.folder(found.group(1)):
+                    return found.group(1)
+        except FairyError:
+            pass
+        return ""
+
+    def deck_provider(self, quick_prompt):
+        """The model that writes a presentation, after the cloud question for an online one (None: stop)."""
+        if not self.profile.model:
+            self.status.setText(self.t("unconfigured"))
+            return None
+        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+        if not profile.local and profile.endpoint not in self.deck_consents:
+            if quick_prompt is not None:
+                self.island.open_chat()
+            host = urlsplit(profile.endpoint).netloc
+            if not self.confirm(
+                self.t("deck_cloud_title"), self.t("deck_cloud_body", host=host), self.t("allow")
+            ):
+                return None
+            self.deck_consents.add(profile.endpoint)
+        api = ChatProvider(profile, self.credentials.read(profile), persona=self.persona)
+        api.kind = "deck"
+        return api
+
+    def deck_research(self):
+        """(Research, allowed): the web research object with the user's keys, and whether the web may be used."""
+        allowed = (
+            self.store.preference("web_consent", "0") == "1"
+            and self.store.preference("web_mode", "auto") != "offline"
+        )
+        keys = {
+            name: token
+            for name, key in KEY_PROFILES.items()
+            if (token := self.credentials.read(key))
+        }
+        searx = self.store.preference("web_searx")
+        if self.research.keys != keys or self.research.searx != searx:
+            self.research = Research(keys, searx)
+        return self.research, allowed
+
+    def start_deck(self, prompt, quick_prompt, brief) -> bool:
+        """Make a presentation in the background: research, plan, write each slide, build the file."""
+        api = self.deck_provider(quick_prompt)
+        if api is None:
+            return False
+        if not pick_count(prompt):
+            try:
+                brief = replace(
+                    brief, slides=max(3, min(20, int(self.store.preference("deck_slides", "8"))))
+                )
+            except ValueError:
+                pass
+        research, allowed = self.deck_research()
+        photos = self.store.preference("deck_pictures", "1") == "1"
+        worker = DeckWorker(
+            lambda notify: deck_agent.make_deck(
+                api, brief, research, notify, web_ok=allowed, user_text=prompt, photos=photos
+            ),
+            self,
+        )
+        self.begin_deck(worker, api, prompt, quick_prompt, brief)
+        return True
+
+    def start_revision(self, prompt, quick_prompt, deck_id) -> bool:
+        deck = deck_store.load(deck_id)
+        api = self.deck_provider(quick_prompt) if deck is not None else None
+        if deck is None or api is None:
+            return False
+
+        async def work(notify):
+            return await deck_agent.revise_deck(api, deck, prompt, notify)
+
+        worker = DeckWorker(work, self)
+        self.begin_deck(worker, api, prompt, quick_prompt, None)
+        return True
+
+    def begin_deck(self, worker, api, prompt, quick_prompt, brief) -> None:
+        self.capturing = True
+        self.deck_worker = worker
+        self.status.setText(self.t("deck_started"))
+        self.island.set_state("desktop_deck_plan")
+        worker.step.connect(self.deck_step)
+        worker.outcome.connect(
+            lambda state, result: self.deck_finished(state, result, api, quick_prompt, brief)
+        )
+        worker.finished.connect(worker.deleteLater)
+        self.refresh_controls()
+        worker.start()
+
+    def deck_step(self, name, detail) -> None:
+        if self.closing:
+            return
+        self.status.setText(self.t("desktop_" + name) + (f" {detail}" if detail else ""))
+        self.island.set_state("desktop_" + name)
+        self.island.set_detail(detail)
+
+    def deck_finished(self, state, result, api, quick_prompt, brief) -> None:
+        self.capturing = False
+        self.deck_worker = None
+        try:
+            self.store.record_usage(list(api.calls))
+        except FairyError:
+            pass
+        self.refresh_controls()
+        text, deck_id = "", ""
+        if state == "cancelled":
+            text = self.t("deck_cancelled")
+        elif state == "complete" and result is not None:
+            deck, notes = (result.deck, result.notes) if hasattr(result, "deck") else result
+            if deck is not None:
+                self.status.setText(self.t("desktop_deck_build"))
+                QApplication.processEvents()
+                try:
+                    deck_id = deck_store.save(deck)
+                except ImportError:
+                    text = self.t("deck_install")
+                except (OSError, ValueError, KeyError, AttributeError):
+                    deck_id = ""
+                if deck_id:
+                    text = self.deck_message(deck, deck_id, notes, brief)
+        if not text:
+            text = self.t("deck_failed")
+        self.send(quick_prompt=quick_prompt, looked=True, local_text=text)
+
+    def deck_message(self, deck, deck_id, notes, brief) -> str:
+        """What Fairy says when the presentation is ready: the picture of all slides, honest notes, and links."""
+        t = self.t
+        theme = THEMES.get(deck.theme, THEMES["clean"]).label
+        lines = [
+            f'```deck\n{{"id": "{deck_id}"}}\n```',
+            "",
+            t("deck_ready", title=deck.title, n=len(deck.slides), theme=theme),
+        ]
+        if brief is not None and not brief.styled:
+            lines += ["", t("deck_default_style", theme=theme)]
+        lines += ["", *[f"- {note}" for note in notes]] if notes else []
+        if deck.sources:
+            lines += ["", t("deck_sources", n=len(deck.sources))]
+        lines += [
+            "",
+            f"[{t('deck_open')}](fairy-deck:open:{deck_id}) · [{t('deck_save')}](fairy-deck:save:{deck_id}) · [{t('deck_folder')}](fairy-deck:folder:{deck_id})",
+            "",
+            t("deck_edit_hint"),
+        ]
+        return "\n".join(lines)
+
+    def deck_action(self, link: str) -> None:
+        """A link under a presentation was clicked: open it, save it where the user chooses, or show its folder."""
+        parts = link.split(":", 2)
+        if len(parts) != 3 or parts[0] != "fairy-deck":
+            return
+        _, action, deck_id = parts
+        path = deck_store.pptx_path(deck_id)
+        if path is None:
+            self.status.setText(self.t("deck_missing"))
+            return
+        if action == "open":
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(path))):
+                self.status.setText(self.t("deck_no_viewer"))
+        elif action == "folder":
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+        elif action == "save":
+            deck = deck_store.load(deck_id)
+            name = (
+                re.sub(r'[\\/:*?"<>|]+', " ", deck.title if deck else "presentation").strip()[:60]
+                or "presentation"
+            )
+            start = self.store.preference("deck_folder", "") or str(Path.home() / "Documents")
+            target, _ = QFileDialog.getSaveFileName(
+                self,
+                self.t("deck_save_title"),
+                str(Path(start) / f"{name}.pptx"),
+                "PowerPoint (*.pptx)",
+            )
+            if not target:
+                return
+            target = target if target.lower().endswith(".pptx") else target + ".pptx"
+            try:
+                shutil.copyfile(path, target)
+            except OSError:
+                self.status.setText(self.t("deck_save_failed"))
+                return
+            self.store.set_preference("deck_folder", str(Path(target).parent))
+            self.status.setText(self.t("deck_saved", path=target))
+
     CODE_REQUEST = re.compile(
         r"^\s*(?:เขียนโค้ด|โค้ด|โคด|coding|code)\s*[:：]\s*(?P<task>.+)$", re.I | re.S
     )
@@ -1398,14 +1602,14 @@ class MainWindow(QWidget):
         self.model.setToolTip(f"{self.profile.provider}  ·  {model or self.t('unconfigured')}")
 
     def refresh_controls(self) -> None:
-        busy = self.worker is not None
+        busy = self.worker is not None or self.deck_worker is not None
         for widget in (self.new, self.conversations, self.search, self.settings, self.model):
             widget.setEnabled(not busy)
         self.talk.setEnabled(not busy)
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
         self.stop.setVisible(busy)
-        desktop = busy and self.worker.desktop is not None
+        desktop = self.worker is not None and self.worker.desktop is not None
         self.pause.setVisible(desktop)
         self.pause.setText(
             self.t("desktop_resume" if desktop and self.worker.desktop_paused else "desktop_pause")
@@ -1708,6 +1912,26 @@ class MainWindow(QWidget):
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
         plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        if (
+            local_text is None
+            and not looked
+            and forced_plan is None
+            and code_task is None
+            and not self.attachments
+            and not self.ask_goal
+        ):
+            if self.deck_goal and not deck_agent.wants_deck(prompt) and len(prompt) <= 200:
+                prompt = f"{self.deck_goal} เรื่อง {prompt.strip()}"  # The answer to "what about?"
+            self.deck_goal = ""
+            if deck_agent.wants_deck(prompt):
+                brief = deck_agent.brief_of(prompt, self.store.preference("deck_theme", "clean"))
+                if brief is None:
+                    self.deck_goal = prompt
+                    local_text = deck_agent.question_for_topic()
+                else:
+                    return self.start_deck(prompt, quick_prompt, brief)
+            elif deck_agent.wants_revision(prompt) and (deck_id := self.last_deck_id()):
+                return self.start_revision(prompt, quick_prompt, deck_id)
         code = None
         if code_task is None and forced_plan is None and not self.attachments:
             if request := self.coding_request(prompt):
@@ -2314,6 +2538,8 @@ class MainWindow(QWidget):
         self.island.sync()
 
     def stop_response(self) -> None:
+        if self.deck_worker is not None:
+            self.deck_worker.cancel()
         if self.worker is not None:
             self.worker.cancel()
 
@@ -2331,6 +2557,9 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        if self.deck_worker is not None:
+            self.deck_worker.cancel()
+            self.deck_worker.wait(2000)
         self.media.stop()
         self.companion.stop()
         self.stop_key.unregister()

@@ -332,6 +332,76 @@ STRINGS = {
     "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
     "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
+    "usage_kind_deck": ("ทำสไลด์", "Presentations"),
+    "deck_cloud_title": (
+        "ส่งเนื้อหาสไลด์ให้โมเดลออนไลน์",
+        "Send presentation content to an online model",
+    ),
+    "deck_cloud_body": (
+        "การทำสไลด์จะส่งหัวข้อ ข้อมูลที่ค้นเจอ และเนื้อหาของแต่ละสไลด์ไปที่ {host} ถ้าไม่ต้องการ ใช้โมเดลในเครื่องแทนได้",
+        "Making a presentation sends the topic, the research found and each slide's content to {host}. A local model keeps it all on this PC.",
+    ),
+    "deck_started": (
+        "กำลังทำสไลด์ อาจใช้เวลาหลายนาที…",
+        "Making the presentation; this can take a few minutes…",
+    ),
+    "desktop_deck_research": ("กำลังค้นข้อมูลสำหรับสไลด์…", "Researching for the presentation…"),
+    "desktop_deck_pictures": ("กำลังหาภาพที่ใช้ได้อย่างถูกลิขสิทธิ์…", "Finding freely licensed pictures…"),
+    "desktop_deck_plan": ("กำลังวางโครงเรื่องสไลด์…", "Planning the slides…"),
+    "desktop_deck_write": ("กำลังเขียนสไลด์", "Writing slide"),
+    "desktop_deck_build": ("กำลังออกแบบและสร้างไฟล์…", "Designing and building the file…"),
+    "deck_failed": (
+        "ทำสไลด์ไม่สำเร็จค่ะ โมเดลอาจตอบไม่ตรงรูปแบบหรือไม่ได้เปิดอยู่ ลองสั่งอีกครั้ง หรือใช้โมเดลที่ใหญ่ขึ้น",
+        "Could not make the presentation. The model may have answered in the wrong form or is not running. Try again, or use a larger model.",
+    ),
+    "deck_install": (
+        "ต้องติดตั้งตัวสร้างไฟล์ PowerPoint ก่อนค่ะ พิมพ์ในเทอร์มินัล: pip install -e .[deck]",
+        "The PowerPoint writer is not installed. Run in a terminal: pip install -e .[deck]",
+    ),
+    "deck_cancelled": ("หยุดทำสไลด์แล้วค่ะ", "Stopped making the presentation."),
+    "deck_ready": (
+        "**{title}** · {n} สไลด์ · ธีม {theme}",
+        "**{title}** · {n} slides · theme {theme}",
+    ),
+    "deck_default_style": (
+        "ยังไม่ได้ระบุแนวที่ชอบ จึงใช้ธีม {theme} บอกได้ว่าอยากได้แนวไหน เช่น ทางการ มินิมอล สนุกสดใส ธรรมชาติ หรือเทคโนโลยีมืด",
+        "No style was named, so I used the {theme} theme. Say what you prefer: formal, minimal, playful, nature or dark tech.",
+    ),
+    "deck_sources": (
+        "ใช้ข้อมูลจาก {n} แหล่ง ระบุไว้ในสไลด์แหล่งข้อมูล พร้อมลิขสิทธิ์ของภาพและข้อมูล",
+        "Used {n} sources, listed on the sources slide with the licences of pictures and data.",
+    ),
+    "deck_open": ("เปิดไฟล์", "Open"),
+    "deck_save": ("บันทึกเป็นไฟล์…", "Save as…"),
+    "deck_folder": ("เปิดโฟลเดอร์", "Show folder"),
+    "deck_edit_hint": (
+        "อยากแก้บอกได้เลย เช่น “เปลี่ยนเป็นธีมมืด” “เพิ่มสไลด์สรุป” “สไลด์ 3 ให้สั้นลง” “เปลี่ยนสไลด์ 4 เป็นตารางเปรียบเทียบ”",
+        "Ask for changes, for example “change to the dark theme”, “add a summary slide”, “make slide 3 shorter”.",
+    ),
+    "deck_missing": (
+        "ไม่พบไฟล์สไลด์นี้แล้วค่ะ (ไฟล์ชั่วคราวถูกลบไปแล้ว) ลองสั่งทำใหม่",
+        "That presentation file is gone. Ask for it again.",
+    ),
+    "deck_no_viewer": (
+        "เปิดไฟล์ไม่ได้ เครื่องนี้อาจยังไม่มีโปรแกรมเปิด .pptx ลองบันทึกเป็นไฟล์แล้วเปิดในเครื่องอื่น",
+        "Could not open it; this PC may have no program for .pptx. Save it and open it elsewhere.",
+    ),
+    "deck_save_title": ("บันทึกสไลด์เป็นไฟล์ PowerPoint", "Save the presentation as a PowerPoint file"),
+    "deck_save_failed": ("บันทึกไฟล์ไม่สำเร็จค่ะ", "Could not save the file."),
+    "deck_saved": ("บันทึกแล้ว: {path}", "Saved: {path}"),
+    "deck_settings": ("สไลด์นำเสนอ", "Presentations"),
+    "deck_theme": ("ธีมเริ่มต้น", "Default theme"),
+    "deck_slides": ("จำนวนสไลด์เริ่มต้น", "Default number of slides"),
+    "deck_pictures": (
+        "ใส่ภาพประกอบที่ใช้ได้อย่างถูกลิขสิทธิ์ (Wikimedia Commons) พร้อมระบุที่มา",
+        "Add freely licensed pictures (Wikimedia Commons) with credits",
+    ),
+    "deck_how": (
+        "สั่งในแชตว่า “ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ” Fairy จะค้นข้อมูลจากแหล่งที่อนุญาต (เว็บสาธารณะที่ robots.txt ให้อ่าน, Wikipedia, ข้อมูลธนาคารโลก, งานวิจัย OpenAlex) ถ้าเปิดการค้นเว็บไว้ "
+        "แล้วเขียนทีละสไลด์ ตัวเลขที่ไม่มีในข้อมูลจะถูกตัดออก ไม่เดา ได้ไฟล์ .pptx ที่แก้ต่อใน PowerPoint ได้ ถ้าไม่รู้หัวข้อ Fairy จะถามก่อน",
+        "Say “make a presentation about … 8 slides, formal style”. If web search is on, Fairy researches allowed sources (public pages that robots.txt lets it read, Wikipedia, World Bank data, OpenAlex), "
+        "writes slide by slide, drops any number the evidence does not contain, and gives you an editable .pptx. If it does not know the topic it asks first.",
+    ),
     "usage_kind_memory": ("เรียนรู้ความจำ", "Learning memories"),
     "memory_category": ("หมวดหมู่", "Category"),
     "memory_auto": (

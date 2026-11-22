@@ -453,7 +453,17 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(30)
         self.assertEqual(
             list(dialog.index_buttons),
-            ["provider", "web", "desktop", "companion", "code", "appearance", "island", "persona"],
+            [
+                "provider",
+                "web",
+                "desktop",
+                "decks",
+                "companion",
+                "code",
+                "appearance",
+                "island",
+                "persona",
+            ],
         )
         for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
             self.assertIsInstance(toggle, Toggle)
@@ -2778,6 +2788,273 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(page.auto.isChecked())
         page.auto.setChecked(False)
         self.assertEqual(self.store.preference("memory_auto"), "0")
+
+    def deck_world(self, *, plan=None, revise=None):
+        """A model that answers each part of making a presentation, a stand-in for the research, and a data folder."""
+        import json
+
+        from fairy import deck_agent, deck_store
+        from fairy.deck_sources import Evidence, Reference
+        from fairy.providers import ChatProvider
+
+        calls = []
+        plan = plan or {
+            "title": "การออมเงิน",
+            "subtitle": "เริ่มวันนี้",
+            "slides": [
+                {"layout": "bullets", "title": "ทำไมต้องออม", "goal": "เหตุผล"},
+                {"layout": "steps", "title": "วิธีเริ่ม", "goal": "ขั้นตอน"},
+            ],
+        }
+        slides = {
+            1: {
+                "title": "ทำไมต้องออม",
+                "bullets": ["มีเงินสำรองยามฉุกเฉิน", "ลดความเครียด"],
+                "notes": "เล่า",
+                "sources": [1],
+            },
+            2: {
+                "title": "วิธีเริ่ม",
+                "steps": [
+                    {"title": "ตั้งเป้า", "text": "กำหนดจำนวน"},
+                    {"title": "หักก่อนใช้", "text": "ออมทันที"},
+                ],
+            },
+        }
+
+        async def stream(provider, messages, *, system=None):
+            calls.append((system or "", messages[-1].content))
+            if system == deck_agent.QUERIES_SYSTEM:
+                reply = {"queries": ["การออมเงิน"]}
+            elif system == deck_agent.PLAN_SYSTEM:
+                reply = plan
+            elif system == deck_agent.REVISE_SYSTEM:
+                reply = revise or "ไม่ใช่ JSON"
+            else:
+                reply = slides[int(messages[-1].content.split("Slide ")[1].split(" ")[0])]
+            yield reply if isinstance(reply, str) else json.dumps(reply, ensure_ascii=False)
+
+        async def gather(topic, queries, research, notify, **options):
+            notify("deck_research", "")
+            return Evidence(
+                [
+                    Reference(
+                        "การออม — Wikipedia",
+                        "https://th.wikipedia.org/wiki/x",
+                        "การออมคือการเก็บเงินส่วนหนึ่งไว้ใช้ในอนาคต",
+                        "CC BY-SA 4.0",
+                        "wikipedia",
+                    )
+                ]
+            )
+
+        folder = Path(self.folder.name) / "decks"
+        for patcher in (
+            patch.object(ChatProvider, "stream", stream),
+            patch.object(deck_agent, "gather", gather),
+            patch.object(deck_store, "root", lambda: folder),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return calls
+
+    def wait_for_deck(self, window, count=1):
+        until(
+            lambda: (
+                window.deck_worker is None
+                and window.worker is None
+                and window.conversation is not None
+                and sum(m.role == "assistant" for m in self.store.messages(window.conversation))
+                >= count
+            ),
+            timeout=60,
+        )
+
+    def test_a_presentation_request_makes_a_file_shows_every_slide_and_offers_open_and_save(self):
+        from PySide6.QtWidgets import QFileDialog
+
+        from fairy import deck_store
+        from fairy.widgets import RenderedMessage
+
+        self.chat_model()
+        self.store.set_preference("web_consent", "1")
+        calls = self.deck_world()
+        window = self.window()
+        window.input.setPlainText("ทำสไลด์เรื่องการออมเงิน 4 หน้า สไตล์ทางการ")
+        self.assertTrue(window.send() is not False)
+        self.assertIsNotNone(window.deck_worker)  # Working in the background
+        self.assertTrue(window.stop.isVisible())  # And it can be stopped
+        self.wait_for_deck(window)
+        stored = self.store.messages(window.conversation)
+        self.assertEqual(stored[0].content, "ทำสไลด์เรื่องการออมเงิน 4 หน้า สไตล์ทางการ")
+        reply = stored[-1].content
+        found = window.DECK_BLOCK.search(reply)
+        self.assertIsNotNone(found)
+        deck_id = found.group(1)
+        self.assertIn("ธีม ทางการ", reply)
+        self.assertNotIn("ยังไม่ได้ระบุแนว", reply)  # The user named a style
+        self.assertIn(f"fairy-deck:open:{deck_id}", reply)
+        self.assertTrue(deck_store.pptx_path(deck_id).is_file())
+        self.assertEqual(sum(1 for system, _ in calls if "ONE slide" in system), 2)
+        view = [v for v in window.findChildren(RenderedMessage) if v.drawings][-1]
+        self.assertIn("งานนำเสนอ", view.drawings[0])  # The picture of all slides is in the chat
+        self.assertEqual(window.last_deck_id(), deck_id)
+        self.assertFalse(window.capturing)
+        # The links.
+        opened = []
+        with patch(
+            "fairy.window.QDesktopServices.openUrl",
+            lambda url: opened.append(url.toLocalFile()) or True,
+        ):
+            window.deck_action(f"fairy-deck:open:{deck_id}")
+            window.deck_action(f"fairy-deck:folder:{deck_id}")
+        self.assertEqual(Path(opened[0]), deck_store.pptx_path(deck_id))
+        self.assertEqual(Path(opened[1]), deck_store.pptx_path(deck_id).parent)
+        target = Path(self.folder.name) / "mine" / "การออมเงิน"
+        target.parent.mkdir()
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(target), "")):
+            window.deck_action(f"fairy-deck:save:{deck_id}")
+        self.assertTrue(target.with_suffix(".pptx").is_file())  # Saved only where the user chose
+        self.assertEqual(self.store.preference("deck_folder"), str(target.parent))
+        self.assertIn(".pptx", window.status.text())
+        with patch.object(QFileDialog, "getSaveFileName", return_value=("", "")):
+            before = list(target.parent.iterdir())
+            window.deck_action(f"fairy-deck:save:{deck_id}")
+        self.assertEqual(list(target.parent.iterdir()), before)  # Cancelled: nothing is written
+        for bad in (
+            "fairy-deck:open:../x",
+            "fairy-deck:open:nope",
+            "fairy-deck:bogus:" + deck_id,
+            "http://x",
+        ):
+            window.deck_action(bad)  # Never raises, never opens anything else
+
+    def test_a_default_style_is_mentioned_and_a_change_of_theme_is_made_without_asking_the_model(
+        self,
+    ):
+        self.chat_model()
+        calls = self.deck_world()
+        window = self.window()
+        self.store.set_preference("deck_theme", "forest")
+        window.input.setPlainText("ทำสไลด์เรื่องการออมเงิน")
+        window.send()
+        self.wait_for_deck(window)
+        first = self.store.messages(window.conversation)[-1].content
+        self.assertIn("ยังไม่ได้ระบุแนว", first)
+        self.assertIn("ฟอเรสต์", first)
+        asked = len(calls)
+        window.input.setPlainText("เปลี่ยนธีมเป็นแนวมินิมอล")
+        window.send()
+        self.wait_for_deck(window, 2)
+        second = self.store.messages(window.conversation)[-1].content
+        self.assertIn("โมโน", second)
+        self.assertEqual(len(calls), asked)  # A new theme needs no model
+        self.assertNotEqual(window.last_deck_id(), window.DECK_BLOCK.search(first).group(1))
+
+    def test_a_change_the_model_must_make_is_applied_to_the_latest_presentation(self):
+        import json
+
+        from fairy import deck_model, deck_store
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        self.deck_world()
+        window = self.window()
+        window.input.setPlainText("ทำสไลด์เรื่องการออมเงิน สไตล์ทางการ")
+        window.send()
+        self.wait_for_deck(window)
+        deck = deck_store.load(window.last_deck_id())
+        edited = deck_model.to_json(deck)
+        edited["slides"].insert(
+            2, {"layout": "bullets", "title": "สรุปท้ายเรื่อง", "bullets": ["เริ่มวันนี้"]}
+        )
+
+        async def stream(provider, messages, *, system=None):
+            yield json.dumps(edited, ensure_ascii=False)
+
+        with patch.object(ChatProvider, "stream", stream):  # Now the model returns the edited deck
+            window.input.setPlainText("เพิ่มสไลด์สรุปท้ายเรื่อง")
+            window.send()
+            self.wait_for_deck(window, 2)
+        newest = deck_store.load(window.last_deck_id())
+        self.assertIn("สรุปท้ายเรื่อง", [s.title for s in newest.slides])
+        self.assertEqual(len(newest.slides), len(deck.slides) + 1)
+
+    def test_without_a_topic_fairy_asks_and_the_answer_carries_on_with_the_same_request(self):
+        self.chat_model()
+        self.deck_world()
+        window = self.window()
+        window.input.setPlainText("ทำสไลด์ 4 หน้า สไตล์สนุก")
+        window.send()
+        until(lambda: window.worker is None and window.conversation is not None)
+        until(lambda: self.store.messages(window.conversation)[-1].role == "assistant")
+        asked = self.store.messages(window.conversation)[-1].content
+        self.assertTrue(asked.startswith("ASK:"))
+        self.assertEqual(window.deck_goal, "ทำสไลด์ 4 หน้า สไตล์สนุก")
+        window.input.setPlainText("การออมเงิน")
+        window.send()
+        self.wait_for_deck(window, 2)
+        reply = self.store.messages(window.conversation)[-1].content
+        self.assertIsNotNone(window.DECK_BLOCK.search(reply))
+        self.assertIn("แคนดี้", reply)  # The style from the first message was kept
+        self.assertEqual(window.deck_goal, "")
+
+    def test_an_online_model_needs_a_yes_before_a_presentation_goes_to_it(self):
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        key = patch.object(self.vault, "read", return_value="test-key")
+        key.start()
+        self.addCleanup(key.stop)
+        calls = self.deck_world()
+        window = self.window()
+        window.input.setPlainText("ทำสไลด์เรื่องการออมเงิน")
+        with patch.object(window, "confirm", return_value=False) as confirm:
+            window.send()
+            QTest.qWait(300)
+        self.assertEqual(confirm.call_args.args[0], window.t("deck_cloud_title"))
+        self.assertEqual((calls, window.deck_worker), ([], None))
+        with patch.object(window, "confirm", return_value=True):
+            window.send()
+            self.wait_for_deck(window)
+        self.assertTrue(calls)
+
+    def test_a_failed_presentation_says_so_and_leaves_the_chat_usable(self):
+        self.chat_model()
+        self.deck_world(plan="ไม่ใช่ JSON เลย")
+        window = self.window()
+        window.input.setPlainText("ทำสไลด์เรื่องการออมเงิน")
+        window.send()
+        self.wait_for_deck(window)
+        self.assertEqual(
+            self.store.messages(window.conversation)[-1].content, window.t("deck_failed")
+        )
+        self.assertFalse(window.capturing)
+        self.assertIsNone(window.deck_worker)
+
+    def test_the_presentation_settings_are_saved(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertEqual(
+            (
+                dialog.deck_theme.currentData(),
+                dialog.deck_slides.value(),
+                dialog.deck_pictures.isChecked(),
+            ),
+            ("clean", 8, True),
+        )
+        dialog.deck_theme.setCurrentIndex(dialog.deck_theme.findData("sunset"))
+        dialog.deck_slides.setValue(12)
+        dialog.deck_pictures.setChecked(False)
+        dialog.save_profile()
+        self.assertEqual(
+            (
+                self.store.preference("deck_theme"),
+                self.store.preference("deck_slides"),
+                self.store.preference("deck_pictures"),
+            ),
+            ("sunset", "12", "0"),
+        )
 
     def chat_model(self):
         self.store.save_settings(

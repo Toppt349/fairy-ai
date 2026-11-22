@@ -4,13 +4,14 @@ import asyncio
 import ipaddress
 import json
 import re
+import urllib.request
 from base64 import urlsafe_b64decode
 from dataclasses import asdict, dataclass
 from datetime import date
 from html import unescape
 from html.parser import HTMLParser
 from time import monotonic
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import httpx
@@ -574,14 +575,51 @@ async def release(client, repo):
     )
 
 
+WIKIMEDIA_UA = "FairyAI/1.0 (personal desktop assistant; Windows; Wikimedia API client)"
+WIKIMEDIA_HOSTS = {
+    "th.wikipedia.org", "en.wikipedia.org", "commons.wikimedia.org", "upload.wikimedia.org",
+}  # fmt: skip
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def wikimedia_bytes(url, kinds, limit=512_000, timeout=14):
+    """A Wikimedia address fetched with the standard library, which Wikimedia accepts.
+
+    Wikimedia answers 403 to httpx (apparently because of how it writes its headers) but not to urllib, so
+    its servers are read this way. The same limits apply: HTTPS, a listed host, no redirects, a size cap.
+    """
+    checked = public_url(url)
+    if checked is None or checked.host not in WIKIMEDIA_HOSTS:
+        raise ValueError("Not a Wikimedia address")
+    request = urllib.request.Request(
+        str(checked), headers={"User-Agent": WIKIMEDIA_UA, "Accept-Encoding": "identity"}
+    )
+    with urllib.request.build_opener(NoRedirect).open(request, timeout=timeout) as response:
+        if response.headers.get_content_type() not in kinds:
+            raise ValueError("Unsupported content")
+        data = response.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Response exceeds byte budget")
+    return data
+
+
+async def wikimedia_json(url, params):
+    """JSON from a Wikimedia API, read in a worker thread."""
+    full = url + "?" + urlencode(params)
+    data = await asyncio.to_thread(wikimedia_bytes, full, {"application/json"})
+    return json.loads(data.decode("utf-8"))
+
+
 async def wikipedia(client, query):
     lang = "th" if re.search(r"[ก-๙]", query) else "en"
     host = f"https://{lang}.wikipedia.org"
-    data = await get_json(
-        client,
-        "GET",
+    data = await wikimedia_json(
         host + "/w/api.php",
-        params={
+        {
             "action": "query",
             "generator": "search",
             "gsrsearch": query,

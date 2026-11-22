@@ -6,6 +6,7 @@ Qt turns Markdown into a document, but with plain defaults (black table borders,
 `polish` restyles that document in place with the app's palette, so it works in both themes.
 """
 
+import json
 import re
 from dataclasses import astuple
 
@@ -217,9 +218,23 @@ def callout_color(kind, colors) -> str:
 
 
 FENCE = re.compile(
-    r"(?ms)^[ ]{0,3}(?P<fence>`{3,}|~{3,})[ \t]*(?P<language>chart|flow)[ \t]*\n"
+    r"(?ms)^[ ]{0,3}(?P<fence>`{3,}|~{3,})[ \t]*(?P<language>chart|flow|deck)[ \t]*\n"
     r"(?P<body>.*?)(?:^[ ]{0,3}(?P=fence)[ \t]*$|\Z)"
 )
+
+
+def deck_sheet(body: str, width: int, ratio: float):
+    """The contact sheet of a saved presentation, for a ```deck block that names it."""
+    from . import deck_store
+
+    try:
+        deck_id = str(json.loads(body)["id"])
+    except (ValueError, KeyError, TypeError) as error:
+        raise ChartError("not a deck") from error
+    image = deck_store.sheet_image(deck_id, min(width, 640), ratio)
+    if image is None:
+        raise ChartError("the presentation is gone")
+    return image, "งานนำเสนอ (ภาพรวมทุกสไลด์)"
 
 
 def place_drawings(content, colors, width, streaming, ratio):
@@ -233,7 +248,10 @@ def place_drawings(content, colors, width, streaming, ratio):
     def swap(found):
         body = found.group("body")
         try:
-            image, summary = drawing(found.group("language"), body, theme, width, ratio)
+            if found.group("language") == "deck":
+                image, summary = deck_sheet(body, width, ratio)
+            else:
+                image, summary = drawing(found.group("language"), body, theme, width, ratio)
         except ChartError:
             if not streaming:
                 return found.group(0)

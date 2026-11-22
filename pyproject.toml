@@ -22,6 +22,8 @@ translate = [
     "winrt-Windows.Graphics.Imaging>=4!10,<5!0",
     "winrt-Windows.Globalization>=4!10,<5!0",
 ]
+# Making PowerPoint (.pptx) presentations
+deck = ["python-pptx>=1.0,<2"]
 # Showing what music is playing on the island
 music = ["winrt-Windows.Media.Control>=4!10,<5!0"]
 files = ["pypdf>=5,<7"]

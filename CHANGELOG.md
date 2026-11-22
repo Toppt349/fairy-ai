@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — PowerPoint presentations
+
+- Say "ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ" and Fairy researches the topic (if web search is on) from sources that allow it (Wikipedia, free-licensed Wikimedia pictures, World Bank data, OpenAlex, public pages), plans the story, writes each slide, designs it in one of 7 themes and 12 layouts, and gives you a real .pptx with editable text, charts and tables, speaker notes and a sources slide. A picture of all the slides appears in the chat. Ask for changes afterwards ("เปลี่ยนธีมเป็นมืด", "เพิ่มสไลด์สรุป"). Numbers that the research does not contain are removed, not guessed. Needs `pip install -e .[deck]`.
+
 ## 2026-11-22 — tried with a real model, and what that fixed
 
 - Charts and diagrams now appear far more reliably with a small local model (about half before, nine of nine after a short reminder added to what the model sees), and the reader accepts the shapes the model actually writes.

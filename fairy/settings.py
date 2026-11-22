@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import companion, displays, hotkey
+from . import companion, deck_model, displays, hotkey
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -43,6 +43,7 @@ class Settings(QDialog):
         ("provider", "models", "settings_models"),
         ("web", "web", "web_settings"),
         ("desktop", "desktop", "nav_desktop"),
+        ("decks", "edit", "deck_settings"),
         ("companion", "chat", "companion_settings"),
         ("code", "edit", "code_settings"),
         ("appearance", "theme", "appearance"),
@@ -305,6 +306,28 @@ class Settings(QDialog):
         reset = button(t("reset_ui"), flat=True)
         reset.clicked.connect(self.reset_appearance)
         form.addRow(reset)
+
+        # Presentations (.pptx).
+        card, form = section("decks")
+        self.deck_theme = Select()
+        for key, theme in deck_model.THEMES.items():
+            self.deck_theme.addItem(theme.label, key)
+        self.deck_theme.setCurrentIndex(
+            max(0, self.deck_theme.findData(store.preference("deck_theme", "clean")))
+        )
+        self.deck_theme.setAccessibleName(t("deck_theme"))
+        form.addRow(t("deck_theme"), self.deck_theme)
+        self.deck_slides = QSpinBox()
+        self.deck_slides.setRange(deck_model.MIN_SLIDES, deck_model.MAX_SLIDES)
+        self.deck_slides.setValue(int(store.preference("deck_slides", "8") or 8))
+        self.deck_slides.setAccessibleName(t("deck_slides"))
+        form.addRow(t("deck_slides"), self.deck_slides)
+        self.deck_pictures = Toggle(t("deck_pictures"))
+        self.deck_pictures.setChecked(store.preference("deck_pictures", "1") == "1")
+        form.addRow(self.deck_pictures)
+        about = label(t("deck_how"), note=True)
+        about.setWordWrap(True)
+        form.addRow(about)
 
         # Companion mode: Fairy speaks first now and then.
         card, form = section("companion")
@@ -632,6 +655,9 @@ class Settings(QDialog):
                 ("screen_auto", int(self.screen_auto.isChecked())),
                 ("code_root", self.code_root),
                 ("companion", int(self.companion_on.isChecked())),
+                ("deck_theme", self.deck_theme.currentData()),
+                ("deck_slides", self.deck_slides.value()),
+                ("deck_pictures", int(self.deck_pictures.isChecked())),
                 (
                     "companion_seconds",
                     companion.join_interval(

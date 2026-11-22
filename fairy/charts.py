@@ -260,7 +260,9 @@ def tint(color, alpha) -> QColor:
 
 
 def series_colors(colors):
-    return SERIES_DARK if QColor(colors.text).lightness() > 128 else SERIES_LIGHT
+    """The theme's own two accent colours first, then the shared set."""
+    rest = SERIES_DARK if QColor(colors.text).lightness() > 128 else SERIES_LIGHT
+    return (colors.accent, colors.violet, *rest[2:])
 
 
 def new_image(width, height, ratio):

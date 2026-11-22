@@ -30,6 +30,7 @@ KIND_COLORS = {
     "code": "#E0709B",
     "companion": "#F5B454",
     "memory": "#A68BFA",
+    "deck": "#5AA9F5",
     "other": "muted",
 }
 

@@ -8,7 +8,18 @@ import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 
-KINDS = ("chat", "files", "control", "search", "translate", "code", "companion", "memory", "other")
+KINDS = (
+    "chat",
+    "files",
+    "control",
+    "search",
+    "translate",
+    "code",
+    "companion",
+    "memory",
+    "deck",
+    "other",
+)
 IMAGE_TOKENS = 700  # A rough figure for one picture; only used when the server reports nothing
 CHARS_PER_TOKEN = 3.0  # Thai and mixed text; English alone is nearer 4
 

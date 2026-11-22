@@ -52,9 +52,17 @@ from .thai_text import plain, word_breaks
 
 def enable_source_links(browser):
     browser.source_urls = set()
-    browser.anchorClicked.connect(
-        lambda url: QDesktopServices.openUrl(url) if url in browser.source_urls else None
-    )
+
+    def clicked(url):
+        if url.scheme() == "fairy-deck":  # A link under a presentation: open, save or show it
+            host = browser.window()
+            host = getattr(host, "main", host)
+            if hasattr(host, "deck_action"):
+                host.deck_action(url.toString())
+        elif url in browser.source_urls:
+            QDesktopServices.openUrl(url)
+
+    browser.anchorClicked.connect(clicked)
 
 
 def append_sources(browser, sources, t):
