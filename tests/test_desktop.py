@@ -1675,6 +1675,10 @@ class DesktopTests(unittest.TestCase):
         for first in range(len(boxes)):
             for second in range(first + 1, len(boxes)):
                 self.assertFalse(boxes[first].intersects(boxes[second]), (first, second))
+        # The header button (its focus frame and hover) must not run under the switches.
+        header = QRect(island.summary.pos(), island.summary.size())
+        for box in boxes:
+            self.assertFalse(header.intersects(box), (header, box))
         for switch in switches:
             self.assertTrue(switch.isVisibleTo(island))
             self.assertFalse(switch.icon().isNull())

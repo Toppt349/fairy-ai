@@ -72,6 +72,9 @@ HOVER_DELAY = 55
 REPLY_MAX_HEIGHT = 100
 ANSWER_HEIGHT = 28  # One answer button of a question
 QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
+HEADER_TEXT_CUT = (
+    50 + 6 + 3 * (QUICK_ICON + 4) + 14 + 7
+)  # Width the header text leaves for the switches
 # Press compression in logical pixels, and the companion bubble that buds off the capsule.
 SQUISH_WIDTH = 14
 SQUISH_HEIGHT = 5
@@ -682,7 +685,7 @@ class FairyIsland(QWidget):
                     40,
                     self.summary.width()
                     + int(self.wide.target)
-                    - (92 if self.summary.property("centered") else 62 + 3 * (QUICK_ICON + 4) + 40),
+                    - (92 if self.summary.property("centered") else 76),
                 ),
             )
         )
@@ -1426,7 +1429,8 @@ class FairyIsland(QWidget):
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, total, height)
         header_open = phase >= 0.78
-        self.summary.setGeometry(left + 7, 3, width - (58 if header_open else 14), 32)
+        # Open, the header button ends before the switches, so nothing of it runs under them.
+        self.summary.setGeometry(left + 7, 3, width - (HEADER_TEXT_CUT if header_open else 14), 32)
         centered = not header_open  # Collapsed, the text sits in the middle of the pill
         if self.summary.property("centered") != centered:
             self.summary.setProperty("centered", centered)
