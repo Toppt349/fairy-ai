@@ -1,0 +1,195 @@
+"""One place that says where a message goes: which of Fairy's tools should handle it, and why.
+
+Fairy has many tools (the camera, screen control, screen reading, translation, decks, coding, memory, web research and
+plain chat) and each used to look at the words on its own. When two of them fit one sentence, the winner depended on where
+a check happened to sit in `window.send`. `route` gathers every check in one pure function with one explicit order, and
+`Route.also` lists the other tools that matched, so conflicts are visible, testable and explainable ("Fairy used the
+camera because ...").
+
+The order is the order of the checks: things that are about the camera come first (it is the user's own words and a
+privacy matter), then whatever has its own exact syntax (coding, teaching and memory), then decks, translation and reading
+the screen, then commands for the PC, then the web, and everything else is chat.
+
+Voice follows the same path as typing: a spoken request is a transcript and is routed the same way, after the voice-only
+words (ending the conversation) and after `tolerant` has had a chance to correct a hearing slip in the verb.
+"""
+
+import re
+from dataclasses import dataclass, field
+
+from . import looking, tolerant, translating
+from . import memory as remembered
+from .camera import router as camera_router
+from .deck_agent import wants_deck, wants_revision
+from .desktop_control import command as desktop_command
+from .desktop_control import continues_control
+from .research import decide as research_decision
+
+KINDS = (
+    "camera",
+    "coding",
+    "teach",
+    "memory",
+    "deck",
+    "translate",
+    "screen_look",
+    "desktop",
+    "research",
+    "chat",
+)
+
+# Said by voice to end the conversation without sending anything (Fairy goes back to waiting for its name).
+END_TALK = re.compile(
+    r"^(?:(?:ok|โอเค|เอาล่ะ|งั้น|ครับ|ค่ะ|นะ)\s*)*"
+    r"(?:พอแล้ว|แค่นี้(?:แหละ|ก่อน|นะ)?|เท่านี้(?:แหละ|ก่อน)?|ไม่มีอะไรแล้ว|ไม่มีอะไรละ|ไว้ก่อน(?:นะ)?|ไว้คุยกันใหม่|"
+    r"หยุดฟัง(?:ได้แล้ว)?|เลิกฟัง|เงียบได้แล้ว|ไม่ต้องฟังแล้ว|เสร็จแล้ว(?:ครับ|ค่ะ|นะ)?|จบแล้ว|"
+    r"that'?s all|that is all|stop listening|never ?mind|we'?re done|i'?m done|goodbye|bye)"
+    r"\s*(?:ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|เลย|please)?\s*[.!?。]*$",
+    re.I,
+)
+# Said by voice or typed to make Fairy stop talking at once.
+STOP_TALK = re.compile(
+    r"^(?:(?:ok|โอเค)\s*)?(?:หยุดพูด|หยุดอ่าน|พอ\s*พอ|เงียบ|ข้ามไป|stop (?:talking|reading)|be quiet|shut up)"
+    r"\s*(?:ครับ|ค่ะ|คะ|นะ|เลย|ได้แล้ว|please)?\s*[.!?。]*$",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class Context:
+    """What the choice depends on besides the words."""
+
+    camera_live: bool = False
+    attachments: bool = False  # Files or pictures are attached to this message
+    forced: bool = False  # The message is a button's own command, not free words
+    coding: bool = False  # Starts with "โค้ด:" (the window knows its own syntax)
+    screen_control_on: bool = True
+    has_model: bool = True
+    after_screen_task: bool = False  # The last message the user sent was a screen-control job
+    web_mode: str = "auto"
+    apps: tuple | None = None  # Installed apps, for tests; None means "look them up"
+
+
+@dataclass(frozen=True)
+class Route:
+    kind: str
+    reason: str
+    detail: str = ""  # e.g. the camera action or the desktop plan's action
+    also: tuple = field(default_factory=tuple)  # Other tools whose checks matched too
+
+    def explain(self) -> str:
+        """A short Thai sentence saying where the message went and why."""
+        names = {
+            "camera": "กล้อง",
+            "coding": "โหมดเขียนโค้ด",
+            "teach": "สอนคำให้ Fairy",
+            "memory": "ความจำ",
+            "deck": "สร้างสไลด์",
+            "translate": "แปลหน้าจอ",
+            "screen_look": "ดูหน้าจอ",
+            "desktop": "ควบคุมหน้าจอ",
+            "research": "ค้นเว็บ",
+            "chat": "คุยกับโมเดล",
+        }
+        text = f"ส่งไปที่: {names[self.kind]} ({self.reason})"
+        if self.also:
+            text += " · ที่เข้าข่ายอีก: " + ", ".join(names[k] for k in self.also)
+        return text
+
+
+def voice_command(text: str) -> str:
+    """ "end" or "stop" when a spoken message is only a request to end the conversation or to stop talking, else ""."""
+    clean = (text or "").strip()
+    if not clean or len(clean) > 40:
+        return ""
+    if END_TALK.match(clean):
+        return "end"
+    if STOP_TALK.match(clean):
+        return "stop"
+    return ""
+
+
+CAMERA_VERBS = ("เปิด", "ปิด", "open", "close")
+
+
+def camera_intent(text: str, live: bool = False):
+    """The camera request in a sentence, also when speech recognition or typing slipped on the verb
+    ("เปดกล้อง", "เปิดกล้ิง"), or None."""
+    found = camera_router.camera_intent(text, live)
+    if found is not None or not text:
+        return found
+    for variant in tolerant.variants(text, CAMERA_VERBS)[:4]:
+        if found := camera_router.camera_intent(variant, live):
+            return found
+    return None
+
+
+def candidates(text: str, ctx: Context) -> list[tuple[str, str, str]]:
+    """Every tool whose own check matches, in the order of precedence: (kind, reason, detail)."""
+    found: list[tuple[str, str, str]] = []
+    plain = tolerant.clean(text) if text else ""
+    free = not ctx.forced and not ctx.attachments
+    if free and (intent := camera_intent(text, ctx.camera_live)):
+        found.append(("camera", "คำพูดเกี่ยวกับกล้อง", intent.action))
+    if ctx.coding:
+        found.append(("coding", "ขึ้นต้นด้วย “โค้ด:”", ""))
+    if free:
+        if tolerant.teach_command(text):
+            found.append(("teach", "สอนคำใหม่", ""))
+        if remembered.command(text):
+            found.append(("memory", "สั่งให้จำหรือลืม", ""))
+        if wants_deck(text) or wants_revision(text):
+            found.append(("deck", "ขอสร้างหรือแก้สไลด์", ""))
+        if ctx.has_model and translating.wants_translation(text):
+            found.append(("translate", "ขอแปลทั้งหน้าจอ", ""))
+        if ctx.has_model and looking.wants_screen(text):
+            found.append(("screen_look", "พูดถึงสิ่งที่อยู่บนจอ", ""))
+    plan = None
+    if not ctx.forced:
+        plan = (
+            desktop_command(text, apps=ctx.apps) if ctx.apps is not None else desktop_command(text)
+        )
+    if plan is None and ctx.after_screen_task and continues_control(text):
+        found.append(("desktop", "คำต่อเนื่องหลังงานบนจอ", "maybe"))
+    elif plan is not None:
+        reason = (
+            "ฟังคล้ายสั่งงาน ให้โมเดลตัดสินว่าสั่งงานหรือแค่คุย" if plan.action == "maybe" else "คำสั่งให้ทำบนเครื่อง"
+        )
+        found.append(("desktop", reason, plan.action))
+    if research_decision(plain or text, ctx.web_mode) != "skip":
+        found.append(
+            ("research", "ต้องใช้ข้อมูลจากเว็บ", research_decision(plain or text, ctx.web_mode))
+        )
+    return found
+
+
+def route(text: str, ctx: Context | None = None) -> Route:
+    """Where this message goes. The first matching tool wins; the others are listed in `also`."""
+    ctx = ctx or Context()
+    found = candidates(text, ctx)
+    # Screen control only when the user allowed it; an unsure "maybe" is then just a chat message.
+    usable = [
+        item
+        for item in found
+        if not (item[0] == "desktop" and item[2] == "maybe" and not ctx.screen_control_on)
+        and not (
+            item[0] == "desktop"
+            and item[2] not in {"missing", "choose", "unsupported"}
+            and not ctx.screen_control_on
+            and item[2] not in {"launch", "website", "search"}
+        )
+    ]
+    if not usable:
+        return Route("chat", "ไม่เข้ากับเครื่องมือใดเป็นพิเศษ")
+    # An unsure "do something on the PC" that is really a request for facts is a web search, not control.
+    for index, item in enumerate(usable):
+        if item[0] == "desktop" and item[2] == "maybe":
+            later = [k for k in usable[index + 1 :] if k[0] == "research" and k[2] == "search"]
+            if later:
+                usable.remove(item)
+                usable.append(item)
+            break
+    first, rest = usable[0], usable[1:]
+    return Route(
+        first[0], first[1], first[2], tuple(dict.fromkeys(k for k, _, _ in rest if k != first[0]))
+    )

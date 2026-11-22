@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from . import routing
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
 from .desktop_control import command as desktop_command
 from .material import style_titlebar
@@ -223,8 +224,20 @@ class Voice(QObject):
         if self.process and monotonic() - self.pressed_at > 0.45:
             self.write("release")
 
+    def end_talk(self):
+        """Something like "พอแล้ว": the conversation ends, nothing is typed or sent, Fairy waits for its name."""
+        self.cancel_draft()
+        self.original = self.preview = None
+        self.pending = False
+        self.restart_count = False
+        self.say(self.main.t("voice_end"))
+        self.write("arm")
+
     def handle_event(self, event, value):
         if self.main.worker and event in ("wake", "begin", "partial", "final"):
+            return
+        if event == "final" and value and self.armed and routing.voice_command(value):
+            self.end_talk()
             return
         if event == "state":
             self.set_state(value)

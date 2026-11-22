@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-24 — Fairy Vision phase 5: one router, and voice words that end the talk
+
+- `fairy/routing.py` is now the one place that says where a message goes (camera, coding, teaching a word, memory, decks, translating the screen, reading the screen, commands for the PC, web research, or plain chat), with one explicit order and a Thai explanation of why (`Route.explain`), and it lists the other tools whose checks matched too. `window.send` asks it first and keeps the result in `last_route`. Conflicts found by its test table and fixed: “ถ่ายรูปหน้าจอ” / “ถ่ายหน้าจอ” / “แคปจอ” are screenshot commands (were plain chat or doubtful); a doubtful “do something on the PC” guess gives way to a web search when the words ask for facts (“ค้นหาราคาทองวันนี้”); a slip in the verb of a camera request (“เปดกล้อง”) is still a camera request, typed or spoken.
+- Voice: while the microphone waits for a request without the name, “พอแล้ว”, “แค่นี้แหละ”, “ไม่มีอะไรแล้ว”, “เสร็จแล้ว”, “หยุดฟัง”, “that's all”, “never mind” end the conversation at once: nothing is typed or sent, the draft box is left as it was, and Fairy waits for its name again (“ได้ค่ะ ไว้เรียกชื่อใหม่ได้เลยนะคะ”). The same words inside a real request (“เสร็จแล้วช่วยเปิดไฟล์ให้หน่อย”) are not commands, and push-to-talk dictation is never intercepted. Spoken camera, screen and search requests already take the same path as typed ones (a transcript is routed like any message).
+
 ## 2026-11-23 (night) — Fairy Vision phase 4: a vision-language model on this PC
 
 - A switch on the Vision page, “โมเดลมองภาพในเครื่อง”, lets Fairy look at a camera picture with SmolVLM2-256M (HuggingFaceTB, Apache-2.0 per its model card) through onnxruntime on the CPU. The three int8 ONNX files and the tokenizer (263.7 MB in all) come from the official Hugging Face repo only after the user says yes in the usual dialog (files, size, source, licence, and that the model is small, English-only and can be wrong); each file is checked against a pinned SHA-256, and redirects may only land on huggingface.co or Hugging Face's own content network (`*.hf.co`).

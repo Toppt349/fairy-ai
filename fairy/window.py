@@ -65,6 +65,7 @@ from . import (
     desktop_control,
     looking,
     nav_order,
+    routing,
     screen_ask,
     screen_translate,
     tolerant,
@@ -157,6 +158,7 @@ class MainWindow(QWidget):
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
         self.screen_consents: set[str] = set()
+        self.last_route = None  # routing.Route of the latest free-words message
         self.web_declined = (
             False  # The user said no to searching this run: do not ask on every message
         )
@@ -2139,7 +2141,13 @@ class MainWindow(QWidget):
             and code_task is None
             and not self.attachments
         ):
-            if camera_intent := vision_router.camera_intent(prompt, self.camera.state == "live"):
+            self.last_route = routing.route(prompt, self.routing_context(prompt, code_task))
+            camera_intent = (
+                routing.camera_intent(prompt, self.camera.state == "live")
+                if self.last_route.kind == "camera"
+                else None
+            )
+            if camera_intent:
                 # Not a Windows-control job and not for the model to guess at: the camera tools answer.
                 plan, looked = None, True
                 source = "คำสั่งเสียง" if self.voice.pending else "คำสั่งแชต"
@@ -2583,6 +2591,18 @@ class MainWindow(QWidget):
         store.delete_memory(found[0][0])
         self.memory_page.refresh()
         return t("memory_forgot", text=found[0][1])
+
+    def routing_context(self, prompt, code_task=None) -> routing.Context:
+        """What the router needs to know besides the words."""
+        return routing.Context(
+            camera_live=self.camera.state == "live",
+            attachments=bool(self.attachments),
+            coding=code_task is not None or self.coding_request(prompt) is not None,
+            screen_control_on=self.store.preference("desktop_control") == "1",
+            has_model=bool(self.profile.model),
+            after_screen_task=self.last_turn_was_desktop(),
+            web_mode=self.store.preference("web_mode", "auto"),
+        )
 
     def last_turn_was_desktop(self) -> bool:
         """Was the user's latest earlier message a request to do something on the PC?"""

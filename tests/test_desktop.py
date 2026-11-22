@@ -1093,6 +1093,35 @@ class DesktopTests(unittest.TestCase):
         answer = self.store.messages(window.conversation)[-1].content
         self.assertIn("คุมจอ: อยากฟังเพลงเศร้า ๆ หน่อย", answer)
 
+    def test_saying_that_is_all_ends_the_conversation_without_sending_or_typing_anything(self):
+        window = self.window()
+        voice = window.voice
+        voice.process, voice.armed = object(), True
+        window.input.setPlainText("ข้อความเดิม")
+        with patch.object(voice, "write") as write:
+            voice.handle_event("begin", "")
+            voice.handle_event("partial", "พอแล้ว")
+            voice.handle_event("final", "พอแล้ว")
+            write.assert_called_once_with("arm")  # Back to waiting for the name
+        self.assertEqual(
+            window.input.toPlainText(), "ข้อความเดิม"
+        )  # The words were not left in the box
+        self.assertEqual(window.status.text(), window.t("voice_end"))
+        self.assertIsNone(window.worker)
+        # A real request that merely contains such words is still a request.
+        with patch.object(voice, "write"):
+            voice.handle_event("begin", "")
+            voice.handle_event("final", "เสร็จแล้วช่วยเปิดไฟล์ให้หน่อย")
+        self.assertIn("เสร็จแล้วช่วยเปิดไฟล์ให้หน่อย", window.input.toPlainText())
+        # Push-to-talk (not listening for the name) is dictation: nothing is intercepted.
+        voice.process, voice.armed = None, False
+        window.input.clear()
+        with patch.object(voice, "write") as write:
+            voice.handle_event("begin", "")
+            voice.handle_event("final", "พอแล้ว")
+        self.assertIn("พอแล้ว", window.input.toPlainText())
+        voice.process = None
+
     def test_continuing_keeps_a_minute_of_quiet_and_each_real_phrase_starts_it_again(self):
         window = self.window()
         voice = window.voice

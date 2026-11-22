@@ -729,6 +729,10 @@ STRINGS = {
     "voice_high": ("สูง", "High"),
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
     "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
+    "voice_end": (
+        "ได้ค่ะ ไว้เรียกชื่อใหม่ได้เลยนะคะ",
+        "OK. Say my name when you need me again.",
+    ),
     "voice_follow": (
         "คุยต่อเนื่อง: เรียกชื่อครั้งเดียว แล้วพูดต่อได้เลย (ฟังต่อ 1 นาที ทุกครั้งที่พูดหรือ Fairy ตอบจะนับใหม่ เงียบครบ 1 นาทีค่อยกลับไปรอชื่อ)",
         "Continuous talk: say the name once, then keep talking (listens for a minute; each time you speak or Fairy answers the minute restarts; after a minute of quiet it waits for the name again)",
