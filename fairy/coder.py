@@ -20,8 +20,9 @@ MAX_STEPS = 25
 MODES = (
     "ask",
     "edits",
+    "auto",
     "read",
-)  # Every change asked; edits allowed without asking; nothing may change
+)  # Every change asked; edits allowed; edits and ordinary commands allowed; nothing may change
 PREVIEW = 1800  # Characters of a tool's output kept for the page to show
 TOTAL_SECONDS = 900
 HISTORY = 14  # Messages kept besides the first
@@ -234,7 +235,7 @@ class CodeAgent:
                 "Error (readonly): this session is read-only, so nothing can be changed. Describe the change in your answer instead.",
                 ok=False,
             )
-        auto = self.mode == "edits"
+        auto = self.mode in {"edits", "auto"}
         if not auto:
             self.send(type="decision", id=step, state="asking")
             allowed = await self.approve("edit", change.path, change.diff, False)
@@ -276,9 +277,13 @@ class CodeAgent:
                     "Error (readonly): this session is read-only, so only plain tests and checks can run.",
                     ok=False,
                 )
-            self.notify("code_ask_command", command)
-            self.send(type="decision", id=step, state="asking", warn=bool(WARNED.search(command)))
-            if not await self.approve("command", command, command, bool(WARNED.search(command))):
+            risky = bool(WARNED.search(command))
+            # Full auto skips the question for ordinary commands only; deleting, installing, network and git changes still ask
+            skip = self.mode == "auto" and not risky
+            if not skip:
+                self.notify("code_ask_command", command)
+                self.send(type="decision", id=step, state="asking", warn=risky)
+            if not skip and not await self.approve("command", command, command, risky):
                 self.send(type="decision", id=step, state="rejected")
                 return self.finish(
                     step,
@@ -339,6 +344,8 @@ class CodeAgent:
     def mode_note(self) -> str:
         if self.mode == "read":
             return "This session is READ-ONLY: you cannot edit, write or run anything except plain tests. Explain, review or plan in your answer.\n\n"
+        if self.mode == "auto":
+            return "File edits and ordinary commands run without asking, so be careful, make small, correct edits and never run anything you do not need.\n\n"
         if self.mode == "edits":
             return "File edits are applied without asking, so be careful and make small, correct edits.\n\n"
         return ""

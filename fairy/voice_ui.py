@@ -49,6 +49,7 @@ class Voice(QObject):
         self.pressed_at = 0
         self.original = self.preview = None
         self.island_draft = False
+        self.target = None  # Another box that takes the words (the Code page), instead of the chat or the island
         self.pending = self.voice_turn = False
         self.turn_result = None
 
@@ -66,6 +67,9 @@ class Voice(QObject):
         self.main.talk.setText(t("voice_talk"))
         self.main.talk.setToolTip(t("voice_hold"))
         self.main.island.sync()
+        code_page = getattr(self.main, "code_page", None)
+        if code_page is not None:
+            code_page.sync_mic()
 
     def seconds_left(self):
         """Seconds of the short window left for the request after the name, or None."""
@@ -137,7 +141,7 @@ class Voice(QObject):
 
     def failed(self, proc):
         if proc is self.process:
-            self.main.status.setText(self.main.t("voice_device_error"))
+            self.say(self.main.t("voice_device_error"))
             self.ended(proc)
 
     def ended(self, proc):
@@ -166,13 +170,23 @@ class Voice(QObject):
             self.stop()
         self.island_draft = False
 
+    def say(self, text):
+        if self.target is not None:
+            self.target.say(text)
+        else:
+            self.main.status.setText(text)
+
     def draft_text(self):
+        if self.target is not None:
+            return self.target.text()
         if self.island_draft:
             return self.main.island.entry.text()
         return self.main.input.toPlainText()
 
     def write_draft(self, text):
-        if self.island_draft:
+        if self.target is not None:
+            self.target.set(text)
+        elif self.island_draft:
             self.main.island.entry.setText(text)
         else:
             self.main.input.setPlainText(text)
@@ -183,10 +197,13 @@ class Voice(QObject):
             self.write_draft(self.original)
         self.original = self.preview = None
 
-    def press(self, *, island=False):
+    def press(self, *, island=False, target=None):
         if self.main.worker is not None:
             return
         self.pressed_at = monotonic()
+        if target is not self.target:
+            self.cancel_draft()
+        self.target = target
         if self.process is None or not self.armed:
             self.start(False)
         else:
@@ -217,9 +234,16 @@ class Voice(QObject):
             self.main.island.eye.react("wake")
             self.main.hero.eye.react("wake")
             self.cancel_draft()
-            self.island_draft = self.main.island.isVisible() and not self.main.input.toPlainText()
+            code_page = getattr(self.main, "code_page", None)
+            on_code_page = code_page is not None and self.main.stack.currentWidget() is code_page
+            self.target = code_page.dictation if on_code_page else None
+            self.island_draft = (
+                not on_code_page
+                and self.main.island.isVisible()
+                and not self.main.input.toPlainText()
+            )
             greeting = self.greeting()
-            self.main.status.setText(greeting)
+            self.say(greeting)
             if self.main.island.isVisible():
                 self.main.island.expand(True)
             if self.main.store.preference("voice_tts") == "1":
@@ -235,14 +259,15 @@ class Voice(QObject):
             if event == "final":
                 auto = (
                     self.pending
+                    and self.target is None  # A request to change code is always read first
                     and not self.original
                     and self.main.store.preference("voice_auto") == "1"
                 )
                 self.original = self.preview = None
                 if not value:
-                    self.main.status.setText(self.main.t("voice_unclear"))
+                    self.say(self.main.t("voice_unclear"))
                 elif self.pending:
-                    self.main.status.setText(self.main.t("voice_review"))
+                    self.say(self.main.t("voice_review"))
                 if (
                     auto
                     and not QApplication.activeModalWidget()
@@ -263,7 +288,7 @@ class Voice(QObject):
         elif event in ("notice", "error"):
             if value in ("voice_overflow", "voice_long"):
                 self.cancel_draft()
-            self.main.status.setText(self.main.t(value))
+            self.say(self.main.t(value))
 
     def calibration_text(self, value):
         t = self.main.t

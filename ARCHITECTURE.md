@@ -1,127 +1,129 @@
-# Architecture
-
-## First desktop milestone
-
-```text
-MainWindow or Settings
-  → RequestWorker running asyncio off the Qt UI thread
-  → ChatProvider and the selected HTTP endpoint
-  → Qt signals for deltas, cancellation and final outcome
-  → MainWindow and transactional SQLite persistence
-```
-
-- `core.py` defines immutable models, normalized error codes, endpoint validation and bounded conversation context.
-- `providers.py` normalizes two wire formats into model ID lists and asynchronous text deltas. LM Studio, OpenAI and custom endpoints use Chat Completions SSE. Ollama uses the native streaming chat API. The user chooses a model at runtime.
-- `worker.py` owns each network request's asyncio loop and cancels the running asyncio task from Qt. Qt widgets and the SQLite connection remain on the main thread. Live text paints on demand with a short coalescing timer.
-- `storage.py` writes the human message and an active response record in one transaction. It updates the response on completion, cancellation or error, and marks any still-active response as interrupted on the next launch. A process lock serializes runs using the same data location.
-- `credentials.py` uses the current user's Windows Credential Manager and keys each record to a hash of its provider and normalized endpoint.
-- `window.py`, `settings.py`, `widgets.py`, `appearance.py` and `strings.py` implement the native shell, onboarding, accessibility names, appearance and localization. The initial glass appearance uses a static gradient and tinted surfaces.
-
-## Deployment and design decisions
-
-Use Qt Widgets in a single process with PySide6 Essentials. Qt WebEngine and pywebview/WebView2 were considered as ways to host React. This milestone uses one native event loop and avoids an embedded browser and a JavaScript/Python bridge. A standalone FastAPI server would add a listener and a process lifecycle for calls already available in-process. Revisit the API boundary when external clients need it. See [Qt for Python](https://doc.qt.io/qtforpython-6/gettingstarted.html) and [pywebview installation](https://pywebview.idepy.com/en/guide/installation).
-
-Use HTTPX async and SQLite from Python's standard library. The current lifecycle is one cancellable text request at a time. Evaluate LangGraph against the actual checkpoint, recovery and authorization transitions when the first agent workflow is implemented. [HTTPX async client](https://www.python-httpx.org/async/) · [LangGraph](https://github.com/langchain-ai/langgraph).
-
-## Trust boundaries
-
-- Local profiles normalize localhost to an explicit loopback IP. Remote compatible profiles use HTTPS. The OpenAI preset is pinned to its official base URL. Redirects and environment proxies are disabled.
-- Settings' discovery action sends a model list request and its credential only. A separate session consent gates transmission of conversation text to a remote endpoint. Model switches retain history, and a different remote endpoint requires fresh consent.
-- The app sends at most 12,000 user/history characters and up to 30 prior messages before trimming. It accepts a current prompt of up to 8,000 characters. These are character limits. Context capacity varies by model.
-- Provider error bodies are discarded. Assistant Markdown disables raw HTML, link navigation and resource loading. User text is displayed literally. Chat history is readable by the current Windows user and is stored without application-level encryption.
-- Future action tools require typed schemas, scope checks, approval where applicable, audit records and verification separate from the model's text. Phase 1 currently performs text requests and local history operations.
-
-## Native Island and mascot
-
-MainWindow owns a separate top-level Qt tool window. Showing or hovering the Island preserves the active application. Explicit activation enables keyboard entry. Quick chat and cancellation go through MainWindow's regular send and stop methods. Window bounds and the rounded native hit mask track the size transition. Idle geometry is event-driven. The reference asset is decoded to a bounded pixmap and shared across both windows. Preferences use the existing SQLite table.
-
-The Island uses three elapsed-time springs in `spring.py` for opening and resisted drag on two axes. The top-level geometry and native rounded input region follow the painted capsule. Header gestures use global pointer coordinates so the moving window cannot feed its own displacement back into the gesture. Pointer gaze uses the same spring equations and cached layers of the user's image. The Island receives local Qt pointer events and runs frame timers only during movement. Eco and the motion toggle bypass the springs. The visible model and activity come from MainWindow's selected profile and request worker.
-
-The Island silhouette is the union of the capsule, an optional stop bubble and a metaball Bézier neck. The same path drives painting and the native mask, so only visible glass receives input. Press, hover and bubble springs share the Island's motion timer, which stops when every spring settles. Browser-only animation libraries such as Motion, fluidkit and gooey-react were evaluated. They need a DOM, so their techniques are reimplemented with `QPainterPath` and `Spring`. The eye's reaction springs move the whole layered emblem. Its state animations reuse the existing layers, and the glint returns to its original position after each lap.
-
-Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn in `icons.py` and cached per colour, size and device pixel ratio. Dashboard cards paint their content from live state, so there are no placeholder values. Dialogs are composed from `dialog_header`, `section_card` and `Toggle` in `widgets.py`; `material.style_titlebar` colours the native caption. Thai wrapping relies on zero-width spaces from Windows ICU word boundaries. They exist only in rendered documents; persistence and copy paths use the original text.
-
-## Attached files
-
-The Code page (`code_page.py`, `code_cards.py`) is a second front end for the same `CodeAgent`. `CodeRunner` (a `RequestWorker`) runs the agent on a thread and forwards each event by signal; `CodePage.handle` turns events into cards and approvals come back through an asyncio future, so the agent waits on the user's click inside the card. Sessions are plain event lists saved as JSON and rebuilt into the same cards. `stuck_in_a_loop` in `coder.py` compares each (action, observation) pair with the last one to nudge and then stop a model that repeats itself.
-
-`attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
-
-## Translating the screen
-
-Presentations: `deck_agent` finds the request and makes the deck in small model steps (search terms, outline, one slide at a time) over the evidence `deck_sources.gather` collects from allowed sources (web research, Wikipedia, free-licensed Commons pictures, World Bank, OpenAlex; Wikimedia is read through `research.wikimedia_json/bytes` with `urllib`). `deck_model` cleans what the model wrote into `Slide`/`Deck`; `deck_layout` turns a deck into scenes of plain shapes with measured text; `deck_preview` draws a scene with QPainter and `deck_pptx` writes the same scene with python-pptx. `deck_store` keeps each deck in the app data folder (file, JSON, pictures, contact sheet); a ```deck block in the reply shows the sheet through `rich_text`, and `fairy-deck:` links are handled by `MainWindow.deck_action`. `DeckWorker` runs it in the background.
-
-`memory.py` also holds the categories, `classify`, the first filter `worth_learning`, the learning prompt, `parse_learned`, `accept` and `recall`; `Storage.memory_items` returns `Memory` rows (the table gained `category`, `importance`, `uses`, `last_used`). `MainWindow.learn_from_turn` runs one extra `RequestWorker` after an ordinary reply, `memory_learned` stores what `accept` allows and `show_memory_note` announces it. `memory_graph.py` (pure) computes the links and each memory's fixed place in the brain; `brain_view.BrainView` draws it in 3D with QPainter and the Memory page hosts it.
-
-`companion.py` holds the pure rules (`blocked`, `directive`, `clean_remark`, interval helpers) and the `Companion` runner: a single-shot `QTimer`, the same hide-windows-and-grab sequence as the screen look, one `RequestWorker` that streams a short remark from a `ChatProvider` labelled "companion", and `MainWindow.say_remark`, which stores it with `Storage.add_remark`, shows it on the island and speaks it. `ChatProvider._alternating` and `chat_context` keep chats that Fairy started valid for every chat template.
-
-`loader25d.py` draws the island's small 2.5D pictures (thinking, working, music) as isometric blocks from the time alone; `ActivityDots` picks one by `mode`. `media_session.MediaWatcher` polls Windows' media session in a thread and `MainWindow.track_changed` hands the track to the island, which shows the music only when nothing of Fairy's own is going on.
-
-`charts.py` reads a ```chart (JSON) or ```flow (lines) block into a small checked structure and draws it with QPainter into a QImage (cached by block, theme, width and pixel density). `rich_text.show_markdown` swaps each such block for a marker line before `setMarkdown`, then replaces the marker by the picture, turns `[!TIP]`-style quotes into boxes, and polishes; `RenderedMessage` keeps what the pictures say (`drawings`) for copying and redraws them when its width changes. `persona.DRAWINGS` is added to the model's context by `MainWindow.prepare_chat` only when `wants_drawing(prompt)`.
-
-`rich_text.polish` restyles the QTextDocument that `setMarkdown` builds (tables, headings, code, quotes, spacing) from the theme palette. `RenderedMessage.display` calls it, `MainWindow.flush_stream` re-renders the whole reply through it on a timer whose interval grows with the render time, and the island's `ReplyBrowser.finish_markdown` calls it too. `persona.FORMATTING` tells the model when to use tables and lists; `thai_speech.prepare` turns table rows into spoken lists.
-
-The coding mode (`coder.py`, `code_tools.py`, `code_ui.py`) reuses the screen agent's pattern: `CodeAgent` asks the provider for one JSON action per turn (`agent.parse_action`) and carries it out through `Workspace`, which owns every rule about paths, secret files, edits, checkpoints and commands. Changes and non-test commands go through an approval callback; `ChatWorker.run_code` turns it into a signal to the Qt thread (`MainWindow.show_approval`, the `Approval` dialog) and waits on a future answered by `answer_approval`. The closing report is built from what `CodeAgent` recorded, not from the model's text. `MainWindow.coding_request` recognises "โค้ด:" and "code:", and an online model needs a per-folder consent before any file content is sent.
-
-`translating.py` recognises the request and builds and reads the numbered-line prompts. `screen_ocr.py` reads the screen picture with the Windows OCR engine through PyWinRT. `screen_translate.py` runs OCR, picks the lines, asks the model in batches and retries missing lines, off the Qt thread in a `RequestWorker`. `translate_overlay.py` samples the colours around each line and paints the translations in a window that is transparent to input, plus a small bar. `MainWindow.start_translation` ties it together and records the turn through `send(local_text=…)`.
-
-## Looking by itself
-
-`looking.wants_screen()` decides from the words alone (tone marks ignored). `MainWindow.send()` then calls `look_then_send()`, which asks consent for an online model, hides Fairy's windows for 220 ms, takes the picture with `screen_ask`, attaches it as a temporary image and sends the message again with `looked=True`. The persona prompt covers the cases the rules leave out by teaching the model to ask with `ASK:` whether to look.
-
-## Questions to the user
-
-`asking.py` defines the `ASK:` reply format, its parser and the rule against asking twice in a row. The persona prompt teaches models the format; the screen agent has an `ask` action whose `DesktopError("desktop_agent_ask")` carries the same format. `MainWindow.finalize` parses the finished reply, shows buttons under the chat message and on the island (`FairyIsland.show_question`), and remembers the screen goal so an answer continues it. The stored message keeps the ASK lines.
-
-## Tolerance for slips
-
-`tolerant.py` is pure text logic: `variants()` builds corrected readings of a message, and `desktop_control.command()` and `memory.command()` try them only after the strict patterns fail, accepting a reading only when it becomes a clear command. Taught words (`aliases` table) are applied to the text used for routing, never to the chat message. `ChatWorker(recent=…)` passes `tolerant.recap()` of the last turns to `control_intent` and to the agent as background.
-
-## Memory and screen questions
-
-`memory.py` holds the pure rules: command patterns, secret detection, forget matching and choosing which memories fit the model's budget. `Storage` keeps them in the `memories` table. Chat commands are answered locally by `ChatWorker(local_reply=…)`; otherwise `MainWindow.memory_context` puts the chosen memories into `ChatProvider.memory_context`, which `stream()` appends to the instructions as background data. `screen_ask.py` takes the screen picture under the mouse and writes a temporary JPEG that the normal image attachment path reads; the window deletes it when no chip or request needs it. A second `StopHotkey` instance with its own id handles the ask key.
-
-## Token usage
-
-`ChatProvider` records a `usage.Call` for each request (the model's reported counts, else a marked estimate) in `provider.calls`, tagged with `provider.kind`, which `worker.py` sets as the turn moves between chat, file summaries, screen control, web search and routing checks. The Qt thread stores them with `Storage.record_usage` in the `usage` table once a turn ends (the worker thread never touches SQLite). `usage_page.py` paints the Usage page from the aggregation queries; `usage.py` holds the pure helpers.
-
-## Web research
-
-`research.py` owns the question policy, provider registry, HTTPS reader, evidence budget and short in-memory cache. The ordinary cancellable chat worker handles optional model classification and research before invoking the selected provider for synthesis. No model-generated URL or tool call is executed. The website reader validates the resolved public address, pins the TLS connection, honors robots rules and rejects redirects, compressed responses and non-HTML content. It does not load subresources or execute scripts. Only titles, URLs and known dates from retrieved evidence are written with the final response. The Qt view accepts link clicks by checking that response's retrieved URLs.
-
-The settings consent covers the current eligible question sent to search services. Existing remote-model consent covers sending chat context and retrieved evidence to the selected inference endpoint. Offline mode permits loopback inference and disables remote discovery and requests.
-
-## Scoped Windows control
-
-`desktop_control.py` recognizes explicit supported commands before the model or web paths. A shared `DesktopHost` starts a local Windows-MCP subprocess on demand. It keeps the subprocess on its own event-loop thread for 120 idle seconds. Each per-turn worker loop reaches it through a proxy. It negotiates MCP, discovers the tool schemas and checks ownership before issuing input. The deterministic plan uses app and UI observation as verification gates. Notepad typing targets the observed editor in a fresh tab. Screenshots remain in the open chat view. Window titles and desktop turns are excluded from subsequent inference context.
-
-Launching requires an exact Start-menu name, read with `Get-StartApps` while the MCP session starts. The server's lower-case key is sent because Windows-MCP picks targets by fuzzy name. Notepad typing is confirmed outside Windows-MCP. A separate PowerShell UI Automation probe reads the Notepad window by handle and checks the foreground window, tab count and the single active editor's text. Windows-MCP `WaitFor text_exists` searches every window, so it is not used as evidence.
-
-Only named tools and app targets in the adapter can be called. Web evidence and model output cannot submit actions. Every turn releases ownership at its end. A cancelled, timed-out or closed-pipe turn also stops the subprocess, because a request may still be running in the server. The idle timer, revoking both Windows permissions and closing Fairy stop it too. A kill-on-close job object covers forced exits. The separate Windows-MCP environment uses Python 3.14 while the Qt app stays on Python 3.12.
-
-`agent.py` handles free-form screen requests for any chat provider. It does not depend on native tool calling.
-- Each turn the model gets a compact view built from Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements of the front window. It replies with one JSON action; Fairy executes it and observes again.
-- `ChatProvider.stream` accepts a system prompt override, so the loop does not inherit the chat persona. `ChatProvider.act` asks for one action through native tool calling (OpenAI-style `tools`, Claude `tool_use`, Ollama tools) and reports when the server does not support it. `Message.images` carries JPEG screenshots in each provider's format; they are never stored. `vision.py` shrinks a Windows-MCP screenshot to a small JPEG.
-- Messages that look like a request but match no known pattern are routed as `maybe`: the worker asks the chat model for one word, CONTROL or CHAT, then runs the agent or the normal reply. An online model never runs a guessed request without a typed "คุมจอ:". In armed mode the voice process wakes on either the built-in English keyword spotter or `wake_voice.py`, which compares a short isolated utterance with MFCC templates learned from the user (DTW, a few milliseconds per check) stored under the Fairy data folder. The agent can be limited to chosen displays (`displays.py`): it passes `display` indices to `Snapshot` and `Screenshot` and refuses points outside them. An optional pointer callback drives `ai_cursor.py`, a click-through overlay in the Qt thread that is fed by a worker signal. `hotkey.py` owns the global stop key through `RegisterHotKey` and a native event filter. The loop refuses risky clicks, secret fields and dangerous shortcuts, rejects non-public URLs, and stops on repeats, bad replies, the step cap and the time cap. The ownership check and pause run before every input.
-- The final text is built by Fairy from the executed steps and the front window, not from the model's claim.
-
-Launch-only commands have a separate opt-in and do not use Windows-MCP.
-- Exact aliases such as YouTube, Gmail and Google Maps, and validated HTTPS destinations, open via the system browser. The response confirms Windows accepted the dispatch. Offline mode rejects the website route before execution.
-- `apps.py` reads `shell:AppsFolder` (names and AppUserModelIDs) in a background thread. It resolves a spoken name through exact words, a Thai alias table and strict close-spelling matching, and reports ambiguity.
-- The app is started through its AppsFolder ID, as the Start menu does. A browser search instead runs the browser's App Paths executable with a Google results URL.
-- Success needs a new or newly focused top-level window that belongs to the app by title or program file. A search needs that window's title to carry the query.
-- Typing still launches Notepad through Windows-MCP with an exact Start-menu name.
-
-## Local voice
-
-Dictation keeps one draft owner per utterance. Pressing either microphone selects that editor. A wake event selects the visible Island when the main draft is empty. Partial recognition, user edits, final submission and optional readback retain that choice.
-
-If a supported `D:\FAIRY\assets` installation is present, the dictation decoder starts Qwen3-ASR with the installed llama.cpp engine on CPU. It uses an authenticated loopback-only endpoint with audio encoded from memory. A Windows job object ties the engine process to the lifetime of the voice worker. The engine stays loaded during active follow-ups. Whisper takes over if the installed engine cannot decode or start. The wake word and endpoints of speech still use the existing capture path.
-
-The Qt shell owns the optional voice process through QProcess. The process opens one input stream, runs the PocketSphinx endpointer on 30 ms PCM frames and checks short candidate utterances against a keyword and an unrestricted decoder. Accepted calls activate a bounded conversational listening window. Whisper multilingual INT8 and Silero VAD load on demand. A single background decoder produces provisional and final text while the audio loop continues to capture and accept interruptions. Final decoding reuses the encoder output for language detection and transcription.
-
-Only state and recognized text cross the local pipe. The UI protects edited drafts, routes sending through the regular chat consent path and pauses recognition during the model response. Readback uses Windows speech synthesis or a separately installed offline Thai voice. Standalone readback opens only the output device. Disabling voice terminates the interpreter that owns the audio handles. The wake setting always starts off in a new application session.
-
-## Fairy personality
-
-`persona.py` defines the shared identity, communication, humor, and verified status reporting rules. SQLite stores the three explicit style preferences separately from chat history. Each new chat request reads the current personality through the same ChatProvider entry point. The adapters use a system message for compatible chat and Ollama and the top-level system field for Anthropic Messages. Voice uses the same conversation path and applies the preferred form of address to the local wake greeting.
+# Architecture
+
+## First desktop milestone
+
+```text
+MainWindow or Settings
+  → RequestWorker running asyncio off the Qt UI thread
+  → ChatProvider and the selected HTTP endpoint
+  → Qt signals for deltas, cancellation and final outcome
+  → MainWindow and transactional SQLite persistence
+```
+
+- `core.py` defines immutable models, normalized error codes, endpoint validation and bounded conversation context.
+- `providers.py` normalizes two wire formats into model ID lists and asynchronous text deltas. LM Studio, OpenAI and custom endpoints use Chat Completions SSE. Ollama uses the native streaming chat API. The user chooses a model at runtime.
+- `worker.py` owns each network request's asyncio loop and cancels the running asyncio task from Qt. Qt widgets and the SQLite connection remain on the main thread. Live text paints on demand with a short coalescing timer.
+- `storage.py` writes the human message and an active response record in one transaction. It updates the response on completion, cancellation or error, and marks any still-active response as interrupted on the next launch. A process lock serializes runs using the same data location.
+- `credentials.py` uses the current user's Windows Credential Manager and keys each record to a hash of its provider and normalized endpoint.
+- `window.py`, `settings.py`, `widgets.py`, `appearance.py` and `strings.py` implement the native shell, onboarding, accessibility names, appearance and localization. The initial glass appearance uses a static gradient and tinted surfaces.
+
+## Deployment and design decisions
+
+Use Qt Widgets in a single process with PySide6 Essentials. Qt WebEngine and pywebview/WebView2 were considered as ways to host React. This milestone uses one native event loop and avoids an embedded browser and a JavaScript/Python bridge. A standalone FastAPI server would add a listener and a process lifecycle for calls already available in-process. Revisit the API boundary when external clients need it. See [Qt for Python](https://doc.qt.io/qtforpython-6/gettingstarted.html) and [pywebview installation](https://pywebview.idepy.com/en/guide/installation).
+
+Use HTTPX async and SQLite from Python's standard library. The current lifecycle is one cancellable text request at a time. Evaluate LangGraph against the actual checkpoint, recovery and authorization transitions when the first agent workflow is implemented. [HTTPX async client](https://www.python-httpx.org/async/) · [LangGraph](https://github.com/langchain-ai/langgraph).
+
+## Trust boundaries
+
+- Local profiles normalize localhost to an explicit loopback IP. Remote compatible profiles use HTTPS. The OpenAI preset is pinned to its official base URL. Redirects and environment proxies are disabled.
+- Settings' discovery action sends a model list request and its credential only. A separate session consent gates transmission of conversation text to a remote endpoint. Model switches retain history, and a different remote endpoint requires fresh consent.
+- The app sends at most 12,000 user/history characters and up to 30 prior messages before trimming. It accepts a current prompt of up to 8,000 characters. These are character limits. Context capacity varies by model.
+- Provider error bodies are discarded. Assistant Markdown disables raw HTML, link navigation and resource loading. User text is displayed literally. Chat history is readable by the current Windows user and is stored without application-level encryption.
+- Future action tools require typed schemas, scope checks, approval where applicable, audit records and verification separate from the model's text. Phase 1 currently performs text requests and local history operations.
+
+## Native Island and mascot
+
+MainWindow owns a separate top-level Qt tool window. Showing or hovering the Island preserves the active application. Explicit activation enables keyboard entry. Quick chat and cancellation go through MainWindow's regular send and stop methods. Window bounds and the rounded native hit mask track the size transition. Idle geometry is event-driven. The reference asset is decoded to a bounded pixmap and shared across both windows. Preferences use the existing SQLite table.
+
+The Island uses three elapsed-time springs in `spring.py` for opening and resisted drag on two axes. The top-level geometry and native rounded input region follow the painted capsule. Header gestures use global pointer coordinates so the moving window cannot feed its own displacement back into the gesture. Pointer gaze uses the same spring equations and cached layers of the user's image. The Island receives local Qt pointer events and runs frame timers only during movement. Eco and the motion toggle bypass the springs. The visible model and activity come from MainWindow's selected profile and request worker.
+
+The Island silhouette is the union of the capsule, an optional stop bubble and a metaball Bézier neck. The same path drives painting and the native mask, so only visible glass receives input. Press, hover and bubble springs share the Island's motion timer, which stops when every spring settles. Browser-only animation libraries such as Motion, fluidkit and gooey-react were evaluated. They need a DOM, so their techniques are reimplemented with `QPainterPath` and `Spring`. The eye's reaction springs move the whole layered emblem. Its state animations reuse the existing layers, and the glint returns to its original position after each lap.
+
+Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn in `icons.py` and cached per colour, size and device pixel ratio. Dashboard cards paint their content from live state, so there are no placeholder values. Dialogs are composed from `dialog_header`, `section_card` and `Toggle` in `widgets.py`; `material.style_titlebar` colours the native caption. Thai wrapping relies on zero-width spaces from Windows ICU word boundaries. They exist only in rendered documents; persistence and copy paths use the original text.
+
+## Attached files
+
+The Code page (`code_page.py`, `code_cards.py`) is a second front end for the same `CodeAgent`. `CodeRunner` (a `RequestWorker`) runs the agent on a thread and forwards each event by signal; `CodePage.handle` turns events into cards and approvals come back through an asyncio future, so the agent waits on the user's click inside the card. Sessions are plain event lists saved as JSON and rebuilt into the same cards. `stuck_in_a_loop` in `coder.py` compares each (action, observation) pair with the last one to nudge and then stop a model that repeats itself.
+
+`Voice` can write into any box that offers `text()`, `set()` and `say()` (`Voice.target`); the Code page's `Dictation` is one, so dictation reuses the same voice process and never auto-sends there. Permission modes in `coder.py`: `ask`, `edits`, `auto` (edits plus commands that do not match `WARNED`), `read`; `REFUSED` commands and secret files are refused in every mode.
+
+`attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
+
+## Translating the screen
+
+Presentations: `deck_agent` finds the request and makes the deck in small model steps (search terms, outline, one slide at a time) over the evidence `deck_sources.gather` collects from allowed sources (web research, Wikipedia, free-licensed Commons pictures, World Bank, OpenAlex; Wikimedia is read through `research.wikimedia_json/bytes` with `urllib`). `deck_model` cleans what the model wrote into `Slide`/`Deck`; `deck_layout` turns a deck into scenes of plain shapes with measured text; `deck_preview` draws a scene with QPainter and `deck_pptx` writes the same scene with python-pptx. `deck_store` keeps each deck in the app data folder (file, JSON, pictures, contact sheet); a ```deck block in the reply shows the sheet through `rich_text`, and `fairy-deck:` links are handled by `MainWindow.deck_action`. `DeckWorker` runs it in the background.
+
+`memory.py` also holds the categories, `classify`, the first filter `worth_learning`, the learning prompt, `parse_learned`, `accept` and `recall`; `Storage.memory_items` returns `Memory` rows (the table gained `category`, `importance`, `uses`, `last_used`). `MainWindow.learn_from_turn` runs one extra `RequestWorker` after an ordinary reply, `memory_learned` stores what `accept` allows and `show_memory_note` announces it. `memory_graph.py` (pure) computes the links and each memory's fixed place in the brain; `brain_view.BrainView` draws it in 3D with QPainter and the Memory page hosts it.
+
+`companion.py` holds the pure rules (`blocked`, `directive`, `clean_remark`, interval helpers) and the `Companion` runner: a single-shot `QTimer`, the same hide-windows-and-grab sequence as the screen look, one `RequestWorker` that streams a short remark from a `ChatProvider` labelled "companion", and `MainWindow.say_remark`, which stores it with `Storage.add_remark`, shows it on the island and speaks it. `ChatProvider._alternating` and `chat_context` keep chats that Fairy started valid for every chat template.
+
+`loader25d.py` draws the island's small 2.5D pictures (thinking, working, music) as isometric blocks from the time alone; `ActivityDots` picks one by `mode`. `media_session.MediaWatcher` polls Windows' media session in a thread and `MainWindow.track_changed` hands the track to the island, which shows the music only when nothing of Fairy's own is going on.
+
+`charts.py` reads a ```chart (JSON) or ```flow (lines) block into a small checked structure and draws it with QPainter into a QImage (cached by block, theme, width and pixel density). `rich_text.show_markdown` swaps each such block for a marker line before `setMarkdown`, then replaces the marker by the picture, turns `[!TIP]`-style quotes into boxes, and polishes; `RenderedMessage` keeps what the pictures say (`drawings`) for copying and redraws them when its width changes. `persona.DRAWINGS` is added to the model's context by `MainWindow.prepare_chat` only when `wants_drawing(prompt)`.
+
+`rich_text.polish` restyles the QTextDocument that `setMarkdown` builds (tables, headings, code, quotes, spacing) from the theme palette. `RenderedMessage.display` calls it, `MainWindow.flush_stream` re-renders the whole reply through it on a timer whose interval grows with the render time, and the island's `ReplyBrowser.finish_markdown` calls it too. `persona.FORMATTING` tells the model when to use tables and lists; `thai_speech.prepare` turns table rows into spoken lists.
+
+The coding mode (`coder.py`, `code_tools.py`, `code_ui.py`) reuses the screen agent's pattern: `CodeAgent` asks the provider for one JSON action per turn (`agent.parse_action`) and carries it out through `Workspace`, which owns every rule about paths, secret files, edits, checkpoints and commands. Changes and non-test commands go through an approval callback; `ChatWorker.run_code` turns it into a signal to the Qt thread (`MainWindow.show_approval`, the `Approval` dialog) and waits on a future answered by `answer_approval`. The closing report is built from what `CodeAgent` recorded, not from the model's text. `MainWindow.coding_request` recognises "โค้ด:" and "code:", and an online model needs a per-folder consent before any file content is sent.
+
+`translating.py` recognises the request and builds and reads the numbered-line prompts. `screen_ocr.py` reads the screen picture with the Windows OCR engine through PyWinRT. `screen_translate.py` runs OCR, picks the lines, asks the model in batches and retries missing lines, off the Qt thread in a `RequestWorker`. `translate_overlay.py` samples the colours around each line and paints the translations in a window that is transparent to input, plus a small bar. `MainWindow.start_translation` ties it together and records the turn through `send(local_text=…)`.
+
+## Looking by itself
+
+`looking.wants_screen()` decides from the words alone (tone marks ignored). `MainWindow.send()` then calls `look_then_send()`, which asks consent for an online model, hides Fairy's windows for 220 ms, takes the picture with `screen_ask`, attaches it as a temporary image and sends the message again with `looked=True`. The persona prompt covers the cases the rules leave out by teaching the model to ask with `ASK:` whether to look.
+
+## Questions to the user
+
+`asking.py` defines the `ASK:` reply format, its parser and the rule against asking twice in a row. The persona prompt teaches models the format; the screen agent has an `ask` action whose `DesktopError("desktop_agent_ask")` carries the same format. `MainWindow.finalize` parses the finished reply, shows buttons under the chat message and on the island (`FairyIsland.show_question`), and remembers the screen goal so an answer continues it. The stored message keeps the ASK lines.
+
+## Tolerance for slips
+
+`tolerant.py` is pure text logic: `variants()` builds corrected readings of a message, and `desktop_control.command()` and `memory.command()` try them only after the strict patterns fail, accepting a reading only when it becomes a clear command. Taught words (`aliases` table) are applied to the text used for routing, never to the chat message. `ChatWorker(recent=…)` passes `tolerant.recap()` of the last turns to `control_intent` and to the agent as background.
+
+## Memory and screen questions
+
+`memory.py` holds the pure rules: command patterns, secret detection, forget matching and choosing which memories fit the model's budget. `Storage` keeps them in the `memories` table. Chat commands are answered locally by `ChatWorker(local_reply=…)`; otherwise `MainWindow.memory_context` puts the chosen memories into `ChatProvider.memory_context`, which `stream()` appends to the instructions as background data. `screen_ask.py` takes the screen picture under the mouse and writes a temporary JPEG that the normal image attachment path reads; the window deletes it when no chip or request needs it. A second `StopHotkey` instance with its own id handles the ask key.
+
+## Token usage
+
+`ChatProvider` records a `usage.Call` for each request (the model's reported counts, else a marked estimate) in `provider.calls`, tagged with `provider.kind`, which `worker.py` sets as the turn moves between chat, file summaries, screen control, web search and routing checks. The Qt thread stores them with `Storage.record_usage` in the `usage` table once a turn ends (the worker thread never touches SQLite). `usage_page.py` paints the Usage page from the aggregation queries; `usage.py` holds the pure helpers.
+
+## Web research
+
+`research.py` owns the question policy, provider registry, HTTPS reader, evidence budget and short in-memory cache. The ordinary cancellable chat worker handles optional model classification and research before invoking the selected provider for synthesis. No model-generated URL or tool call is executed. The website reader validates the resolved public address, pins the TLS connection, honors robots rules and rejects redirects, compressed responses and non-HTML content. It does not load subresources or execute scripts. Only titles, URLs and known dates from retrieved evidence are written with the final response. The Qt view accepts link clicks by checking that response's retrieved URLs.
+
+The settings consent covers the current eligible question sent to search services. Existing remote-model consent covers sending chat context and retrieved evidence to the selected inference endpoint. Offline mode permits loopback inference and disables remote discovery and requests.
+
+## Scoped Windows control
+
+`desktop_control.py` recognizes explicit supported commands before the model or web paths. A shared `DesktopHost` starts a local Windows-MCP subprocess on demand. It keeps the subprocess on its own event-loop thread for 120 idle seconds. Each per-turn worker loop reaches it through a proxy. It negotiates MCP, discovers the tool schemas and checks ownership before issuing input. The deterministic plan uses app and UI observation as verification gates. Notepad typing targets the observed editor in a fresh tab. Screenshots remain in the open chat view. Window titles and desktop turns are excluded from subsequent inference context.
+
+Launching requires an exact Start-menu name, read with `Get-StartApps` while the MCP session starts. The server's lower-case key is sent because Windows-MCP picks targets by fuzzy name. Notepad typing is confirmed outside Windows-MCP. A separate PowerShell UI Automation probe reads the Notepad window by handle and checks the foreground window, tab count and the single active editor's text. Windows-MCP `WaitFor text_exists` searches every window, so it is not used as evidence.
+
+Only named tools and app targets in the adapter can be called. Web evidence and model output cannot submit actions. Every turn releases ownership at its end. A cancelled, timed-out or closed-pipe turn also stops the subprocess, because a request may still be running in the server. The idle timer, revoking both Windows permissions and closing Fairy stop it too. A kill-on-close job object covers forced exits. The separate Windows-MCP environment uses Python 3.14 while the Qt app stays on Python 3.12.
+
+`agent.py` handles free-form screen requests for any chat provider. It does not depend on native tool calling.
+- Each turn the model gets a compact view built from Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements of the front window. It replies with one JSON action; Fairy executes it and observes again.
+- `ChatProvider.stream` accepts a system prompt override, so the loop does not inherit the chat persona. `ChatProvider.act` asks for one action through native tool calling (OpenAI-style `tools`, Claude `tool_use`, Ollama tools) and reports when the server does not support it. `Message.images` carries JPEG screenshots in each provider's format; they are never stored. `vision.py` shrinks a Windows-MCP screenshot to a small JPEG.
+- Messages that look like a request but match no known pattern are routed as `maybe`: the worker asks the chat model for one word, CONTROL or CHAT, then runs the agent or the normal reply. An online model never runs a guessed request without a typed "คุมจอ:". In armed mode the voice process wakes on either the built-in English keyword spotter or `wake_voice.py`, which compares a short isolated utterance with MFCC templates learned from the user (DTW, a few milliseconds per check) stored under the Fairy data folder. The agent can be limited to chosen displays (`displays.py`): it passes `display` indices to `Snapshot` and `Screenshot` and refuses points outside them. An optional pointer callback drives `ai_cursor.py`, a click-through overlay in the Qt thread that is fed by a worker signal. `hotkey.py` owns the global stop key through `RegisterHotKey` and a native event filter. The loop refuses risky clicks, secret fields and dangerous shortcuts, rejects non-public URLs, and stops on repeats, bad replies, the step cap and the time cap. The ownership check and pause run before every input.
+- The final text is built by Fairy from the executed steps and the front window, not from the model's claim.
+
+Launch-only commands have a separate opt-in and do not use Windows-MCP.
+- Exact aliases such as YouTube, Gmail and Google Maps, and validated HTTPS destinations, open via the system browser. The response confirms Windows accepted the dispatch. Offline mode rejects the website route before execution.
+- `apps.py` reads `shell:AppsFolder` (names and AppUserModelIDs) in a background thread. It resolves a spoken name through exact words, a Thai alias table and strict close-spelling matching, and reports ambiguity.
+- The app is started through its AppsFolder ID, as the Start menu does. A browser search instead runs the browser's App Paths executable with a Google results URL.
+- Success needs a new or newly focused top-level window that belongs to the app by title or program file. A search needs that window's title to carry the query.
+- Typing still launches Notepad through Windows-MCP with an exact Start-menu name.
+
+## Local voice
+
+Dictation keeps one draft owner per utterance. Pressing either microphone selects that editor. A wake event selects the visible Island when the main draft is empty. Partial recognition, user edits, final submission and optional readback retain that choice.
+
+If a supported `D:\FAIRY\assets` installation is present, the dictation decoder starts Qwen3-ASR with the installed llama.cpp engine on CPU. It uses an authenticated loopback-only endpoint with audio encoded from memory. A Windows job object ties the engine process to the lifetime of the voice worker. The engine stays loaded during active follow-ups. Whisper takes over if the installed engine cannot decode or start. The wake word and endpoints of speech still use the existing capture path.
+
+The Qt shell owns the optional voice process through QProcess. The process opens one input stream, runs the PocketSphinx endpointer on 30 ms PCM frames and checks short candidate utterances against a keyword and an unrestricted decoder. Accepted calls activate a bounded conversational listening window. Whisper multilingual INT8 and Silero VAD load on demand. A single background decoder produces provisional and final text while the audio loop continues to capture and accept interruptions. Final decoding reuses the encoder output for language detection and transcription.
+
+Only state and recognized text cross the local pipe. The UI protects edited drafts, routes sending through the regular chat consent path and pauses recognition during the model response. Readback uses Windows speech synthesis or a separately installed offline Thai voice. Standalone readback opens only the output device. Disabling voice terminates the interpreter that owns the audio handles. The wake setting always starts off in a new application session.
+
+## Fairy personality
+
+`persona.py` defines the shared identity, communication, humor, and verified status reporting rules. SQLite stores the three explicit style preferences separately from chat history. Each new chat request reads the current personality through the same ChatProvider entry point. The adapters use a system message for compatible chat and Ollama and the top-level system field for Anthropic Messages. Voice uses the same conversation path and applies the preferred form of address to the local wake greeting.

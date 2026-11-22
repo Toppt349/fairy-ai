@@ -218,6 +218,61 @@ class RunTests(PageCase):
         self.assertEqual(self.store.preference("code_mode"), "edits")
         self.assertTrue(self.page.changes.isVisible())
 
+    def test_auto_mode_edits_and_runs_ordinary_commands_without_asking(self):
+        self.page.mode.setCurrentIndex(self.page.mode.findData("auto"))
+        self.assertEqual(self.store.preference("code_mode"), "auto")
+        write = "python -c \"open('made.txt','w').write('1')\""
+        self.model(FIX[1], FIX[2], {"do": "run", "command": write}, {"do": "done", "say": "เสร็จ"})
+        self.ask("แก้บั๊ก")
+        self.wait_done()
+        self.assertIn("return a + b", self.source())
+        self.assertTrue((self.project / "made.txt").exists())
+        self.assertTrue(all(card.asking.isHidden() for card in self.cards(ToolCard)))
+        self.assertIn("ทำเลย", self.page.mode.currentText())
+        self.assertIn("without asking", self.seen[0][0])
+
+    def test_the_mode_command_knows_auto(self):
+        self.ask("/mode auto")
+        self.assertEqual(self.page.mode.currentData(), "auto")
+
+    def test_the_mic_button_dictates_into_the_message_box(self):
+        voice = self.window.voice
+        with patch.object(voice, "start") as start:
+            self.page.mic.pressed.emit()
+        start.assert_called_once_with(False)
+        self.assertIs(voice.target, self.page.dictation)
+        self.store.set_preference(
+            "voice_auto", "1"
+        )  # Even so, a request to change code is read first
+        self.page.input.setPlainText("ใน calc.py")
+        voice.handle_event("state", "listening")
+        self.assertTrue(self.page.mic.property("active"))
+        self.assertIn("กำลังฟัง", self.page.hint.text())
+        voice.handle_event("begin", "")
+        voice.handle_event("partial", "แก้บั๊ก")
+        self.assertEqual(self.page.input.toPlainText(), "ใน calc.py แก้บั๊ก")
+        voice.handle_event("final", "แก้บั๊ก add")
+        self.assertEqual(self.page.input.toPlainText(), "ใน calc.py แก้บั๊ก add")
+        self.assertIsNone(self.page.runner)
+        self.assertEqual(len(self.page.session["turns"]), 0)
+        self.assertIn("แก้ข้อความได้", self.page.hint.text())
+        self.assertFalse(self.page.mic.property("active"))
+        self.assertEqual(self.window.input.toPlainText(), "")
+
+    def test_dictation_says_when_it_was_unclear_and_the_chat_mic_goes_to_the_chat(self):
+        voice = self.window.voice
+        with patch.object(voice, "start"):
+            self.page.mic.pressed.emit()
+            voice.handle_event("begin", "")
+            voice.handle_event("final", "")
+            self.assertIn("ฟังไม่ชัด", self.page.hint.text())
+            self.window.talk.pressed.emit()
+        self.assertIsNone(voice.target)
+        voice.handle_event("begin", "")
+        voice.handle_event("final", "สวัสดี")
+        self.assertEqual(self.window.input.toPlainText(), "สวัสดี")
+        self.assertEqual(self.page.input.toPlainText(), "")
+
     def test_stopping_ends_the_run_and_a_card_that_was_waiting_does_not_stay_open(self):
         self.model(*FIX)
         self.ask("แก้บั๊ก")

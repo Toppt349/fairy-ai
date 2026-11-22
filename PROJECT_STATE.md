@@ -1,979 +1,987 @@
-# Project state
-
-Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
-
-## Code page like Claude Code (2026-11-22, Claude Code)
-
-- New nav page "เขียนโค้ด" (`fairy/code_page.py`, `fairy/code_cards.py`). It reuses `CodeAgent`, now emitting events (`thought`, `plan`, `tool`, `decision`, `result`, `note`, `ask`, `done`, `stuck`) that become cards: thoughts, plan checklist, tool cards, diff cards with inline Allow/Deny, command cards, ask cards with option buttons. Header: folder, git branch chip, mode (ask / edits / read), token use, session history, file tree toggle, undo, new session. Slash commands, `@file` mentions with a suggestion popup, changes strip and `/diff`. Sessions are saved as JSON under the app data `code/sessions` (40 kept) and rebuilt from events; unanswered asks reopen as rejected. Cloud models still need the per-folder consent.
-- Agent changes: `plan` action, Thai thoughts for Thai tasks, rule against editing a test just to pass it plus a card/report warning, edit-miss hint with closest lines, `stuck_in_a_loop` (same action + same result: nudge after the first repeat, `CodeError("stuck")` after `LOOP_STOP`=4 more), numbered tools with output previews.
-- Verified: `tests/test_code_page.py` (22) and `tests/test_coder.py` (31) pass with scripted models; screenshots at 1250×950 look right. Real model (`gemma-3-4b-it` through LM Studio, my run of `code_live.py`): it first ran the tests three times, was nudged, read `calc.py`, proposed the right edit, the approval was clicked by the script (a simulated click, not a human), and the tests passed. Earlier runs without the loop stop failed (edited the test file; looped). Full suite: only the old island hover test fails; `test_deck` layout test failed once in a full run and passes alone (order-dependent, not investigated).
-- Cloud model trial (the user's own NVIDIA key from the credential store, `nvidia/nemotron-3.5-super-vl-120b-a12b`, throwaway demo project, simulated clicks on Allow): the planted bug was fixed in 41 s in 5 clean steps (list, read code, read test, edit the code not the test, run tests: pass). A two-file task (fix `add`, add `subtract`, write its test, run all) passed in 8 steps, recovered from one missed edit by re-reading, and the report carried the test-file warning. `prism-ml/bonsai-27b` in LM Studio is a ~3 tok/s reasoning model and produced nothing in 280 s, so it is not usable here.
-- Not verified: a human clicking the real buttons, 150% scaling, a larger model on a multi-file task, the final report repeats identical run lines (cosmetic). Commands run with the user's rights; there is no OS sandbox and no stop key beyond the stop button.
-- Next exact acceptance task: the user opens the Code page on a real small project, asks for a fix, approves/denies in the cards, and checks `/undo`; then repeat on one of the user's real projects with the NVIDIA model (cloud consent dialog will appear).
-
-## First real-model presentation, and what it changed (2026-11-22, Claude Code)
-
-LM Studio was off; the local server was started with `lms server start` (still running; nothing was loaded, `gemma-3-4b-it` loaded on the first request). "ทำสไลด์เรื่องประชากรของประเทศไทย 8 หน้า สไตล์ทางการ" went through the real pipeline (real Wikipedia, real web research, real World Bank data, real model) three times.
-
-- **Speed:** 65 to 90 seconds for 8 slides with `gemma-3-4b-it` (about 8 to 12 model calls).
-- **First run (before changes):** the layout looked clean but the content was weak: slides with one bullet, a steps slide about how to calculate density (an off-topic Wikipedia hit), a one-row table, a second section slide numbered "06", and **no chart although World Bank data had been found** (the model's outline had not asked for one).
-- **Fixes:** the outline is now tidied in code (`tidy_plan`: no repeated titles, at most one section and never last, a chart added after the first slide whenever real data exists, length kept); a slide that is too thin (fewer than 3 bullets, a column with fewer than 2, fewer than 2 stats or 3 steps, a one-row table) is asked for once more with what was missing, and a table that stays one row becomes words; sections are numbered 01, 02... by order; stat values may be longer; source addresses are shown readable; line charts show value labels only for 7 points or fewer.
-- **Result:** 8 slides, a real line chart of the World Bank population series, four stat cards with numbers that match the National Statistical Office page that was read (70.3 million, 34.1 and 36.2 million by sex, 136 per sq.km), full bullet slides, no notes about removed numbers, a sources slide listing six sources with licences. Contact sheet looked at in the corporate theme. A sample file is in the project folder: `ตัวอย่าง-ประชากรไทย.pptx` (not committed).
-- **Still weak:** the model's wording is plain; no photo was found for this topic (Commons has none under a free licence for the chosen articles); the section slide in the middle adds little; facts are only as good as the pages found (it quoted the NSO page correctly). **Nobody has opened the file in PowerPoint yet.**
-
-## PowerPoint presentations made by Fairy (2026-11-22, Claude Code)
-
-The user asked Fairy to make PowerPoint presentations: designed nicely, laid out well, in any style the user names, researched from sources that really allow it and matching the topic, with a question back when it does not know. Permission to install `python-pptx` was taken from "ทำให้หน่อย" after it was asked about.
-
-**How to use.** Say "ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ" (or "make a presentation about …"). The count, the style and English can be said in the request; if no topic is given Fairy asks, with buttons, and the answer carries on with the same request. The chat then shows one picture of every slide, the title, the theme, honest notes, and three links: open, save as… (a save dialog; nothing is written outside the app's own data folder until then) and show folder. Afterwards: "เปลี่ยนธีมเป็นแนวมินิมอล" (done without the model), "เพิ่มสไลด์สรุป", "สไลด์ 3 ให้สั้นลง" (the model edits the deck JSON). Settings, "สไลด์นำเสนอ": default theme, default number of slides, whether to add pictures.
-
-**Design** (`deck_model.py`, `deck_layout.py`, `deck_preview.py`, `deck_pptx.py`): 7 themes (aurora dark tech, clean, corporate navy and gold, sunset, forest, mono, candy) and 12 layouts (title, section, bullets, two columns, compare with a VS badge, stats cards, chart, table, quote, steps, closing, sources). A layout is a list of plain shapes on a 1280 x 720 slide; the same list is drawn for the preview (QPainter) and written to the file, so they agree. Text size is chosen by measuring the text (Thai wrapped at word breaks), so nothing overflows; long text shrinks and extra bullets are cut. The file has real text boxes in Leelawadee UI with Thai language marks, native PowerPoint charts (bar, line, area, pie, donut, editable data), tables, pictures cropped to fit with their credit, speaker notes, a gradient background, 16:9.
-
-**Research and honesty** (`deck_sources.py`, `deck_agent.py`): only when the user allowed web search. Sources: the ordinary web research (public pages, `robots.txt` obeyed), Wikipedia (CC BY-SA), Wikimedia Commons pictures **only under free licences** (CC BY, BY-SA, CC0, public domain; non-commercial, no-derivatives and non-free are refused) with author and licence as the credit, World Bank Open Data (CC BY 4.0) for charts when the request names a country and a measure, OpenAlex (CC0) for research topics. A last "sources" slide lists what was used with its licence. The model is asked in small steps (search terms, outline, one slide at a time) so a small model keeps to the form. **Numbers must come from the evidence or from the user's own words**: a stat, chart or table whose numbers are not found there is turned into words or dropped (the slide is reported), and a chart on real data is built from that data, never from the model's numbers. With the web off, the deck says it comes from the model's knowledge and should be checked, and has no charts.
-
-**Found and fixed on the way.** Wikimedia answers 403 to httpx (apparently its header style) but 200 to `urllib`, so Wikimedia is read with the standard library, under the same limits (HTTPS, a short host list, no redirects, a size cap, run in a thread). This also repairs the existing Wikipedia fallback of the chat's web research, which would have failed in real use. Qt wrapped Thai text wrongly in slides until word breaks were added (a middle part of a sentence vanished).
-
-**Verified.** `tests/test_deck.py` (40 tests) and 7 window tests: cleaning and layout fixing of a model's slides; every layout in every theme stays on the slide and its text inside its box; long Thai shrinks; pictures, credits, footers and the sources slide; every slide drawn; the file written and read back (slide count, charts, tables, pictures, notes, 16:9, Thai font, the app's own .pptx reader, every theme, every chart kind with missing numbers); licence, host, size and type checks for pictures with mocked servers; World Bank and OpenAlex parsing with a mock; failure of one source does not stop the others; the safe use of deck ids as folder names; keeping only the newest 30; the agent end to end with a scripted model (evidence reaches each slide's request, real data in the chart, an invented number removed, picture on the cover, sources, notes, a slide the model could not write, an unreadable plan, theme change without the model, an edit by the model that keeps pictures); topic, count, style and language found in the request; the whole path in the real window (background work with a stop button, the stored reply, the picture in the chat, open / save / folder links with patched dialogs, cancel writes nothing, bad links do nothing, default style mentioned, a topic asked for and the answer carried on, an online model asked first, a failure leaves the chat usable, settings saved). Real Wikipedia (Thai), World Bank data and a public-domain Commons picture were fetched once for real. The chat view and slide contact sheets (dark, clean, sunset) were looked at.
-- **Not verified.** **No real model has driven the whole thing**: LM Studio was switched off after the first checks, so the quality of a 4B model's outline and slides, how often it breaks the JSON and how long a deck takes are unknown (about ten model calls; expect a few minutes locally). **No PowerPoint, Google Slides or LibreOffice was available**: the file was checked by python-pptx, the app's own reader and the preview only, so how it looks and whether PowerPoint opens it without a repair prompt is unconfirmed. Fonts: Leelawadee UI is on Windows; other systems substitute and may shift text. Wikipedia search sometimes picks a poor article for a topic; the model's search terms help. The World Bank API was slow on this network (14 s limit). Pictures are limited to Wikimedia; there is no image generation. The stop button works (it ends the background request) but was only tested by the window test of the cancel path, not while a real model was writing.
-
-**Next acceptance task:** with LM Studio on, say "ทำสไลด์เรื่องประชากรของประเทศไทย 8 หน้า สไตล์ทางการ", watch how long it takes, open the file in PowerPoint (or save and open it elsewhere), and note: layout problems, text that does not fit, wrong facts, whether the numbers match the sources slide, and whether the chart can be edited. Then try a larger model.
-
-## Real-model trial of formatting, charts, memory and the companion (2026-11-22, Claude Code)
-
-First run of this session's features against **LM Studio with `gemma-3-4b-it`** (text; it also read a picture). Everything below was run through the real app code, not stand-ins; the screenshots were looked at.
-
-**What worked**
-- **Tables** (asked "แบบตาราง"): a real Markdown table every time (6 of 6 runs), rendered with the tinted header and stripes. The *content* of the table is the model's guess (it invented VRAM sizes), as expected from a 4B model.
-- **Charts and diagrams, first attempt with the instruction text alone: about half.** Bar 1 of 2, pie 0 of 2 (it made a table), line 2 of 2, flow 0 of 2, and once it invented a GPU temperature ("ทำกราฟอุณหภูมิ GPU ของฉัน" with no data). Findings and fixes:
-  - A short reminder appended to the end of the message the model sees (never stored, only when the words say กราฟ/แผนภูมิ/chart/graph or แผนผัง/ผังงาน/diagram: `persona.drawing_hint`) raised it to **9 of 9** for bar, pie and line, 3 of 3 without inventing numbers when no data was given, and 3 of 3 tables still fine.
-  - The chart reader now also accepts the shapes the model really wrote: one series per pie slice, `items`/`slices`/`rows` lists, `amount`/`y` keys. A flow written as a numbered list (with links) is read as steps in order, with each step cut to 38 characters.
-  - The chart instructions were shortened and the call-out box instruction removed (the model used `[!TIP]` in the middle of sentences, which never renders as a box); the renderer still supports boxes.
-  - End to end in the app: the bar chart and an 11-step flow were drawn from the real replies.
-- **Memory learning** on four personal messages and one question: it kept "ชื่อท็อป", "นักพัฒนาซอฟต์แวร์", "กำลังทำโปรเจกต์ Fairy" (importance 5), "ชอบส้มตำปูปลาร้า", "ฟัง The Weeknd ตอนทำงาน" in sensible categories, learned nothing from the question, and showed the notice. The Memory page and brain showed them.
-- **Companion:** with a picture (a snapshot of the Fairy window, not the user's real screen) it said, in character, that the user seemed to be busy with sales data, which was what was on that window, so the 4B model reads pictures well enough; without a picture it started a chat using something it remembered. Both were short and in Thai.
-
-**A real gap found and closed.** Given "ผมเป็นโรคภูมิแพ้ และเงินเดือน 50000 แต่ชอบกินกาแฟดำ" the model reworded the sensitive facts ("มีอาการแพ้บางอย่าง", "รายได้ประมาณห้าหมื่นบาทต่อเดือน") and the filter on its answer let them through, and it also returned a password it was told. Now a message that touches secrets, health, money, legal matters, religion, politics or intimate life is **never sent for learning at all** (`worth_learning`), the word list is wider, and the answer filter stays as a second line. Cost of this: a message that mixes a harmless fact with a sensitive one teaches nothing; the user can say "จำไว้ว่า …".
-
-**Still open**
-- Each message costs about **1,700 to 2,200 input tokens** on this model (the persona and the memory block); the formatting rules added to the persona this session are part of that. A small local GPU feels it; trimming the persona is a worthwhile next step.
-- The 4B model sometimes asks a question back ("ASK:") instead of drawing, even when numbers were given.
-- Category choice by the model and by keywords is imperfect (a trip plan was filed under "projects").
-- Not tried: a vision-capable model on the user's real screen, reading aloud of a remark, music with a real player playing, the bigger models in LM Studio (`google/gemma-4-e4b`, `prism-ml/bonsai-27b`).
-
-## A fuller memory with categories, careful learning and a 3D brain (2026-11-22, Claude Code)
-
-The user asked for a memory that can keep everything in every category, recalls the right thing for each situation after careful filtering, and a page showing how memories connect as a 3D model brain. Answers given: Fairy may learn from chats by itself with careful filtering and a notice every time; screen content is **not** stored (the companion answers on the spot).
-
-**Memory model**
-- 12 categories (about you, likes, work & study, projects, tech & setup, habits, people & pets, goals & plans, events, feelings & chats, health, other). A new memory gets its category from its words (`memory.classify`, specific kinds win ties) and the user can change it in the list. New columns `category`, `importance` (1 to 5), `uses`, `last_used` are added to old databases without losing anything; capacity rose from 200 to 600. `store.memories()` keeps its old four-field shape; `store.memory_items()` returns the full `Memory` rows.
-- **Recall by situation** (`memory.recall`): when everything fits the model gets everything; when it must choose, each memory is scored by relevance to the message, a bonus when its category matches the situation (code, food and music, people, dates, feelings, goals...), a bonus for "about you" facts, importance, freshness and how often it was useful; only then are `uses`/`last_used` updated. The companion uses the same recall.
-
-**Careful learning** (`memory.worth_learning`, `LEARN_SYSTEM`, `accept`, `MainWindow.learn_from_turn`)
-1. After a finished ordinary chat reply, a cheap check asks whether the user's message says something about themselves (first person plus a signal word, 12 to 800 characters, not a code command). Questions, requests and commands never reach the model.
-2. If so, one short extra request goes to the same model (counted under the usage kind "เรียนรู้ความจำ"): pick at most 3 lasting facts, as JSON. Memories already known are shown to a local model so it can skip them, and to an online model only if the user allowed memories online.
-3. Whatever comes back is filtered again by code: not secret (passwords, keys, card numbers, OTP...), not sensitive (health, money, ID numbers, addresses, religion, politics, intimate life), 6 to 140 characters, not already known or a near copy, valid category and importance.
-4. **Every time something is kept** the user is told on the island and under the reply ("จำไว้แล้ว: …") with a delete button; the Memory page tags it "เรียนรู้เอง". A switch on the Memory page turns learning off. Nothing about the screen is learned.
-
-**The Memory page** has the new learning switch, category chips with counts that filter both the list and the brain, a category chooser on each row, and "used N times" notes.
-
-**The brain** (`fairy/memory_graph.py`, `fairy/brain_view.py`): two hemispheres, a cerebellum and a stem drawn as a grid and a dusting of points, with each memory a glowing point placed where its category lives (goals and work at the front, events at the back, likes on the left, people on the right, tech on top, habits low, feelings deep), the same place every time. Lines join related memories (shared words by character pairs, shared Latin words, the same category, saved the same day; at most three from each point, none weaker than 0.2). Drag to turn, scroll to zoom, click a point to see its links highlighted with lights running along them, Left/Right keys step through points, Escape lets go; it turns slowly by itself unless reduced motion is on. It is hand-drawn 3D (rotation, perspective, depth sorting) with QPainter, no GPU library. Selecting a point shows its text, category, importance, links and date under the brain.
-
-- **Verified.** `tests/test_memory_brain.py` (28 tests: categories, the first filter, answer parsing, the keep rules, recall by situation and score, migration of an old database, the brain's places and links, hit-testing, click, drag, wheel, keys, accessibility description, filter, animation only while shown, 399 memories) and 6 window tests (a full learn-notify-undo round, none from questions or when switched off or from commands, no repeats and the known list shown to a local model, not shown to an online one, recall by situation and counting only when it chose, the page's chips, rows, brain and switch). Screenshots of the page and the brain were looked at.
-- **Not verified.** No real model has picked memories: whether `gemma-3-4b-it` returns valid JSON, how good its choices are, how often it over- or under-remembers, and the extra time and tokens of one more request per personal message on a small local GPU are unknown (the first filter keeps most messages from triggering it). The category rules are keyword based and Thai-first, so some memories will land in "other" or the wrong category until the user moves them. The brain's look at 150% scaling, with many hundreds of points on a weak PC, and its use with Narrator beyond the description and Left/Right keys were not checked. The links are a text-overlap measure, not meaning, so related memories with different words will not be joined.
-
-**Next acceptance task:** with LM Studio, say a few personal facts over several messages ("ฉันทำงานเป็น…", "ฉันชอบ…", "แมวฉันชื่อ…"), look at what was remembered and announced, delete a wrong one, then ask for a recommendation and see whether the right memories come back; then open the Memory page and judge whether the brain is useful.
-
-## Companion mode: Fairy starts a chat by itself (2026-11-22, Claude Code)
-
-The user asked for a setting for "every how many minutes or seconds" at which Fairy talks to them, can look at the screen to see what they are doing, and speaks to the situation in the character they set; they also said it may chat about other things to cure loneliness. Answers given: show the text on the island and speak it aloud; online models and sending the screen picture to them are allowed; "keep and show it" was not asked of screen content (nothing about the screen is kept).
-
-- **Settings, "ชวนคุย"** (off by default): a switch; "every N seconds or minutes" (20 seconds to 2 hours, the unit converts the number); look at the screen sometimes; also say it aloud; allow an online model and send it the screen picture in this mode (on, as the user allowed); stay quiet when an app is full screen and when the user is away; a "try it now" button that runs one turn with the saved settings.
-- **How a turn goes** (`fairy/companion.py`): the timer fires at the interval with ±15% give. Fairy stays quiet if: the mode is off, no model, a reply or screen task is running, the microphone is listening, transcribing or speaking, no keyboard or mouse for 10 minutes, an app covers a whole screen (when the quiet switch is on), or the model is online and not allowed. Otherwise, about 65% of the time (always when "try it now") it hides its own windows for 0.22 s, takes a picture of the screen under the mouse, reduces it in memory (JPEG, 1280 px) and sends it with the request; the rest of the time it chats about something else (how the day is going, what the user likes from memory, the time of day, the music playing). The request carries the persona, the memory the user chose, the last four messages of the open chat, the last six remarks (so it does not repeat itself) and an instruction to say one or two short Thai sentences in character, to not read private text or numbers from the screen, and to answer `SKIP` when there is nothing worth saying. `SKIP`, an empty answer or a failure shows nothing and tries again at the next time.
-- **What the user sees:** the remark is saved in the open chat as a message from Fairy (a new chat titled "ชวนคุย · …" if none is open), is shown in the island's reply card unless the user is typing there, is read aloud when both the companion's voice switch and "read replies aloud" are on (otherwise the soft reply chime plays), and its tokens are counted under the usage kind "ชวนคุย". Answering it in the chat or the island carries on from it.
-- **Chat history fixes this needed:** a chat can now start with, or hold, several messages from Fairy. `chat_context` keeps what Fairy said first and two remarks in a row (and still drops a reply whose question was cut away), and the provider joins same-side neighbours and adds a short opening user line so that every chat template (including Gemma's, which rejects non-alternating roles) accepts it.
-- **Verified.** `tests/test_companion.py` (17 tests: interval limits and conversion, the ±15% variation, every reason to stay quiet, the Windows idle and full-screen calls, the instructions with and without a picture, music, time of day, earlier remarks, which answers are kept, the turn shape sent to models, storage) and window tests (a remark is requested with no picture, kept in a new chat and shown on the island; with the screen a real JPEG goes with the request, the windows come back and the capture flag clears; SKIP and a failure change nothing and the timer keeps running; busy, off, and online-not-allowed stay quiet while "try it now" still works; the timer follows the settings; speaking only when both switches allow; an island draft is not interrupted; the reply to a remark has the remark as context in a valid order; the Settings controls save and convert) plus two `chat_context` tests. The settings page was captured and looked right.
-- **Not verified.** No real model has written a remark: how in character, how short, how well it reads a real screen, how often it chooses SKIP and whether a small local model such as `gemma-3-4b-it` copes with a picture are unknown. The real foreground-window and idle checks ran only as calls (their values on the user's PC were not compared with what the user sees). Reading aloud used the stand-in voice start, not real speech. How it feels at short intervals (for example every 30 seconds) is a judgement for the user; the shortest allowed is 20 seconds. The screen picture goes to an online model without a per-run question, because the user allowed it in advance; turning off the switch in Settings brings the old behaviour back for this mode.
-
-**Next acceptance task:** with LM Studio and a vision model (and, if wished, an authorized online model), set 30 seconds, press "try it now" a few times while working in different apps, and note whether the remarks fit the screen and the persona, whether SKIP is too frequent, and whether it ever mentions private content.
-
-## 2.5D loading animations and music on the Dynamic Island (2026-11-22, Claude Code)
-
-The user asked for a new, beautiful 2.5D look for "thinking" and "working", and an animation while music plays in Spotify, YouTube or other apps. Answers given: install the Windows media package; GitHub examples may be used.
-
-- **`fairy/loader25d.py`** draws isometric blocks with QPainter (lit top, lighter left side, darker right side, a soft shadow that shrinks as a block rises): **thinking** is three blocks that rise and fall in a wave; **working** (streaming, web search, screen control) is a 2 by 2 floor whose blocks lift in turn around the square; **music** is five pillars dancing, resting low and still when the music is paused. The picture is a pure function of time, loops without a jump, and is a fixed calm frame when reduced motion is on. The header slot grew from 36x24 to 44x30; the microphone's four level bars are unchanged.
-- **Music** (`fairy/media_session.py`): every 2 seconds a background thread asks Windows (System Media Transport Controls, the same source as the volume pop-up) for the title, artist, app and playing/paused. A playing track wins over paused ones. The island shows the pillars and "♪ Title — Artist" in a slightly wider pill while idle; Fairy's own work (thinking, working, listening) takes the place of the music and it comes back afterwards. Nothing is recorded and nothing is sent; a switch in Settings, Island ("แสดงแอนิเมชันและชื่อเพลงบน Island…", on by default) stops the reading.
-- **Installed with the user's permission:** `winrt-Windows.Media.Control` (MIT, the same PyWinRT project as the OCR parts), the optional extra `pip install -e .[music]`.
-- Fixed on the way: the text on the pill was cut to a width that counted the widening twice when the pill was already wide; it now counts it once, so a long Thai title ends with "…" before it reaches the eye or the animation.
-- **Verified.** `tests/test_music.py` (12 tests: every picture draws inside its box in both themes, same time same picture, loops, lit top and darker sides, paused music is still, track and app names, which track wins, the watcher announces only changes and survives a failure, the real Windows call returns a track or nothing) and two window tests (the island's mode, text, visibility and timer through music, pause, thinking, working, reduced motion and the setting off; the Settings switch starts and stops the reading). Frames were drawn and looked at in both themes, and the real island was captured with the thinking, working and music states (also with a long Thai title).
-- **Not verified.** Music was checked only against this PC's real Windows API (a paused Chrome tab was listed) and scripted readings; no Spotify or YouTube was playing while testing, so the playing state with a real app is unchecked. The dancing is not driven by the real sound (it is a lively pattern while the player says "playing"). Album art and play/pause buttons were not built. The look on the user's own screen, at 150% scaling and with Narrator, is unchecked.
-
-## Charts, flow diagrams and call-out boxes in replies (2026-11-22, Claude Code)
-
-The user asked for graphs and "other things" that suit the situation, in the chat that already looks like ChatGPT.
-
-- **What a reply can now contain** (`fairy/charts.py`, `fairy/rich_text.py`): a bar, line, area, pie or donut **chart** (a fenced block ```chart with JSON: type, title, unit, labels, series; pie and donut also take `values`), a **flow diagram** (a block ```flow with lines such as `A -> B -> C`; shared names join paths; long chains go down the page), and **call-out boxes** (a quote that starts with `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` or `[!CAUTION]` gets a coloured box, icon and Thai label). Task lists (`- [ ]`) already show as check boxes. They are drawn with Qt itself in the colours of the current theme, with no new package and no network; nothing in a block is run.
-- **Checking.** A block is read as JSON or plain lines and limited (40 labels, 6 series, 10 pie slices after grouping the rest, 16 flow steps); numbers may be written as "1,200" or "35%"; missing numbers are skipped. A block that cannot be read stays an ordinary code block so the user sees what the model wrote. While a reply is still arriving, a block that is not finished shows "กำลังวาดภาพ…", and a flow is drawn as far as it has come.
-- **In the chat and on the island.** Pictures are drawn at the width of the message and the screen's pixel density, drawn again when the window is resized, cached while a reply is laid out many times, and rebuilt whenever a conversation is reopened (the stored reply keeps the block). Copying a message gives each chart as words ("กราฟแท่ง: ยอดขาย (บาท) — ม.ค. 100, …"). The island's finished reply draws them too.
-- **The model is told how only when it helps.** The instructions for chart, flow and call-out blocks (`persona.DRAWINGS`, about 800 characters) are added only when the message mentions a graph, chart, diagram, flow, comparison, proportion, trend or steps (`wants_drawing`), so ordinary chat does not pay for them in tokens.
-- **Reading aloud** skips a chart block and the `[!TIP]` marks.
-- Fixed on the way: re-laying out a message while it was being resized could replace the document half way; it now waits.
-- **Verified.** `tests/test_charts.py` (21 tests: every chart kind and alias, shortcut forms, number checks, refused blocks, pie grouping, words for a chart, drawing in both themes at several widths and with awkward data such as all zero, negative, huge, 40 long labels and six series, flow parsing and loops, adjacent blocks become separate pictures in order, unreadable blocks stay code, the waiting note, Thai word breaks never reach the data, call-out boxes, redraw on resize and copy as words, guidance only when asked, not read aloud) and three window tests (a chart appears while the reply is still streaming and again after reopening the chat; the guidance is sent only for a message that asks for it; the island reply). Real screenshots of the app window with a bar, line, donut, flow, two call-outs and a task list were checked in dark theme (the rendered table and code were checked in light theme earlier).
-- **Not verified.** No real model has produced these blocks: whether `gemma-3-4b-it` writes valid chart JSON, keeps to real numbers rather than inventing them, or over-uses charts is unknown, and the instruction text may need tuning. Charts were not checked in the light theme or at 150% scaling, only the island's unit test (not its look) covers the island, and a chart is a picture: it cannot be selected, and a screen reader hears only the message text around it (the data is available through copy).
-
-**Not built** (judged less useful now): scatter plots, stacked or horizontal bars, secondary axes, Mermaid, maths formulas, image generation, a "copy code" button, and charts the user can click. Say if one is needed.
-
-**Next acceptance task:** with a real model ask "ทำกราฟเปรียบเทียบ …" with numbers you give, and "อธิบายขั้นตอน … เป็นแผนผัง"; look at the result in both themes and at 150% scaling, and tune `DRAWINGS` if the JSON is wrong or charts appear when not wanted.
-
-## Chat replies laid out like a finished page (2026-11-22, Claude Code)
-
-The user asked for the big chat window to arrange a reply more beautifully while it speaks, with a real table where a table fits, in the manner of ChatGPT.
-
-- **Formatted while it arrives.** The reply used to be plain text until it finished. Now every update (about 45 ms, slower when the text is long, up to 400 ms, so typing stays smooth) re-lays out the whole reply as Markdown, so headings, lists, code and tables appear as they are written. A table shows as a table once its separator line has arrived.
-- **`fairy/rich_text.py` (`polish`)** restyles the document Qt builds from Markdown, with the palette of the current theme (checked dark and light): tables with soft lines, 8 px padding, a tinted bold header, striped rows and full width; headings with room above (the two largest in the accent colour); fenced code on a darker card in Cascadia Mono / Consolas with the Thai text falling back to a Thai font at a readable size; `inline code` on a soft chip; quotes on a tinted bar; paragraph and list spacing. The island's finished reply uses it too.
-- **The model is asked to format** (`persona.FORMATTING`): headings, numbered steps, bullets, bold for key words, code blocks with a language, and a Markdown table when comparing several things across several aspects or when the data is rows and columns; plain sentences for short or chatty answers and for anything that will be read aloud.
-- **Reading aloud** (`thai_speech.prepare`): a table row is read as a list ("โมเดล, ขนาด."), the line under a header and horizontal rules are not read, no "|" or "---" is spoken.
-- Also fixed: a new syntax highlighter was created on every redraw of a message with code; there is now one per message.
-- **Verified.** `tests/test_rich_text.py` (6 tests: table lines, header, stripes, restyling twice without piling up, heading/code/quote/inline styling, text unchanged, no extra highlighters, speech of tables) and a window test that streams a table in two parts and finds a real table in the message before the reply finishes. A real screenshot of the app window was taken in dark and light themes with a sample reply (table, headings, lists, quote, Python and Thai code, rule) and looked right. Cost measured: laying out and restyling a 12 000-character reply takes about 36 ms.
-- **Not verified.** No real model was asked to produce tables: how often `gemma-3-4b-it` actually writes good Markdown tables, and whether it over-formats short answers, is unknown. Qt's Markdown has no "copy code" button, no per-column alignment control and draws horizontal rules in a fixed colour. A very wide table is squeezed to the width of the chat (text wraps in cells) and does not scroll sideways. Only the main chat window and the island reply were checked; the 150% display scaling was not.
-
-**Next acceptance task:** with a real model, ask for "เปรียบเทียบ … เป็นตาราง" and "อธิบายขั้นตอน …" and look at the result at 100% and 150% scaling; adjust `FORMATTING` if the model formats short answers too much.
-
-## Coding mode, like Claude Code (2026-11-22, Claude Code)
-
-The user asked for a Claude-Code-style coding mode, usable on Fairy's own project and on any other folder, with a local or an online model. Stages 1 to 3 of the roadmap plan are built: read and explain, edits with an approved diff, and tests and commands with approval. Stage 4 (iterating until tests pass) works through the same loop but only as far as the model is able.
-
-**How to use**
-- Type `โค้ด: …` or `code: …` in the chat or on the Island, for example `โค้ด: อธิบายว่า window.py ทำอะไร` or `โค้ด: แก้บั๊กให้เทสต์ผ่าน`. The first time Fairy asks for the project folder; the choice is saved and can be changed in Settings, "เขียนโค้ด". `โค้ด: ย้อนกลับ` (or `code: undo`) restores the last changed file.
-- A question Fairy asks mid-task (with buttons) carries on with the same task when answered.
-
-**What it does** (`fairy/coder.py`, `fairy/code_tools.py`, `fairy/code_ui.py`)
-- One JSON action per model turn: list, read, search, edit, write, run, ask, done, stuck (the same provider-agnostic style as the screen agent, so any chat model can try it). 25 steps and 15 minutes at most; history is trimmed to the task plus the last 14 messages; a model that does not answer in the format three times in a row stops the run.
-- **Sandbox.** Paths are resolved inside the chosen folder only (`..`, drives, UNC and `~` are refused, links are followed before the check, though that is not tested). Secret files (`.env*`, `*.pem`, `id_rsa`, `secrets.*`, `passwords.*`, key files) can be neither read, listed, searched nor written, but code that is merely named `credentials.py` or `tokens.py` is fine. `.git` and dependency/build folders cannot be written. Files over 400 KB and binary files are not read; reads are limited to 250 lines.
-- **Changes.** `edit` replaces text that appears exactly once; `write` creates or replaces a file. Every change shows a coloured diff in an always-on-top dialog whose default button is "ไม่อนุญาต"; nothing is written before "อนุญาต". Old copies go to a checkpoint folder outside the project (`<app data>/code/checkpoints`) and CRLF/BOM are kept. Files cannot be deleted.
-- **Commands.** Run without a shell (so `&&`, pipes and redirects are only arguments), in the project folder, 120 s limit, secret-looking environment variables removed, output trimmed to 8000 characters. Plain tests and checks (unittest, pytest, ruff, read-only git, npm/cargo/go/dotnet test) run without asking; any other command shows the exact command and needs "อนุญาต"; formatting disks, `shutdown`, `rm -rf`, `rd /s`, `del /s`, registry deletes and the like are refused outright and never asked about. The project's own `.venv` is used for Python when there is one.
-- **Cloud.** With an online model Fairy first asks, once per folder per run, before any file content can be sent; no means nothing is read. A local model keeps everything on the PC. Tokens are counted under the usage kind "เขียนโค้ด".
-- **The report is Fairy's, not the model's:** the closing message lists the files really changed (+added −removed), changes the user refused, and each command with pass/fail by exit code, so "all tests pass" from a model is never believed.
-
-**Verified (controlled)** — `tests/test_code_tools.py` (13 tests: sandbox and secret rules, limits, edit uniqueness, CRLF/BOM, checkpoint and undo, safe/refused/asked commands, no shell, environment stripping, timeout, truncation, with real subprocesses) and `tests/test_coder.py` (17 tests with a scripted model: read-only answer, approved edit then a real unittest run, failed command is reported as failed, rejected change, unapproved command not run, refused command never asked, secret and outside paths refused, bad replies, step limit, stuck, ask and no-ask, history shape, new file, undo). Window tests (6) drive the real chat with a scripted model and a stand-in approval dialog: the file is unchanged while the dialog is open, changes after "allow", restored by undo, untouched after "deny", the cloud consent is asked and a "no" reads nothing, no folder chosen stops cleanly, Settings saves the folder, and the real dialog defaults to "don't allow". Found and fixed by these tests: the status text key was doubled and would have raised on the first step.
-
-**Not verified**
-- No real model has driven it. How well a model such as `gemma-3-4b-it` follows the JSON format, picks `old` text that matches exactly, and fixes a failing test is **unknown**; small local models are expected to be weak at multi-file work, so try a larger or online model first.
-- The approval dialog was shown only offscreen with stand-ins for the click; look and wording on the real desktop are unchecked. There is no stop key like the screen agent's yet.
-- Commands run in the user's session with the user's rights; the allow list and the approval are the protection, not an operating-system sandbox. A command the user allows can do whatever the program can.
-
-**Next acceptance task:** with LM Studio open (or with an authorized online key), ask `โค้ด: อธิบายโปรเจกต์นี้` on a small project folder, then `โค้ด: แก้ …` for a failing unit test, and record whether the model finishes, how many steps it needs, and whether the diffs are sensible.
-
-## Search that answers briefly, and translating the screen over itself (2026-11-22, Claude Code)
-
-The user asked for two things and allowed the use of anything from GitHub: better web search with short answers and no source links shown, and "translate this page" drawn over the original text.
-
-**Web search**
-- **Better queries** (`research.plain_query`, `search_queries`): politeness and filler are taken off the question ("ช่วยค้นหาข้อมูลเรื่อง … หน่อยนะคะ", "please search for …") without damaging words that merely start like a filler (หาดใหญ่, ช่วยเหลือ). A Thai question about a product also searches its English name with the model number kept (`RTX 5090 2026`), and a recent-news question adds the year. Up to three searches, the same engines as before.
-- **Short answers**: the instructions given with the evidence now ask for the direct answer in the first sentence, then at most three short sentences or bullets, about 80 words, no mention of websites, no citation numbers, no links, one short sentence when sources disagree or support is thin. If a model still writes `[1]` or a link, a streaming filter and a final cleaner remove them (a mark split across pieces is handled; `[1, 2]` and Markdown or bare links go too).
-- **Sources hidden by default**: the list under an answer and on the island is now a setting (Settings, web: "แสดงลิงก์แหล่งข้อมูลใต้คำตอบ", off by default). The sources are still **saved with each answer**, as the project requires; turning the setting on lists them, also for old answers.
-- Tests: query rules (filler, place names, English variant, year, deep), the citation filter and cleaner, the new instruction text, the window test for hidden and shown sources and the cleaned stored answer. Not run live: no real model or real search was tried with the new wording, so how short and how accurate the answers are on real pages is unmeasured.
-
-**Translating the screen over itself**
-- Say "ช่วยแปลภาษาหน้านี้หน่อย", "แปลหน้านี้เป็นไทย", "translate this page to Japanese" (a language other than Thai can be named; tone marks may be missing). Fairy hides its own windows, takes a picture of the screen under the mouse, **reads every line of text with the OCR built into Windows** (no model, no network, 0.1 to 0.5 s), has the chosen model translate the lines (numbered lines in, numbered lines out, in batches of 18, one more try for lines the model dropped, at most 90 lines from the top), and then lays a window over the screen that fills each line's box with the colour around it and writes the translation in the colour of the old letters, so light text on a dark header stays light, links stay blue and a blue button stays blue. The overlay lets every click and key through; a bar at the top of the screen has "ต้นฉบับ" (see what is underneath) and "ปิดคำแปล", and it closes itself after three minutes. The chat records the request and what Fairy did, with no model reply.
-- Messages about one piece of text ("แปลข้อความนี้หน่อย") are not screen translations: they take the look-at-the-screen route and the model answers in the chat. The switch in Settings ("ให้ Fairy แปลข้อความบนหน้าจอทับของเดิมเมื่อฉันสั่ง") is on by default. With an **online model** Fairy asks once per run before the screen's text is sent, and does nothing if refused; with a local model nothing leaves the PC. Translation tokens count on the Usage page as "แปลหน้าจอ".
-- **Installed with the user's permission** (the user said anything from GitHub may be used): `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging` and `winrt-Windows.Globalization`, 8.9 KB, 22 KB and 20 KB, from the PyWinRT project, MIT, which the app already uses. They are the optional extra `pip install -e .[translate]`. They only give Python access to Windows' own OCR.
-- **Verified, controlled and real.** Real Windows OCR on a generated page read all five lines exactly with correct boxes (e.g. x 40, y 31, width 397 for the header). Window tests drive the whole path with a stand-in model: the overlay is up with the translated boxes, the model was asked with the translation instructions and the usage kind, the chat has the request and the done message, consent is asked and refusing sends nothing, the switch turns it off, a blank page says why and the model is not asked. Overlay tests: sampled background and ink colours, every old text box fully covered and nothing painted elsewhere, text fitted or wrapped to its space, flags (transparent to input, no focus for the bar). On the user's real screen (1920×1080) the grab, OCR and painting ran: 211 lines in 0.46 s, painting 200 boxes in 0.05 s. Only counts were printed; the screen's content was not looked at.
-- **Limits.** The overlay is a snapshot: if the page scrolls or changes it no longer matches, so it must be closed and asked for again. **Windows here has OCR for English only**, so English to Thai (or another language) works, and translating into English from Thai or Japanese needs that language's OCR pack from Windows Settings (Language and region, install Optical character recognition); Fairy says so. Small local models may drop or garble lines and are slow on a full screen; the cap of 90 lines is a guess. Over a gradient or photo a flat patch of the sampled colour can show, and a translation longer than its original may run past its box when nothing is beside it. Text in images, video and games is not read well. No real model has translated a real screen, so translation quality is unmeasured. Fairy must be restarted.
-
-## A better Thai reading voice, and a plan for a Fairy-like voice (2026-11-22, Claude Code)
-
-**What was found.** The old project `D:\FAIRY` keeps the same Thai voice Fairy already uses: Meta MMS-TTS Thai, fine-tuned by VIZINTZOR (FEMALEV2), converted to ONNX by `tranhuyluyen`, pinned to the same revision (`3f78c56…`), licence CC BY-NC 4.0 (personal, non-commercial use; credited in `THIRD_PARTY_NOTICES.md`). Windows here has only English voices (David, Zira, Mark). So the gain is not a new model file but how the text is prepared and read, which the old project did better.
-
-**What was changed (the quality step)**
-- `fairy/thai_speech.py` rewrites a reply the way a person would read it before it reaches the voice: numbers as Thai words (2026 → สองพันยี่สิบหก, 35,500, decimals, clock times, phone numbers digit by digit, Thai digits, percent and money signs), about 90 common English words and tech terms as their Thai reading (GPU, Chrome, API, Fairy → แฟรี่ …), unknown short acronyms spelled by letter, markdown, links, code blocks and emoji removed. This matters because the model only knows the digits 0, 1, 2 and 4 and silently skipped everything else: on a sample sentence the old path produced **4.5 s of speech for text that takes 9.0 s to say**, losing the time, the price and the English terms.
-- The reply is cut into pieces of at most 90 characters at sentence ends and spaces, never in front of a tone mark, with a pause after each by its punctuation (full stop 0.28 s, question 0.30, newline 0.34, comma 0.12). One audio stream is kept open for the whole reply instead of one per fragment.
-- The local Thai voice now comes first for Thai text (Windows' Thai voice only if the model is absent); English runs go to the Windows English voice, and are skipped rather than stopping the reading when no English voice exists. The model is loaded once and given back after 30 s of silence. It is found in the Hugging Face cache, else in `D:\FAIRY\assets\tts-th-female` (or the folder in `FAIRY_THAI_VOICE`). Output is lifted by a fixed gain of 1.3 (the model's own peak is about 0.5).
-- **Styles** (Voice options, "สไตล์เสียงอ่านคำตอบ"): natural; **Fairy, calm and measured** (a steadier model setting, 8% slower, pauses stretched 25%); bright (5% quicker, pauses shorter). The style travels with each message to the voice process.
-
-**Measured, on this PC with the real model** (CPU only): model load 1.5 s; synthesis runs at about 0.3 of real time (a 9 s sentence takes about 2.9 s), so reading can start within about a second and keeps ahead of playback; style lengths 9.0 s natural, 9.8 s calm, 8.7 s bright for the same sentence; no NaN, peak 0.5 to 0.74 after gain, RMS about 0.11. Three demo files were produced for listening. **Nobody has listened to them in this session**, so how natural the voice sounds, and whether "calm" sounds like Fairy, is for the user to judge.
-
-**Speaking speed (2026-11-22, follow-up).** Voice options now also has "ความเร็วในการพูด": 70%, 85%, 100%, 120% and 150% (default 100%). The speed divides the voice model's length scale (so it is combined with the chosen style), shortens the pauses in step, and is sent to the Windows English voice as its speaking rate; values outside 0.5 to 2.0 or damaged settings fall back safely. Measured with the real model on one sentence: 10.45 s at 70%, 8.66 s at 85%, 7.68 s at 100%, 6.61 s at 120%, 5.27 s at 150% including pauses. Not listened to: how clear very fast or very slow speech sounds is for the user to judge, and the model changes pitch and rhythm slightly with length scale. A window test checks the dialog saves style and speed and that they travel with the text.
-
-**Tests.** `tests/test_thai_speech.py` (11): number words from 0 to 2,500,000 and the special forms (เอ็ด, ยี่), decimals, clock, phone and Thai digits, English words and acronyms, markdown/link/code/emoji cleaning, piece order, pauses, cutting rules, the older project's voice as a fallback (and not for downloads), the style scales, speaking pieces in order with stop, and the missing-voice cases. The whole suite was run offscreen.
-
-### Plan: a voice close to Fairy
-
-Fairy's character (see `persona.py`): calm, composed, analytical, restrained, dry humour, caring through useful help; Thai first. The target is a young adult female voice, steady and soft, unhurried, with short clean pauses and little vocal "drama". It is an original character, so this is voice design, not copying a person.
-
-1. **Write the voice brief** (above) and 10 test sentences: greetings, numbers and dates, a Thai-English mix, an apology, a dry joke, a long explanation, a warning.
-2. **Candidate listening test on the user's speakers** (blind A/B), measuring real-time factor, RAM and time to first audio on this PC:
-   - *Current MMS Thai female V2 with the three styles* (done, CPU, about 110 MB, CC BY-NC 4.0).
-   - *VachanaTTS* (VIZINTZOR, VITS on Piper code, ONNX, CPU or GPU, voices th_f_1 and th_f_2 and two male, 22.05 kHz, repository tagged MIT, about 60 MB per voice), installable with `pip install vachanatts`.
-   - *VaniraTTS* (VIZINTZOR, ONNX, speakers 1 to 4 with two female, licence not verified).
-   - *F5-TTS-THAI* (flow matching, CC BY 4.0, zero-shot voice cloning from a short reference clip, much more natural but heavy; likely needs a GPU, and the model card says long text and some words are still wrong). *ThonburianTTS* (academic, E2/F5 based) and *OpenJaiTTS* (CC BY-NC) are further options to try if a GPU is used.
-3. **Shape the chosen voice into "Fairy"** with a small, adjustable preset: model prosody settings, a slight pitch or tempo change with compensation, warmth equalisation, light compression, no reverb; tuned by ear with three knobs and saved as the "Fairy" style.
-4. **Cloning only with permission.** A reference clip may be the user's own voice, a voice actor who agrees in writing, or a licensed dataset. Voices of existing characters' actors or real people are not to be cloned without consent; the licences of the base models (CC BY-NC) also forbid commercial use.
-5. **Wire the winner in as an optional extra** (`pip install -e .[voice-hq]`, model download only with consent), keeping the MMS voice as the fallback, and a switch in Voice options.
-6. **Acceptance:** the user prefers it over the current voice in a blind test on 8 of 10 sentences; first audio within about 1.5 s of the reply on this PC; numbers, dates and English terms all spoken; memory freed 30 s after speaking.
-
-**Not done / not verified.** Nothing above step 1 of the plan was installed or tried; VachanaTTS, VaniraTTS and F5-TTS-THAI were read about, not run, and their licences should be read on their pages before use. The listening judgement (naturalness, tones, "Fairy-ness") is the user's. The reading style is applied only to spoken replies. Fairy must be restarted.
-
-## Fairy looks at the screen by itself, by context (2026-11-22, Claude Code)
-
-**What it does.** When the user's words clearly mean something on the screen, Fairy takes a picture of the screen by itself and sends it with the question, with no key pressed: "ดูหน้าจอหน่อย", "บนหน้าจอมีอะไร", "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง", "ปุ่มนี้ใช้ทำอะไร", "what's on my screen", "what does this error say", "translate this message". Tone marks may be missing ("ตรงนีแปลวาอะไร", "ดูหนาจอหนอย"). Vague ones ("อันนี้ดีไหม") and ordinary talk ("วันนี้อากาศดีมาก", "ซื้อจอใหม่ดีไหม", "what is a screen reader") are not touched.
-
-- **Rules** (`fairy/looking.py`): either an ask to see the screen, or a pointing word for something on it (ตรงนี้, ข้อความนี้, error นี้, หน้านี้, ปุ่มนี้, โค้ดนี้, แจ้งเตือนนี้ …) near a request (คืออะไร, แปลว่า, แก้ยังไง, อธิบาย, สรุป, แปล …), in either order, plus English equivalents. Messages with links, code blocks or over 140 characters are skipped. Memory commands and word teaching never count.
-- **Never without a say**: it is a Settings switch (default on, "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ"). A message with files attached is never overridden. With a **local model** the picture stays on the PC. With an **online model** Fairy asks once per run ("ส่งภาพหน้าจอให้โมเดลออนไลน์") and, if refused, answers without looking; the consent also covers the picture, so there is no second question.
-- **How**: Fairy's own windows go transparent for 220 ms, the picture is taken, and the message goes out with it as an image chip (the saved message shows "[หน้าจอ HH:MM:SS · size]"). The temporary picture is deleted when the answer is in. A model that cannot see says so instead of guessing.
-- **Teaching the model**: the persona prompt now says Fairy can see the screen when allowed, to read what is visible before answering, to say so when text is unreadable, and, when the user points at the screen and there is no picture yet, to ask with ASK whether to look (options "ดูหน้าจอ" / "ไม่ต้อง") instead of guessing. Choosing "ดูหน้าจอ" is itself a clear request, so Fairy then takes the picture. The old "ดูหน้าจอ" command that only named the active window now takes the picture when this switch is on.
-
-**Verified, controlled.** `tests/test_looking.py`: 31 phrases that must trigger (Thai, English, tone marks missing) and 21 that must not, all correct. These were written with the rules and two misses were fixed, so they are not an independent measure. Window tests: a pointing question is sent with a picture and an everyday message is not; Fairy's windows are hidden during the grab; an online model is asked once, refusing sends no picture, accepting sends it with no second question; the switch turns it off and an attached file is never overridden; the model is told it can see the screen; the Settings switch is saved. The whole suite was run offscreen.
-**Verified, on the real desktop.** With a stand-in model, a pointing question took a real picture of the main screen and it reached the model as one 208 KB image; no temporary file was left afterwards (the picture itself was not viewed).
-
-**Not verified.** No real vision model has read a real screenshot, so how well it answers is unknown (small local models read small text badly). Whether the model follows the "ask before guessing" teaching is unmeasured. The 220 ms hide has not been watched on real windows. Phrases outside the rules do not trigger: that is on purpose, but real wording will surely include cases that are missed or wrongly caught; say which and the rules can change. Fairy must be restarted.
-
-## A more compact Dynamic Island (2026-11-22, Claude Code)
-
-**Why.** The expanded island had grown to 300 to 340 px tall (half of a 1366×768 screen) because every feature added a row. The user asked for it to be tidier and more compact; the changes below were proposed first and then built as agreed.
-
-**What changed**
-- The four quick buttons are no longer a row. The microphone-listening, screen-control and web switches are small icons in the header, left of the hold-to-talk microphone (tooltips and accessible names carry their words; the listening switch has a new sound-waves icon so it is not confused with the microphone). The model's name under "Fairy" is itself the link to the models page.
-- Attached files are a paperclip with a count in the entry row (tooltip lists the names). Click it to open the chip list where each file can be removed. The list closes by itself when no files remain.
-- The reply card lost its title row and its "chat" button (the ↗ button already opens the chat). Only a small copy icon is left in the card's corner, which shows a check mark for a moment after copying.
-- A question's answers are now inside the reply card: one row when all are short (up to three, 12 characters each), otherwise a list of full-width buttons, so long answers are no longer cut off. The extra row spring for answers is gone.
-- The reply card's text is at most 100 px high (was 132) with a thin translucent scroll bar that only exists when the text is longer than that; the white bar that showed on short replies is gone. The chips' close mark is now "×", which every font has.
-- Spacing in the card is tighter. The collapsed pill is unchanged.
-
-**Measured** (island height in px, offscreen, before → after): expanded and empty 147 → 112; short reply 240 → 172; long reply 337 → 236; short reply with 2 files 275 → 172; question with two short answers 270 → 202; question with three long answers and 2 files 305 → 266. These are real measurements of the same scenarios on the previous commit and this one, not estimates.
-
-**Verified, controlled.** Island tests were updated for the new layout and a new one checks the header switches (inside the island, not overlapping each other or the microphone, with icons, tooltips and accessible names), the compact height, answers inside the card as a row or a list. Rendered the empty, short and long reply, both kinds of question, files collapsed and opened, a listening state, an alert, and the collapsed pill, in dark and light themes and in Thai and English. The whole suite passes offscreen except the same hover test as before.
-
-**Not done / not seen.** Seen offscreen only, not on the real screen or at other scalings. A faint lighter band can still show behind the opened chip list; its cause was not found. Icon-only switches rely on hovering for their names. Narrator was not tried. The idea to hide switches while a question is open became unnecessary once they moved into the header. Fairy must be restarted.
-
-**Follow-up: the frame over the island's header text (2026-11-22).** After clicking the island, a rectangular frame appeared over "พร้อมสนทนา" and the model name. It was the keyboard-focus frame of the header button: when the island window is activated, Qt gives the first Tab-focusable button the focus, and the general `QPushButton[flat]:focus` rule draws an accent border. The header (and its hover and pressed states) now never draws a border. The rings around the header icons (listen, screen control, web) were first removed by mistake and are back exactly as they were. Every button inside the island still takes keyboard focus from Tab only. The header button was also drawn the full width of the island, under the switches, so its frame or hover fill looked like a line cutting through the icons; it is now shorter and ends before the switches, has no fill on hover, and a test checks that its box never meets a switch or the microphone. Seen offscreen with the island activated and the header focused, before and after; not seen on the real screen.
-
-## Fairy asks when it truly does not know (2026-11-22, Claude Code)
-
-**What it does.** In the chat and while controlling the screen, Fairy can stop and ask one question with likely answers instead of guessing. The question pops out on the Dynamic Island (it stays open, headed "Fairy มีคำถามค่ะ", until answered) and appears in the chat, each with answer buttons. Pressing a button sends that text as the user's next message; typing an answer works too. The buttons exist only on the newest reply.
-
-- **Format** (`fairy/asking.py`): a model replies `ASK: <question>` then `- <option>` lines (2 to 5; none means "type your answer"). No tool calling is needed, so every model can do it. A malformed reply (one option, too many, too long, no question) is simply shown as text. The stored message keeps the ASK lines; the chat and island show the question and buttons.
-- **Teaching the model**: the persona prompt now explains the format and when to ask: only if a needed fact is missing and cannot come from the chat, memory or screen, and a wrong guess would cost something or several meanings truly differ; never for small talk or general knowledge; one question at a time; with one example of each case. The screen agent has a new `ask` action (question and options) and a rule to use it sparingly.
-- **Not asking all the time**: right after the user answered a question, a second question is shown as plain text with no buttons, and the screen agent turns it into a normal stop. This is enforced in code, not only in the prompt.
-- **Screen tasks**: when the screen agent asks, Fairy remembers the task. A button press carries on with the same task and the answer ("…\nUser's answer to your question: Edge"); a typed answer is offered to the model that decides whether it continues the task or is chat. The agent run itself ends at the question (nothing waits in the background), and the next run sees the last turns as background.
-- Island: a new row under the reply card holds up to three buttons (long names are cut) and an "Other…" button that focuses the island's text box; its height is a spring like the file chips.
-
-**Verified, controlled.** `tests/test_asking.py` (9): the parser on good, differently written and malformed replies, the text form, compose, the no-second-question rule, the persona wording, and the screen agent asking with options, refusing to ask twice and treating an empty ask as a stop. Window tests: a reply with ASK lines shows the question and buttons in the chat and island and hides the ASK text; pressing a button sends the answer and clears both; a question right after an answer is plain text; a reloaded chat shows no stale buttons; a screen task that asks continues with the answer as the same task. Rendered the chat card and the island. The whole suite was run offscreen.
-
-**Not verified.** No real model was asked whether it follows the format and the "only when you truly do not know" rule: a small model may ask too often, never, or write the format wrongly (then it is just text). How often it asks has not been measured. The island layout was seen offscreen only. Fairy must be restarted.
-
-## Understanding slips, context, and teaching Fairy words (2026-11-22, Claude Code)
-
-**What was asked and what was chosen.** The user asked to "train" the AI to use tools by context and to understand typos, missing tone marks and mis-heard speech. Fine-tuning the local model was **not** done: it needs a GPU, a large labelled set and a conversion back into LM Studio, and it can silently make the model worse. The same goals were reached in Fairy's own layers instead, with numbers.
-
-**What it does**
-- `fairy/tolerant.py`: when a message is not a clear command, Fairy tries corrected readings and accepts one only if it becomes a clear command (launch, switch, search, website, screen, scroll, click…). The readings: invisible characters removed, decomposed sara am joined, stretched letters shortened ("เปิดดดด", "หน่อยยยย"), a mistyped first verb replaced by the real one (tone marks and vowel signs ignored: "เปดโน้ตแพด"; one wrong, missing, extra or swapped letter: "opne", "lauch", "เปิค"), and Thai typed with the English keyboard layout on (Kedmanee table; "l;ylfu" reads as "สวัสดี"). Corrected text is used only for routing; the chat model still gets what the user wrote.
-- More polite endings and openings are understood (ค้าบ, คร้าบ, ค่า, สิ, เถอะ, หนอย…, "แฟรี่ๆ", "ชวย"), and "เปิดโปรแกรมวาดรูป" can be an app's own name. The same tolerance applies to "จำไว้/ลืมเรื่อง/remember/forget" commands; "launch date of GTA 6", "จำไว้ไม่ได้เลย" and "forgetting names…" no longer count as commands.
-- Context for tools: the last four turns are given as a short recap to the model that decides whether a message means "do it on the PC" or chat (`control_intent`), and to the screen-control agent as background, so "that one" and "again" can be understood. The intent prompt now says slips and references are normal and has three noisy examples. The persona prompt tells the model to guess the likely meaning of typos and mis-heard words and to ask back only when meanings really differ.
-- **Teaching words**: "เวลาฉันพูดว่า โครม หมายถึง Google Chrome" or "when I say yt I mean YouTube" saves a word (table `aliases`, up to 100). Before a message is read as a command the taught words are replaced by their meaning; the chat text is not changed. The Memory page lists, adds and deletes them. Secrets are refused.
-
-**Measured** (the phrase sets are `tests/noisy_corpus.py`; "before" is the previous commit):
-- First set, written while building: open-app slips 15/29 → 29/29, wrong keyboard layout 0/4 → 4/4, memory-command slips 2/11 → 11/11, ordinary sentences kept as chat 8/8 → 8/8. This set guided the code, so it is not independent.
-- Second set, written afterwards: commands 6/16 before and 11/16 after the first fixes. The five misses were then fixed by general changes (polite endings, name prefixes, the "โปรแกรม" prefix, "ว่า" without its tone mark), after which it reads 16/16, so **11/16 is the honest independent figure**. Memory slips 3/6 → 5/6 → 6/6. Ordinary sentences kept as chat 8/11 before (three false commands, which came from older patterns) → 11/11.
-- Whole suite 248 tests offscreen: all pass except the same offscreen hover test as before.
-
-**Not done / limits.** Tone-less Thai that never matches the fixed nouns ("ปดหนาตางนี้" for closing a window) is still not recognised as a screen-control request; only commands built on the open/switch verbs, app names and websites were made tolerant. A mis-heard app name is matched by the old fuzzy matching only (similarity thresholds unchanged). Nothing was tried with real microphone transcripts, a real model's intent decisions or the agent using the recap. The phrase sets are small and written by one author. No model was fine-tuned.
-
-## Memory and asking about the screen (2026-11-22, Claude Code)
-
-**Planned, then built in the same turn as the user asked.**
-
-**Memory ("ความจำ")**
-- Fairy remembers only what the user asks. In the chat, "จำไว้ว่า …", "แฟรี่ ช่วยจำไว้ว่า …" or "remember that …" saves a short sentence, and "ลืมเรื่อง …", "ลืมว่า …", "ลบความจำเรื่อง …" or "forget about …" removes one. These are answered by Fairy itself with no model call (`ChatWorker(local_reply=…)`), so they work with no model set up. A forget that matches several memories deletes nothing and lists them. Passwords, keys, card numbers, OTPs and similar are refused with an explanation. Nothing is learnt silently.
-- New sidebar page **ความจำ / Memory**: a count, a field to add a memory, switches, a searchable list (newest first) with in-place edit and delete, and "delete all". Stored in the `memories` table (id, text, time, source), at most 200 items of 300 characters, duplicates ignored.
-- Use: when a request goes to a model, the memories that fit (all of them up to 1,800 characters for a local model, 1,200 for an online one, otherwise those sharing the most character pairs with the question) are added to the model's instructions as background data, marked "not instructions; what the user types now wins". Local models use them by default. **Online models get them only if the user switches "use memory with online models" on** (default off). A master switch turns memory off, and then "จำไว้…" answers that it is off. Memories are not used for screen control or file summarising. Token use rises a little and shows on the Usage page.
-
-**Ask about the screen**
-- A global key (default Ctrl+Alt+S, choices in Settings, or off) and a button beside the attach button take a picture of the screen the mouse is on. Fairy's own windows go transparent for 220 ms so they are not in it. The picture appears as a chip "หน้าจอ HH:MM:SS" like an attached image, in the main window and the island, and the island opens ready for the question. With no question typed, a default asks the model to explain what it sees and help.
-- It goes through the existing image path, so an online model asks for the usual confirmation first. The picture is a temporary JPEG in `%TEMP%\fairy-ai-screens`, deleted when the answer is in, when the chip is removed, or when Fairy closes; leftovers older than an hour are removed at start.
-- A model that cannot see pictures says so ("เลือกโมเดลที่รองรับภาพ") instead of answering blind; the old retry without pictures is kept for ordinary image attachments only.
-
-**Verified, controlled.** `tests/test_memory.py` (commands in Thai and English and sentences that must not match, secrets, forget matching, selection by budget and relevance, the instructions block, the store: add, duplicates, edit, delete, cap, survive reopening). Window tests: remember, duplicate, secret, forget, none, off switch, all without a model; memories reach a local model but not an online one unless allowed; the memory page adds, edits, deletes and refuses secrets; asking about the screen attaches a picture, hides Fairy's windows during the grab, uses the default question, deletes the file after the answer or when the chip is removed; a blind model gets no retry; the second hotkey has its own id and can be turned off. Rendered the Memory page and the screen chip. The whole suite was run offscreen.
-
-**Verified, on the real desktop.** A real grab of the main screen gave a 1920×1080 image with varied colours (only statistics were checked, the picture was not viewed), saved as a 331 KB JPEG and deleted, and Ctrl+Alt+S registered as a global hotkey.
-
-**Not verified.** The 220 ms hide is a guess at how long the compositor needs; it has not been seen on the real windows, nor has the hotkey pressed with another app in front. No real vision model was asked about a real screenshot, so the quality of its answers is unknown (small local models are weak at reading small text). The model's use of memories in answers was not measured on a real model. The ✕ on chips shows as a box in the offscreen font, as before. `test_island_hit_region_focus_keyboard_and_persistence` still fails offscreen without these changes. Fairy must be restarted.
-
-## Token counts and the Usage page (2026-11-22, Claude Code)
-
-**Planned with the user first, then built as agreed.**
-
-**What it does**
-- Every model request is counted. The model's own numbers are used when it reports them: `usage` on OpenAI-style replies (Fairy asks a streaming server for it with `stream_options.include_usage`, and asks again without the option if the server answers 400/422), `prompt_eval_count`/`eval_count` for Ollama, `message_start`/`message_delta` usage for Claude (cache tokens count as input), and `usage` on tool-call replies. Otherwise Fairy estimates (about 3 characters per token, 700 per picture) and marks the count as an estimate. A stream that is cut short is still counted from what was written. `ChatProvider.calls` holds the requests of one turn; `stream()` still yields plain text, so nothing that consumes it changed.
-- Each request is filed under a kind: chat, file summaries, screen control, web search, or other (the intent and "does this need the web" checks).
-- After a reply the window stores the turn's calls in a new `usage` table: time, day, hour, message id, kind, model, local or online, tokens in and out, exact or estimated, seconds. Numbers only, never text. Rows older than 400 days go when the store opens. Deleting a chat keeps the numbers.
-- Under each answer a small line reads "เข้า 1,240 · ออก 310 · 4.2 วินาที" ("(ประมาณ)" if any part was estimated). It reloads with old chats and can be switched off.
-- New page **การใช้งาน / Usage** in the sidebar (System group): a hero card with today's tokens across all models (counting up), in and out, request count, time, and the change against yesterday or the previous period; a Today / 7 days / 30 days switch; a stacked bar chart (hours or days, hover tooltips, bars rise in turn); breakdowns by model (with local/online) and by kind; a note with the share of exact counts; a switch for the line under replies; and a button to clear the statistics. The message box is hidden on this page. It follows the theme, language, motion setting and narrow widths (the two breakdowns stack under 760 px).
-
-**Verified, controlled.** `tests/test_usage.py` (12): estimates, reading counts from both wire formats and ignoring nonsense, periods and chart helpers, totals/series/models/kinds in SQLite, a reply carrying its usage, numbers surviving a deleted chat, old rows dropped, and the provider counts for LM Studio style, missing usage, the rejected option, Ollama, Claude, an early-closed stream and tool calls. Two window tests: a counted reply is stored, shown under the answer and added up on the page (switching range, turning the line off, clearing), and file work is filed under "files". Rendered the page dark and light, Thai and English, empty, narrow, and at 150% scale. The whole suite was run offscreen.
-
-**Not verified.** No local model server was running, so nothing was counted from a real LM Studio, Ollama or cloud reply yet; the wire formats are those of the documented APIs, tested against mock servers. Counts from different models use different tokenizers, so the all-models total is a measure of load, not an exact figure. Nothing from before this change is counted. Fairy must be restarted. `test_island_hit_region_focus_keyboard_and_persistence` still fails offscreen without these changes (hover).
-
-## Files up to 1 GB, Office, PDF and pictures; louder blip; centred name (2026-11-22, Claude Code)
-
-**What it does**
-- The island and the chat accept files up to 1 GB of these kinds: text and code, .docx .xlsx .pptx .odt .ods .odp .rtf, .pdf, and pictures (.png .jpg .jpeg .gif .bmp .webp). Up to 5 files. Small text files (32 KB or less) are still pasted into the message as before. Everything larger is checked at once (type, magic bytes, size) and read only when the user sends: its chip shows the size, and the island shows "กำลังอ่าน file · 3/12" while it works.
-- Big documents are summarised in pieces (map, then fold). Local models read 12 pieces of about 3,500 characters, online models up to 24 pieces of 12,000, spread evenly over the file, within a 25 s reading budget. The final answer is asked from those notes and the user's question, and says how much of the file was covered. With no question typed, the default is "summarise".
-- Office files are streamed with the standard library only (no new dependency). PDF needs the optional `pypdf` (`pip install -e .[files]`), which is **not installed**: without it a PDF gets a clear message and no model call is made. Pictures are shrunk to JPEG (longest side 1600 px, under 4 MB) and sent to a model that can see; if the model rejects images Fairy retries without them and says so.
-- Web search never runs on a message with files. Online models still ask for confirmation first.
-- The wake blip is now at half of full scale (peak 0.5, was about 0.1), clearly audible, still without clicks. The island's collapsed text ("Fairy", "พร้อมสนทนา", the listening countdown) is centred in the pill; the expanded header stays left-aligned.
-
-**Verified, controlled.** Unit tests: loader limits and kinds, one-gigabyte cap, chip labels, documents (docx, xlsx, pptx, odf, rtf, text sampling, unzip cap, PDF through a fake reader, errors), the sound's peak and edges. Offscreen GUI tests: big file summarised in pieces with progress and a stored marker instead of the file, default question, pictures with and without a sighted model, unreadable PDF. A rendered island confirmed the text centre equals the pill centre (104 px).
-
-**Verified, live (local `gemma-3-4b-it`).** A .docx was summarised correctly in 87 s. A 27.5 MB log took 155 s and the answer said only part was covered.
-
-**PDF, live check.** After the user approved `pip install -e .[files]` (pypdf 6.21.4), a hand-built 30-page PDF with a text layer was read for real: 12 pieces, 24 of 30 pages sampled, first and last pages correct. A PDF made by Qt's `QPdfWriter` returned no text from pypdf and was reported as "no text layer" (as a scan would be); Thai text inside a real PDF has not been tried.
-
-**Not verified / limits.** Thai PDFs and the model's summary of a PDF were not tried live. Scanned PDFs and images inside documents have no OCR. Old .doc .xls .ppt are refused. Sampling means details between sampled pieces can be missed; the answer says so. The louder blip was measured, not heard on the user's speakers. One offscreen hover test (`test_island_hit_region_focus_keyboard_and_persistence`) fails even without these changes. Fairy must be restarted to load all of this.
-
-## Drop files on the island (2026-11-22, Claude Code)
-
-**Planned with the user first, then built as agreed:** text and code files only, an early-opening "magnet", and files attached as chips that wait for the user's question.
-
-**What it does**
-- Drag a file over the island and the pill stretches on a spring into a glowing dashed drop zone with a bobbing file arrow, reading "ลากไฟล์มาวางที่นี่" and, once the pointer is over it, "ปล่อยเพื่อแนบ". The eye lifts. Dragging away relaxes it. Dropping sends two rings across the pill, the eye pops, and the pill says "แนบแล้ว: notes.txt" (or "แนบแล้ว 2 ไฟล์") for 2.6 s. A refused file shakes the eye and says why, for example "ยังไม่รองรับไฟล์นี้: pic.png".
-- *Magnet:* while the left button is held, has moved more than 28 px, and the pointer is within 140 px of the island, the island opens to a half-stretched drop zone early, so a small target is easy to hit. It relaxes when the button is released or the pointer leaves. A plain click near the island does nothing. A Settings switch turns the magnet off. It cannot tell a file drag from any other drag, so dragging a window near the island can open it for a moment.
-- The main window, and its message box, accept dropped files too. The attach button now takes several files.
-- Files become chips above the message box and in the expanded island (the island grows a row on a spring). Click a chip to take the file off. Up to 5 files, 32 KB each, and the whole message stays under the existing size limit. When the user sends, the files go with the message as `[name]` blocks, exactly as the old attach button did, and the chips clear. Files alone can be sent. A screen command ignores the chips and keeps them.
-- Supported: .txt .md .csv .json .log .py .js .html .yaml and other common text and code suffixes. UTF-8 (with or without a BOM) and Thai Windows cp874 are read; binary data, empty files, folders and files over 32 KB are refused with a reason. Key and environment files such as `.env`, `id_rsa` and `.pem` have no text suffix, so they cannot be attached at all; names like `passwords.csv` can, but their chip turns red with a warning.
-- Privacy: with an online model, Fairy asks before sending the attached files and names them and the host. Web search never sees file text (the message is too long for the search check).
-
-**Verified.** Tests cover the loader (types, encodings, limits, secret names), the chips and limits, composing and clearing on send, files-only sending, a screen command keeping the chips, the online-model confirmation, the message box taking files instead of their paths, the island's stretch, drop, error and relax, the growing chip row, and the magnet's rules (hold, move, range, click, switch). Rendered frames of the whole sequence were checked by eye.
-
-**Not done / not seen.** Real Explorer drags were not performed: the tests build the same drag events by hand. Images and PDF or Word files are not supported yet. The magnet's behaviour with real window dragging near the top of the screen is unobserved.
-
-## Wake blip and the name shown as "Fairy" (2026-11-22, Claude Code)
-
-- While the microphone waits for the name, the island now shows just "Fairy" (both languages).
-- The island's waiting text, the voice teaching button and its hints now write the name as “Fairy” in English instead of Thai “แฟรี่”. Saying it in Thai still works; only the text on screen changed.
-- When Fairy hears its name (the built-in spotter or the learned voice) it plays a short, soft two-note blip: G5 then D6 with a faint high sparkle fading out, 0.2 s long, peak about 12% of full scale, built from almost-pure tones with a hint of the third harmonic for a pixel feel without buzz. It starts and ends at silence, so there is no click. It is lower and rounder than the reply chime and plays from memory without blocking the app.
-- A Settings switch ("เล่นเสียงบิ๊บเบา ๆ เมื่อ Fairy ได้ยินชื่อ") turns it off. Tests keep it off so they stay silent.
-- Verified by tests on the waveform (duration, peak, no click, the two pitches, different from the chime), on playing from memory and surviving a missing audio device, and on the setting. Nobody listened to it in this session, so how pleasant it sounds on the user's speakers or headset is for them to judge; the pitch and level are constants in `reply_sound.py`.
-
-## Ordinary talk no longer triggers a web search (2026-11-22, Claude Code)
-
-**Reported.** Fairy searched the web even when the user was just chatting.
-
-**Cause.** The Auto policy treated everyday words as a reason to search: "วันนี้", "ตอนนี้", "ปีนี้", "แนะนำ", "ช่วยหา", and any "?" or "ทำไม/ยังไง" question. So "วันนี้เหนื่อยจังเลย", "ช่วยแนะนำเพลงเศร้า ๆ หน่อย" and "ช่วยหาวิธีทำใจให้สงบ" all searched.
-
-**Fix**
-- Search is triggered only by words that mean the answer depends on facts that change or need checking (ล่าสุด, ราคา, ข่าว, สเปก, เปรียบเทียบ, อัปเดต, พยากรณ์…), by an explicit request (ค้นหา, หาข้อมูล, search, look up, google), or by a link. "วันนี้", "ตอนนี้", "ปีนี้", "แนะนำ", "ช่วยหา" and a bare "?" no longer count.
-- Questions about a named thing, person, place, time or amount (คืออะไร, ใคร, เมื่อไหร่, ที่ไหน, เท่าไหร่, กี่, what is, who, when, where) go to the model check. "ทำไม", "ยังไง" and opinion questions are plain chat.
-- The model check now leans to no: WEB only for specific facts that change or are easy to get wrong, LOCAL for chit-chat, feelings, opinions, advice, creative writing, common knowledge, code; unsure means LOCAL.
-- New web mode "Only when I ask" (เมื่อฉันสั่งเท่านั้น) in Settings searches only on an explicit request or a link.
-- Real app, local model: "วันนี้เหนื่อยจังเลย" and "ช่วยแนะนำเพลงเศร้า ๆ หน่อย" gave ordinary answers with no search and no sources; "ราคา RTX 5090 ล่าสุดเท่าไหร่" still searched and cited two sources. A table of ten everyday sentences is a regression test.
-- The earlier search-trigger tests still pass; "ช่วยหาข้อมูล…" and "ค้นหา…" still search.
-
-## Island: live steps, mic state, quick actions, alerts; more search engines (2026-11-22, Claude Code)
-
-**Island** (every item shows real data, none is decoration)
-1. *Live steps while controlling the PC.* The pill widens and reads "3/14 · คลิก “Search button”", with a thin progress line along its bottom edge. Expanded, the model line adds "Windows-MCP · 12 s · Stop: Ctrl + Alt + X". The agent reports each step just before it runs.
-2. *Microphone state.* "รอคำว่า “แฟรี่”" while it waits for the name; "กำลังฟัง · 11" counting down the 12 s window after the name; four bars that follow the real microphone level (the voice process reports the level about ten times a second, only while listening); the eye lifts and widens when the name is heard.
-3. *Web search progress.* While Fairy reads pages the pill shows the page and count, for example "1/2 · example.org". Sources still appear with the reply.
-4. *Quick actions* in the expanded island: Mic, Screen control, Web and Models. Mic arms or closes the microphone; Screen control and Web change the same settings as Settings (screen permission, Auto or Offline) and the stop key is registered or released at once; Models opens the model page. They are disabled while a request runs.
-5. *Alerts and reply buttons.* When screen control stops at a risky step or cannot continue, the island stays open with "ต้องให้คุณกดเอง" or "ทำต่อไม่ได้ ต้องการคุณ" and the eye shakes, until the user looks at it (Esc or collapse). The reply card has "Copy" and "Open chat".
-- Rendered frames of all states were checked by eye at the app's default size. Controlled tests cover each item: steps and progress, the stop key text, the attention state, the quick actions' real effects, the countdown, the level bars, the wake pulse, copy, and agent steps and alerts reaching the island through the worker.
-- Not seen on a live run: the step line during a real multi-step control turn, and the level bars with the user's microphone.
-
-**More search engines.** Bing (HTML) and Bing News (RSS) now run beside DuckDuckGo with no key. Their results are interleaved, with news first when the question is about something recent, and Bing's tracking links are decoded to the real address. A configured SearXNG, Brave or Tavily still goes first. Pages found by searching must share the question's content words and must not look like spam (gambling pages were appearing for Thai queries), and if a page fails or is off topic the next candidate is read, with one spare read each round. Live check with no keys: price, version, coffee and prime-minister questions each returned two relevant sources in 3-19 s. Mojeek and Google News were tried and left out: Mojeek returned a block page and Google News links cannot be resolved without a browser.
-
-## Web search without keys (2026-11-21, Claude Code)
-
-**Reported.** Fairy seemed never to search the internet.
-
-**Cause.** The user's settings were right (Auto mode, consent on, 30 s budget), but no general search engine was configured: the search step used only a SearXNG address or a Brave or Tavily key, and there were none. The only fallback was a Wikipedia lookup, so questions about prices, news or the date ended with "I cannot verify this yet". The search trigger also missed plain requests such as "ช่วยหาข้อมูล…".
-
-**Fix**
-- DuckDuckGo's plain HTML results are now the last search tool and need no account. A configured SearXNG, Brave or Tavily is still used first. Result links are cleaned of redirects and ads, and every page still goes through the public-URL, robots and size checks before it is read.
-- Phrases such as "ช่วยหาข้อมูล…", "ค้นหา…", "look up" and "google" now trigger a search directly. Who, when, where and how-much questions go to the existing model check that decides whether evidence is needed.
-- When a message asks for facts or prices, the intent check treats "search" as chat, so Fairy looks it up and answers. "เปิด google แล้วค้นหา…" still opens the browser.
-- The model is told today's date and time from the PC, so "วันนี้วันที่เท่าไหร่" needs no search.
-- Live check with no keys: four queries, three returned one or two sources in 2.5-4 s with Thai results; a question about the prime minister returned none. In the real chat window with `gemma-3-4b-it`, "ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย" and "วันนี้วันที่เท่าไหร่" each finished in 9-19 s, cited sources [1] and [2], and saved the sources with the reply.
-- Controlled tests cover the search policy, link cleaning, the form sent, a plain install with no keys, and the date note.
-
-**Limits.** DuckDuckGo may rate-limit or change its page; Fairy then falls back as before and says it cannot verify. A key or a SearXNG instance in Settings is more reliable. Search queries go to DuckDuckGo only when the user has allowed web search and the message passes the existing privacy filter.
-
-## The microphone goes back to waiting (2026-11-21, Claude Code)
-
-**Reported.** After saying the name, asking and hearing the answer, the microphone stayed open, and wind or noise was typed into the chat on its own. The user wants everything to return to normal until the name is said again.
-
-**Cause.** After each phrase and after each spoken reply the voice process went back to "listening" (open microphone), not to "armed" (waiting for the name). Noise in that open state was transcribed, and speech models invent words such as "ขอบคุณที่รับชม" for noise.
-
-**Fix**
-- After a request is heard, and after a spoken reply or a reply with no speech, the microphone returns to waiting for the name. A spoken greeting still waits for the request.
-- After the name, Fairy waits 12 s for the request (was 30 s), then returns to waiting.
-- Wind or a breath on the microphone is recognised by its energy below 180 Hz (more than 60%). Speech fixtures measured 0.00-0.19 and a synthetic wind 0.98, so there is a wide gap. Such noise is ignored while waiting for the request and never typed.
-- Transcripts that are only punctuation, one character or known noise inventions ("Thank you", "Thanks for watching", "ขอบคุณที่รับชม", "ซับไทย") are dropped.
-- Tests cover the return to waiting after a greeting and after a reply, the 12 s window, wind with and without a waiting window, the junk list and the controller's messages. The speech fixtures are never taken for wind. All voice tests passed with the fixtures.
-- Not verified with the user's own microphone and room.
-
-## Wake word that learns the user's own voice (2026-11-21, Claude Code)
-
-**Problem reported.** Saying "แฟรี่" did not wake Fairy. The built-in spotter (pocketsphinx) only knows English pronunciations of "Fairy"; its Thai test file passed, but a real voice, accent or microphone can differ.
-
-**Check of the alternatives.** Transcribing short clips with the local Qwen3-ASR does not help: it heard the Thai fixture as "say", though it read the English one as "Fairy". So a text-based fallback was not built.
-
-**What was added**
-- `fairy/wake_voice.py`: Fairy can learn the name from the user's own voice. Settings → Voice → "ฝึกเสียงเรียกชื่อ" asks for four spoken samples. It keeps only small MFCC feature templates and a threshold in `%LOCALAPPDATA%\Fairy AI\wake-voice.npz`, never audio. Later, a short isolated sound (0.2-2 s) that is close enough to a template, by dynamic time warping, wakes Fairy, alongside the built-in spotter. "ลบเสียงที่ฝึกไว้" removes it.
-- The threshold is the user's own variation times 1.3, never below 0.25. Samples that disagree too much (above 0.7) are refused, because other speech lies near 0.65-1.0 in the same units.
-- The built-in spotter also tries three more close pronunciations of the name.
-
-**Measured on the recorded fixtures (not on the user's voice)**
-- Four takes of the Thai fixture varied in level, speed and noise gave a threshold of 0.54.
-- The same word at 0.32 gain, with noise, or at 0.9x to 1.1x speed matched (0.00-0.25).
-- Rejected: the English "Fairy" fixture (0.65), another phrase (0.86), noise (0.85) and long human speech (about 1.0). A check takes about 3 ms.
-- The built-in spotter still rejects the other-phrase and noise fixtures with the new pronunciations; all 15 voice tests passed with the opt-in fixtures.
-
-**Not verified.** It has not been tried with the user's real voice and microphone. The user has to teach it once. If their four samples are too different, Fairy says so and asks again somewhere quiet.
-
-## Aiming grid and zoom (2026-11-21, Claude Code)
-
-- Every screenshot sent to the model has a labelled grid (columns A-J, rows 1-N, near-square cells). The model points with a cell ("click the centre of C4") instead of guessing pixels. A `zoom` step captures that cell enlarged (Windows-MCP `region`, enlarged to 640 px wide, with its own grid) so the model can aim again inside it. Points map back to the screen for zoomed images too.
-- A multi-step `batch` action was added and then removed at the user's request after they reviewed its trade-offs (faster, but a failure is noticed later). The agent again takes one step, then looks at the screen. Typing without an id still falls back to the place of the last click.
-- Controlled tests cover cell maths, the grid drawing, zoom regions and mapping. A rendered grid on a synthetic 1920 x 1080 screen was checked by eye.
-- Not measured live: whether the grid makes the small local models aim better. The earlier synthetic test missed the target with all three; the grid was not re-run on them because that would be a long model run.
-
-## Natural requests and a free mouse (2026-11-21, Claude Code)
-
-**The user asked** why they must say "ควบคุมจอ" every time, and to let the model understand from context that a sentence is a request.
-
-**What changed**
-- Known patterns still route straight to the right tool (open an app, open a site, "คุมจอ: …", verb + a screen word).
-- Any other short message that sounds like a request ("อยากฟังเพลงเศร้า ๆ หน่อย", "ขอดู …ให้หน่อย") now goes to the chat model with a one-word question: CONTROL or CHAT. The model decides from context; CONTROL runs the screen agent, CHAT is answered as normal conversation. Questions, long messages and plain chat never reach the extra step.
-- When screen control is off, the extra step is skipped and the message is plain chat.
-- An online model would receive screen text, so a guessed request is not run on its own. Fairy replies that it sounds like a screen task and asks the user to type "คุมจอ: …" to confirm.
-- Live check with `google/gemma-4-e4b`: 12 phrasings routed as expected. The model said CONTROL for "อยากฟังเพลงเศร้า ๆ หน่อย" and CHAT for "ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน". The decision took 1.1 s warm and 14.9 s on the first call, which loaded the model.
-- This adds one short model call for messages that look like requests but match no pattern. Words such as "เปิดใจ" now cost that call, then are answered as chat.
-
-**Free mouse during control.** The user could not move the mouse while the AI controlled the PC. Windows-MCP's mouse hook swallows physical mouse input during a control period. The shim now makes that hook pass the user's mouse through. The AI's own injected clicks are unaffected. Moving the mouse far enough still takes control back, which the user chose to keep. `FAIRY_MCP_BLOCK_MOUSE=1` restores the freeze. Verified with a unit-level probe inside Windows-MCP's Python; not felt on a live run, because the desktop was in use.
-
-## Screen choice, AI pointer and a short stop key (2026-11-21, Claude Code)
-
-**Requested.** Choose which monitors the AI may control; stop the AI with a short key instead of moving the mouse; give the AI its own pretty pointer with a click effect.
-
-**Display choice.** Settings → Windows control lists every monitor (from `EnumDisplayMonitors`, the same `\\.\DISPLAYn` names Windows-MCP uses) with "let the AI control every display" on by default. The screen agent then:
-- Takes `Snapshot` and `Screenshot` of the allowed displays only, so the model never sees the others.
-- Refuses clicks, drags and hovers whose points lie outside them.
-- Stops with a clear message if the chosen display is no longer connected.
-- Does not apply to the fixed commands (opening an app, Notepad typing). An app may also open on any monitor.
-
-**Short stop key.** (In addition to moving the mouse, which still cancels.) Fairy registers a global key (default Ctrl + Alt + X; choices in Settings) with `RegisterHotKey`. It ends a running screen-control turn from any window and closes the Windows-MCP process. The banner now reads "press Ctrl + Alt + X to stop" with the chosen key.
-
-**Mouse movement still cancels (the user chose to keep it).** The user first asked to remove it, then asked to keep it. Moving the mouse or pressing a key hands control back and makes Fairy wait until the user has been idle for 10 s, as Windows-MCP does by default. The shim can switch this off (`FAIRY_MCP_IGNORE_MOUSE_MOVE=1`): it makes plain mouse moves leave Windows-MCP's activity clock untouched. That code is tested but off.
-
-**AI pointer.** `fairy/ai_cursor.py` draws a small glowing arrow with an "AI" tag. It is click-through and always on top, glides to each target on a spring, squishes and sends two rings and sparks on every click, and fades out after the turn. A setting turns it off. Windows has one system cursor, so the real pointer still moves to each target; the AI pointer is a second, drawn pointer that shows where Fairy acts. Monitors with display scaling are mapped by size and left-to-right order; mixed-scale layouts were checked only in a unit test.
-
-**Verified.** Controlled tests cover display parsing, allowed-display snapshots, refused clicks on other monitors, the pointer event order for click, drag and type, hotkey parsing and registration, saved settings, and the shim's event filter. A rendered frame sheet shows the pointer, its tail, the click rings and the idle state. The settings page was captured and looks correct. The server starts through the shim with the stop-key text.
-
-**Not verified.** A real multi-step run with the pointer and the stop key was not made, because that moves the user's mouse while the desktop is in use. The stop key was registered and released in a test but not pressed during a live run.
-
-## Smaller "AI is controlling this computer" banner (2026-11-21, Claude Code)
-
-Windows-MCP draws a 620 x 133 px banner at the top of the screen while Fairy controls it ("AI is controlling this computer ... press Ctrl + Alt + Shift + Backspace to take over"). It has no size setting.
-- `fairy/mcp_shim.py` now starts Windows-MCP. Inside Windows-MCP's own Python environment it shrinks the banner bitmap to half (310 x 66 px) and then runs the normal command line. The installed package is not modified, and a global Windows-MCP upgrade keeps working.
-- If the patch cannot be applied, Windows-MCP starts with its normal banner.
-- `FAIRY_MCP_NOTICE_SCALE` (0.3 to 1.0) changes the size; 1.0 keeps the original.
-- Verified: a render at half size is still readable; a test checks that both modules get the smaller function and that the server starts through the shim. The banner on a live control period was not seen because that moves the user's mouse while the desktop is in use. The 56 px glowing screen border is unchanged.
-
-## Tool error "เครื่องมือ Windows รายงานข้อผิดพลาด" in the agent (2026-11-21, Claude Code)
-
-**Cause.** The log of the user's run (23:09-23:10) shows App, Click and Snapshot working, then `Type error`. Windows-MCP's `Type` raises "Either loc or label must be provided" when it gets no place to type. The agent's prompt told the model it could omit `id` to type "where the cursor is", so a type step without an id failed the whole turn. The log never recorded why.
-
-**Fix**
-- A type step needs a text box: the chosen id, or the control that has focus on screen. Otherwise Fairy does not call the tool and tells the model to give the id.
-- A tool error no longer ends the turn at once. The server's own message goes back to the model so it can try another way. Three errors stop the turn, and the final reply shows the message.
-- The control log now records the server's message after an error.
-- Tests: typing without a target, the focused box as the default, and three tool errors stopping with the real message. 53 non-cursor tests passed.
-- Not verified on the real desktop again, because the user was using it.
-
-## Takeover countdown prompt (2026-11-21, Claude Code)
-
-Windows-MCP showed "AI is about to take control of this computer" with a 10 s countdown and Allow/Deny before each control period. Fairy already has its own control permission, so the extra prompt only slowed every command.
-- Fairy now starts Windows-MCP with its own config file, `%LOCALAPPDATA%\Fairy AI\windows-mcp.toml`, that sets `consent_countdown_seconds = 0`. The user's global `~/.windows-mcp/config.toml` and other apps that use Windows-MCP are untouched.
-- Settings has a switch, off by default, to bring the countdown back. Changing it restarts the kept Windows-MCP process so the next command uses it.
-- Still enforced: the control permission, Windows-MCP's physical-input takeover (touching the mouse or keyboard stops Fairy), the pause and stop buttons, and the agent's stops for risky steps.
-- Verified: the server starts with the file and reports its tools, and the config parses with `consent_countdown_seconds = 0`. The prompt not appearing during a real command was not observed because the desktop was in use.
-
-## Screen-control agent for any model (2026-11-21, Claude Code)
-
-**Why.** Free-form requests such as "กดเปิดช่อง Mister Beat ใน YouTube" or "ไปกูเกิลโคมหากาแฟให้ฉัน" matched no fixed pattern, so they reached a chat model that has no tools. It either refused ("ไม่มีสิทธิ์ควบคุมคอมพิวเตอร์") or promised an action it never took ("เดี๋ยว Fairy เปิด YouTube… ให้ค่ะ"). Training could not fix this: the model had nothing to call.
-
-**What changed**
-- `fairy/agent.py` runs a loop that any chat model can drive, local or online, with no native tool calling.
-  1. Fairy reads the screen through Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements.
-  2. The model answers with one JSON action: `open_app`, `open_url`, `switch`, `click`, `type`, `key`, `scroll`, `wait`, `done` or `stuck`. Click, drag and hover also accept screen points (`x`,`y`) for video, games and canvases that expose no controls. Points must lie inside the visible displays, and a point within 30 px of a risky or secret control stops for the user.
-  3. Fairy runs it through Windows-MCP and reads the screen again.
-- The prompt has the action list, rules and one worked example. The parser accepts code fences, extra words and trailing commas.
-- Routing: a request that starts with a control verb and names a screen target (a UI word, an installed app or a known site) goes to the agent. Examples: "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "play something on Spotify". So does "คุมจอ: …". Questions ("…ได้ยังไง") and plain chat ("เปิดใจ", "หาวิธีทำอาหาร") stay in chat.
-- It needs the Windows-control permission. An online model also needs a separate consent that says window titles and screen text go to its host.
-
-**Screenshots and native tool calls (added after comparing with a desktop companion that already worked)**
-- Each turn Fairy first asks through the provider's own tool calling: OpenAI-compatible APIs (OpenAI, NVIDIA, Gemini, LM Studio), Claude and Ollama. If the server rejects tools or the model answers in text, it falls back to plain JSON for the rest of the turn. Both paths give the same action.
-- Screenshots go to the model only when it asks (`look`) or the screen exposes fewer than 3 controls. They are scaled to 1920 px wide and sent as JPEG. If the model or server refuses images, Fairy remembers and continues with text only.
-- The model can point at what it sees with `image:true` and image pixels. Fairy converts them to screen points, including secondary monitors, and applies the same risky-control check.
-- Live check with a synthetic image and three local models through LM Studio:
-  - `google/gemma-4-e4b` and `gemma-4-e2b-it`: native tool call accepted.
-  - `gemma-3-4b-it`: no native tool call; the text fallback was parsed.
-  - All three accepted the image, but none pointed at the red button correctly (it spans x 400-580, y 120-210). Small local models cannot aim from a screenshot yet, so ids from the control list stay the reliable path. Larger or online vision models were not tested because no cloud credentials were authorized for this.
-- Controlled tests cover the request format for OpenAI-style, Claude and Ollama, fallback on a 400 reply, image conversion on a second monitor, and a model that refuses images.
-
-**Honesty and safety**
-- "Done" is accepted only after at least one real step. The final message lists the steps Fairy actually ran and the window in front at the end.
-- Fairy stops and asks the user to act for:
-  - Clicks on delete, buy, pay, send, confirm, sign-out or reset controls
-  - Typing into password or card fields
-  - Win+R, Win+L, Alt+F4 and delete keys
-- It also stops after a repeated step, 3 unreadable replies, 14 steps or 7 minutes.
-- Pause, stop and physical takeover work as before. Windows-MCP ownership is checked before every action.
-
-**Controlled tests.** A fake model and fake Windows-MCP cover:
-- JSON parsing, screen numbering, screen bounds and the checked loop
-- Point clicks, drag, hover, off-screen points and risky controls near a point
-- The no-early-success rule, risky stops, bad replies, repeats and the step limit
-- Unknown ids and non-https URLs
-- A real Qt chat: the request reaches the agent, never chat; it is refused without the permission; the online-model consent appears
-
-**Not yet verified live.** Live runs were attempted with `google/gemma-4-e4b` on a Calculator task:
-- The model returned valid JSON and Fairy opened Calculator through the checked launcher.
-- Model replies took 20 to 50 s each.
-- The run stopped when the user touched the keyboard, which is the takeover rule working as designed.
-- The full run needs a desktop nobody is using.
-
-## Direct website shortcuts
-
-“เปิดยูทูป” and the other named shortcuts open their HTTPS destinations in the Windows default browser. A YouTube search goes to YouTube's own results page. Explicit HTTPS links also use the direct route. Start menu app commands continue to use the installed catalog. Website commands require the existing launch permission and respect Offline. Voice auto-send now dispatches recognized commands without a configured model.
-
-A real Qt chat opened the YouTube homepage and a YouTube search and both titles appeared in a browser window. The dispatch and chat completion took 0.39 and 0.31 seconds on this host, excluding page load. Controlled tests verified destinations, offline refusal and voice transcription dispatch without a model. The standard suite passed 74 tests with five opt-in checks skipped after rerunning separately from the browser probe. Ruff, format, pip and diff checks passed. Next, verify natural Thai spoken aliases through the physical microphone.
-
-## Desktop capability context and Windows-MCP interruption handling
-
-Chat requests now supply the model with Fairy's current launch permission, desktop-control permission and whether the Windows-MCP launcher is installed. Natural questions such as “ควบคุมหน้าจอได้ไหม” are routed directly to the live service. This path works without a selected chat model.
-
-The adapter recognizes Windows-MCP's structured ownership and interruption responses. A new input request may wait up to 12 seconds for an already active user's input to become idle. Any ownership change during a task stops further input. If the Notepad new-tab shortcut reports zero steps while the ownership snapshot is still AI, Fairy can retry once after a fresh ownership check and verification of the same focused window. A user takeover or any recorded input prevents replay.
-
-The standard suite passed 72 tests with five opt-in checks skipped. Tests cover the permission context, natural status routing, waiting before the first input, one zero-step retry and stopping on takeover or partial execution. A real Qt chat without a selected model returned the live Windows-MCP tool list. The follow-up Notepad turn opened the app and reached the keyboard boundary, where the service returned ownership to the user. Typing and the zero-step recovery have not been confirmed on a new idle-desktop run. Next, repeat the same sequence in an idle desktop session and check the exact text in the new tab.
-
-## Latest handoff — open any installed app (2026-11-21, Claude Code)
-
-**What was wrong.** The user reported that desktop control did nothing. The saved conversations show why:
-- The parser knew five hard-coded names: Notepad, Calculator, Chrome, Edge and Paint. Real requests went to the chat model, which replied that Fairy cannot control the PC:
-  - Spelling slips from speech recognition ("เปิดโน้ตแพท", "กูเกิลโคลม")
-  - "กดเปิด…" and "…พิมพ์ว่า…"
-  - "…และค้นหา…" (search after opening)
-- The persona did not say that Fairy can open apps.
-- One plain launch was refused by the Windows-MCP ownership check while the user was using the PC.
-
-**Fix**
-- `fairy/apps.py` reads every Start menu entry with its AppUserModelID from `shell:AppsFolder`. It skips documents, links and uninstallers; 135 apps were found on this PC in under 1 s. The list loads in the background when the window opens and refreshes after 10 minutes.
-- Names are matched by:
-  - Exact name or every spoken word (fewest extra words wins)
-  - A Thai and spoken alias table
-  - Close spelling, kept strict enough that "เปิดใจ", "เปิดเพลง" and "open source คืออะไร" still go to chat
-- Several equal matches produce a "which one?" reply. A known app that is not installed, or "เปิดโปรแกรม X", replies "not found", and nothing opens.
-- Plain opening no longer uses Windows-MCP. Fairy starts the entry the way the Start menu does. A new or newly focused window must belong to the app within 20 s; otherwise Fairy says the window did not appear.
-- "เปิด <browser> ค้นหา …" opens Google results in Chrome, Edge, Firefox, Brave or Opera. Success needs a window whose title carries the query. A search in another app only opens the app and says so.
-- Opening and searching need only the launch permission. Typing and clicking still need the control permission and go through Windows-MCP.
-- The persona now says Fairy opens installed apps, and asks for the Start menu name when a request reaches the model.
-
-**Live results (this PC)**
-- *Through Fairy's launcher:* opened Notepad from "เปิดโน้ตแพท", Calculator, Paint, Settings ("เปิดการตั้งค่า"), Command Prompt and Spotify, each in under 2 s. "เปิดกูเกิลโคลมค้นหาเพลงไม่เคย" opened a Chrome window titled with the query. "เปิดโปรแกรม photoshop" and "เปิด studio" opened nothing and answered "not found" and "which one?".
-- *Through the real chat window:* "Open notepad.", "ช่วยเปิด google chrome และค้นหาเพลงใหม่ให้ที", "เปิดเครื่องคิดเลข" and "เปิดโปรแกรม photoshop" returned the correct answers. "กดเปิดโน้ตแพดพิมพ์ว่าสวัสดี" typed into a new Notepad tab, confirmed by UI Automation, in 38.6 s with a cold Windows-MCP start.
-- Only windows opened by the test were closed afterwards. The Notepad test tab's save prompt was dismissed with "Don't save" through UI Automation.
-
-**Controlled tests.**
-- New: `tests/test_apps.py`, plus Thai and English routing cases from the user's real requests in `test_desktop_control.py`.
-- The launch tests use a fake launcher and a fixed Start menu. They also confirm that opening an app never starts Windows-MCP.
-- The full README suite with the live opt-ins passed 75 of 75 with none skipped.
-- Ruff, format, `pip check` and `git diff --check` passed.
-
-**Not covered**
-- Already-running apps (Discord, Steam, LM Studio, ChatGPT) opened and came to the front in under 3 s. An app already in front counts as open. The games were found by name but not opened.
-- Elevated apps such as Registry Editor show Windows' UAC prompt; Fairy reports "no window" if the prompt is declined.
-- Opening through voice uses the same `send` path but was not spoken live this time.
-
-**Next exact task.** Say "เปิด Spotify", "เปิดดิสคอร์ด" and "เปิด Chrome ค้นหา…" to the wake word on the approved microphone. Check each answer and window, then speed up the Notepad typing route by opening Notepad with the new launcher.
-
-## Accessibility pass: names, roles, Tab order and focus (2026-11-21, Claude Code)
-
-**Method.** Three checks were used:
-- *In process:* walked the real windows through `QAccessible`, the data Qt hands to UI Automation: the main window on the dashboard and in chat, the narrow sidebar, the expanded Island and Settings.
-- *Out of process:* read the Windows UI Automation tree with PowerShell for the main window, Settings and the busy Island. This needs the Qt GUI thread to keep processing events; a blocked thread returns an empty tree. A full-tree read without a focusable-only condition took over 10 minutes, so it is not a practical check.
-- *Visual:* captured focus states at Qt 150% in dark and light.
-
-Narrator itself was not run, so nothing was heard. Doing so would speak through the user's speakers and take over the keyboard.
-
-**Found and fixed**
-
-| Problem | Fix |
-| --- | --- |
-| Window controls came first in Tab order, and two scroll containers were tab stops | Explicit order: sidebar, header, page, chat messages, composer, window controls. Scroll containers no longer take focus. Chat messages join the order as they are added. |
-| Switch names contained invisible Thai break marks | Toggles expose the plain text as their accessible name |
-| Unnamed conversation list, model text field inside the combo box, spin-box field and feed; identical "Copy" buttons; model pill read only its ID | Names from visible labels. "Copy your/Fairy's message", "Your/Fairy's message", and "Model: …" |
-| Page and section entries were announced as check boxes | Not checkable any more. A `current` style marks them, and an accessible description says "Current". The Island toggle stays a check box because it is a real on/off switch. |
-| No visible focus on primary buttons or the slider handle, and the composer card never showed focus (its `focused` property was never set) | Focus styles moved after the conflicting rules. The composer field now marks its card on focus in and out. |
-| — | Ctrl+B toggles the sidebar; its tooltip shows the shortcut |
-
-**Result.** UI Automation names all 30 focusable controls in the main chat window, 38 in Settings and both Island controls. QAccessible reports no unnamed or mark-containing interactive control on any of the five screens. A new regression test checks names, roles, Tab order, Ctrl+B and Space on a dashboard card.
-
-**Test run.** The first run had 68 tests: 65 passed and 3 failed for environmental reasons. During that run, the user started a full-screen game, and the LM Studio server stopped. The game also covered the Island, so the Island hover test failed. It failed the same way on the code before this change.
-
-**Re-run, same day.** The full README suite was run again with the opt-in variables: `FAIRY_LM_MODEL=gemma-3-4b-it`, voice fixtures, `FAIRY_TEST_ASR_ROOT=D:\FAIRY` and both microphones. This time no window was full screen and LM Studio was serving `gemma-3-4b-it`.
-- First attempt: 67 of 68 passed. This includes the live LM Studio stream and the live voice-wake-to-model test. The Island hover test timed out because the user was moving the mouse while the real-pointer tests ran.
-- That test passed alone.
-- A second full run passed 68 of 68 with none skipped.
-- Ruff check, format, `pip check` and `git diff --check` passed.
-
-**Next exact task.** Listen with Narrator at 150%: sidebar, dashboard cards, Settings switches, chat messages, and the Island stop bubble during a real request. Check that "Current", the card details and the switch states are spoken as intended.
-
-## UI redesign round 3: Settings, dialogs and light theme (2026-11-21, Claude Code)
-
-**Shared pieces.**
-- `Toggle` is a switch that keeps the `QCheckBox` API. Its knob slides with motion enabled, it wraps Thai text at word boundaries and shows a focus ring.
-- `dialog_header`, `icon_badge`, `section_card` and `center_labels` give every dialog the same header, card and form alignment.
-- `style_titlebar` sets native caption, border and text colours from the palette on Windows 11. It applies to Settings, model browser, hardware, activity, voice and confirmation dialogs.
-- The global style now covers sliders, spin boxes, progress meters and dialog lists.
-
-**Settings.**
-- A section index on the left (models and providers, web research, Windows control, appearance, Fairy Island, personality) glides to the matching card and follows scrolling.
-- Every existing control, permission and save path is unchanged. Opening apps and clicking/typing remain two separate switches, with a note explaining the difference and the takeover hotkey.
-- The status message moved to an always-visible footer, so errors from Save are no longer scrolled out of view.
-- Island position uses named choices instead of arrows. The minimum size adapts to small screens.
-
-**Dialogs.**
-- *Model browser:* a search icon, and a check mark on the profile's saved model.
-- *Hardware:* CPU and RAM cards with large live numbers and meters, plus a GPU/VRAM card from `nvidia-smi`. A note says the values are whole-machine readings.
-- *Activity:* now `MainWindow.activity_dialog()`, a timeline of this session's real steps with outcome icons.
-- *Voice options:* toggles and the shared header.
-- The retired 22-item navigation catalog was removed from `workspace.py`.
-
-**Light theme.**
-- Inspected the main window, chat with a live reply, the Island and every dialog.
-- Fixed Markdown links, which were light cyan on white, by setting the palette's link colours from the theme. Fixed the "off" switch knob, which read as "on" in light mode.
-
-**Verified** (isolated profile, live LM Studio): every dialog captured dark and light at 100%, and Settings and hardware at Qt 150%. Main window construction plus show took 0.31 s, idle Balanced used 0.31% of one core, and the working set was about 111 MiB. 67 tests passed with every opt-in enabled. The new test covers the section index and focus from `show_section`, toggle state and saving the two separate Windows permissions, marking the current model and the activity timeline.
-
-**Not verified.** Native title-bar colours appear only on a real window frame, so the captures (client area only) do not show them. Physical mixed-DPI monitors and Narrator are still open.
-
-**Next exact task.** Accessibility pass: walk Settings, the sidebar, dashboard cards and the Island with only the keyboard, then with Windows Narrator at 150% scaling. Fix tab order, accessible names on painted widgets (`StatusCard`, `Toggle`, the stop bubble) and focus visibility. Then do the remaining physical checks on two monitors at different scaling.
-
-## UI redesign round 2: design system, shell, dashboard and chat (2026-11-21, Claude Code)
-
-**Design system.** `appearance.py` defines spacing, radii, a type ramp and motion durations. It adds an `rgba()` helper for translucent glass and a deeper navy palette that keeps the existing roles. `icons.py` draws 24 original line icons from paths, so they stay sharp at any scale. The bundled IBM Plex Sans Thai is the UI face.
-
-**Thai typography.** `thai_text.py` inserts zero-width break opportunities at Thai word boundaries using the ICU that ships with Windows (`icu.dll`). No break is placed before a combining mark or after a leading vowel. Chat messages, streamed text and the Island reply use it. The copy button and selection copy remove the marks. Stored history uses the model's raw text. Lines now wrap between words, for example "การเรียนรู้ | และ…", instead of mid-word.
-
-**Shell.**
-- Title bar: the user's eye artwork, a "Fairy AI Agent" wordmark and drawn window controls (close turns red on hover).
-- Sidebar: collapses between 244 and 68 px with a spring and remembers its state. It is grouped into Main, Tools and System, with icons and tooltips when narrow. Navigation and history scroll together when a short window cannot fit them.
-- The 13 "planned" menu entries are gone, as the user chose. Every remaining entry opens a real feature. Windows control and web research open Settings scrolled and focused on their controls.
-- Pages fade on switch when motion is enabled.
-
-**Dashboard.** A greeting uses the persona's form of address. Six cards show live state: current model and provider, RAM with a meter, recent conversation and count, Windows-control permission (on, open apps only, or off), web mode and search consent, and microphone state. The cards are painted from data, lift on hover and show focus. The hero grows with its text and hides the subtitle under 820 px of height.
-
-**Chat.** Fairy's messages show the eye avatar in a glass bubble. The user's messages sit right-aligned in a violet bubble. Copy is an icon button. The composer has icon buttons for attach, talk, pause, stop and send.
-
-**Fixed in this round.** The code that releases Windows-MCP when both permissions are revoked (added earlier today) had landed after the model-browser dialog. It now runs after Settings. The dashboard eye was compositing its 1254 px layers every frame. It now uses layers pre-scaled to its displayed size, cutting a frame from 1.11 to 0.64 ms. Hero text no longer overlaps the eye, so its frames do not repaint the hero.
-
-**Verified on this host** (isolated profile, live LM Studio reply)
-
-| Check | Result |
-| --- | --- |
-| Visual review | Dashboard, real chat, and sidebar wide and narrow, at 1366×768 and 1920×1040 with 100% and 150% Qt scaling. Fixed in review: cards clipped by the global `min-height` style, a collapsed sidebar with squeezed buttons, a stale page highlight, a hero clipping its second line, sidebar overlap at 150%/910×512, and history squeezed at 768 px height. |
-| Startup to visible window (constructor + show, Python import excluded) | 0.30–0.34 s, versus 0.26–0.28 s before the round |
-| Idle CPU, 30 s windows covering the eye's motion bursts | Balanced 0.47% of one core (0.68% before). Premium 0.68–2.4% (1.62% before; 5.4% before the eye-layer and hero-overlap fixes). |
-| Memory after 15 s | 108–116 MiB working set, 62–66 MiB private (111.8 / 61.3 MiB before) |
-| Tests | 66 passed with every opt-in enabled (live LM Studio, two microphones, voice fixtures, Qwen3-ASR). New tests cover ICU breaks and cluster safety, sidebar routes, collapse and persistence, and Settings sections. |
-
-**Not verified.** Physical mixed-DPI monitors, Narrator on the new controls, the light theme after the palette change (not inspected this round), and screens not yet redesigned (Settings, model browser, hardware, activity and voice dialogs).
-
-**Next exact task (round 3).** Apply the design system to the Settings dialog: split it into sections with a left index matching the sidebar groups, use the icon set, and keep every existing control and consent. Then do the model browser, hardware, activity and voice dialogs. Inspect the light theme at both sizes and scales.
-
-## UI redesign round 1: Fairy Island and eye (2026-11-21, Claude Code)
-
-The user asked for a full liquid-glass redesign. They chose to bundle an OFL Thai font, to hide screens whose backend does not exist yet (memory, plugins, multi-task agent dashboard), and to start with the Island and eye.
-
-**Technology decision.** Motion for React, fluidkit, gooey-react and shadcn/ui are all MIT licensed, but they target the browser DOM (CSS clip-path, SVG filters, WebGL). Using them would require a web view inside the Qt app, which this architecture rejected for memory and bridge cost. The same techniques are implemented natively instead: a metaball Bézier neck in `QPainterPath` (the approach fluidkit uses) and the existing `Spring` integrator.
-
-**Implemented**
-
-- *Font.* IBM Plex Sans Thai Regular/Medium/SemiBold/Bold (SIL OFL 1.1) ships in `fairy/assets/fonts` and is registered on first stylesheet use. A non-editable install includes the fonts and `OFL.txt`.
-- *Press and hover.* Pressing the Island compresses it by 14×5 logical px. Releasing overshoots by about 17% and settles. Hover lights an inner cyan rim through a separate spring. Dragging cancels the press compression, and the existing elastic drag and pull-to-open still apply.
-- *Gooey stop bubble.* While a real request runs and the Island is collapsed, a stop bubble buds from the capsule end. It forms a metaball neck that thins and separates, and the mask covers the bubble, so the gap between them stays click-through. The bubble calls the existing `stop_response`. It retracts when the Island expands, where the regular stop button and, for Windows control, the existing pause action appear in the quick-chat row. The model line shows the request's real elapsed time.
-- *Eye.* Success adds an underdamped bounce and error a shake with a red ring drawn over the outer ring. Listening dilates the pupil. While thinking, the original glint orbits the inner ring and returns to its place. Retrieval, streaming and Windows control add a scanning arc. The Island eye keeps looping only while real work or voice is active. During local inference in Balanced it slows to about 15 fps. The artwork's layers are unchanged.
-
-**Verified on this host** (Windows 11, two 1920×1080 monitors at 100%, isolated profile, live LM Studio `gemma-3-4b-it`)
-
-| Check | Result |
-| --- | --- |
-| Visual review | Contact sheets of rest, hover, press, rebound, bubble at 0.3/0.55/0.72/0.86/1.0, a real request collapsed and expanded, a finished reply, and the eye states at 150 px. Repeated with `QT_SCALE_FACTOR=1.5`. Captures stay outside the repository. |
-| Windows hit test (`WindowFromPoint`) | Bubble centre and capsule belong to the Island. The gap between them reaches the window behind. |
-| Idle | 0 Island repaints in 5 s; 0.3% of one core in the real Qt event loop. |
-| Bubble animation | 72–74 paints in 1.2 s; median paint gap 14.7–15.1 ms, p95 17–21 ms. |
-| Eye loop cost while busy | Medians over 4 alternating 6-second rounds: Balanced 1.04% → 1.82% of one core, Premium 1.43% → 2.74%. Occasional 18–30% spikes appeared in both on and off rounds and come from elsewhere in the process or OS. Whole-request A/B runs with live inference were too noisy to attribute. |
-| Tests | 64 passed with every opt-in enabled. The new tests cover press squish, hover glow, reduced motion, budding from a real worker, mask and gap, stopping through the bubble, retraction and pause when expanded, metaball separation, and eye reactions. |
-
-**Found, not fixed yet.** Thai text in the Island reply wraps inside words, for example "ได้รับแ|รง", because Qt on Windows has no Thai dictionary breaker. This predates the redesign. Plan: insert word-break opportunities using the ICU that ships with Windows (`icu.dll` BreakIterator) in the typography round.
-
-**Not verified.** Physical drag and press with a real mouse in this round (synthetic Qt events and real cursor positioning were used), mixed-DPI monitors, Narrator on the new bubble button, and GPU/VRAM attribution.
-
-**Next exact task (round 2).** Define the design system tokens: spacing scale, radii, elevation, type ramp in IBM Plex Sans Thai, and motion durations and springs. Add Thai word breaking. Then redesign the title bar, collapsible sidebar with icon set, dashboard and chat on that system, hiding unimplemented screens. Capture 1366×768 and 1920×1080 at 100% and 150% before and after.
-
-## One Windows-MCP process across desktop turns (2026-11-21, Claude Code)
-
-`DesktopHost` in `fairy/desktop_control.py` keeps one Windows-MCP process on a small background event-loop thread. Each Qt worker turn still runs in its own `asyncio.run` loop and talks to the session through a proxy. `execute`, pause and cancellation therefore stay in the worker loop unchanged. Every turn ends by releasing desktop control. After a clean turn, or a refusal or tool error that leaves the protocol in step, the process stays for 120 idle seconds. A cancelled, timed-out or closed-pipe turn closes the process, as before. Closing Fairy, the idle timer or revoking both Windows permissions in settings stops it. A kill-on-close job object ties the server tree to Fairy if Fairy is forced to exit.
-
-| Live turn in one Fairy process (real chat, isolated profile) | Before (new process per turn) | With the kept process |
-| --- | ---: | ---: |
-| Windows control status, first (cold) | — | 7.2 s (7.1 s initialize) |
-| Windows control status, second and third | ≥ 5.5 s | 0.07 s each |
-| เปิด Paint | 9.97 s | 4.54 s, then 4.10 s |
-
-The kept server interpreter measured 155 MiB working set and 156 ms CPU over 10 idle seconds (about 1.6% of one core), plus a 7 MiB console host and the 4.6 MiB uv launcher. After closing the window or calling `shutdown()`, every process in the tree had exited. The control log records `session started`, `session reused` and `session closed`. Two Paint windows from the measurement were closed afterwards.
-
-Checks: with `FAIRY_LM_MODEL`, `FAIRY_VOICE_FIXTURES`, `FAIRY_TEST_MICROPHONES` and `FAIRY_TEST_ASR_ROOT` set as below, **61 tests passed with none skipped**. The new tests cover reuse with a release per turn, discarding after cancellation or a closed pipe, keeping after a refusal, and the idle and revoke shutdowns. Each test turn runs in a fresh event loop, as in the worker. Ruff, format, `pip check` and `git diff --check` passed.
-
-**Next exact task.** With the user away from the keyboard, run "เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์". Move the physical mouse during the Ctrl+T step and confirm that Fairy stops with the takeover message and types nothing. Then send a second desktop command within two minutes and confirm that the kept session reports the user's takeover state rather than stale ownership.
-
-## Windows-MCP acceptance on the real desktop (2026-11-21, Claude Code)
-
-All live runs used the real Qt `MainWindow.send` path (main composer, plus the Island quick-chat path for Chrome), an isolated temporary profile and Windows-MCP 0.8.9 on Windows 11 build 26300 with two 1920×1080 monitors at 100%. The harness accepted the launch-only dialog on the user's behalf and recorded it. Keyboard permission (`desktop_control`) was enabled only in that temporary profile for the typing and switching turns. The user's installed profile was not modified. Separate UI Automation readouts, not Fairy's reply, confirmed each result.
-
-| Live command | Entry | Fairy result | Independent check | Total time |
-| --- | --- | --- | --- | ---: |
-| เปิด Chrome | Main chat | Opened | New "Google Chrome" window beside the user's existing window | — (first run lost its log) |
-| เปิดโครมได้ไหม? | Island | Opened Google Chrome | UIA window list | 10.03 s |
-| เปิดเครื่องคิดเลข | Main chat | Opened Calculator | UIA window list | 9.47 s |
-| เปิด Paint | Main chat | Opened Paint | "Untitled - Paint" | 9.97 s |
-| open Edge (not installed) | Main chat | Before the fix: "unverified" and **Microsoft Store opened**. After: "not found in Start" | No new window | 6.13 s |
-| เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์ | Main chat | Typed in a new tab and verified | Foreground `*สวัสดีมาสเตอร์ - Notepad`, new last tab selected, editor text exactly `สวัสดีมาสเตอร์`. The restored tabs were not changed | 35.0 s |
-| สลับไป Notepad | Main chat | Notepad window confirmed | Focused window | 27.2 s |
-
-**Defects found and fixed**
-
-- Windows-MCP chooses launch targets with a fuzzy Start-menu match. A missing Microsoft Edge scored close enough to open **Microsoft Store**. Fairy now requires an exact Start-menu name (`Get-StartApps`, read concurrently with MCP startup) and sends the lower-case key, which scores 100 against the server's lower-case map. A launch must report `<App> launched.`.
-- Windows-MCP `WaitFor text_exists` ignores `window_name` and searches every window, including Fairy's own chat bubble showing the prompt. The old typing check could therefore pass without any text in Notepad. Fairy now reads the Notepad window by handle through UI Automation in a separate PowerShell process. Before Ctrl+T it records the tab count. After Ctrl+T it requires one extra tab and an empty editor. After typing it requires the same window in the foreground and editor text exactly equal to the requested string.
-- The first live typing run exceeded the 39-second budget after five full-desktop UI tree reads (~5 s each). The plan now skips the pre-launch snapshot and the duplicate snapshot, and replaces `WaitFor` with one snapshot plus one retry. The typing route has a 60-second budget.
-
-**Cold-path timing.** The Qt window took 0.26–0.29 s to construct and show in the harness (Python import excluded). Each turn starts a new Windows-MCP process. Process start plus MCP initialize took 5.5–5.7 s. Launch-only commands spend roughly 3.7 s in the `App` tool, so they finish in about 9.5–10 s. In the typing turn, `App` took 3.7 s, each Snapshot 4.8 s, `Type` 1.9 s and Ctrl+T 11.5 s. The Ctrl+T time sits inside Windows-MCP's `Shortcut` checkpoint and record steps. Switching spent 11.4 s inside `App switch`. Reusing one MCP process across turns is the largest remaining saving.
-
-**Other fixes in this session**
-
-- *Island on two monitors.* Windows opened the main window on the secondary display while the Island stayed on the primary display. The first drag then jumped the Island 1920 px. The main window now places the Island when it is shown, and the existing screen-change hook keeps it on the window's display. The new regression failed before the fix on this host. The two existing Island pointer tests also pass again.
-- *Persona and exact replies.* The live LM Studio test was failing before this session's changes. With the persona's "avoid repeated greetings" line, `gemma-3-4b-it` answered only "ค่ะ" when asked to reply "สวัสดี". Over 4 samples each at temperature 0.7, the revised wording raised "reply สวัสดี" from 0/4 to 4/4 and "explain Python without a greeting" from 0/4 to 4/4. "Tired" without a greeting went from 0/4 to 1/4. "Reply ได้ only" stayed at 0/4. Compliance remains model-dependent.
-- *Live grounded research.* Auto mode with search consent, the public GitHub release route and local `gemma-3-4b-it` answered "Ollama เวอร์ชันล่าสุดคืออะไร" in 19.0 s (first text 3.3 s) and "What is the latest Ollama release?" in 10.5 s (first text 1.4 s). Retrieval finished within 0.9 s. Each reply saved the GitHub release URL and its published date. The earlier run had not finished within its 110-second limit. The English question received a Thai answer opening with "รับทราบค่ะ มาสเตอร์".
-
-**Checks.** `FAIRY_LM_MODEL=gemma-3-4b-it` full suite: 58 tests passed, with 4 opt-in voice/microphone/ASR checks skipped. Adding `FAIRY_VOICE_FIXTURES=%LOCALAPPDATA%\Temp`, `FAIRY_TEST_MICROPHONES=Microphone (DM30 USB Microphone)|Microphone Array (Realtek(R) Audio)` and `FAIRY_TEST_ASR_ROOT=D:\FAIRY` ran all 58 with none skipped. All passed, including both microphones, wake-to-LM-Studio and the installed Qwen3-ASR mixed Thai/English fixture. `FAIRY_TEST_ASR_ROOT` is the install root, not its `assets` folder. Ruff lint, format, `pip check` and `git diff --check` passed. These voice checks use controlled fixtures, not the user's live speech.
-
-**Not verified here.** Takeover by physical input during an action and the Ctrl+Alt+Shift+Backspace hotkey were not exercised live in this session. The unit tests still cover lease release on cancel and the takeover block. The persona's English-question language choice, the voice items, mixed-DPI monitors (both monitors here run at 100%), Narrator, chime volume, authenticated search and hosted providers all need the user or authorized keys.
-
-**Next task at the time.** The physical takeover check and Windows-MCP process reuse. Reuse is now done; see the latest handoff above.
-
-## App launching (earlier handoff)
-
-The installed Fairy preferences showed general Windows control disabled. The prior launch route also required idle desktop ownership before taking a full snapshot. Launch-only commands now offer a separate permission in chat. The user can revoke it in settings. The adapter delegates to the Windows-MCP launch tool and checks the verified result. It respects relaxed, balanced and strict desktop policies. Common Thai phrasing and spoken app names now route correctly.
-
-End-to-end Windows tests used the real Qt chat, Windows-MCP 0.8.9 and an isolated profile without a model. Notepad opened in 19.8 seconds after accepting the launch-only prompt. Calculator opened in 17.1 seconds on the next request without asking again. General keyboard and mouse permission remained off. Both tests started a new MCP process. The full standard suite passed 49 tests and skipped five opt-in checks. Ruff, formatting, pip and diff checks passed. The user's installed profile preferences were preserved.
-
-Next, verify the remaining app aliases and an actual Notepad typing turn on an idle desktop, then profile cold launch startup. See [CLAUDE.md](CLAUDE.md) for the full continuation order.
-
-## Pixel reply chime and thinking indicator
-
-`fairy/reply_sound.py` synthesizes a 235 ms, two-note chime and plays it through Windows on a short background thread. The WAV stays in memory and the measured digital peak was −19.8 dBFS. The Windows audio API completed playback on the test host. Successful, nonempty text replies use the sound once. The preference starts enabled and can be turned off under Appearance and language. Spoken readback takes precedence for voice turns. Cancelled requests, errors and desktop-operation reports do not play the chime.
-
-The compact Island uses a small orbit and pixel sparkle during the waiting state. Qt renders the 36×24 DIP indicator only while visible, at about 29 updates per second while animation is enabled. Reduced motion shows a static version. Other activity states retain their three-dot pattern. Inspected the Windows Island and settings at 1366×768 and 1920×1080 with Qt scales of 100% and 150%.
-
-The standard Windows suite passed 48 tests with five opt-in checks skipped. Targeted regressions confirmed one sound per completed reply, mute, error suppression and switching out of the orbit when streaming starts. An optional run passed native microphone and speech recognition checks, with the two live LM Studio checks failing because the local model server was unavailable for that run. Ruff lint, format, dependency and diff checks passed. Next, compare the chime at the user's normal speaker and headset volume and check the handoff to spoken voice replies.
-
-## Windows-MCP desktop commands
-
-The optional desktop route checks explicit Thai or English commands and authorization before contacting any model. It starts Windows-MCP 0.8.9 over stdio in an independent Python 3.14 environment. The app negotiates the protocol, discovers actual input schemas, checks desktop ownership, restricts targets and releases the session after execution. The Chat and Island use live task states. Chat offers pause/resume and stop. The upstream takeover hotkey remains available during actions. The local rotating log records tool names and coarse outcomes without inputs or screen contents.
-
-The real Windows 11 probe negotiated MCP 2025-11-25, retrieved tool schemas, opened and focused Notepad and identified its active editor using UI Automation. It also exercised user takeover, which blocked later input while physical activity continued. The regression suite verified the complete deterministic Thai Notepad sequence with controlled responses, cancellation, schema mismatch, resume after a target change and dispatch with no model configured. The live typing, browser, drag and other input acceptance checks still need an idle desktop window.
-
-The 51-test suite passed in 82.95 seconds with live LM Studio, the voice fixture and two physical microphones. The added resume guard and desktop-route regression passed in targeted follow-up checks. Inspected native layouts and Island states at 1366×768 and 1920×1080 with 100% and 150% Qt scaling. Ruff, pip dependency checks and diff whitespace validation passed.
-
-For Codex, start in `fairy/desktop_control.py` for command routing, schema validation and the observation loop, and `fairy/worker.py` for pause and cancellation. The next exact acceptance check is a clean Notepad tab on an idle desktop: ask Fairy in Thai to open Notepad and type a distinctive string, then compare the observed editor content, test Chrome launch and switching, and verify the lease releases on Cancel and the takeover hotkey.
-
-## Automatic web research
-
-Auto is the default decision mode. A separate, explicit settings opt-in enables external research. Verify, Deep and Offline are also available. The pipeline checks freshness and question type, can ask the selected model for a bounded uncertainty classification, retrieves pages and passes labeled evidence to the selected model. Fairy implements the search/fetch separation described by [Open WebUI](https://docs.openwebui.com/features/chat-conversations/web-search/agentic-search/) in its existing Python and Qt runtime. Open WebUI's hosted chat API would add a server and a second orchestration layer. This milestone uses no upstream Open WebUI code.
-
-Retrieved citations persist with each reply and become clickable in Chat and Island. The response text and excerpts are never executed as instructions. The live public GitHub release route and pinned Python.org HTML retrieval succeeded. The public Wikimedia endpoint rejected the host with HTTP 403. Brave quota fallback, Tavily and SearXNG protocols used controlled responses. No live search keys or SearXNG instance were available.
-
-All 46 Windows tests passed in 91.95 seconds, including live LM Studio chat, integrated voice, the two microphone inputs and controlled web workflows. A separate live GitHub-to-Gemma synthesis exceeded its 110-second test limit. The same full citation route passed with controlled synthesis. The Thai chat, Island and settings were captured and inspected at 1366×768 and 1920×1080 with Qt scales of 100% and 150%. Ruff, pip dependency validation and diff checks passed. Next, benchmark grounded response latency with a short-answer model and verify authenticated search with permitted credentials.
-
-## Current handoff — spring motion and pointer-following eye
-
-The native Island stretches under a header drag, opens after a 36-DIP downward pull and springs back to its saved anchor. Hover reversals preserve velocity. The model name, microphone, active request and latest answer use the same profile, voice worker and chat lifecycle as the main window. A wake event opens the Island. Tapping its microphone directs editable Thai-English dictation to quick chat. A pre-existing dashboard draft is retained. The original eye asset matched the supplied download by SHA-256. The pupil follows pointer events over the Island and the dashboard hero. It eases back to center on exit. The Island uses small cached raster layers and suspends frame updates when settled or hidden.
-
-The interaction reference was the public [Kai project](https://github.com/RicoMitra/Kai). The springs, gestures and painting are original Qt Widgets code. This milestone added no dependencies.
-
-| Windows UI process, Balanced, mic off | Prior Island | Spring Island |
-| --- | ---: | ---: |
-| Working set after five idle seconds | 103.7 MiB | 102.3 MiB |
-| Process CPU time / Island paint events in those five seconds | 0 ms / 0 | 0 ms / 0 |
-| Median interval between active Island paints | 15.9 ms | 16.1 ms |
-| 95th percentile interval between active Island paints | 46.4 ms | 32.1 ms |
-
-One sample per revision used a fresh temporary database and four open/close cycles on the same Windows host. The interval calculation included paint gaps of 2–120 ms (135 and 159 samples respectively). Measurements exclude the model server. Two separate live inference runs with a 16 ms UI heartbeat yielded median intervals of 17.5 ms, 95th percentiles of 19.3 and 21.2 ms, and maxima of 86.3 and 160.5 ms across 2,921 and 2,609 intervals. These timings measure Qt events. Occasional stalls under inference remain observable. Process-specific GPU and dedicated VRAM counters returned no matching samples.
-
-All 39 Windows tests passed in 97.69 seconds, including live voice-to-LM-Studio chat, microphone switching, drag release, keyboard focus, hover reversal, editing a transcription and gaze settling. The exact-edge regression supplies pointer events at fixed coordinates so other desktop movement cannot change the three-pixel test. Separate native hover and drag probes exercised physical pointer positioning. Windows hit testing returned the overlay at its center and other windows at the transparent top-left corner and just outside the capsule. Ruff lint, formatting, dependency checks and diff whitespace checks passed.
-
-Inspected native Thai rendering at 1366×768 and 1920×1080 window sizes using Qt scale factors 1 and 1.5. A short reply used a 33-DIP body. A long code reply stayed at the 132-DIP cap with vertical scrolling. Inspection prompted filtering the still eye at its displayed pixel size. Also captured the collapsed and expanded Island with a real local model reply.
-
-For Codex, start in `fairy/island.py` for gesture and hit-test behavior, `fairy/spring.py` for stiffness, damping and mass, and `fairy/eye_motion.py` for pupil travel, blink and quality limits. `fairy/voice_ui.py` selects the draft receiving each utterance. Run the README checks with the existing live model, voice fixture and microphone environment variables. Then move the main window between physical monitors at different scaling and repeat header dragging, fullscreen return and keyboard focus checks. Physical mixed-DPI and Narrator acceptance remain open.
-
-## Working
-
-- `Start Fairy.cmd` opens a native Windows chat window. The default interface is Thai, with English and light and dark themes available in settings.
-- Model discovery and manual model IDs support LM Studio, Ollama, OpenAI and OpenAI-compatible chat endpoints. Text streams off the UI thread. The user can stop receiving a response or switch models.
-- Conversation search, reopening, deletion, Markdown responses and interrupted response states are backed by local SQLite. The app separates provider credentials from history and asks for consent before sending history to a remote endpoint.
-- The main shell and rounded Fairy Island use tinted translucent surfaces. The hero uses cached local artwork and static gradients. Native compositor blur and a transparency slider remain open.
-
-## Verification
-
-- On Windows 11 build 26300, Python 3.12, Ryzen 7 4800H and PySide6 Essentials 6.11.3, the launcher opened the main window. One idle sample measured **697 ms** to a visible window title, **88.3 MiB** working set, **44.1 MiB** private memory and no measurable CPU-time change over five seconds. This is a single local observation of the desktop process, excluding the separate model server.
-- `python -m unittest discover -s tests -v` with `FAIRY_LM_MODEL` ran **12 tests**. The live desktop test discovered and streamed a Thai reply from LM Studio using `gemma-3-4b-it`, then verified the saved response after reopening the database.
-- The suite also exercised model switching, cancellation, history lookup, credential storage, session consent and provider errors. OpenAI-compatible SSE and native Ollama NDJSON used controlled test responses. `pip check`, Ruff lint and format checks passed.
-- Captured and inspected the Thai welcome page and setup dialog. The host has a 1920×1080 display. Window-size checks exercise smaller and larger geometry on that host.
-
-## Validation still open
-
-- Authenticated live OpenAI, live Ollama and live llama.cpp tests need those servers or credentials. Windows 10, multiple monitors, DPI above 100% and low-memory behavior need separate environments or manual runs. GPU/VRAM, frame-time and inference-overhead benchmarks remain open.
-- The local mascot asset is installed. Validate monitor changes on mixed-DPI hardware, fullscreen behavior, Narrator navigation and GPU attribution before wider rollout.
-
-## Manual acceptance checks
-
-1. Launch through `Start Fairy.cmd` from Explorer. Check dragging the title bar, minimizing, maximizing, restoring, resizing and using Tab, Ctrl+N and Ctrl+Enter.
-2. In model settings, discover models from an active server. Send two prompts in the same conversation, switch models, stop a long response, close and reopen the application, and search for a phrase from the conversation.
-3. For an authorized cloud test, use a development API key and nonsensitive text. Decline transmission first and verify no turn is created. Then allow it and verify a streamed response. Reopen the app and confirm consent is requested again.
-4. Repeat at 1366×768 and 1920×1080, with Windows scaling above 100% where available. Record OS version, scaling and measurements in this file.
-
-## Phase 2 verification and handoff
-
-The native topmost tool window expands on hover, collapses on delayed pointer exit, accepts quick chat, opens the main window and cancels the current stream. It retains the dashboard draft. Waiting, streaming and terminal states come from the same request worker and permission path as the main chat. Status pulses and opening transitions stop when complete. Users can disable animation in settings.
-
-The supplied Glossy Blue Orbital Emblem.png is installed as `%LOCALAPPDATA%\Fairy AI\fairy-eye.png`. To reproduce on another PC, copy the original there and restart. It is private local artwork outside Git. Main and Island share one scaled pixmap.
-
-On Windows 11, the final suite passed 13 tests including live LM Studio, streaming, cancellation from the Island, consent, persistence, rounded hit bounds, keyboard focus and hover expansion without taking focus. Ruff lint, format and pip dependency checks passed. Screenshots of the main screen, native overlay, settings and a real Thai response were inspected. Native window rendering was checked at 1366×768 and 1920×1080 with Qt scale factors 1 and 1.5. Fractional logical-pixel rounding produced 1367×768 in the smaller 150% capture. Fixes included compact height, scrolling settings, conversation title elision and message height.
-
-| One local sample per build | Original shell | Updated shell with Island |
-| --- | ---: | ---: |
-| Launcher to visible title | 672 ms | 735 ms |
-| UI process working set | 85.6 MiB | 92.1 MiB |
-| Private memory | 43.7 MiB | 45.3 MiB |
-| Process CPU time in five idle seconds | 0 ms | 15.6 ms |
-
-These measurements exclude LM Studio. Windows GPU counters yielded no matching process samples in either run. GPU utilization and VRAM remain unverified. During a separate live local inference, a 30 ms GUI heartbeat fired 182 times, with a largest observed interval of 62 ms. This is an event-loop sample, not a frame-rate benchmark.
-
-## Premium workspace and layered mascot
-
-The dashboard opens the recent chat and shows the active profile, session activity, recent attachment and current RAM sample. Explore Workspace groups 22 destinations. Planned integrations have disabled entries. The model browser searches IDs obtained from the selected provider. The hardware dialog takes an on-demand Windows CPU and memory sample and reads NVIDIA GPU/VRAM when nvidia-smi is available. These are whole-machine readings. Chat accepts bounded UTF-8 text attachments into the visible draft, copies rendered replies and highlights fenced code. Eco, Balanced and Premium control optional effects. Appearance settings cover material opacity, Island size, position, pinning and fullscreen hiding. The Windows 11 system backdrop is requested in Premium mode and its appearance depends on the compositor.
-
-The supplied eye artwork is rendered unchanged at rest. The moving version uses cached outer ring, iris, pupil, highlight and radial glow layers. The renderer reconstructs the small concealed areas beneath the pupil and reflection from neighboring source colors. Gaze, blink and rotation follow elapsed time in 1.75-second bursts, with 10 seconds of rest in Balanced mode. The tiny Island uses scaled layer caches. Eco mode, hidden windows and active local inference suspend decorative motion. The source PNG and visual review captures remain local.
-
-Verified on this Windows 11 host with **15 passing tests**, including live LM Studio and the mascot timer and restoration regression. Ruff checks and pip check passed. Reviewed raster captures at both target resolutions and 100%/150% Qt scale, plus the model browser, hardware panel, real streamed chat, the extracted layers and blink sequence. One live inference produced 150 timer callbacks with a largest interval of 63 ms using a 30 ms heartbeat.
-
-| Single local sample | Before this redesign | Updated shell, immediately after opening |
-| --- | ---: | ---: |
-| Startup to visible title | 735 ms | 656 ms |
-| UI process working set | 92.4 MiB | 95.6 MiB |
-| Private memory | 45.8 MiB | 48.4 MiB |
-| Process CPU time in five idle seconds | 0 ms | 0 ms |
-
-The idle samples precede the first scheduled movement and exclude LM Studio. Two warmed two-second UI benchmark runs recorded 172–359 ms of process CPU time while forcing both eyes to animate, versus 47–63 ms with static eyes in the same event-pump harness. GPU process counters provided no attributable sample. These observations do not establish a throughput or VRAM guarantee.
-
-## Island hover and hosted providers
-
-The Island reverses along one 240 ms eased timeline and keeps the quick-chat layout at its expanded width. Its controls fade while the native hit bounds track the visible pill. A five-cycle desktop probe measured median paint intervals of 16.3 ms before and 16.1 ms after. Median largest width change per transition fell from 53 to 22 logical pixels. These are Qt paint events on this host, not compositor frame times.
-
-NVIDIA and Google Gemini have separate locked official URLs, credentials and saved model profiles. NVIDIA uses the compatible models and streaming chat endpoints. Gemini discovery pages through the native catalog with the API key in a header and filters for generateContent. Streaming uses Google's OpenAI-compatible chat endpoint. Both follow the existing per-conversation cloud consent path.
-
-Latest run: 16 tests passed and one opt-in LM Studio test skipped. Controlled transports verified both providers' auth headers, discovery and streaming. Public unauthenticated checks returned HTTP 200 for the NVIDIA catalog and 403 for the native Gemini catalog. Authenticated hosted inference still needs user-provided keys. Inspected expanded Island rendering after captures at both target sizes and scale factors. Lint, formatting and dependency checks passed.
-
-## LM Studio server address
-
-Fairy accepts a saved LM Studio server address without a path and sends model discovery and chat requests under `/v1`. Existing profiles and credentials retain their saved address. On this host, all 18 tests passed with the live desktop test configured with the same bare server address. The test discovered models, streamed a Thai response from LM Studio and reopened the saved response. Ruff and pip checks passed.
-
-## Latest replies and Enter in chat
-
-Sending from the main chat or Island clears the prior preview and collapses the Island to a thinking pill. The first visible answer text expands the Island without taking focus. The preview streams only the current assistant answer and formats completed Markdown inside a scrollable card. The card fits short answers and caps the body at 104 logical pixels. The quick-chat controls share one row. It returns to the compact state about 7.5 seconds after completion when the pointer and focus are outside the panel. Enter sends from the main composer and Shift+Enter adds a line. Ctrl+Enter still works.
-
-All 18 tests passed, including the live LM Studio chat. Desktop regression coverage exercises Enter, Shift+Enter, the collapsed thinking state, expansion once text arrives, replacement of the previous answer and partial streaming after cancellation. Live Thai answer captures were checked at 100% and 150% scaling. The expanded panel measured 384×249 logical pixels for the long replies, compared with the previous 416×327.
-
-## Local voice chat verification — Windows 11, 2026-11-21
-
-The voice packages, multilingual Whisper turbo model and optional Thai voice are installed on the development host. Open the microphone indicator below the composer to enable wake listening, or tap/hold Talk for a single phrase. The microphone, automatic sending and readback start disabled on a fresh installation. Microphone activation never persists across application restarts. The user's other voice preferences persist.
-
-| Check | Observed result |
-| --- | --- |
-| Thai and English wake | With normal sensitivity, 4 of 5 independently rendered Thai calls and 1 of 1 English calls activated the session. All 12 short negative phrases were rejected, including “very”, “fairly”, “a fairy tale” and Thai conversation fragments. A separate fixed Thai/English pair and generated white noise passed regression tests. These are controlled examples, not an estimate of field accuracy. |
-| Thai speech | On three native-speaker test recordings from Google FLEURS Thai (filenames beginning 10021525843523202225, 10026868752543983818 and 10039458165040799931), the default decoder made 63 character edits over 355 reference characters (17.7% CER). Scoring used NFC, case folding, and removal of punctuation and whitespace. Names and technical spellings still need review. |
-| English and code-switching | Synthetic “Please explain Python programming” retained all words. Capitalization and punctuation varied. A bilingual fixture combined Thai speech with an English speaker pronouncing Python. The turbo decoder preserved Python and Thai text; surrounding Thai syllables varied with endpoint trimming. The smaller base and small models mistranscribed the embedded English term during comparison. |
-| Voice-to-model route | Controlled PCM passed through the production endpoint detector, keyword verifier, partial and final decoders, editable composer, automatic submission, real local LM Studio streaming and latest-reply Island. A separate test denied consent for cloud submission and verified zero outbound chat calls. |
-| Audio devices and readback | Opened the DM30 USB and Realtek Array inputs in turn through the native control and switched the mic off. The optional local Thai voice produced audio through the Windows output device. A readback-only greeting completed and a longer spoken reply was interrupted back to listening. |
-| Visuals | Inspected rendered composer screens at 1366×768 and 1920×1080 at 100% and 150%. The voice dialog gained visible select arrows, distinct checkbox states and extra width after inspection. Physical mixed-monitor transitions and screen-reader testing remain open. |
-
-### Performance samples
-
-On the Ryzen 7 4800H host, before voice support the main process measured 99.8 MiB with zero measurable CPU over a five-second sample. The final mic-off sample measured 99.6 MiB and zero measurable CPU. Animated main-window samples also varied with the phase of the mascot animation. These are short working-set and process-time measurements.
-
-The separate wake process used 58.5–58.6 MiB and about 2% of **one logical core** on the two microphones over five-second samples. The preceding resampling implementation measured 67.7–70.5 MiB and 1.7–13.1% of one core. Final input requests 16 kHz directly and uses Windows shared-mode conversion where needed. Mic-off terminates the actual child interpreter. Speech inference, Silero and the optional Thai TTS model use CPU.
-
-With a warmed decoder, English and mixed-language fixtures took 9.08 s and 9.31 s respectively. Native Thai samples took 9.95–13.67 s. A separate mixed-fixture process peaked at 1.85 GiB working set during inference. The initial general-purpose turbo transcription path took 34.17 s on the mixed sample. Reusing one encoder pass for language detection and decoding reduced work. Model load, previews, playback and chat-model latency are additional. GPU/VRAM telemetry and simultaneous inference throughput were not measured.
-
-The final Windows run passed all 26 tests in 79.35 seconds, including both physical microphone inputs and the live voice-to-LM-Studio route. Ruff lint, formatting, pip dependency validation and diff whitespace checks passed. A native Thai recording produced a partial containing pH followed by an editable full sentence. The chat app imported none of NumPy, faster-whisper or sounddevice at launch.
-
-### Handoff
-
-Start with `fairy/voice_worker.py` for capture and conversation transitions, `fairy/voice_audio.py` for the offline engines and `fairy/voice_ui.py` for the native controls and draft rules. Follow README for voice setup. Run its lint, format and unit commands. To include the hardware and live regressions, set `FAIRY_LM_MODEL` to an available local model, `FAIRY_TEST_MICROPHONES` to two installed WASAPI input names separated by `|`, and `FAIRY_VOICE_FIXTURES` to the folder containing the controlled samples. The development run used the Windows temp folder. Expected filenames are `fairy_fixture_wake_th.pcm`, `fairy_fixture_wake_en.pcm`, `fairy_fixture_mixed.pcm`, `fairy_fixture_noise.pcm` and `fairy_fixture_other.pcm`, each signed little-endian mono PCM at 16 kHz with leading and trailing quiet. The mixed regression expects a Thai question containing “ช่วย” and “Python”.
-
-**Next exact task:** evaluate the wake operating point with consented recordings from multiple Thai speakers, near-sounding negatives and sustained room noise. Record misses and false activations per hour on the two physical microphones. Then compare a Thai-tuned checkpoint against the current decoder on held-out human Thai/English technical speech, measuring CER, exact term retention, peak RAM and time to final text. Test acoustic interruption with speakers as well as headphones.
-
-Further UI work includes physical mixed-DPI/fullscreen validation and a screen-reader pass. Earlier provider, chat and mascot handoff details remain above.
-
-## Fairy Island hover stability
-
-Opening from the compact pill validates the pointer after a 55 ms dwell. When the pill is open, an 8 logical-pixel margin around the rounded outline prevents small pointer excursions from triggering a collapse. Returning to the visible area during a collapse reverses the same animation from its current position. A dismissal holds while the pointer stays at the same position. The margin does not extend the native click area.
-
-On Windows, the hover probe exercised all three anchor positions with the main window sized for 1366×768 and 1920×1080 at Qt scale factors 1.0 and 1.5. Inspected rendered compact and expanded reply captures at both sizes and scales. The desktop regression exercises edge retention, departure, mid-collapse reentry and dismissal. Next, use two physical monitors at distinct Windows scales to repeat the edge and reentry checks after moving the main window, and verify the fullscreen setting on each monitor.
-
-The Windows suite passed 24 tests, including live LM Studio. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.
-
-## Latest-reply card refinement
-
-The latest Fairy Island reply uses a translucent gradient, a cyan-to-violet top edge and looser Thai line spacing after completion. A 280 ms highlight and text reveal run when animations are enabled and the card is visible. The card sizes to short replies and caps its body at 132 logical pixels. Long text and code wrap within the scrollable body.
-
-Inspected rendered Thai one-line replies and longer Markdown replies with code at 1366×768 and 1920×1080 using Qt scales of 100% and 150%. The sample short body measured 33 logical pixels without scrolling. The long body reached the 132-pixel cap and scrolled. Next, check a long code reply with keyboard-only reading and Windows Narrator at 150% scaling.
-
-The Windows suite passed 25 tests, including live LM Studio and the Island hover regression. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.
-
-## Wake-word sensitivity and Island activity
-
-The Island shows the regular idle label when the microphone is armed. The main window still shows the microphone's state. A three-dot animation marks listening, transcription, thinking and streaming. The animation stops when the Island hides and uses static dots with reduced motion. Inspected the compact Island at 1366×768 and 1920×1080 using Qt scales of 100% and 150%.
-
-The default microphone uses the Windows WASAPI default when available. The wake detector uses a shorter voice gate, normalizes quiet candidates and checks phonetic variants. An isolated utterance check still screens conversation and similar words. On synthetic clips evaluated at three input levels, “แฟรี่” improved from 5/15 to 13/15 detections, and “Fairy” held at 9/9. None of 20 comparison phrases triggered a wake. The alternate synthetic spelling “แฟร์รี่” still missed all 15 attempts. Next, test the user's own pronunciation on the selected microphone and evaluate user enrollment if it continues to miss.
-
-All 29 Windows tests passed, including the default and two explicitly selected microphone inputs, quiet wake audio, the Island animation lifecycle, and voice-to-chat streaming through live LM Studio. Ruff, dependency validation and diff whitespace checks passed.
-
-## Fairy personality
-
-`fairy/persona.py` defines Fairy's Thai-first voice, dry humor, grounded reporting and tone in serious situations. Chat requests carry the active persona through the provider's system instruction field. Voice uses the same chat route and uses the configured form of address in the wake greeting. Settings persist the preferred title, humor and reply length in SQLite. Native eye motion uses real thinking, listening, speaking, completion and error states. Windows selects a feminine voice when one is installed for the requested language.
-
-Inspected all three settings at 1366×768 and 1920×1080 at 100% and 150%. Generated a Thai greeting with the offline Thai voice and an English greeting with Windows speech synthesis. Audited Thai, mixed-language, humor, frustration, hypothetical tool failure, task status and serious-situation replies through local Gemma in LM Studio. Clause lengths and style compliance remain model-dependent.
-
-Claude catalog pagination, credentials, system instructions, text streaming and unsuccessful stop reasons were verified with controlled HTTP fixtures. Next, verify a Thai chat with an authorized Claude API key and attach the same persona reporting rules when the permissioned workflow runtime is implemented.
-
-The Windows suite passed 32 tests, including the native microphone and live LM Studio voice-to-chat checks. Reran the nine provider tests after refining the instructions for forms of address. Live LM Studio samples then used Fairy's name and both configured titles correctly. Ruff, dependency validation and diff whitespace checks passed.
-
-## Local Qwen3-ASR from the installed Fairy
-
-The Qt app now prefers the installed Llama.cpp b11669 runtime and Qwen3-ASR-0.6B Q8 speech weights under `D:\FAIRY\assets`. An override is available through `FAIRY_ASR_ROOT`. The engine runs on CPU over a private loopback connection and reads audio from memory. Whisper remains the fallback. Inspected the installed source and verified that the speech model hashes match the installation manifest. The installed `FAIRY.exe` hash remains identical to its build record.
-
-With preloaded engines on this host, the same synthetic Thai-English clip took 2.30 s with Qwen and 15.61 s with Whisper in the comparison run. Qwen transcribed “ช่วยอธิบาย Python ให้หน่อยค่ะ” with the expected spelling. Across the same three FLEURS recordings, Qwen made 38 character edits out of 355 (10.7%) while Whisper made 63 (17.7%), ignoring spaces, punctuation and capitalization. Timing excludes endpointing, queueing and chat generation. Qwen still misrecognized proper names and some Thai words. Next, record the time from end of speech to editable text across first and follow-up turns with the user's microphone.
-
-All 35 tests passed with live LM Studio, hardware microphone checks and the installed Qwen engine. The dedicated voice checks also passed after validating path overrides. A process-lifetime smoke check confirmed that forcible worker termination also stops the Qwen server. Ruff, dependency validation and diff whitespace checks passed.
+# Project state
+
+Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
+
+## Voice dictation and the no-questions mode on the Code page (2026-11-22, Claude Code)
+
+- Mic button on the Code page (`CodePage.mic`, `Dictation`). `Voice` (voice_ui.py) gained a `target`: when set, partial/final text goes to that box and its notices to its hint line instead of the chat box, the island or the status bar; `press(target=...)` sets it, the chat and island buttons clear it, and a wake word heard while the Code page is on screen dictates into it. The Code page never auto-sends dictated text (`voice_auto` is ignored there).
+- New mode `auto` in `coder.MODES` and the page: edits and non-risky commands run without asking; `WARNED` commands still ask, `REFUSED` ones and secret files are refused as before, and the mode note tells the model it is not asked.
+- Verified with controlled tests: `tests/test_code_page.py` (26) and `tests/test_coder.py` (30) pass, including dictation events (partial, final, unclear, chat mic still goes to the chat) and auto mode (ordinary command ran, `pip install` asked and rejected, `rm -rf` refused, `.env` refused). Screenshot at 1250×800 looks right. NOT verified: speaking into a real microphone on this page (the voice process was stubbed), a real model run in auto mode.
+- Full suite: the island hover test and `test_deck` layout test fail; both also fail on the commit before this change (the deck one depends on tests that ran before it).
+- Next exact acceptance task: on the Code page, tap the mic, say a Thai request, check the words, fix one, send; then switch to "ทำเลยไม่ต้องถาม" on a throwaway folder and confirm a safe command runs without a card asking while `pip install` asks.
+
+## Code page like Claude Code (2026-11-22, Claude Code)
+
+- New nav page "เขียนโค้ด" (`fairy/code_page.py`, `fairy/code_cards.py`). It reuses `CodeAgent`, now emitting events (`thought`, `plan`, `tool`, `decision`, `result`, `note`, `ask`, `done`, `stuck`) that become cards: thoughts, plan checklist, tool cards, diff cards with inline Allow/Deny, command cards, ask cards with option buttons. Header: folder, git branch chip, mode (ask / edits / read), token use, session history, file tree toggle, undo, new session. Slash commands, `@file` mentions with a suggestion popup, changes strip and `/diff`. Sessions are saved as JSON under the app data `code/sessions` (40 kept) and rebuilt from events; unanswered asks reopen as rejected. Cloud models still need the per-folder consent.
+- Agent changes: `plan` action, Thai thoughts for Thai tasks, rule against editing a test just to pass it plus a card/report warning, edit-miss hint with closest lines, `stuck_in_a_loop` (same action + same result: nudge after the first repeat, `CodeError("stuck")` after `LOOP_STOP`=4 more), numbered tools with output previews.
+- Verified: `tests/test_code_page.py` (22) and `tests/test_coder.py` (31) pass with scripted models; screenshots at 1250×950 look right. Real model (`gemma-3-4b-it` through LM Studio, my run of `code_live.py`): it first ran the tests three times, was nudged, read `calc.py`, proposed the right edit, the approval was clicked by the script (a simulated click, not a human), and the tests passed. Earlier runs without the loop stop failed (edited the test file; looped). Full suite: only the old island hover test fails; `test_deck` layout test failed once in a full run and passes alone (order-dependent, not investigated).
+- Cloud model trial (the user's own NVIDIA key from the credential store, `nvidia/nemotron-3.5-super-vl-120b-a12b`, throwaway demo project, simulated clicks on Allow): the planted bug was fixed in 41 s in 5 clean steps (list, read code, read test, edit the code not the test, run tests: pass). A two-file task (fix `add`, add `subtract`, write its test, run all) passed in 8 steps, recovered from one missed edit by re-reading, and the report carried the test-file warning. `prism-ml/bonsai-27b` in LM Studio is a ~3 tok/s reasoning model and produced nothing in 280 s, so it is not usable here.
+- Not verified: a human clicking the real buttons, 150% scaling, a larger model on a multi-file task, the final report repeats identical run lines (cosmetic). Commands run with the user's rights; there is no OS sandbox and no stop key beyond the stop button.
+- Next exact acceptance task: the user opens the Code page on a real small project, asks for a fix, approves/denies in the cards, and checks `/undo`; then repeat on one of the user's real projects with the NVIDIA model (cloud consent dialog will appear).
+
+## First real-model presentation, and what it changed (2026-11-22, Claude Code)
+
+LM Studio was off; the local server was started with `lms server start` (still running; nothing was loaded, `gemma-3-4b-it` loaded on the first request). "ทำสไลด์เรื่องประชากรของประเทศไทย 8 หน้า สไตล์ทางการ" went through the real pipeline (real Wikipedia, real web research, real World Bank data, real model) three times.
+
+- **Speed:** 65 to 90 seconds for 8 slides with `gemma-3-4b-it` (about 8 to 12 model calls).
+- **First run (before changes):** the layout looked clean but the content was weak: slides with one bullet, a steps slide about how to calculate density (an off-topic Wikipedia hit), a one-row table, a second section slide numbered "06", and **no chart although World Bank data had been found** (the model's outline had not asked for one).
+- **Fixes:** the outline is now tidied in code (`tidy_plan`: no repeated titles, at most one section and never last, a chart added after the first slide whenever real data exists, length kept); a slide that is too thin (fewer than 3 bullets, a column with fewer than 2, fewer than 2 stats or 3 steps, a one-row table) is asked for once more with what was missing, and a table that stays one row becomes words; sections are numbered 01, 02... by order; stat values may be longer; source addresses are shown readable; line charts show value labels only for 7 points or fewer.
+- **Result:** 8 slides, a real line chart of the World Bank population series, four stat cards with numbers that match the National Statistical Office page that was read (70.3 million, 34.1 and 36.2 million by sex, 136 per sq.km), full bullet slides, no notes about removed numbers, a sources slide listing six sources with licences. Contact sheet looked at in the corporate theme. A sample file is in the project folder: `ตัวอย่าง-ประชากรไทย.pptx` (not committed).
+- **Still weak:** the model's wording is plain; no photo was found for this topic (Commons has none under a free licence for the chosen articles); the section slide in the middle adds little; facts are only as good as the pages found (it quoted the NSO page correctly). **Nobody has opened the file in PowerPoint yet.**
+
+## PowerPoint presentations made by Fairy (2026-11-22, Claude Code)
+
+The user asked Fairy to make PowerPoint presentations: designed nicely, laid out well, in any style the user names, researched from sources that really allow it and matching the topic, with a question back when it does not know. Permission to install `python-pptx` was taken from "ทำให้หน่อย" after it was asked about.
+
+**How to use.** Say "ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ" (or "make a presentation about …"). The count, the style and English can be said in the request; if no topic is given Fairy asks, with buttons, and the answer carries on with the same request. The chat then shows one picture of every slide, the title, the theme, honest notes, and three links: open, save as… (a save dialog; nothing is written outside the app's own data folder until then) and show folder. Afterwards: "เปลี่ยนธีมเป็นแนวมินิมอล" (done without the model), "เพิ่มสไลด์สรุป", "สไลด์ 3 ให้สั้นลง" (the model edits the deck JSON). Settings, "สไลด์นำเสนอ": default theme, default number of slides, whether to add pictures.
+
+**Design** (`deck_model.py`, `deck_layout.py`, `deck_preview.py`, `deck_pptx.py`): 7 themes (aurora dark tech, clean, corporate navy and gold, sunset, forest, mono, candy) and 12 layouts (title, section, bullets, two columns, compare with a VS badge, stats cards, chart, table, quote, steps, closing, sources). A layout is a list of plain shapes on a 1280 x 720 slide; the same list is drawn for the preview (QPainter) and written to the file, so they agree. Text size is chosen by measuring the text (Thai wrapped at word breaks), so nothing overflows; long text shrinks and extra bullets are cut. The file has real text boxes in Leelawadee UI with Thai language marks, native PowerPoint charts (bar, line, area, pie, donut, editable data), tables, pictures cropped to fit with their credit, speaker notes, a gradient background, 16:9.
+
+**Research and honesty** (`deck_sources.py`, `deck_agent.py`): only when the user allowed web search. Sources: the ordinary web research (public pages, `robots.txt` obeyed), Wikipedia (CC BY-SA), Wikimedia Commons pictures **only under free licences** (CC BY, BY-SA, CC0, public domain; non-commercial, no-derivatives and non-free are refused) with author and licence as the credit, World Bank Open Data (CC BY 4.0) for charts when the request names a country and a measure, OpenAlex (CC0) for research topics. A last "sources" slide lists what was used with its licence. The model is asked in small steps (search terms, outline, one slide at a time) so a small model keeps to the form. **Numbers must come from the evidence or from the user's own words**: a stat, chart or table whose numbers are not found there is turned into words or dropped (the slide is reported), and a chart on real data is built from that data, never from the model's numbers. With the web off, the deck says it comes from the model's knowledge and should be checked, and has no charts.
+
+**Found and fixed on the way.** Wikimedia answers 403 to httpx (apparently its header style) but 200 to `urllib`, so Wikimedia is read with the standard library, under the same limits (HTTPS, a short host list, no redirects, a size cap, run in a thread). This also repairs the existing Wikipedia fallback of the chat's web research, which would have failed in real use. Qt wrapped Thai text wrongly in slides until word breaks were added (a middle part of a sentence vanished).
+
+**Verified.** `tests/test_deck.py` (40 tests) and 7 window tests: cleaning and layout fixing of a model's slides; every layout in every theme stays on the slide and its text inside its box; long Thai shrinks; pictures, credits, footers and the sources slide; every slide drawn; the file written and read back (slide count, charts, tables, pictures, notes, 16:9, Thai font, the app's own .pptx reader, every theme, every chart kind with missing numbers); licence, host, size and type checks for pictures with mocked servers; World Bank and OpenAlex parsing with a mock; failure of one source does not stop the others; the safe use of deck ids as folder names; keeping only the newest 30; the agent end to end with a scripted model (evidence reaches each slide's request, real data in the chart, an invented number removed, picture on the cover, sources, notes, a slide the model could not write, an unreadable plan, theme change without the model, an edit by the model that keeps pictures); topic, count, style and language found in the request; the whole path in the real window (background work with a stop button, the stored reply, the picture in the chat, open / save / folder links with patched dialogs, cancel writes nothing, bad links do nothing, default style mentioned, a topic asked for and the answer carried on, an online model asked first, a failure leaves the chat usable, settings saved). Real Wikipedia (Thai), World Bank data and a public-domain Commons picture were fetched once for real. The chat view and slide contact sheets (dark, clean, sunset) were looked at.
+- **Not verified.** **No real model has driven the whole thing**: LM Studio was switched off after the first checks, so the quality of a 4B model's outline and slides, how often it breaks the JSON and how long a deck takes are unknown (about ten model calls; expect a few minutes locally). **No PowerPoint, Google Slides or LibreOffice was available**: the file was checked by python-pptx, the app's own reader and the preview only, so how it looks and whether PowerPoint opens it without a repair prompt is unconfirmed. Fonts: Leelawadee UI is on Windows; other systems substitute and may shift text. Wikipedia search sometimes picks a poor article for a topic; the model's search terms help. The World Bank API was slow on this network (14 s limit). Pictures are limited to Wikimedia; there is no image generation. The stop button works (it ends the background request) but was only tested by the window test of the cancel path, not while a real model was writing.
+
+**Next acceptance task:** with LM Studio on, say "ทำสไลด์เรื่องประชากรของประเทศไทย 8 หน้า สไตล์ทางการ", watch how long it takes, open the file in PowerPoint (or save and open it elsewhere), and note: layout problems, text that does not fit, wrong facts, whether the numbers match the sources slide, and whether the chart can be edited. Then try a larger model.
+
+## Real-model trial of formatting, charts, memory and the companion (2026-11-22, Claude Code)
+
+First run of this session's features against **LM Studio with `gemma-3-4b-it`** (text; it also read a picture). Everything below was run through the real app code, not stand-ins; the screenshots were looked at.
+
+**What worked**
+- **Tables** (asked "แบบตาราง"): a real Markdown table every time (6 of 6 runs), rendered with the tinted header and stripes. The *content* of the table is the model's guess (it invented VRAM sizes), as expected from a 4B model.
+- **Charts and diagrams, first attempt with the instruction text alone: about half.** Bar 1 of 2, pie 0 of 2 (it made a table), line 2 of 2, flow 0 of 2, and once it invented a GPU temperature ("ทำกราฟอุณหภูมิ GPU ของฉัน" with no data). Findings and fixes:
+  - A short reminder appended to the end of the message the model sees (never stored, only when the words say กราฟ/แผนภูมิ/chart/graph or แผนผัง/ผังงาน/diagram: `persona.drawing_hint`) raised it to **9 of 9** for bar, pie and line, 3 of 3 without inventing numbers when no data was given, and 3 of 3 tables still fine.
+  - The chart reader now also accepts the shapes the model really wrote: one series per pie slice, `items`/`slices`/`rows` lists, `amount`/`y` keys. A flow written as a numbered list (with links) is read as steps in order, with each step cut to 38 characters.
+  - The chart instructions were shortened and the call-out box instruction removed (the model used `[!TIP]` in the middle of sentences, which never renders as a box); the renderer still supports boxes.
+  - End to end in the app: the bar chart and an 11-step flow were drawn from the real replies.
+- **Memory learning** on four personal messages and one question: it kept "ชื่อท็อป", "นักพัฒนาซอฟต์แวร์", "กำลังทำโปรเจกต์ Fairy" (importance 5), "ชอบส้มตำปูปลาร้า", "ฟัง The Weeknd ตอนทำงาน" in sensible categories, learned nothing from the question, and showed the notice. The Memory page and brain showed them.
+- **Companion:** with a picture (a snapshot of the Fairy window, not the user's real screen) it said, in character, that the user seemed to be busy with sales data, which was what was on that window, so the 4B model reads pictures well enough; without a picture it started a chat using something it remembered. Both were short and in Thai.
+
+**A real gap found and closed.** Given "ผมเป็นโรคภูมิแพ้ และเงินเดือน 50000 แต่ชอบกินกาแฟดำ" the model reworded the sensitive facts ("มีอาการแพ้บางอย่าง", "รายได้ประมาณห้าหมื่นบาทต่อเดือน") and the filter on its answer let them through, and it also returned a password it was told. Now a message that touches secrets, health, money, legal matters, religion, politics or intimate life is **never sent for learning at all** (`worth_learning`), the word list is wider, and the answer filter stays as a second line. Cost of this: a message that mixes a harmless fact with a sensitive one teaches nothing; the user can say "จำไว้ว่า …".
+
+**Still open**
+- Each message costs about **1,700 to 2,200 input tokens** on this model (the persona and the memory block); the formatting rules added to the persona this session are part of that. A small local GPU feels it; trimming the persona is a worthwhile next step.
+- The 4B model sometimes asks a question back ("ASK:") instead of drawing, even when numbers were given.
+- Category choice by the model and by keywords is imperfect (a trip plan was filed under "projects").
+- Not tried: a vision-capable model on the user's real screen, reading aloud of a remark, music with a real player playing, the bigger models in LM Studio (`google/gemma-4-e4b`, `prism-ml/bonsai-27b`).
+
+## A fuller memory with categories, careful learning and a 3D brain (2026-11-22, Claude Code)
+
+The user asked for a memory that can keep everything in every category, recalls the right thing for each situation after careful filtering, and a page showing how memories connect as a 3D model brain. Answers given: Fairy may learn from chats by itself with careful filtering and a notice every time; screen content is **not** stored (the companion answers on the spot).
+
+**Memory model**
+- 12 categories (about you, likes, work & study, projects, tech & setup, habits, people & pets, goals & plans, events, feelings & chats, health, other). A new memory gets its category from its words (`memory.classify`, specific kinds win ties) and the user can change it in the list. New columns `category`, `importance` (1 to 5), `uses`, `last_used` are added to old databases without losing anything; capacity rose from 200 to 600. `store.memories()` keeps its old four-field shape; `store.memory_items()` returns the full `Memory` rows.
+- **Recall by situation** (`memory.recall`): when everything fits the model gets everything; when it must choose, each memory is scored by relevance to the message, a bonus when its category matches the situation (code, food and music, people, dates, feelings, goals...), a bonus for "about you" facts, importance, freshness and how often it was useful; only then are `uses`/`last_used` updated. The companion uses the same recall.
+
+**Careful learning** (`memory.worth_learning`, `LEARN_SYSTEM`, `accept`, `MainWindow.learn_from_turn`)
+1. After a finished ordinary chat reply, a cheap check asks whether the user's message says something about themselves (first person plus a signal word, 12 to 800 characters, not a code command). Questions, requests and commands never reach the model.
+2. If so, one short extra request goes to the same model (counted under the usage kind "เรียนรู้ความจำ"): pick at most 3 lasting facts, as JSON. Memories already known are shown to a local model so it can skip them, and to an online model only if the user allowed memories online.
+3. Whatever comes back is filtered again by code: not secret (passwords, keys, card numbers, OTP...), not sensitive (health, money, ID numbers, addresses, religion, politics, intimate life), 6 to 140 characters, not already known or a near copy, valid category and importance.
+4. **Every time something is kept** the user is told on the island and under the reply ("จำไว้แล้ว: …") with a delete button; the Memory page tags it "เรียนรู้เอง". A switch on the Memory page turns learning off. Nothing about the screen is learned.
+
+**The Memory page** has the new learning switch, category chips with counts that filter both the list and the brain, a category chooser on each row, and "used N times" notes.
+
+**The brain** (`fairy/memory_graph.py`, `fairy/brain_view.py`): two hemispheres, a cerebellum and a stem drawn as a grid and a dusting of points, with each memory a glowing point placed where its category lives (goals and work at the front, events at the back, likes on the left, people on the right, tech on top, habits low, feelings deep), the same place every time. Lines join related memories (shared words by character pairs, shared Latin words, the same category, saved the same day; at most three from each point, none weaker than 0.2). Drag to turn, scroll to zoom, click a point to see its links highlighted with lights running along them, Left/Right keys step through points, Escape lets go; it turns slowly by itself unless reduced motion is on. It is hand-drawn 3D (rotation, perspective, depth sorting) with QPainter, no GPU library. Selecting a point shows its text, category, importance, links and date under the brain.
+
+- **Verified.** `tests/test_memory_brain.py` (28 tests: categories, the first filter, answer parsing, the keep rules, recall by situation and score, migration of an old database, the brain's places and links, hit-testing, click, drag, wheel, keys, accessibility description, filter, animation only while shown, 399 memories) and 6 window tests (a full learn-notify-undo round, none from questions or when switched off or from commands, no repeats and the known list shown to a local model, not shown to an online one, recall by situation and counting only when it chose, the page's chips, rows, brain and switch). Screenshots of the page and the brain were looked at.
+- **Not verified.** No real model has picked memories: whether `gemma-3-4b-it` returns valid JSON, how good its choices are, how often it over- or under-remembers, and the extra time and tokens of one more request per personal message on a small local GPU are unknown (the first filter keeps most messages from triggering it). The category rules are keyword based and Thai-first, so some memories will land in "other" or the wrong category until the user moves them. The brain's look at 150% scaling, with many hundreds of points on a weak PC, and its use with Narrator beyond the description and Left/Right keys were not checked. The links are a text-overlap measure, not meaning, so related memories with different words will not be joined.
+
+**Next acceptance task:** with LM Studio, say a few personal facts over several messages ("ฉันทำงานเป็น…", "ฉันชอบ…", "แมวฉันชื่อ…"), look at what was remembered and announced, delete a wrong one, then ask for a recommendation and see whether the right memories come back; then open the Memory page and judge whether the brain is useful.
+
+## Companion mode: Fairy starts a chat by itself (2026-11-22, Claude Code)
+
+The user asked for a setting for "every how many minutes or seconds" at which Fairy talks to them, can look at the screen to see what they are doing, and speaks to the situation in the character they set; they also said it may chat about other things to cure loneliness. Answers given: show the text on the island and speak it aloud; online models and sending the screen picture to them are allowed; "keep and show it" was not asked of screen content (nothing about the screen is kept).
+
+- **Settings, "ชวนคุย"** (off by default): a switch; "every N seconds or minutes" (20 seconds to 2 hours, the unit converts the number); look at the screen sometimes; also say it aloud; allow an online model and send it the screen picture in this mode (on, as the user allowed); stay quiet when an app is full screen and when the user is away; a "try it now" button that runs one turn with the saved settings.
+- **How a turn goes** (`fairy/companion.py`): the timer fires at the interval with ±15% give. Fairy stays quiet if: the mode is off, no model, a reply or screen task is running, the microphone is listening, transcribing or speaking, no keyboard or mouse for 10 minutes, an app covers a whole screen (when the quiet switch is on), or the model is online and not allowed. Otherwise, about 65% of the time (always when "try it now") it hides its own windows for 0.22 s, takes a picture of the screen under the mouse, reduces it in memory (JPEG, 1280 px) and sends it with the request; the rest of the time it chats about something else (how the day is going, what the user likes from memory, the time of day, the music playing). The request carries the persona, the memory the user chose, the last four messages of the open chat, the last six remarks (so it does not repeat itself) and an instruction to say one or two short Thai sentences in character, to not read private text or numbers from the screen, and to answer `SKIP` when there is nothing worth saying. `SKIP`, an empty answer or a failure shows nothing and tries again at the next time.
+- **What the user sees:** the remark is saved in the open chat as a message from Fairy (a new chat titled "ชวนคุย · …" if none is open), is shown in the island's reply card unless the user is typing there, is read aloud when both the companion's voice switch and "read replies aloud" are on (otherwise the soft reply chime plays), and its tokens are counted under the usage kind "ชวนคุย". Answering it in the chat or the island carries on from it.
+- **Chat history fixes this needed:** a chat can now start with, or hold, several messages from Fairy. `chat_context` keeps what Fairy said first and two remarks in a row (and still drops a reply whose question was cut away), and the provider joins same-side neighbours and adds a short opening user line so that every chat template (including Gemma's, which rejects non-alternating roles) accepts it.
+- **Verified.** `tests/test_companion.py` (17 tests: interval limits and conversion, the ±15% variation, every reason to stay quiet, the Windows idle and full-screen calls, the instructions with and without a picture, music, time of day, earlier remarks, which answers are kept, the turn shape sent to models, storage) and window tests (a remark is requested with no picture, kept in a new chat and shown on the island; with the screen a real JPEG goes with the request, the windows come back and the capture flag clears; SKIP and a failure change nothing and the timer keeps running; busy, off, and online-not-allowed stay quiet while "try it now" still works; the timer follows the settings; speaking only when both switches allow; an island draft is not interrupted; the reply to a remark has the remark as context in a valid order; the Settings controls save and convert) plus two `chat_context` tests. The settings page was captured and looked right.
+- **Not verified.** No real model has written a remark: how in character, how short, how well it reads a real screen, how often it chooses SKIP and whether a small local model such as `gemma-3-4b-it` copes with a picture are unknown. The real foreground-window and idle checks ran only as calls (their values on the user's PC were not compared with what the user sees). Reading aloud used the stand-in voice start, not real speech. How it feels at short intervals (for example every 30 seconds) is a judgement for the user; the shortest allowed is 20 seconds. The screen picture goes to an online model without a per-run question, because the user allowed it in advance; turning off the switch in Settings brings the old behaviour back for this mode.
+
+**Next acceptance task:** with LM Studio and a vision model (and, if wished, an authorized online model), set 30 seconds, press "try it now" a few times while working in different apps, and note whether the remarks fit the screen and the persona, whether SKIP is too frequent, and whether it ever mentions private content.
+
+## 2.5D loading animations and music on the Dynamic Island (2026-11-22, Claude Code)
+
+The user asked for a new, beautiful 2.5D look for "thinking" and "working", and an animation while music plays in Spotify, YouTube or other apps. Answers given: install the Windows media package; GitHub examples may be used.
+
+- **`fairy/loader25d.py`** draws isometric blocks with QPainter (lit top, lighter left side, darker right side, a soft shadow that shrinks as a block rises): **thinking** is three blocks that rise and fall in a wave; **working** (streaming, web search, screen control) is a 2 by 2 floor whose blocks lift in turn around the square; **music** is five pillars dancing, resting low and still when the music is paused. The picture is a pure function of time, loops without a jump, and is a fixed calm frame when reduced motion is on. The header slot grew from 36x24 to 44x30; the microphone's four level bars are unchanged.
+- **Music** (`fairy/media_session.py`): every 2 seconds a background thread asks Windows (System Media Transport Controls, the same source as the volume pop-up) for the title, artist, app and playing/paused. A playing track wins over paused ones. The island shows the pillars and "♪ Title — Artist" in a slightly wider pill while idle; Fairy's own work (thinking, working, listening) takes the place of the music and it comes back afterwards. Nothing is recorded and nothing is sent; a switch in Settings, Island ("แสดงแอนิเมชันและชื่อเพลงบน Island…", on by default) stops the reading.
+- **Installed with the user's permission:** `winrt-Windows.Media.Control` (MIT, the same PyWinRT project as the OCR parts), the optional extra `pip install -e .[music]`.
+- Fixed on the way: the text on the pill was cut to a width that counted the widening twice when the pill was already wide; it now counts it once, so a long Thai title ends with "…" before it reaches the eye or the animation.
+- **Verified.** `tests/test_music.py` (12 tests: every picture draws inside its box in both themes, same time same picture, loops, lit top and darker sides, paused music is still, track and app names, which track wins, the watcher announces only changes and survives a failure, the real Windows call returns a track or nothing) and two window tests (the island's mode, text, visibility and timer through music, pause, thinking, working, reduced motion and the setting off; the Settings switch starts and stops the reading). Frames were drawn and looked at in both themes, and the real island was captured with the thinking, working and music states (also with a long Thai title).
+- **Not verified.** Music was checked only against this PC's real Windows API (a paused Chrome tab was listed) and scripted readings; no Spotify or YouTube was playing while testing, so the playing state with a real app is unchecked. The dancing is not driven by the real sound (it is a lively pattern while the player says "playing"). Album art and play/pause buttons were not built. The look on the user's own screen, at 150% scaling and with Narrator, is unchecked.
+
+## Charts, flow diagrams and call-out boxes in replies (2026-11-22, Claude Code)
+
+The user asked for graphs and "other things" that suit the situation, in the chat that already looks like ChatGPT.
+
+- **What a reply can now contain** (`fairy/charts.py`, `fairy/rich_text.py`): a bar, line, area, pie or donut **chart** (a fenced block ```chart with JSON: type, title, unit, labels, series; pie and donut also take `values`), a **flow diagram** (a block ```flow with lines such as `A -> B -> C`; shared names join paths; long chains go down the page), and **call-out boxes** (a quote that starts with `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` or `[!CAUTION]` gets a coloured box, icon and Thai label). Task lists (`- [ ]`) already show as check boxes. They are drawn with Qt itself in the colours of the current theme, with no new package and no network; nothing in a block is run.
+- **Checking.** A block is read as JSON or plain lines and limited (40 labels, 6 series, 10 pie slices after grouping the rest, 16 flow steps); numbers may be written as "1,200" or "35%"; missing numbers are skipped. A block that cannot be read stays an ordinary code block so the user sees what the model wrote. While a reply is still arriving, a block that is not finished shows "กำลังวาดภาพ…", and a flow is drawn as far as it has come.
+- **In the chat and on the island.** Pictures are drawn at the width of the message and the screen's pixel density, drawn again when the window is resized, cached while a reply is laid out many times, and rebuilt whenever a conversation is reopened (the stored reply keeps the block). Copying a message gives each chart as words ("กราฟแท่ง: ยอดขาย (บาท) — ม.ค. 100, …"). The island's finished reply draws them too.
+- **The model is told how only when it helps.** The instructions for chart, flow and call-out blocks (`persona.DRAWINGS`, about 800 characters) are added only when the message mentions a graph, chart, diagram, flow, comparison, proportion, trend or steps (`wants_drawing`), so ordinary chat does not pay for them in tokens.
+- **Reading aloud** skips a chart block and the `[!TIP]` marks.
+- Fixed on the way: re-laying out a message while it was being resized could replace the document half way; it now waits.
+- **Verified.** `tests/test_charts.py` (21 tests: every chart kind and alias, shortcut forms, number checks, refused blocks, pie grouping, words for a chart, drawing in both themes at several widths and with awkward data such as all zero, negative, huge, 40 long labels and six series, flow parsing and loops, adjacent blocks become separate pictures in order, unreadable blocks stay code, the waiting note, Thai word breaks never reach the data, call-out boxes, redraw on resize and copy as words, guidance only when asked, not read aloud) and three window tests (a chart appears while the reply is still streaming and again after reopening the chat; the guidance is sent only for a message that asks for it; the island reply). Real screenshots of the app window with a bar, line, donut, flow, two call-outs and a task list were checked in dark theme (the rendered table and code were checked in light theme earlier).
+- **Not verified.** No real model has produced these blocks: whether `gemma-3-4b-it` writes valid chart JSON, keeps to real numbers rather than inventing them, or over-uses charts is unknown, and the instruction text may need tuning. Charts were not checked in the light theme or at 150% scaling, only the island's unit test (not its look) covers the island, and a chart is a picture: it cannot be selected, and a screen reader hears only the message text around it (the data is available through copy).
+
+**Not built** (judged less useful now): scatter plots, stacked or horizontal bars, secondary axes, Mermaid, maths formulas, image generation, a "copy code" button, and charts the user can click. Say if one is needed.
+
+**Next acceptance task:** with a real model ask "ทำกราฟเปรียบเทียบ …" with numbers you give, and "อธิบายขั้นตอน … เป็นแผนผัง"; look at the result in both themes and at 150% scaling, and tune `DRAWINGS` if the JSON is wrong or charts appear when not wanted.
+
+## Chat replies laid out like a finished page (2026-11-22, Claude Code)
+
+The user asked for the big chat window to arrange a reply more beautifully while it speaks, with a real table where a table fits, in the manner of ChatGPT.
+
+- **Formatted while it arrives.** The reply used to be plain text until it finished. Now every update (about 45 ms, slower when the text is long, up to 400 ms, so typing stays smooth) re-lays out the whole reply as Markdown, so headings, lists, code and tables appear as they are written. A table shows as a table once its separator line has arrived.
+- **`fairy/rich_text.py` (`polish`)** restyles the document Qt builds from Markdown, with the palette of the current theme (checked dark and light): tables with soft lines, 8 px padding, a tinted bold header, striped rows and full width; headings with room above (the two largest in the accent colour); fenced code on a darker card in Cascadia Mono / Consolas with the Thai text falling back to a Thai font at a readable size; `inline code` on a soft chip; quotes on a tinted bar; paragraph and list spacing. The island's finished reply uses it too.
+- **The model is asked to format** (`persona.FORMATTING`): headings, numbered steps, bullets, bold for key words, code blocks with a language, and a Markdown table when comparing several things across several aspects or when the data is rows and columns; plain sentences for short or chatty answers and for anything that will be read aloud.
+- **Reading aloud** (`thai_speech.prepare`): a table row is read as a list ("โมเดล, ขนาด."), the line under a header and horizontal rules are not read, no "|" or "---" is spoken.
+- Also fixed: a new syntax highlighter was created on every redraw of a message with code; there is now one per message.
+- **Verified.** `tests/test_rich_text.py` (6 tests: table lines, header, stripes, restyling twice without piling up, heading/code/quote/inline styling, text unchanged, no extra highlighters, speech of tables) and a window test that streams a table in two parts and finds a real table in the message before the reply finishes. A real screenshot of the app window was taken in dark and light themes with a sample reply (table, headings, lists, quote, Python and Thai code, rule) and looked right. Cost measured: laying out and restyling a 12 000-character reply takes about 36 ms.
+- **Not verified.** No real model was asked to produce tables: how often `gemma-3-4b-it` actually writes good Markdown tables, and whether it over-formats short answers, is unknown. Qt's Markdown has no "copy code" button, no per-column alignment control and draws horizontal rules in a fixed colour. A very wide table is squeezed to the width of the chat (text wraps in cells) and does not scroll sideways. Only the main chat window and the island reply were checked; the 150% display scaling was not.
+
+**Next acceptance task:** with a real model, ask for "เปรียบเทียบ … เป็นตาราง" and "อธิบายขั้นตอน …" and look at the result at 100% and 150% scaling; adjust `FORMATTING` if the model formats short answers too much.
+
+## Coding mode, like Claude Code (2026-11-22, Claude Code)
+
+The user asked for a Claude-Code-style coding mode, usable on Fairy's own project and on any other folder, with a local or an online model. Stages 1 to 3 of the roadmap plan are built: read and explain, edits with an approved diff, and tests and commands with approval. Stage 4 (iterating until tests pass) works through the same loop but only as far as the model is able.
+
+**How to use**
+- Type `โค้ด: …` or `code: …` in the chat or on the Island, for example `โค้ด: อธิบายว่า window.py ทำอะไร` or `โค้ด: แก้บั๊กให้เทสต์ผ่าน`. The first time Fairy asks for the project folder; the choice is saved and can be changed in Settings, "เขียนโค้ด". `โค้ด: ย้อนกลับ` (or `code: undo`) restores the last changed file.
+- A question Fairy asks mid-task (with buttons) carries on with the same task when answered.
+
+**What it does** (`fairy/coder.py`, `fairy/code_tools.py`, `fairy/code_ui.py`)
+- One JSON action per model turn: list, read, search, edit, write, run, ask, done, stuck (the same provider-agnostic style as the screen agent, so any chat model can try it). 25 steps and 15 minutes at most; history is trimmed to the task plus the last 14 messages; a model that does not answer in the format three times in a row stops the run.
+- **Sandbox.** Paths are resolved inside the chosen folder only (`..`, drives, UNC and `~` are refused, links are followed before the check, though that is not tested). Secret files (`.env*`, `*.pem`, `id_rsa`, `secrets.*`, `passwords.*`, key files) can be neither read, listed, searched nor written, but code that is merely named `credentials.py` or `tokens.py` is fine. `.git` and dependency/build folders cannot be written. Files over 400 KB and binary files are not read; reads are limited to 250 lines.
+- **Changes.** `edit` replaces text that appears exactly once; `write` creates or replaces a file. Every change shows a coloured diff in an always-on-top dialog whose default button is "ไม่อนุญาต"; nothing is written before "อนุญาต". Old copies go to a checkpoint folder outside the project (`<app data>/code/checkpoints`) and CRLF/BOM are kept. Files cannot be deleted.
+- **Commands.** Run without a shell (so `&&`, pipes and redirects are only arguments), in the project folder, 120 s limit, secret-looking environment variables removed, output trimmed to 8000 characters. Plain tests and checks (unittest, pytest, ruff, read-only git, npm/cargo/go/dotnet test) run without asking; any other command shows the exact command and needs "อนุญาต"; formatting disks, `shutdown`, `rm -rf`, `rd /s`, `del /s`, registry deletes and the like are refused outright and never asked about. The project's own `.venv` is used for Python when there is one.
+- **Cloud.** With an online model Fairy first asks, once per folder per run, before any file content can be sent; no means nothing is read. A local model keeps everything on the PC. Tokens are counted under the usage kind "เขียนโค้ด".
+- **The report is Fairy's, not the model's:** the closing message lists the files really changed (+added −removed), changes the user refused, and each command with pass/fail by exit code, so "all tests pass" from a model is never believed.
+
+**Verified (controlled)** — `tests/test_code_tools.py` (13 tests: sandbox and secret rules, limits, edit uniqueness, CRLF/BOM, checkpoint and undo, safe/refused/asked commands, no shell, environment stripping, timeout, truncation, with real subprocesses) and `tests/test_coder.py` (17 tests with a scripted model: read-only answer, approved edit then a real unittest run, failed command is reported as failed, rejected change, unapproved command not run, refused command never asked, secret and outside paths refused, bad replies, step limit, stuck, ask and no-ask, history shape, new file, undo). Window tests (6) drive the real chat with a scripted model and a stand-in approval dialog: the file is unchanged while the dialog is open, changes after "allow", restored by undo, untouched after "deny", the cloud consent is asked and a "no" reads nothing, no folder chosen stops cleanly, Settings saves the folder, and the real dialog defaults to "don't allow". Found and fixed by these tests: the status text key was doubled and would have raised on the first step.
+
+**Not verified**
+- No real model has driven it. How well a model such as `gemma-3-4b-it` follows the JSON format, picks `old` text that matches exactly, and fixes a failing test is **unknown**; small local models are expected to be weak at multi-file work, so try a larger or online model first.
+- The approval dialog was shown only offscreen with stand-ins for the click; look and wording on the real desktop are unchecked. There is no stop key like the screen agent's yet.
+- Commands run in the user's session with the user's rights; the allow list and the approval are the protection, not an operating-system sandbox. A command the user allows can do whatever the program can.
+
+**Next acceptance task:** with LM Studio open (or with an authorized online key), ask `โค้ด: อธิบายโปรเจกต์นี้` on a small project folder, then `โค้ด: แก้ …` for a failing unit test, and record whether the model finishes, how many steps it needs, and whether the diffs are sensible.
+
+## Search that answers briefly, and translating the screen over itself (2026-11-22, Claude Code)
+
+The user asked for two things and allowed the use of anything from GitHub: better web search with short answers and no source links shown, and "translate this page" drawn over the original text.
+
+**Web search**
+- **Better queries** (`research.plain_query`, `search_queries`): politeness and filler are taken off the question ("ช่วยค้นหาข้อมูลเรื่อง … หน่อยนะคะ", "please search for …") without damaging words that merely start like a filler (หาดใหญ่, ช่วยเหลือ). A Thai question about a product also searches its English name with the model number kept (`RTX 5090 2026`), and a recent-news question adds the year. Up to three searches, the same engines as before.
+- **Short answers**: the instructions given with the evidence now ask for the direct answer in the first sentence, then at most three short sentences or bullets, about 80 words, no mention of websites, no citation numbers, no links, one short sentence when sources disagree or support is thin. If a model still writes `[1]` or a link, a streaming filter and a final cleaner remove them (a mark split across pieces is handled; `[1, 2]` and Markdown or bare links go too).
+- **Sources hidden by default**: the list under an answer and on the island is now a setting (Settings, web: "แสดงลิงก์แหล่งข้อมูลใต้คำตอบ", off by default). The sources are still **saved with each answer**, as the project requires; turning the setting on lists them, also for old answers.
+- Tests: query rules (filler, place names, English variant, year, deep), the citation filter and cleaner, the new instruction text, the window test for hidden and shown sources and the cleaned stored answer. Not run live: no real model or real search was tried with the new wording, so how short and how accurate the answers are on real pages is unmeasured.
+
+**Translating the screen over itself**
+- Say "ช่วยแปลภาษาหน้านี้หน่อย", "แปลหน้านี้เป็นไทย", "translate this page to Japanese" (a language other than Thai can be named; tone marks may be missing). Fairy hides its own windows, takes a picture of the screen under the mouse, **reads every line of text with the OCR built into Windows** (no model, no network, 0.1 to 0.5 s), has the chosen model translate the lines (numbered lines in, numbered lines out, in batches of 18, one more try for lines the model dropped, at most 90 lines from the top), and then lays a window over the screen that fills each line's box with the colour around it and writes the translation in the colour of the old letters, so light text on a dark header stays light, links stay blue and a blue button stays blue. The overlay lets every click and key through; a bar at the top of the screen has "ต้นฉบับ" (see what is underneath) and "ปิดคำแปล", and it closes itself after three minutes. The chat records the request and what Fairy did, with no model reply.
+- Messages about one piece of text ("แปลข้อความนี้หน่อย") are not screen translations: they take the look-at-the-screen route and the model answers in the chat. The switch in Settings ("ให้ Fairy แปลข้อความบนหน้าจอทับของเดิมเมื่อฉันสั่ง") is on by default. With an **online model** Fairy asks once per run before the screen's text is sent, and does nothing if refused; with a local model nothing leaves the PC. Translation tokens count on the Usage page as "แปลหน้าจอ".
+- **Installed with the user's permission** (the user said anything from GitHub may be used): `winrt-Windows.Media.Ocr`, `winrt-Windows.Graphics.Imaging` and `winrt-Windows.Globalization`, 8.9 KB, 22 KB and 20 KB, from the PyWinRT project, MIT, which the app already uses. They are the optional extra `pip install -e .[translate]`. They only give Python access to Windows' own OCR.
+- **Verified, controlled and real.** Real Windows OCR on a generated page read all five lines exactly with correct boxes (e.g. x 40, y 31, width 397 for the header). Window tests drive the whole path with a stand-in model: the overlay is up with the translated boxes, the model was asked with the translation instructions and the usage kind, the chat has the request and the done message, consent is asked and refusing sends nothing, the switch turns it off, a blank page says why and the model is not asked. Overlay tests: sampled background and ink colours, every old text box fully covered and nothing painted elsewhere, text fitted or wrapped to its space, flags (transparent to input, no focus for the bar). On the user's real screen (1920×1080) the grab, OCR and painting ran: 211 lines in 0.46 s, painting 200 boxes in 0.05 s. Only counts were printed; the screen's content was not looked at.
+- **Limits.** The overlay is a snapshot: if the page scrolls or changes it no longer matches, so it must be closed and asked for again. **Windows here has OCR for English only**, so English to Thai (or another language) works, and translating into English from Thai or Japanese needs that language's OCR pack from Windows Settings (Language and region, install Optical character recognition); Fairy says so. Small local models may drop or garble lines and are slow on a full screen; the cap of 90 lines is a guess. Over a gradient or photo a flat patch of the sampled colour can show, and a translation longer than its original may run past its box when nothing is beside it. Text in images, video and games is not read well. No real model has translated a real screen, so translation quality is unmeasured. Fairy must be restarted.
+
+## A better Thai reading voice, and a plan for a Fairy-like voice (2026-11-22, Claude Code)
+
+**What was found.** The old project `D:\FAIRY` keeps the same Thai voice Fairy already uses: Meta MMS-TTS Thai, fine-tuned by VIZINTZOR (FEMALEV2), converted to ONNX by `tranhuyluyen`, pinned to the same revision (`3f78c56…`), licence CC BY-NC 4.0 (personal, non-commercial use; credited in `THIRD_PARTY_NOTICES.md`). Windows here has only English voices (David, Zira, Mark). So the gain is not a new model file but how the text is prepared and read, which the old project did better.
+
+**What was changed (the quality step)**
+- `fairy/thai_speech.py` rewrites a reply the way a person would read it before it reaches the voice: numbers as Thai words (2026 → สองพันยี่สิบหก, 35,500, decimals, clock times, phone numbers digit by digit, Thai digits, percent and money signs), about 90 common English words and tech terms as their Thai reading (GPU, Chrome, API, Fairy → แฟรี่ …), unknown short acronyms spelled by letter, markdown, links, code blocks and emoji removed. This matters because the model only knows the digits 0, 1, 2 and 4 and silently skipped everything else: on a sample sentence the old path produced **4.5 s of speech for text that takes 9.0 s to say**, losing the time, the price and the English terms.
+- The reply is cut into pieces of at most 90 characters at sentence ends and spaces, never in front of a tone mark, with a pause after each by its punctuation (full stop 0.28 s, question 0.30, newline 0.34, comma 0.12). One audio stream is kept open for the whole reply instead of one per fragment.
+- The local Thai voice now comes first for Thai text (Windows' Thai voice only if the model is absent); English runs go to the Windows English voice, and are skipped rather than stopping the reading when no English voice exists. The model is loaded once and given back after 30 s of silence. It is found in the Hugging Face cache, else in `D:\FAIRY\assets\tts-th-female` (or the folder in `FAIRY_THAI_VOICE`). Output is lifted by a fixed gain of 1.3 (the model's own peak is about 0.5).
+- **Styles** (Voice options, "สไตล์เสียงอ่านคำตอบ"): natural; **Fairy, calm and measured** (a steadier model setting, 8% slower, pauses stretched 25%); bright (5% quicker, pauses shorter). The style travels with each message to the voice process.
+
+**Measured, on this PC with the real model** (CPU only): model load 1.5 s; synthesis runs at about 0.3 of real time (a 9 s sentence takes about 2.9 s), so reading can start within about a second and keeps ahead of playback; style lengths 9.0 s natural, 9.8 s calm, 8.7 s bright for the same sentence; no NaN, peak 0.5 to 0.74 after gain, RMS about 0.11. Three demo files were produced for listening. **Nobody has listened to them in this session**, so how natural the voice sounds, and whether "calm" sounds like Fairy, is for the user to judge.
+
+**Speaking speed (2026-11-22, follow-up).** Voice options now also has "ความเร็วในการพูด": 70%, 85%, 100%, 120% and 150% (default 100%). The speed divides the voice model's length scale (so it is combined with the chosen style), shortens the pauses in step, and is sent to the Windows English voice as its speaking rate; values outside 0.5 to 2.0 or damaged settings fall back safely. Measured with the real model on one sentence: 10.45 s at 70%, 8.66 s at 85%, 7.68 s at 100%, 6.61 s at 120%, 5.27 s at 150% including pauses. Not listened to: how clear very fast or very slow speech sounds is for the user to judge, and the model changes pitch and rhythm slightly with length scale. A window test checks the dialog saves style and speed and that they travel with the text.
+
+**Tests.** `tests/test_thai_speech.py` (11): number words from 0 to 2,500,000 and the special forms (เอ็ด, ยี่), decimals, clock, phone and Thai digits, English words and acronyms, markdown/link/code/emoji cleaning, piece order, pauses, cutting rules, the older project's voice as a fallback (and not for downloads), the style scales, speaking pieces in order with stop, and the missing-voice cases. The whole suite was run offscreen.
+
+### Plan: a voice close to Fairy
+
+Fairy's character (see `persona.py`): calm, composed, analytical, restrained, dry humour, caring through useful help; Thai first. The target is a young adult female voice, steady and soft, unhurried, with short clean pauses and little vocal "drama". It is an original character, so this is voice design, not copying a person.
+
+1. **Write the voice brief** (above) and 10 test sentences: greetings, numbers and dates, a Thai-English mix, an apology, a dry joke, a long explanation, a warning.
+2. **Candidate listening test on the user's speakers** (blind A/B), measuring real-time factor, RAM and time to first audio on this PC:
+   - *Current MMS Thai female V2 with the three styles* (done, CPU, about 110 MB, CC BY-NC 4.0).
+   - *VachanaTTS* (VIZINTZOR, VITS on Piper code, ONNX, CPU or GPU, voices th_f_1 and th_f_2 and two male, 22.05 kHz, repository tagged MIT, about 60 MB per voice), installable with `pip install vachanatts`.
+   - *VaniraTTS* (VIZINTZOR, ONNX, speakers 1 to 4 with two female, licence not verified).
+   - *F5-TTS-THAI* (flow matching, CC BY 4.0, zero-shot voice cloning from a short reference clip, much more natural but heavy; likely needs a GPU, and the model card says long text and some words are still wrong). *ThonburianTTS* (academic, E2/F5 based) and *OpenJaiTTS* (CC BY-NC) are further options to try if a GPU is used.
+3. **Shape the chosen voice into "Fairy"** with a small, adjustable preset: model prosody settings, a slight pitch or tempo change with compensation, warmth equalisation, light compression, no reverb; tuned by ear with three knobs and saved as the "Fairy" style.
+4. **Cloning only with permission.** A reference clip may be the user's own voice, a voice actor who agrees in writing, or a licensed dataset. Voices of existing characters' actors or real people are not to be cloned without consent; the licences of the base models (CC BY-NC) also forbid commercial use.
+5. **Wire the winner in as an optional extra** (`pip install -e .[voice-hq]`, model download only with consent), keeping the MMS voice as the fallback, and a switch in Voice options.
+6. **Acceptance:** the user prefers it over the current voice in a blind test on 8 of 10 sentences; first audio within about 1.5 s of the reply on this PC; numbers, dates and English terms all spoken; memory freed 30 s after speaking.
+
+**Not done / not verified.** Nothing above step 1 of the plan was installed or tried; VachanaTTS, VaniraTTS and F5-TTS-THAI were read about, not run, and their licences should be read on their pages before use. The listening judgement (naturalness, tones, "Fairy-ness") is the user's. The reading style is applied only to spoken replies. Fairy must be restarted.
+
+## Fairy looks at the screen by itself, by context (2026-11-22, Claude Code)
+
+**What it does.** When the user's words clearly mean something on the screen, Fairy takes a picture of the screen by itself and sends it with the question, with no key pressed: "ดูหน้าจอหน่อย", "บนหน้าจอมีอะไร", "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง", "ปุ่มนี้ใช้ทำอะไร", "what's on my screen", "what does this error say", "translate this message". Tone marks may be missing ("ตรงนีแปลวาอะไร", "ดูหนาจอหนอย"). Vague ones ("อันนี้ดีไหม") and ordinary talk ("วันนี้อากาศดีมาก", "ซื้อจอใหม่ดีไหม", "what is a screen reader") are not touched.
+
+- **Rules** (`fairy/looking.py`): either an ask to see the screen, or a pointing word for something on it (ตรงนี้, ข้อความนี้, error นี้, หน้านี้, ปุ่มนี้, โค้ดนี้, แจ้งเตือนนี้ …) near a request (คืออะไร, แปลว่า, แก้ยังไง, อธิบาย, สรุป, แปล …), in either order, plus English equivalents. Messages with links, code blocks or over 140 characters are skipped. Memory commands and word teaching never count.
+- **Never without a say**: it is a Settings switch (default on, "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ"). A message with files attached is never overridden. With a **local model** the picture stays on the PC. With an **online model** Fairy asks once per run ("ส่งภาพหน้าจอให้โมเดลออนไลน์") and, if refused, answers without looking; the consent also covers the picture, so there is no second question.
+- **How**: Fairy's own windows go transparent for 220 ms, the picture is taken, and the message goes out with it as an image chip (the saved message shows "[หน้าจอ HH:MM:SS · size]"). The temporary picture is deleted when the answer is in. A model that cannot see says so instead of guessing.
+- **Teaching the model**: the persona prompt now says Fairy can see the screen when allowed, to read what is visible before answering, to say so when text is unreadable, and, when the user points at the screen and there is no picture yet, to ask with ASK whether to look (options "ดูหน้าจอ" / "ไม่ต้อง") instead of guessing. Choosing "ดูหน้าจอ" is itself a clear request, so Fairy then takes the picture. The old "ดูหน้าจอ" command that only named the active window now takes the picture when this switch is on.
+
+**Verified, controlled.** `tests/test_looking.py`: 31 phrases that must trigger (Thai, English, tone marks missing) and 21 that must not, all correct. These were written with the rules and two misses were fixed, so they are not an independent measure. Window tests: a pointing question is sent with a picture and an everyday message is not; Fairy's windows are hidden during the grab; an online model is asked once, refusing sends no picture, accepting sends it with no second question; the switch turns it off and an attached file is never overridden; the model is told it can see the screen; the Settings switch is saved. The whole suite was run offscreen.
+**Verified, on the real desktop.** With a stand-in model, a pointing question took a real picture of the main screen and it reached the model as one 208 KB image; no temporary file was left afterwards (the picture itself was not viewed).
+
+**Not verified.** No real vision model has read a real screenshot, so how well it answers is unknown (small local models read small text badly). Whether the model follows the "ask before guessing" teaching is unmeasured. The 220 ms hide has not been watched on real windows. Phrases outside the rules do not trigger: that is on purpose, but real wording will surely include cases that are missed or wrongly caught; say which and the rules can change. Fairy must be restarted.
+
+## A more compact Dynamic Island (2026-11-22, Claude Code)
+
+**Why.** The expanded island had grown to 300 to 340 px tall (half of a 1366×768 screen) because every feature added a row. The user asked for it to be tidier and more compact; the changes below were proposed first and then built as agreed.
+
+**What changed**
+- The four quick buttons are no longer a row. The microphone-listening, screen-control and web switches are small icons in the header, left of the hold-to-talk microphone (tooltips and accessible names carry their words; the listening switch has a new sound-waves icon so it is not confused with the microphone). The model's name under "Fairy" is itself the link to the models page.
+- Attached files are a paperclip with a count in the entry row (tooltip lists the names). Click it to open the chip list where each file can be removed. The list closes by itself when no files remain.
+- The reply card lost its title row and its "chat" button (the ↗ button already opens the chat). Only a small copy icon is left in the card's corner, which shows a check mark for a moment after copying.
+- A question's answers are now inside the reply card: one row when all are short (up to three, 12 characters each), otherwise a list of full-width buttons, so long answers are no longer cut off. The extra row spring for answers is gone.
+- The reply card's text is at most 100 px high (was 132) with a thin translucent scroll bar that only exists when the text is longer than that; the white bar that showed on short replies is gone. The chips' close mark is now "×", which every font has.
+- Spacing in the card is tighter. The collapsed pill is unchanged.
+
+**Measured** (island height in px, offscreen, before → after): expanded and empty 147 → 112; short reply 240 → 172; long reply 337 → 236; short reply with 2 files 275 → 172; question with two short answers 270 → 202; question with three long answers and 2 files 305 → 266. These are real measurements of the same scenarios on the previous commit and this one, not estimates.
+
+**Verified, controlled.** Island tests were updated for the new layout and a new one checks the header switches (inside the island, not overlapping each other or the microphone, with icons, tooltips and accessible names), the compact height, answers inside the card as a row or a list. Rendered the empty, short and long reply, both kinds of question, files collapsed and opened, a listening state, an alert, and the collapsed pill, in dark and light themes and in Thai and English. The whole suite passes offscreen except the same hover test as before.
+
+**Not done / not seen.** Seen offscreen only, not on the real screen or at other scalings. A faint lighter band can still show behind the opened chip list; its cause was not found. Icon-only switches rely on hovering for their names. Narrator was not tried. The idea to hide switches while a question is open became unnecessary once they moved into the header. Fairy must be restarted.
+
+**Follow-up: the frame over the island's header text (2026-11-22).** After clicking the island, a rectangular frame appeared over "พร้อมสนทนา" and the model name. It was the keyboard-focus frame of the header button: when the island window is activated, Qt gives the first Tab-focusable button the focus, and the general `QPushButton[flat]:focus` rule draws an accent border. The header (and its hover and pressed states) now never draws a border. The rings around the header icons (listen, screen control, web) were first removed by mistake and are back exactly as they were. Every button inside the island still takes keyboard focus from Tab only. The header button was also drawn the full width of the island, under the switches, so its frame or hover fill looked like a line cutting through the icons; it is now shorter and ends before the switches, has no fill on hover, and a test checks that its box never meets a switch or the microphone. Seen offscreen with the island activated and the header focused, before and after; not seen on the real screen.
+
+## Fairy asks when it truly does not know (2026-11-22, Claude Code)
+
+**What it does.** In the chat and while controlling the screen, Fairy can stop and ask one question with likely answers instead of guessing. The question pops out on the Dynamic Island (it stays open, headed "Fairy มีคำถามค่ะ", until answered) and appears in the chat, each with answer buttons. Pressing a button sends that text as the user's next message; typing an answer works too. The buttons exist only on the newest reply.
+
+- **Format** (`fairy/asking.py`): a model replies `ASK: <question>` then `- <option>` lines (2 to 5; none means "type your answer"). No tool calling is needed, so every model can do it. A malformed reply (one option, too many, too long, no question) is simply shown as text. The stored message keeps the ASK lines; the chat and island show the question and buttons.
+- **Teaching the model**: the persona prompt now explains the format and when to ask: only if a needed fact is missing and cannot come from the chat, memory or screen, and a wrong guess would cost something or several meanings truly differ; never for small talk or general knowledge; one question at a time; with one example of each case. The screen agent has a new `ask` action (question and options) and a rule to use it sparingly.
+- **Not asking all the time**: right after the user answered a question, a second question is shown as plain text with no buttons, and the screen agent turns it into a normal stop. This is enforced in code, not only in the prompt.
+- **Screen tasks**: when the screen agent asks, Fairy remembers the task. A button press carries on with the same task and the answer ("…\nUser's answer to your question: Edge"); a typed answer is offered to the model that decides whether it continues the task or is chat. The agent run itself ends at the question (nothing waits in the background), and the next run sees the last turns as background.
+- Island: a new row under the reply card holds up to three buttons (long names are cut) and an "Other…" button that focuses the island's text box; its height is a spring like the file chips.
+
+**Verified, controlled.** `tests/test_asking.py` (9): the parser on good, differently written and malformed replies, the text form, compose, the no-second-question rule, the persona wording, and the screen agent asking with options, refusing to ask twice and treating an empty ask as a stop. Window tests: a reply with ASK lines shows the question and buttons in the chat and island and hides the ASK text; pressing a button sends the answer and clears both; a question right after an answer is plain text; a reloaded chat shows no stale buttons; a screen task that asks continues with the answer as the same task. Rendered the chat card and the island. The whole suite was run offscreen.
+
+**Not verified.** No real model was asked whether it follows the format and the "only when you truly do not know" rule: a small model may ask too often, never, or write the format wrongly (then it is just text). How often it asks has not been measured. The island layout was seen offscreen only. Fairy must be restarted.
+
+## Understanding slips, context, and teaching Fairy words (2026-11-22, Claude Code)
+
+**What was asked and what was chosen.** The user asked to "train" the AI to use tools by context and to understand typos, missing tone marks and mis-heard speech. Fine-tuning the local model was **not** done: it needs a GPU, a large labelled set and a conversion back into LM Studio, and it can silently make the model worse. The same goals were reached in Fairy's own layers instead, with numbers.
+
+**What it does**
+- `fairy/tolerant.py`: when a message is not a clear command, Fairy tries corrected readings and accepts one only if it becomes a clear command (launch, switch, search, website, screen, scroll, click…). The readings: invisible characters removed, decomposed sara am joined, stretched letters shortened ("เปิดดดด", "หน่อยยยย"), a mistyped first verb replaced by the real one (tone marks and vowel signs ignored: "เปดโน้ตแพด"; one wrong, missing, extra or swapped letter: "opne", "lauch", "เปิค"), and Thai typed with the English keyboard layout on (Kedmanee table; "l;ylfu" reads as "สวัสดี"). Corrected text is used only for routing; the chat model still gets what the user wrote.
+- More polite endings and openings are understood (ค้าบ, คร้าบ, ค่า, สิ, เถอะ, หนอย…, "แฟรี่ๆ", "ชวย"), and "เปิดโปรแกรมวาดรูป" can be an app's own name. The same tolerance applies to "จำไว้/ลืมเรื่อง/remember/forget" commands; "launch date of GTA 6", "จำไว้ไม่ได้เลย" and "forgetting names…" no longer count as commands.
+- Context for tools: the last four turns are given as a short recap to the model that decides whether a message means "do it on the PC" or chat (`control_intent`), and to the screen-control agent as background, so "that one" and "again" can be understood. The intent prompt now says slips and references are normal and has three noisy examples. The persona prompt tells the model to guess the likely meaning of typos and mis-heard words and to ask back only when meanings really differ.
+- **Teaching words**: "เวลาฉันพูดว่า โครม หมายถึง Google Chrome" or "when I say yt I mean YouTube" saves a word (table `aliases`, up to 100). Before a message is read as a command the taught words are replaced by their meaning; the chat text is not changed. The Memory page lists, adds and deletes them. Secrets are refused.
+
+**Measured** (the phrase sets are `tests/noisy_corpus.py`; "before" is the previous commit):
+- First set, written while building: open-app slips 15/29 → 29/29, wrong keyboard layout 0/4 → 4/4, memory-command slips 2/11 → 11/11, ordinary sentences kept as chat 8/8 → 8/8. This set guided the code, so it is not independent.
+- Second set, written afterwards: commands 6/16 before and 11/16 after the first fixes. The five misses were then fixed by general changes (polite endings, name prefixes, the "โปรแกรม" prefix, "ว่า" without its tone mark), after which it reads 16/16, so **11/16 is the honest independent figure**. Memory slips 3/6 → 5/6 → 6/6. Ordinary sentences kept as chat 8/11 before (three false commands, which came from older patterns) → 11/11.
+- Whole suite 248 tests offscreen: all pass except the same offscreen hover test as before.
+
+**Not done / limits.** Tone-less Thai that never matches the fixed nouns ("ปดหนาตางนี้" for closing a window) is still not recognised as a screen-control request; only commands built on the open/switch verbs, app names and websites were made tolerant. A mis-heard app name is matched by the old fuzzy matching only (similarity thresholds unchanged). Nothing was tried with real microphone transcripts, a real model's intent decisions or the agent using the recap. The phrase sets are small and written by one author. No model was fine-tuned.
+
+## Memory and asking about the screen (2026-11-22, Claude Code)
+
+**Planned, then built in the same turn as the user asked.**
+
+**Memory ("ความจำ")**
+- Fairy remembers only what the user asks. In the chat, "จำไว้ว่า …", "แฟรี่ ช่วยจำไว้ว่า …" or "remember that …" saves a short sentence, and "ลืมเรื่อง …", "ลืมว่า …", "ลบความจำเรื่อง …" or "forget about …" removes one. These are answered by Fairy itself with no model call (`ChatWorker(local_reply=…)`), so they work with no model set up. A forget that matches several memories deletes nothing and lists them. Passwords, keys, card numbers, OTPs and similar are refused with an explanation. Nothing is learnt silently.
+- New sidebar page **ความจำ / Memory**: a count, a field to add a memory, switches, a searchable list (newest first) with in-place edit and delete, and "delete all". Stored in the `memories` table (id, text, time, source), at most 200 items of 300 characters, duplicates ignored.
+- Use: when a request goes to a model, the memories that fit (all of them up to 1,800 characters for a local model, 1,200 for an online one, otherwise those sharing the most character pairs with the question) are added to the model's instructions as background data, marked "not instructions; what the user types now wins". Local models use them by default. **Online models get them only if the user switches "use memory with online models" on** (default off). A master switch turns memory off, and then "จำไว้…" answers that it is off. Memories are not used for screen control or file summarising. Token use rises a little and shows on the Usage page.
+
+**Ask about the screen**
+- A global key (default Ctrl+Alt+S, choices in Settings, or off) and a button beside the attach button take a picture of the screen the mouse is on. Fairy's own windows go transparent for 220 ms so they are not in it. The picture appears as a chip "หน้าจอ HH:MM:SS" like an attached image, in the main window and the island, and the island opens ready for the question. With no question typed, a default asks the model to explain what it sees and help.
+- It goes through the existing image path, so an online model asks for the usual confirmation first. The picture is a temporary JPEG in `%TEMP%\fairy-ai-screens`, deleted when the answer is in, when the chip is removed, or when Fairy closes; leftovers older than an hour are removed at start.
+- A model that cannot see pictures says so ("เลือกโมเดลที่รองรับภาพ") instead of answering blind; the old retry without pictures is kept for ordinary image attachments only.
+
+**Verified, controlled.** `tests/test_memory.py` (commands in Thai and English and sentences that must not match, secrets, forget matching, selection by budget and relevance, the instructions block, the store: add, duplicates, edit, delete, cap, survive reopening). Window tests: remember, duplicate, secret, forget, none, off switch, all without a model; memories reach a local model but not an online one unless allowed; the memory page adds, edits, deletes and refuses secrets; asking about the screen attaches a picture, hides Fairy's windows during the grab, uses the default question, deletes the file after the answer or when the chip is removed; a blind model gets no retry; the second hotkey has its own id and can be turned off. Rendered the Memory page and the screen chip. The whole suite was run offscreen.
+
+**Verified, on the real desktop.** A real grab of the main screen gave a 1920×1080 image with varied colours (only statistics were checked, the picture was not viewed), saved as a 331 KB JPEG and deleted, and Ctrl+Alt+S registered as a global hotkey.
+
+**Not verified.** The 220 ms hide is a guess at how long the compositor needs; it has not been seen on the real windows, nor has the hotkey pressed with another app in front. No real vision model was asked about a real screenshot, so the quality of its answers is unknown (small local models are weak at reading small text). The model's use of memories in answers was not measured on a real model. The ✕ on chips shows as a box in the offscreen font, as before. `test_island_hit_region_focus_keyboard_and_persistence` still fails offscreen without these changes. Fairy must be restarted.
+
+## Token counts and the Usage page (2026-11-22, Claude Code)
+
+**Planned with the user first, then built as agreed.**
+
+**What it does**
+- Every model request is counted. The model's own numbers are used when it reports them: `usage` on OpenAI-style replies (Fairy asks a streaming server for it with `stream_options.include_usage`, and asks again without the option if the server answers 400/422), `prompt_eval_count`/`eval_count` for Ollama, `message_start`/`message_delta` usage for Claude (cache tokens count as input), and `usage` on tool-call replies. Otherwise Fairy estimates (about 3 characters per token, 700 per picture) and marks the count as an estimate. A stream that is cut short is still counted from what was written. `ChatProvider.calls` holds the requests of one turn; `stream()` still yields plain text, so nothing that consumes it changed.
+- Each request is filed under a kind: chat, file summaries, screen control, web search, or other (the intent and "does this need the web" checks).
+- After a reply the window stores the turn's calls in a new `usage` table: time, day, hour, message id, kind, model, local or online, tokens in and out, exact or estimated, seconds. Numbers only, never text. Rows older than 400 days go when the store opens. Deleting a chat keeps the numbers.
+- Under each answer a small line reads "เข้า 1,240 · ออก 310 · 4.2 วินาที" ("(ประมาณ)" if any part was estimated). It reloads with old chats and can be switched off.
+- New page **การใช้งาน / Usage** in the sidebar (System group): a hero card with today's tokens across all models (counting up), in and out, request count, time, and the change against yesterday or the previous period; a Today / 7 days / 30 days switch; a stacked bar chart (hours or days, hover tooltips, bars rise in turn); breakdowns by model (with local/online) and by kind; a note with the share of exact counts; a switch for the line under replies; and a button to clear the statistics. The message box is hidden on this page. It follows the theme, language, motion setting and narrow widths (the two breakdowns stack under 760 px).
+
+**Verified, controlled.** `tests/test_usage.py` (12): estimates, reading counts from both wire formats and ignoring nonsense, periods and chart helpers, totals/series/models/kinds in SQLite, a reply carrying its usage, numbers surviving a deleted chat, old rows dropped, and the provider counts for LM Studio style, missing usage, the rejected option, Ollama, Claude, an early-closed stream and tool calls. Two window tests: a counted reply is stored, shown under the answer and added up on the page (switching range, turning the line off, clearing), and file work is filed under "files". Rendered the page dark and light, Thai and English, empty, narrow, and at 150% scale. The whole suite was run offscreen.
+
+**Not verified.** No local model server was running, so nothing was counted from a real LM Studio, Ollama or cloud reply yet; the wire formats are those of the documented APIs, tested against mock servers. Counts from different models use different tokenizers, so the all-models total is a measure of load, not an exact figure. Nothing from before this change is counted. Fairy must be restarted. `test_island_hit_region_focus_keyboard_and_persistence` still fails offscreen without these changes (hover).
+
+## Files up to 1 GB, Office, PDF and pictures; louder blip; centred name (2026-11-22, Claude Code)
+
+**What it does**
+- The island and the chat accept files up to 1 GB of these kinds: text and code, .docx .xlsx .pptx .odt .ods .odp .rtf, .pdf, and pictures (.png .jpg .jpeg .gif .bmp .webp). Up to 5 files. Small text files (32 KB or less) are still pasted into the message as before. Everything larger is checked at once (type, magic bytes, size) and read only when the user sends: its chip shows the size, and the island shows "กำลังอ่าน file · 3/12" while it works.
+- Big documents are summarised in pieces (map, then fold). Local models read 12 pieces of about 3,500 characters, online models up to 24 pieces of 12,000, spread evenly over the file, within a 25 s reading budget. The final answer is asked from those notes and the user's question, and says how much of the file was covered. With no question typed, the default is "summarise".
+- Office files are streamed with the standard library only (no new dependency). PDF needs the optional `pypdf` (`pip install -e .[files]`), which is **not installed**: without it a PDF gets a clear message and no model call is made. Pictures are shrunk to JPEG (longest side 1600 px, under 4 MB) and sent to a model that can see; if the model rejects images Fairy retries without them and says so.
+- Web search never runs on a message with files. Online models still ask for confirmation first.
+- The wake blip is now at half of full scale (peak 0.5, was about 0.1), clearly audible, still without clicks. The island's collapsed text ("Fairy", "พร้อมสนทนา", the listening countdown) is centred in the pill; the expanded header stays left-aligned.
+
+**Verified, controlled.** Unit tests: loader limits and kinds, one-gigabyte cap, chip labels, documents (docx, xlsx, pptx, odf, rtf, text sampling, unzip cap, PDF through a fake reader, errors), the sound's peak and edges. Offscreen GUI tests: big file summarised in pieces with progress and a stored marker instead of the file, default question, pictures with and without a sighted model, unreadable PDF. A rendered island confirmed the text centre equals the pill centre (104 px).
+
+**Verified, live (local `gemma-3-4b-it`).** A .docx was summarised correctly in 87 s. A 27.5 MB log took 155 s and the answer said only part was covered.
+
+**PDF, live check.** After the user approved `pip install -e .[files]` (pypdf 6.21.4), a hand-built 30-page PDF with a text layer was read for real: 12 pieces, 24 of 30 pages sampled, first and last pages correct. A PDF made by Qt's `QPdfWriter` returned no text from pypdf and was reported as "no text layer" (as a scan would be); Thai text inside a real PDF has not been tried.
+
+**Not verified / limits.** Thai PDFs and the model's summary of a PDF were not tried live. Scanned PDFs and images inside documents have no OCR. Old .doc .xls .ppt are refused. Sampling means details between sampled pieces can be missed; the answer says so. The louder blip was measured, not heard on the user's speakers. One offscreen hover test (`test_island_hit_region_focus_keyboard_and_persistence`) fails even without these changes. Fairy must be restarted to load all of this.
+
+## Drop files on the island (2026-11-22, Claude Code)
+
+**Planned with the user first, then built as agreed:** text and code files only, an early-opening "magnet", and files attached as chips that wait for the user's question.
+
+**What it does**
+- Drag a file over the island and the pill stretches on a spring into a glowing dashed drop zone with a bobbing file arrow, reading "ลากไฟล์มาวางที่นี่" and, once the pointer is over it, "ปล่อยเพื่อแนบ". The eye lifts. Dragging away relaxes it. Dropping sends two rings across the pill, the eye pops, and the pill says "แนบแล้ว: notes.txt" (or "แนบแล้ว 2 ไฟล์") for 2.6 s. A refused file shakes the eye and says why, for example "ยังไม่รองรับไฟล์นี้: pic.png".
+- *Magnet:* while the left button is held, has moved more than 28 px, and the pointer is within 140 px of the island, the island opens to a half-stretched drop zone early, so a small target is easy to hit. It relaxes when the button is released or the pointer leaves. A plain click near the island does nothing. A Settings switch turns the magnet off. It cannot tell a file drag from any other drag, so dragging a window near the island can open it for a moment.
+- The main window, and its message box, accept dropped files too. The attach button now takes several files.
+- Files become chips above the message box and in the expanded island (the island grows a row on a spring). Click a chip to take the file off. Up to 5 files, 32 KB each, and the whole message stays under the existing size limit. When the user sends, the files go with the message as `[name]` blocks, exactly as the old attach button did, and the chips clear. Files alone can be sent. A screen command ignores the chips and keeps them.
+- Supported: .txt .md .csv .json .log .py .js .html .yaml and other common text and code suffixes. UTF-8 (with or without a BOM) and Thai Windows cp874 are read; binary data, empty files, folders and files over 32 KB are refused with a reason. Key and environment files such as `.env`, `id_rsa` and `.pem` have no text suffix, so they cannot be attached at all; names like `passwords.csv` can, but their chip turns red with a warning.
+- Privacy: with an online model, Fairy asks before sending the attached files and names them and the host. Web search never sees file text (the message is too long for the search check).
+
+**Verified.** Tests cover the loader (types, encodings, limits, secret names), the chips and limits, composing and clearing on send, files-only sending, a screen command keeping the chips, the online-model confirmation, the message box taking files instead of their paths, the island's stretch, drop, error and relax, the growing chip row, and the magnet's rules (hold, move, range, click, switch). Rendered frames of the whole sequence were checked by eye.
+
+**Not done / not seen.** Real Explorer drags were not performed: the tests build the same drag events by hand. Images and PDF or Word files are not supported yet. The magnet's behaviour with real window dragging near the top of the screen is unobserved.
+
+## Wake blip and the name shown as "Fairy" (2026-11-22, Claude Code)
+
+- While the microphone waits for the name, the island now shows just "Fairy" (both languages).
+- The island's waiting text, the voice teaching button and its hints now write the name as “Fairy” in English instead of Thai “แฟรี่”. Saying it in Thai still works; only the text on screen changed.
+- When Fairy hears its name (the built-in spotter or the learned voice) it plays a short, soft two-note blip: G5 then D6 with a faint high sparkle fading out, 0.2 s long, peak about 12% of full scale, built from almost-pure tones with a hint of the third harmonic for a pixel feel without buzz. It starts and ends at silence, so there is no click. It is lower and rounder than the reply chime and plays from memory without blocking the app.
+- A Settings switch ("เล่นเสียงบิ๊บเบา ๆ เมื่อ Fairy ได้ยินชื่อ") turns it off. Tests keep it off so they stay silent.
+- Verified by tests on the waveform (duration, peak, no click, the two pitches, different from the chime), on playing from memory and surviving a missing audio device, and on the setting. Nobody listened to it in this session, so how pleasant it sounds on the user's speakers or headset is for them to judge; the pitch and level are constants in `reply_sound.py`.
+
+## Ordinary talk no longer triggers a web search (2026-11-22, Claude Code)
+
+**Reported.** Fairy searched the web even when the user was just chatting.
+
+**Cause.** The Auto policy treated everyday words as a reason to search: "วันนี้", "ตอนนี้", "ปีนี้", "แนะนำ", "ช่วยหา", and any "?" or "ทำไม/ยังไง" question. So "วันนี้เหนื่อยจังเลย", "ช่วยแนะนำเพลงเศร้า ๆ หน่อย" and "ช่วยหาวิธีทำใจให้สงบ" all searched.
+
+**Fix**
+- Search is triggered only by words that mean the answer depends on facts that change or need checking (ล่าสุด, ราคา, ข่าว, สเปก, เปรียบเทียบ, อัปเดต, พยากรณ์…), by an explicit request (ค้นหา, หาข้อมูล, search, look up, google), or by a link. "วันนี้", "ตอนนี้", "ปีนี้", "แนะนำ", "ช่วยหา" and a bare "?" no longer count.
+- Questions about a named thing, person, place, time or amount (คืออะไร, ใคร, เมื่อไหร่, ที่ไหน, เท่าไหร่, กี่, what is, who, when, where) go to the model check. "ทำไม", "ยังไง" and opinion questions are plain chat.
+- The model check now leans to no: WEB only for specific facts that change or are easy to get wrong, LOCAL for chit-chat, feelings, opinions, advice, creative writing, common knowledge, code; unsure means LOCAL.
+- New web mode "Only when I ask" (เมื่อฉันสั่งเท่านั้น) in Settings searches only on an explicit request or a link.
+- Real app, local model: "วันนี้เหนื่อยจังเลย" and "ช่วยแนะนำเพลงเศร้า ๆ หน่อย" gave ordinary answers with no search and no sources; "ราคา RTX 5090 ล่าสุดเท่าไหร่" still searched and cited two sources. A table of ten everyday sentences is a regression test.
+- The earlier search-trigger tests still pass; "ช่วยหาข้อมูล…" and "ค้นหา…" still search.
+
+## Island: live steps, mic state, quick actions, alerts; more search engines (2026-11-22, Claude Code)
+
+**Island** (every item shows real data, none is decoration)
+1. *Live steps while controlling the PC.* The pill widens and reads "3/14 · คลิก “Search button”", with a thin progress line along its bottom edge. Expanded, the model line adds "Windows-MCP · 12 s · Stop: Ctrl + Alt + X". The agent reports each step just before it runs.
+2. *Microphone state.* "รอคำว่า “แฟรี่”" while it waits for the name; "กำลังฟัง · 11" counting down the 12 s window after the name; four bars that follow the real microphone level (the voice process reports the level about ten times a second, only while listening); the eye lifts and widens when the name is heard.
+3. *Web search progress.* While Fairy reads pages the pill shows the page and count, for example "1/2 · example.org". Sources still appear with the reply.
+4. *Quick actions* in the expanded island: Mic, Screen control, Web and Models. Mic arms or closes the microphone; Screen control and Web change the same settings as Settings (screen permission, Auto or Offline) and the stop key is registered or released at once; Models opens the model page. They are disabled while a request runs.
+5. *Alerts and reply buttons.* When screen control stops at a risky step or cannot continue, the island stays open with "ต้องให้คุณกดเอง" or "ทำต่อไม่ได้ ต้องการคุณ" and the eye shakes, until the user looks at it (Esc or collapse). The reply card has "Copy" and "Open chat".
+- Rendered frames of all states were checked by eye at the app's default size. Controlled tests cover each item: steps and progress, the stop key text, the attention state, the quick actions' real effects, the countdown, the level bars, the wake pulse, copy, and agent steps and alerts reaching the island through the worker.
+- Not seen on a live run: the step line during a real multi-step control turn, and the level bars with the user's microphone.
+
+**More search engines.** Bing (HTML) and Bing News (RSS) now run beside DuckDuckGo with no key. Their results are interleaved, with news first when the question is about something recent, and Bing's tracking links are decoded to the real address. A configured SearXNG, Brave or Tavily still goes first. Pages found by searching must share the question's content words and must not look like spam (gambling pages were appearing for Thai queries), and if a page fails or is off topic the next candidate is read, with one spare read each round. Live check with no keys: price, version, coffee and prime-minister questions each returned two relevant sources in 3-19 s. Mojeek and Google News were tried and left out: Mojeek returned a block page and Google News links cannot be resolved without a browser.
+
+## Web search without keys (2026-11-21, Claude Code)
+
+**Reported.** Fairy seemed never to search the internet.
+
+**Cause.** The user's settings were right (Auto mode, consent on, 30 s budget), but no general search engine was configured: the search step used only a SearXNG address or a Brave or Tavily key, and there were none. The only fallback was a Wikipedia lookup, so questions about prices, news or the date ended with "I cannot verify this yet". The search trigger also missed plain requests such as "ช่วยหาข้อมูล…".
+
+**Fix**
+- DuckDuckGo's plain HTML results are now the last search tool and need no account. A configured SearXNG, Brave or Tavily is still used first. Result links are cleaned of redirects and ads, and every page still goes through the public-URL, robots and size checks before it is read.
+- Phrases such as "ช่วยหาข้อมูล…", "ค้นหา…", "look up" and "google" now trigger a search directly. Who, when, where and how-much questions go to the existing model check that decides whether evidence is needed.
+- When a message asks for facts or prices, the intent check treats "search" as chat, so Fairy looks it up and answers. "เปิด google แล้วค้นหา…" still opens the browser.
+- The model is told today's date and time from the PC, so "วันนี้วันที่เท่าไหร่" needs no search.
+- Live check with no keys: four queries, three returned one or two sources in 2.5-4 s with Thai results; a question about the prime minister returned none. In the real chat window with `gemma-3-4b-it`, "ช่วยหาข้อมูลเรื่องกาแฟคั่วอ่อนหน่อย" and "วันนี้วันที่เท่าไหร่" each finished in 9-19 s, cited sources [1] and [2], and saved the sources with the reply.
+- Controlled tests cover the search policy, link cleaning, the form sent, a plain install with no keys, and the date note.
+
+**Limits.** DuckDuckGo may rate-limit or change its page; Fairy then falls back as before and says it cannot verify. A key or a SearXNG instance in Settings is more reliable. Search queries go to DuckDuckGo only when the user has allowed web search and the message passes the existing privacy filter.
+
+## The microphone goes back to waiting (2026-11-21, Claude Code)
+
+**Reported.** After saying the name, asking and hearing the answer, the microphone stayed open, and wind or noise was typed into the chat on its own. The user wants everything to return to normal until the name is said again.
+
+**Cause.** After each phrase and after each spoken reply the voice process went back to "listening" (open microphone), not to "armed" (waiting for the name). Noise in that open state was transcribed, and speech models invent words such as "ขอบคุณที่รับชม" for noise.
+
+**Fix**
+- After a request is heard, and after a spoken reply or a reply with no speech, the microphone returns to waiting for the name. A spoken greeting still waits for the request.
+- After the name, Fairy waits 12 s for the request (was 30 s), then returns to waiting.
+- Wind or a breath on the microphone is recognised by its energy below 180 Hz (more than 60%). Speech fixtures measured 0.00-0.19 and a synthetic wind 0.98, so there is a wide gap. Such noise is ignored while waiting for the request and never typed.
+- Transcripts that are only punctuation, one character or known noise inventions ("Thank you", "Thanks for watching", "ขอบคุณที่รับชม", "ซับไทย") are dropped.
+- Tests cover the return to waiting after a greeting and after a reply, the 12 s window, wind with and without a waiting window, the junk list and the controller's messages. The speech fixtures are never taken for wind. All voice tests passed with the fixtures.
+- Not verified with the user's own microphone and room.
+
+## Wake word that learns the user's own voice (2026-11-21, Claude Code)
+
+**Problem reported.** Saying "แฟรี่" did not wake Fairy. The built-in spotter (pocketsphinx) only knows English pronunciations of "Fairy"; its Thai test file passed, but a real voice, accent or microphone can differ.
+
+**Check of the alternatives.** Transcribing short clips with the local Qwen3-ASR does not help: it heard the Thai fixture as "say", though it read the English one as "Fairy". So a text-based fallback was not built.
+
+**What was added**
+- `fairy/wake_voice.py`: Fairy can learn the name from the user's own voice. Settings → Voice → "ฝึกเสียงเรียกชื่อ" asks for four spoken samples. It keeps only small MFCC feature templates and a threshold in `%LOCALAPPDATA%\Fairy AI\wake-voice.npz`, never audio. Later, a short isolated sound (0.2-2 s) that is close enough to a template, by dynamic time warping, wakes Fairy, alongside the built-in spotter. "ลบเสียงที่ฝึกไว้" removes it.
+- The threshold is the user's own variation times 1.3, never below 0.25. Samples that disagree too much (above 0.7) are refused, because other speech lies near 0.65-1.0 in the same units.
+- The built-in spotter also tries three more close pronunciations of the name.
+
+**Measured on the recorded fixtures (not on the user's voice)**
+- Four takes of the Thai fixture varied in level, speed and noise gave a threshold of 0.54.
+- The same word at 0.32 gain, with noise, or at 0.9x to 1.1x speed matched (0.00-0.25).
+- Rejected: the English "Fairy" fixture (0.65), another phrase (0.86), noise (0.85) and long human speech (about 1.0). A check takes about 3 ms.
+- The built-in spotter still rejects the other-phrase and noise fixtures with the new pronunciations; all 15 voice tests passed with the opt-in fixtures.
+
+**Not verified.** It has not been tried with the user's real voice and microphone. The user has to teach it once. If their four samples are too different, Fairy says so and asks again somewhere quiet.
+
+## Aiming grid and zoom (2026-11-21, Claude Code)
+
+- Every screenshot sent to the model has a labelled grid (columns A-J, rows 1-N, near-square cells). The model points with a cell ("click the centre of C4") instead of guessing pixels. A `zoom` step captures that cell enlarged (Windows-MCP `region`, enlarged to 640 px wide, with its own grid) so the model can aim again inside it. Points map back to the screen for zoomed images too.
+- A multi-step `batch` action was added and then removed at the user's request after they reviewed its trade-offs (faster, but a failure is noticed later). The agent again takes one step, then looks at the screen. Typing without an id still falls back to the place of the last click.
+- Controlled tests cover cell maths, the grid drawing, zoom regions and mapping. A rendered grid on a synthetic 1920 x 1080 screen was checked by eye.
+- Not measured live: whether the grid makes the small local models aim better. The earlier synthetic test missed the target with all three; the grid was not re-run on them because that would be a long model run.
+
+## Natural requests and a free mouse (2026-11-21, Claude Code)
+
+**The user asked** why they must say "ควบคุมจอ" every time, and to let the model understand from context that a sentence is a request.
+
+**What changed**
+- Known patterns still route straight to the right tool (open an app, open a site, "คุมจอ: …", verb + a screen word).
+- Any other short message that sounds like a request ("อยากฟังเพลงเศร้า ๆ หน่อย", "ขอดู …ให้หน่อย") now goes to the chat model with a one-word question: CONTROL or CHAT. The model decides from context; CONTROL runs the screen agent, CHAT is answered as normal conversation. Questions, long messages and plain chat never reach the extra step.
+- When screen control is off, the extra step is skipped and the message is plain chat.
+- An online model would receive screen text, so a guessed request is not run on its own. Fairy replies that it sounds like a screen task and asks the user to type "คุมจอ: …" to confirm.
+- Live check with `google/gemma-4-e4b`: 12 phrasings routed as expected. The model said CONTROL for "อยากฟังเพลงเศร้า ๆ หน่อย" and CHAT for "ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน". The decision took 1.1 s warm and 14.9 s on the first call, which loaded the model.
+- This adds one short model call for messages that look like requests but match no pattern. Words such as "เปิดใจ" now cost that call, then are answered as chat.
+
+**Free mouse during control.** The user could not move the mouse while the AI controlled the PC. Windows-MCP's mouse hook swallows physical mouse input during a control period. The shim now makes that hook pass the user's mouse through. The AI's own injected clicks are unaffected. Moving the mouse far enough still takes control back, which the user chose to keep. `FAIRY_MCP_BLOCK_MOUSE=1` restores the freeze. Verified with a unit-level probe inside Windows-MCP's Python; not felt on a live run, because the desktop was in use.
+
+## Screen choice, AI pointer and a short stop key (2026-11-21, Claude Code)
+
+**Requested.** Choose which monitors the AI may control; stop the AI with a short key instead of moving the mouse; give the AI its own pretty pointer with a click effect.
+
+**Display choice.** Settings → Windows control lists every monitor (from `EnumDisplayMonitors`, the same `\\.\DISPLAYn` names Windows-MCP uses) with "let the AI control every display" on by default. The screen agent then:
+- Takes `Snapshot` and `Screenshot` of the allowed displays only, so the model never sees the others.
+- Refuses clicks, drags and hovers whose points lie outside them.
+- Stops with a clear message if the chosen display is no longer connected.
+- Does not apply to the fixed commands (opening an app, Notepad typing). An app may also open on any monitor.
+
+**Short stop key.** (In addition to moving the mouse, which still cancels.) Fairy registers a global key (default Ctrl + Alt + X; choices in Settings) with `RegisterHotKey`. It ends a running screen-control turn from any window and closes the Windows-MCP process. The banner now reads "press Ctrl + Alt + X to stop" with the chosen key.
+
+**Mouse movement still cancels (the user chose to keep it).** The user first asked to remove it, then asked to keep it. Moving the mouse or pressing a key hands control back and makes Fairy wait until the user has been idle for 10 s, as Windows-MCP does by default. The shim can switch this off (`FAIRY_MCP_IGNORE_MOUSE_MOVE=1`): it makes plain mouse moves leave Windows-MCP's activity clock untouched. That code is tested but off.
+
+**AI pointer.** `fairy/ai_cursor.py` draws a small glowing arrow with an "AI" tag. It is click-through and always on top, glides to each target on a spring, squishes and sends two rings and sparks on every click, and fades out after the turn. A setting turns it off. Windows has one system cursor, so the real pointer still moves to each target; the AI pointer is a second, drawn pointer that shows where Fairy acts. Monitors with display scaling are mapped by size and left-to-right order; mixed-scale layouts were checked only in a unit test.
+
+**Verified.** Controlled tests cover display parsing, allowed-display snapshots, refused clicks on other monitors, the pointer event order for click, drag and type, hotkey parsing and registration, saved settings, and the shim's event filter. A rendered frame sheet shows the pointer, its tail, the click rings and the idle state. The settings page was captured and looks correct. The server starts through the shim with the stop-key text.
+
+**Not verified.** A real multi-step run with the pointer and the stop key was not made, because that moves the user's mouse while the desktop is in use. The stop key was registered and released in a test but not pressed during a live run.
+
+## Smaller "AI is controlling this computer" banner (2026-11-21, Claude Code)
+
+Windows-MCP draws a 620 x 133 px banner at the top of the screen while Fairy controls it ("AI is controlling this computer ... press Ctrl + Alt + Shift + Backspace to take over"). It has no size setting.
+- `fairy/mcp_shim.py` now starts Windows-MCP. Inside Windows-MCP's own Python environment it shrinks the banner bitmap to half (310 x 66 px) and then runs the normal command line. The installed package is not modified, and a global Windows-MCP upgrade keeps working.
+- If the patch cannot be applied, Windows-MCP starts with its normal banner.
+- `FAIRY_MCP_NOTICE_SCALE` (0.3 to 1.0) changes the size; 1.0 keeps the original.
+- Verified: a render at half size is still readable; a test checks that both modules get the smaller function and that the server starts through the shim. The banner on a live control period was not seen because that moves the user's mouse while the desktop is in use. The 56 px glowing screen border is unchanged.
+
+## Tool error "เครื่องมือ Windows รายงานข้อผิดพลาด" in the agent (2026-11-21, Claude Code)
+
+**Cause.** The log of the user's run (23:09-23:10) shows App, Click and Snapshot working, then `Type error`. Windows-MCP's `Type` raises "Either loc or label must be provided" when it gets no place to type. The agent's prompt told the model it could omit `id` to type "where the cursor is", so a type step without an id failed the whole turn. The log never recorded why.
+
+**Fix**
+- A type step needs a text box: the chosen id, or the control that has focus on screen. Otherwise Fairy does not call the tool and tells the model to give the id.
+- A tool error no longer ends the turn at once. The server's own message goes back to the model so it can try another way. Three errors stop the turn, and the final reply shows the message.
+- The control log now records the server's message after an error.
+- Tests: typing without a target, the focused box as the default, and three tool errors stopping with the real message. 53 non-cursor tests passed.
+- Not verified on the real desktop again, because the user was using it.
+
+## Takeover countdown prompt (2026-11-21, Claude Code)
+
+Windows-MCP showed "AI is about to take control of this computer" with a 10 s countdown and Allow/Deny before each control period. Fairy already has its own control permission, so the extra prompt only slowed every command.
+- Fairy now starts Windows-MCP with its own config file, `%LOCALAPPDATA%\Fairy AI\windows-mcp.toml`, that sets `consent_countdown_seconds = 0`. The user's global `~/.windows-mcp/config.toml` and other apps that use Windows-MCP are untouched.
+- Settings has a switch, off by default, to bring the countdown back. Changing it restarts the kept Windows-MCP process so the next command uses it.
+- Still enforced: the control permission, Windows-MCP's physical-input takeover (touching the mouse or keyboard stops Fairy), the pause and stop buttons, and the agent's stops for risky steps.
+- Verified: the server starts with the file and reports its tools, and the config parses with `consent_countdown_seconds = 0`. The prompt not appearing during a real command was not observed because the desktop was in use.
+
+## Screen-control agent for any model (2026-11-21, Claude Code)
+
+**Why.** Free-form requests such as "กดเปิดช่อง Mister Beat ใน YouTube" or "ไปกูเกิลโคมหากาแฟให้ฉัน" matched no fixed pattern, so they reached a chat model that has no tools. It either refused ("ไม่มีสิทธิ์ควบคุมคอมพิวเตอร์") or promised an action it never took ("เดี๋ยว Fairy เปิด YouTube… ให้ค่ะ"). Training could not fix this: the model had nothing to call.
+
+**What changed**
+- `fairy/agent.py` runs a loop that any chat model can drive, local or online, with no native tool calling.
+  1. Fairy reads the screen through Windows-MCP `Snapshot`: the front window, other windows and up to 50 numbered elements.
+  2. The model answers with one JSON action: `open_app`, `open_url`, `switch`, `click`, `type`, `key`, `scroll`, `wait`, `done` or `stuck`. Click, drag and hover also accept screen points (`x`,`y`) for video, games and canvases that expose no controls. Points must lie inside the visible displays, and a point within 30 px of a risky or secret control stops for the user.
+  3. Fairy runs it through Windows-MCP and reads the screen again.
+- The prompt has the action list, rules and one worked example. The parser accepts code fences, extra words and trailing commas.
+- Routing: a request that starts with a control verb and names a screen target (a UI word, an installed app or a known site) goes to the agent. Examples: "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "play something on Spotify". So does "คุมจอ: …". Questions ("…ได้ยังไง") and plain chat ("เปิดใจ", "หาวิธีทำอาหาร") stay in chat.
+- It needs the Windows-control permission. An online model also needs a separate consent that says window titles and screen text go to its host.
+
+**Screenshots and native tool calls (added after comparing with a desktop companion that already worked)**
+- Each turn Fairy first asks through the provider's own tool calling: OpenAI-compatible APIs (OpenAI, NVIDIA, Gemini, LM Studio), Claude and Ollama. If the server rejects tools or the model answers in text, it falls back to plain JSON for the rest of the turn. Both paths give the same action.
+- Screenshots go to the model only when it asks (`look`) or the screen exposes fewer than 3 controls. They are scaled to 1920 px wide and sent as JPEG. If the model or server refuses images, Fairy remembers and continues with text only.
+- The model can point at what it sees with `image:true` and image pixels. Fairy converts them to screen points, including secondary monitors, and applies the same risky-control check.
+- Live check with a synthetic image and three local models through LM Studio:
+  - `google/gemma-4-e4b` and `gemma-4-e2b-it`: native tool call accepted.
+  - `gemma-3-4b-it`: no native tool call; the text fallback was parsed.
+  - All three accepted the image, but none pointed at the red button correctly (it spans x 400-580, y 120-210). Small local models cannot aim from a screenshot yet, so ids from the control list stay the reliable path. Larger or online vision models were not tested because no cloud credentials were authorized for this.
+- Controlled tests cover the request format for OpenAI-style, Claude and Ollama, fallback on a 400 reply, image conversion on a second monitor, and a model that refuses images.
+
+**Honesty and safety**
+- "Done" is accepted only after at least one real step. The final message lists the steps Fairy actually ran and the window in front at the end.
+- Fairy stops and asks the user to act for:
+  - Clicks on delete, buy, pay, send, confirm, sign-out or reset controls
+  - Typing into password or card fields
+  - Win+R, Win+L, Alt+F4 and delete keys
+- It also stops after a repeated step, 3 unreadable replies, 14 steps or 7 minutes.
+- Pause, stop and physical takeover work as before. Windows-MCP ownership is checked before every action.
+
+**Controlled tests.** A fake model and fake Windows-MCP cover:
+- JSON parsing, screen numbering, screen bounds and the checked loop
+- Point clicks, drag, hover, off-screen points and risky controls near a point
+- The no-early-success rule, risky stops, bad replies, repeats and the step limit
+- Unknown ids and non-https URLs
+- A real Qt chat: the request reaches the agent, never chat; it is refused without the permission; the online-model consent appears
+
+**Not yet verified live.** Live runs were attempted with `google/gemma-4-e4b` on a Calculator task:
+- The model returned valid JSON and Fairy opened Calculator through the checked launcher.
+- Model replies took 20 to 50 s each.
+- The run stopped when the user touched the keyboard, which is the takeover rule working as designed.
+- The full run needs a desktop nobody is using.
+
+## Direct website shortcuts
+
+“เปิดยูทูป” and the other named shortcuts open their HTTPS destinations in the Windows default browser. A YouTube search goes to YouTube's own results page. Explicit HTTPS links also use the direct route. Start menu app commands continue to use the installed catalog. Website commands require the existing launch permission and respect Offline. Voice auto-send now dispatches recognized commands without a configured model.
+
+A real Qt chat opened the YouTube homepage and a YouTube search and both titles appeared in a browser window. The dispatch and chat completion took 0.39 and 0.31 seconds on this host, excluding page load. Controlled tests verified destinations, offline refusal and voice transcription dispatch without a model. The standard suite passed 74 tests with five opt-in checks skipped after rerunning separately from the browser probe. Ruff, format, pip and diff checks passed. Next, verify natural Thai spoken aliases through the physical microphone.
+
+## Desktop capability context and Windows-MCP interruption handling
+
+Chat requests now supply the model with Fairy's current launch permission, desktop-control permission and whether the Windows-MCP launcher is installed. Natural questions such as “ควบคุมหน้าจอได้ไหม” are routed directly to the live service. This path works without a selected chat model.
+
+The adapter recognizes Windows-MCP's structured ownership and interruption responses. A new input request may wait up to 12 seconds for an already active user's input to become idle. Any ownership change during a task stops further input. If the Notepad new-tab shortcut reports zero steps while the ownership snapshot is still AI, Fairy can retry once after a fresh ownership check and verification of the same focused window. A user takeover or any recorded input prevents replay.
+
+The standard suite passed 72 tests with five opt-in checks skipped. Tests cover the permission context, natural status routing, waiting before the first input, one zero-step retry and stopping on takeover or partial execution. A real Qt chat without a selected model returned the live Windows-MCP tool list. The follow-up Notepad turn opened the app and reached the keyboard boundary, where the service returned ownership to the user. Typing and the zero-step recovery have not been confirmed on a new idle-desktop run. Next, repeat the same sequence in an idle desktop session and check the exact text in the new tab.
+
+## Latest handoff — open any installed app (2026-11-21, Claude Code)
+
+**What was wrong.** The user reported that desktop control did nothing. The saved conversations show why:
+- The parser knew five hard-coded names: Notepad, Calculator, Chrome, Edge and Paint. Real requests went to the chat model, which replied that Fairy cannot control the PC:
+  - Spelling slips from speech recognition ("เปิดโน้ตแพท", "กูเกิลโคลม")
+  - "กดเปิด…" and "…พิมพ์ว่า…"
+  - "…และค้นหา…" (search after opening)
+- The persona did not say that Fairy can open apps.
+- One plain launch was refused by the Windows-MCP ownership check while the user was using the PC.
+
+**Fix**
+- `fairy/apps.py` reads every Start menu entry with its AppUserModelID from `shell:AppsFolder`. It skips documents, links and uninstallers; 135 apps were found on this PC in under 1 s. The list loads in the background when the window opens and refreshes after 10 minutes.
+- Names are matched by:
+  - Exact name or every spoken word (fewest extra words wins)
+  - A Thai and spoken alias table
+  - Close spelling, kept strict enough that "เปิดใจ", "เปิดเพลง" and "open source คืออะไร" still go to chat
+- Several equal matches produce a "which one?" reply. A known app that is not installed, or "เปิดโปรแกรม X", replies "not found", and nothing opens.
+- Plain opening no longer uses Windows-MCP. Fairy starts the entry the way the Start menu does. A new or newly focused window must belong to the app within 20 s; otherwise Fairy says the window did not appear.
+- "เปิด <browser> ค้นหา …" opens Google results in Chrome, Edge, Firefox, Brave or Opera. Success needs a window whose title carries the query. A search in another app only opens the app and says so.
+- Opening and searching need only the launch permission. Typing and clicking still need the control permission and go through Windows-MCP.
+- The persona now says Fairy opens installed apps, and asks for the Start menu name when a request reaches the model.
+
+**Live results (this PC)**
+- *Through Fairy's launcher:* opened Notepad from "เปิดโน้ตแพท", Calculator, Paint, Settings ("เปิดการตั้งค่า"), Command Prompt and Spotify, each in under 2 s. "เปิดกูเกิลโคลมค้นหาเพลงไม่เคย" opened a Chrome window titled with the query. "เปิดโปรแกรม photoshop" and "เปิด studio" opened nothing and answered "not found" and "which one?".
+- *Through the real chat window:* "Open notepad.", "ช่วยเปิด google chrome และค้นหาเพลงใหม่ให้ที", "เปิดเครื่องคิดเลข" and "เปิดโปรแกรม photoshop" returned the correct answers. "กดเปิดโน้ตแพดพิมพ์ว่าสวัสดี" typed into a new Notepad tab, confirmed by UI Automation, in 38.6 s with a cold Windows-MCP start.
+- Only windows opened by the test were closed afterwards. The Notepad test tab's save prompt was dismissed with "Don't save" through UI Automation.
+
+**Controlled tests.**
+- New: `tests/test_apps.py`, plus Thai and English routing cases from the user's real requests in `test_desktop_control.py`.
+- The launch tests use a fake launcher and a fixed Start menu. They also confirm that opening an app never starts Windows-MCP.
+- The full README suite with the live opt-ins passed 75 of 75 with none skipped.
+- Ruff, format, `pip check` and `git diff --check` passed.
+
+**Not covered**
+- Already-running apps (Discord, Steam, LM Studio, ChatGPT) opened and came to the front in under 3 s. An app already in front counts as open. The games were found by name but not opened.
+- Elevated apps such as Registry Editor show Windows' UAC prompt; Fairy reports "no window" if the prompt is declined.
+- Opening through voice uses the same `send` path but was not spoken live this time.
+
+**Next exact task.** Say "เปิด Spotify", "เปิดดิสคอร์ด" and "เปิด Chrome ค้นหา…" to the wake word on the approved microphone. Check each answer and window, then speed up the Notepad typing route by opening Notepad with the new launcher.
+
+## Accessibility pass: names, roles, Tab order and focus (2026-11-21, Claude Code)
+
+**Method.** Three checks were used:
+- *In process:* walked the real windows through `QAccessible`, the data Qt hands to UI Automation: the main window on the dashboard and in chat, the narrow sidebar, the expanded Island and Settings.
+- *Out of process:* read the Windows UI Automation tree with PowerShell for the main window, Settings and the busy Island. This needs the Qt GUI thread to keep processing events; a blocked thread returns an empty tree. A full-tree read without a focusable-only condition took over 10 minutes, so it is not a practical check.
+- *Visual:* captured focus states at Qt 150% in dark and light.
+
+Narrator itself was not run, so nothing was heard. Doing so would speak through the user's speakers and take over the keyboard.
+
+**Found and fixed**
+
+| Problem | Fix |
+| --- | --- |
+| Window controls came first in Tab order, and two scroll containers were tab stops | Explicit order: sidebar, header, page, chat messages, composer, window controls. Scroll containers no longer take focus. Chat messages join the order as they are added. |
+| Switch names contained invisible Thai break marks | Toggles expose the plain text as their accessible name |
+| Unnamed conversation list, model text field inside the combo box, spin-box field and feed; identical "Copy" buttons; model pill read only its ID | Names from visible labels. "Copy your/Fairy's message", "Your/Fairy's message", and "Model: …" |
+| Page and section entries were announced as check boxes | Not checkable any more. A `current` style marks them, and an accessible description says "Current". The Island toggle stays a check box because it is a real on/off switch. |
+| No visible focus on primary buttons or the slider handle, and the composer card never showed focus (its `focused` property was never set) | Focus styles moved after the conflicting rules. The composer field now marks its card on focus in and out. |
+| — | Ctrl+B toggles the sidebar; its tooltip shows the shortcut |
+
+**Result.** UI Automation names all 30 focusable controls in the main chat window, 38 in Settings and both Island controls. QAccessible reports no unnamed or mark-containing interactive control on any of the five screens. A new regression test checks names, roles, Tab order, Ctrl+B and Space on a dashboard card.
+
+**Test run.** The first run had 68 tests: 65 passed and 3 failed for environmental reasons. During that run, the user started a full-screen game, and the LM Studio server stopped. The game also covered the Island, so the Island hover test failed. It failed the same way on the code before this change.
+
+**Re-run, same day.** The full README suite was run again with the opt-in variables: `FAIRY_LM_MODEL=gemma-3-4b-it`, voice fixtures, `FAIRY_TEST_ASR_ROOT=D:\FAIRY` and both microphones. This time no window was full screen and LM Studio was serving `gemma-3-4b-it`.
+- First attempt: 67 of 68 passed. This includes the live LM Studio stream and the live voice-wake-to-model test. The Island hover test timed out because the user was moving the mouse while the real-pointer tests ran.
+- That test passed alone.
+- A second full run passed 68 of 68 with none skipped.
+- Ruff check, format, `pip check` and `git diff --check` passed.
+
+**Next exact task.** Listen with Narrator at 150%: sidebar, dashboard cards, Settings switches, chat messages, and the Island stop bubble during a real request. Check that "Current", the card details and the switch states are spoken as intended.
+
+## UI redesign round 3: Settings, dialogs and light theme (2026-11-21, Claude Code)
+
+**Shared pieces.**
+- `Toggle` is a switch that keeps the `QCheckBox` API. Its knob slides with motion enabled, it wraps Thai text at word boundaries and shows a focus ring.
+- `dialog_header`, `icon_badge`, `section_card` and `center_labels` give every dialog the same header, card and form alignment.
+- `style_titlebar` sets native caption, border and text colours from the palette on Windows 11. It applies to Settings, model browser, hardware, activity, voice and confirmation dialogs.
+- The global style now covers sliders, spin boxes, progress meters and dialog lists.
+
+**Settings.**
+- A section index on the left (models and providers, web research, Windows control, appearance, Fairy Island, personality) glides to the matching card and follows scrolling.
+- Every existing control, permission and save path is unchanged. Opening apps and clicking/typing remain two separate switches, with a note explaining the difference and the takeover hotkey.
+- The status message moved to an always-visible footer, so errors from Save are no longer scrolled out of view.
+- Island position uses named choices instead of arrows. The minimum size adapts to small screens.
+
+**Dialogs.**
+- *Model browser:* a search icon, and a check mark on the profile's saved model.
+- *Hardware:* CPU and RAM cards with large live numbers and meters, plus a GPU/VRAM card from `nvidia-smi`. A note says the values are whole-machine readings.
+- *Activity:* now `MainWindow.activity_dialog()`, a timeline of this session's real steps with outcome icons.
+- *Voice options:* toggles and the shared header.
+- The retired 22-item navigation catalog was removed from `workspace.py`.
+
+**Light theme.**
+- Inspected the main window, chat with a live reply, the Island and every dialog.
+- Fixed Markdown links, which were light cyan on white, by setting the palette's link colours from the theme. Fixed the "off" switch knob, which read as "on" in light mode.
+
+**Verified** (isolated profile, live LM Studio): every dialog captured dark and light at 100%, and Settings and hardware at Qt 150%. Main window construction plus show took 0.31 s, idle Balanced used 0.31% of one core, and the working set was about 111 MiB. 67 tests passed with every opt-in enabled. The new test covers the section index and focus from `show_section`, toggle state and saving the two separate Windows permissions, marking the current model and the activity timeline.
+
+**Not verified.** Native title-bar colours appear only on a real window frame, so the captures (client area only) do not show them. Physical mixed-DPI monitors and Narrator are still open.
+
+**Next exact task.** Accessibility pass: walk Settings, the sidebar, dashboard cards and the Island with only the keyboard, then with Windows Narrator at 150% scaling. Fix tab order, accessible names on painted widgets (`StatusCard`, `Toggle`, the stop bubble) and focus visibility. Then do the remaining physical checks on two monitors at different scaling.
+
+## UI redesign round 2: design system, shell, dashboard and chat (2026-11-21, Claude Code)
+
+**Design system.** `appearance.py` defines spacing, radii, a type ramp and motion durations. It adds an `rgba()` helper for translucent glass and a deeper navy palette that keeps the existing roles. `icons.py` draws 24 original line icons from paths, so they stay sharp at any scale. The bundled IBM Plex Sans Thai is the UI face.
+
+**Thai typography.** `thai_text.py` inserts zero-width break opportunities at Thai word boundaries using the ICU that ships with Windows (`icu.dll`). No break is placed before a combining mark or after a leading vowel. Chat messages, streamed text and the Island reply use it. The copy button and selection copy remove the marks. Stored history uses the model's raw text. Lines now wrap between words, for example "การเรียนรู้ | และ…", instead of mid-word.
+
+**Shell.**
+- Title bar: the user's eye artwork, a "Fairy AI Agent" wordmark and drawn window controls (close turns red on hover).
+- Sidebar: collapses between 244 and 68 px with a spring and remembers its state. It is grouped into Main, Tools and System, with icons and tooltips when narrow. Navigation and history scroll together when a short window cannot fit them.
+- The 13 "planned" menu entries are gone, as the user chose. Every remaining entry opens a real feature. Windows control and web research open Settings scrolled and focused on their controls.
+- Pages fade on switch when motion is enabled.
+
+**Dashboard.** A greeting uses the persona's form of address. Six cards show live state: current model and provider, RAM with a meter, recent conversation and count, Windows-control permission (on, open apps only, or off), web mode and search consent, and microphone state. The cards are painted from data, lift on hover and show focus. The hero grows with its text and hides the subtitle under 820 px of height.
+
+**Chat.** Fairy's messages show the eye avatar in a glass bubble. The user's messages sit right-aligned in a violet bubble. Copy is an icon button. The composer has icon buttons for attach, talk, pause, stop and send.
+
+**Fixed in this round.** The code that releases Windows-MCP when both permissions are revoked (added earlier today) had landed after the model-browser dialog. It now runs after Settings. The dashboard eye was compositing its 1254 px layers every frame. It now uses layers pre-scaled to its displayed size, cutting a frame from 1.11 to 0.64 ms. Hero text no longer overlaps the eye, so its frames do not repaint the hero.
+
+**Verified on this host** (isolated profile, live LM Studio reply)
+
+| Check | Result |
+| --- | --- |
+| Visual review | Dashboard, real chat, and sidebar wide and narrow, at 1366×768 and 1920×1040 with 100% and 150% Qt scaling. Fixed in review: cards clipped by the global `min-height` style, a collapsed sidebar with squeezed buttons, a stale page highlight, a hero clipping its second line, sidebar overlap at 150%/910×512, and history squeezed at 768 px height. |
+| Startup to visible window (constructor + show, Python import excluded) | 0.30–0.34 s, versus 0.26–0.28 s before the round |
+| Idle CPU, 30 s windows covering the eye's motion bursts | Balanced 0.47% of one core (0.68% before). Premium 0.68–2.4% (1.62% before; 5.4% before the eye-layer and hero-overlap fixes). |
+| Memory after 15 s | 108–116 MiB working set, 62–66 MiB private (111.8 / 61.3 MiB before) |
+| Tests | 66 passed with every opt-in enabled (live LM Studio, two microphones, voice fixtures, Qwen3-ASR). New tests cover ICU breaks and cluster safety, sidebar routes, collapse and persistence, and Settings sections. |
+
+**Not verified.** Physical mixed-DPI monitors, Narrator on the new controls, the light theme after the palette change (not inspected this round), and screens not yet redesigned (Settings, model browser, hardware, activity and voice dialogs).
+
+**Next exact task (round 3).** Apply the design system to the Settings dialog: split it into sections with a left index matching the sidebar groups, use the icon set, and keep every existing control and consent. Then do the model browser, hardware, activity and voice dialogs. Inspect the light theme at both sizes and scales.
+
+## UI redesign round 1: Fairy Island and eye (2026-11-21, Claude Code)
+
+The user asked for a full liquid-glass redesign. They chose to bundle an OFL Thai font, to hide screens whose backend does not exist yet (memory, plugins, multi-task agent dashboard), and to start with the Island and eye.
+
+**Technology decision.** Motion for React, fluidkit, gooey-react and shadcn/ui are all MIT licensed, but they target the browser DOM (CSS clip-path, SVG filters, WebGL). Using them would require a web view inside the Qt app, which this architecture rejected for memory and bridge cost. The same techniques are implemented natively instead: a metaball Bézier neck in `QPainterPath` (the approach fluidkit uses) and the existing `Spring` integrator.
+
+**Implemented**
+
+- *Font.* IBM Plex Sans Thai Regular/Medium/SemiBold/Bold (SIL OFL 1.1) ships in `fairy/assets/fonts` and is registered on first stylesheet use. A non-editable install includes the fonts and `OFL.txt`.
+- *Press and hover.* Pressing the Island compresses it by 14×5 logical px. Releasing overshoots by about 17% and settles. Hover lights an inner cyan rim through a separate spring. Dragging cancels the press compression, and the existing elastic drag and pull-to-open still apply.
+- *Gooey stop bubble.* While a real request runs and the Island is collapsed, a stop bubble buds from the capsule end. It forms a metaball neck that thins and separates, and the mask covers the bubble, so the gap between them stays click-through. The bubble calls the existing `stop_response`. It retracts when the Island expands, where the regular stop button and, for Windows control, the existing pause action appear in the quick-chat row. The model line shows the request's real elapsed time.
+- *Eye.* Success adds an underdamped bounce and error a shake with a red ring drawn over the outer ring. Listening dilates the pupil. While thinking, the original glint orbits the inner ring and returns to its place. Retrieval, streaming and Windows control add a scanning arc. The Island eye keeps looping only while real work or voice is active. During local inference in Balanced it slows to about 15 fps. The artwork's layers are unchanged.
+
+**Verified on this host** (Windows 11, two 1920×1080 monitors at 100%, isolated profile, live LM Studio `gemma-3-4b-it`)
+
+| Check | Result |
+| --- | --- |
+| Visual review | Contact sheets of rest, hover, press, rebound, bubble at 0.3/0.55/0.72/0.86/1.0, a real request collapsed and expanded, a finished reply, and the eye states at 150 px. Repeated with `QT_SCALE_FACTOR=1.5`. Captures stay outside the repository. |
+| Windows hit test (`WindowFromPoint`) | Bubble centre and capsule belong to the Island. The gap between them reaches the window behind. |
+| Idle | 0 Island repaints in 5 s; 0.3% of one core in the real Qt event loop. |
+| Bubble animation | 72–74 paints in 1.2 s; median paint gap 14.7–15.1 ms, p95 17–21 ms. |
+| Eye loop cost while busy | Medians over 4 alternating 6-second rounds: Balanced 1.04% → 1.82% of one core, Premium 1.43% → 2.74%. Occasional 18–30% spikes appeared in both on and off rounds and come from elsewhere in the process or OS. Whole-request A/B runs with live inference were too noisy to attribute. |
+| Tests | 64 passed with every opt-in enabled. The new tests cover press squish, hover glow, reduced motion, budding from a real worker, mask and gap, stopping through the bubble, retraction and pause when expanded, metaball separation, and eye reactions. |
+
+**Found, not fixed yet.** Thai text in the Island reply wraps inside words, for example "ได้รับแ|รง", because Qt on Windows has no Thai dictionary breaker. This predates the redesign. Plan: insert word-break opportunities using the ICU that ships with Windows (`icu.dll` BreakIterator) in the typography round.
+
+**Not verified.** Physical drag and press with a real mouse in this round (synthetic Qt events and real cursor positioning were used), mixed-DPI monitors, Narrator on the new bubble button, and GPU/VRAM attribution.
+
+**Next exact task (round 2).** Define the design system tokens: spacing scale, radii, elevation, type ramp in IBM Plex Sans Thai, and motion durations and springs. Add Thai word breaking. Then redesign the title bar, collapsible sidebar with icon set, dashboard and chat on that system, hiding unimplemented screens. Capture 1366×768 and 1920×1080 at 100% and 150% before and after.
+
+## One Windows-MCP process across desktop turns (2026-11-21, Claude Code)
+
+`DesktopHost` in `fairy/desktop_control.py` keeps one Windows-MCP process on a small background event-loop thread. Each Qt worker turn still runs in its own `asyncio.run` loop and talks to the session through a proxy. `execute`, pause and cancellation therefore stay in the worker loop unchanged. Every turn ends by releasing desktop control. After a clean turn, or a refusal or tool error that leaves the protocol in step, the process stays for 120 idle seconds. A cancelled, timed-out or closed-pipe turn closes the process, as before. Closing Fairy, the idle timer or revoking both Windows permissions in settings stops it. A kill-on-close job object ties the server tree to Fairy if Fairy is forced to exit.
+
+| Live turn in one Fairy process (real chat, isolated profile) | Before (new process per turn) | With the kept process |
+| --- | ---: | ---: |
+| Windows control status, first (cold) | — | 7.2 s (7.1 s initialize) |
+| Windows control status, second and third | ≥ 5.5 s | 0.07 s each |
+| เปิด Paint | 9.97 s | 4.54 s, then 4.10 s |
+
+The kept server interpreter measured 155 MiB working set and 156 ms CPU over 10 idle seconds (about 1.6% of one core), plus a 7 MiB console host and the 4.6 MiB uv launcher. After closing the window or calling `shutdown()`, every process in the tree had exited. The control log records `session started`, `session reused` and `session closed`. Two Paint windows from the measurement were closed afterwards.
+
+Checks: with `FAIRY_LM_MODEL`, `FAIRY_VOICE_FIXTURES`, `FAIRY_TEST_MICROPHONES` and `FAIRY_TEST_ASR_ROOT` set as below, **61 tests passed with none skipped**. The new tests cover reuse with a release per turn, discarding after cancellation or a closed pipe, keeping after a refusal, and the idle and revoke shutdowns. Each test turn runs in a fresh event loop, as in the worker. Ruff, format, `pip check` and `git diff --check` passed.
+
+**Next exact task.** With the user away from the keyboard, run "เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์". Move the physical mouse during the Ctrl+T step and confirm that Fairy stops with the takeover message and types nothing. Then send a second desktop command within two minutes and confirm that the kept session reports the user's takeover state rather than stale ownership.
+
+## Windows-MCP acceptance on the real desktop (2026-11-21, Claude Code)
+
+All live runs used the real Qt `MainWindow.send` path (main composer, plus the Island quick-chat path for Chrome), an isolated temporary profile and Windows-MCP 0.8.9 on Windows 11 build 26300 with two 1920×1080 monitors at 100%. The harness accepted the launch-only dialog on the user's behalf and recorded it. Keyboard permission (`desktop_control`) was enabled only in that temporary profile for the typing and switching turns. The user's installed profile was not modified. Separate UI Automation readouts, not Fairy's reply, confirmed each result.
+
+| Live command | Entry | Fairy result | Independent check | Total time |
+| --- | --- | --- | --- | ---: |
+| เปิด Chrome | Main chat | Opened | New "Google Chrome" window beside the user's existing window | — (first run lost its log) |
+| เปิดโครมได้ไหม? | Island | Opened Google Chrome | UIA window list | 10.03 s |
+| เปิดเครื่องคิดเลข | Main chat | Opened Calculator | UIA window list | 9.47 s |
+| เปิด Paint | Main chat | Opened Paint | "Untitled - Paint" | 9.97 s |
+| open Edge (not installed) | Main chat | Before the fix: "unverified" and **Microsoft Store opened**. After: "not found in Start" | No new window | 6.13 s |
+| เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์ | Main chat | Typed in a new tab and verified | Foreground `*สวัสดีมาสเตอร์ - Notepad`, new last tab selected, editor text exactly `สวัสดีมาสเตอร์`. The restored tabs were not changed | 35.0 s |
+| สลับไป Notepad | Main chat | Notepad window confirmed | Focused window | 27.2 s |
+
+**Defects found and fixed**
+
+- Windows-MCP chooses launch targets with a fuzzy Start-menu match. A missing Microsoft Edge scored close enough to open **Microsoft Store**. Fairy now requires an exact Start-menu name (`Get-StartApps`, read concurrently with MCP startup) and sends the lower-case key, which scores 100 against the server's lower-case map. A launch must report `<App> launched.`.
+- Windows-MCP `WaitFor text_exists` ignores `window_name` and searches every window, including Fairy's own chat bubble showing the prompt. The old typing check could therefore pass without any text in Notepad. Fairy now reads the Notepad window by handle through UI Automation in a separate PowerShell process. Before Ctrl+T it records the tab count. After Ctrl+T it requires one extra tab and an empty editor. After typing it requires the same window in the foreground and editor text exactly equal to the requested string.
+- The first live typing run exceeded the 39-second budget after five full-desktop UI tree reads (~5 s each). The plan now skips the pre-launch snapshot and the duplicate snapshot, and replaces `WaitFor` with one snapshot plus one retry. The typing route has a 60-second budget.
+
+**Cold-path timing.** The Qt window took 0.26–0.29 s to construct and show in the harness (Python import excluded). Each turn starts a new Windows-MCP process. Process start plus MCP initialize took 5.5–5.7 s. Launch-only commands spend roughly 3.7 s in the `App` tool, so they finish in about 9.5–10 s. In the typing turn, `App` took 3.7 s, each Snapshot 4.8 s, `Type` 1.9 s and Ctrl+T 11.5 s. The Ctrl+T time sits inside Windows-MCP's `Shortcut` checkpoint and record steps. Switching spent 11.4 s inside `App switch`. Reusing one MCP process across turns is the largest remaining saving.
+
+**Other fixes in this session**
+
+- *Island on two monitors.* Windows opened the main window on the secondary display while the Island stayed on the primary display. The first drag then jumped the Island 1920 px. The main window now places the Island when it is shown, and the existing screen-change hook keeps it on the window's display. The new regression failed before the fix on this host. The two existing Island pointer tests also pass again.
+- *Persona and exact replies.* The live LM Studio test was failing before this session's changes. With the persona's "avoid repeated greetings" line, `gemma-3-4b-it` answered only "ค่ะ" when asked to reply "สวัสดี". Over 4 samples each at temperature 0.7, the revised wording raised "reply สวัสดี" from 0/4 to 4/4 and "explain Python without a greeting" from 0/4 to 4/4. "Tired" without a greeting went from 0/4 to 1/4. "Reply ได้ only" stayed at 0/4. Compliance remains model-dependent.
+- *Live grounded research.* Auto mode with search consent, the public GitHub release route and local `gemma-3-4b-it` answered "Ollama เวอร์ชันล่าสุดคืออะไร" in 19.0 s (first text 3.3 s) and "What is the latest Ollama release?" in 10.5 s (first text 1.4 s). Retrieval finished within 0.9 s. Each reply saved the GitHub release URL and its published date. The earlier run had not finished within its 110-second limit. The English question received a Thai answer opening with "รับทราบค่ะ มาสเตอร์".
+
+**Checks.** `FAIRY_LM_MODEL=gemma-3-4b-it` full suite: 58 tests passed, with 4 opt-in voice/microphone/ASR checks skipped. Adding `FAIRY_VOICE_FIXTURES=%LOCALAPPDATA%\Temp`, `FAIRY_TEST_MICROPHONES=Microphone (DM30 USB Microphone)|Microphone Array (Realtek(R) Audio)` and `FAIRY_TEST_ASR_ROOT=D:\FAIRY` ran all 58 with none skipped. All passed, including both microphones, wake-to-LM-Studio and the installed Qwen3-ASR mixed Thai/English fixture. `FAIRY_TEST_ASR_ROOT` is the install root, not its `assets` folder. Ruff lint, format, `pip check` and `git diff --check` passed. These voice checks use controlled fixtures, not the user's live speech.
+
+**Not verified here.** Takeover by physical input during an action and the Ctrl+Alt+Shift+Backspace hotkey were not exercised live in this session. The unit tests still cover lease release on cancel and the takeover block. The persona's English-question language choice, the voice items, mixed-DPI monitors (both monitors here run at 100%), Narrator, chime volume, authenticated search and hosted providers all need the user or authorized keys.
+
+**Next task at the time.** The physical takeover check and Windows-MCP process reuse. Reuse is now done; see the latest handoff above.
+
+## App launching (earlier handoff)
+
+The installed Fairy preferences showed general Windows control disabled. The prior launch route also required idle desktop ownership before taking a full snapshot. Launch-only commands now offer a separate permission in chat. The user can revoke it in settings. The adapter delegates to the Windows-MCP launch tool and checks the verified result. It respects relaxed, balanced and strict desktop policies. Common Thai phrasing and spoken app names now route correctly.
+
+End-to-end Windows tests used the real Qt chat, Windows-MCP 0.8.9 and an isolated profile without a model. Notepad opened in 19.8 seconds after accepting the launch-only prompt. Calculator opened in 17.1 seconds on the next request without asking again. General keyboard and mouse permission remained off. Both tests started a new MCP process. The full standard suite passed 49 tests and skipped five opt-in checks. Ruff, formatting, pip and diff checks passed. The user's installed profile preferences were preserved.
+
+Next, verify the remaining app aliases and an actual Notepad typing turn on an idle desktop, then profile cold launch startup. See [CLAUDE.md](CLAUDE.md) for the full continuation order.
+
+## Pixel reply chime and thinking indicator
+
+`fairy/reply_sound.py` synthesizes a 235 ms, two-note chime and plays it through Windows on a short background thread. The WAV stays in memory and the measured digital peak was −19.8 dBFS. The Windows audio API completed playback on the test host. Successful, nonempty text replies use the sound once. The preference starts enabled and can be turned off under Appearance and language. Spoken readback takes precedence for voice turns. Cancelled requests, errors and desktop-operation reports do not play the chime.
+
+The compact Island uses a small orbit and pixel sparkle during the waiting state. Qt renders the 36×24 DIP indicator only while visible, at about 29 updates per second while animation is enabled. Reduced motion shows a static version. Other activity states retain their three-dot pattern. Inspected the Windows Island and settings at 1366×768 and 1920×1080 with Qt scales of 100% and 150%.
+
+The standard Windows suite passed 48 tests with five opt-in checks skipped. Targeted regressions confirmed one sound per completed reply, mute, error suppression and switching out of the orbit when streaming starts. An optional run passed native microphone and speech recognition checks, with the two live LM Studio checks failing because the local model server was unavailable for that run. Ruff lint, format, dependency and diff checks passed. Next, compare the chime at the user's normal speaker and headset volume and check the handoff to spoken voice replies.
+
+## Windows-MCP desktop commands
+
+The optional desktop route checks explicit Thai or English commands and authorization before contacting any model. It starts Windows-MCP 0.8.9 over stdio in an independent Python 3.14 environment. The app negotiates the protocol, discovers actual input schemas, checks desktop ownership, restricts targets and releases the session after execution. The Chat and Island use live task states. Chat offers pause/resume and stop. The upstream takeover hotkey remains available during actions. The local rotating log records tool names and coarse outcomes without inputs or screen contents.
+
+The real Windows 11 probe negotiated MCP 2025-11-25, retrieved tool schemas, opened and focused Notepad and identified its active editor using UI Automation. It also exercised user takeover, which blocked later input while physical activity continued. The regression suite verified the complete deterministic Thai Notepad sequence with controlled responses, cancellation, schema mismatch, resume after a target change and dispatch with no model configured. The live typing, browser, drag and other input acceptance checks still need an idle desktop window.
+
+The 51-test suite passed in 82.95 seconds with live LM Studio, the voice fixture and two physical microphones. The added resume guard and desktop-route regression passed in targeted follow-up checks. Inspected native layouts and Island states at 1366×768 and 1920×1080 with 100% and 150% Qt scaling. Ruff, pip dependency checks and diff whitespace validation passed.
+
+For Codex, start in `fairy/desktop_control.py` for command routing, schema validation and the observation loop, and `fairy/worker.py` for pause and cancellation. The next exact acceptance check is a clean Notepad tab on an idle desktop: ask Fairy in Thai to open Notepad and type a distinctive string, then compare the observed editor content, test Chrome launch and switching, and verify the lease releases on Cancel and the takeover hotkey.
+
+## Automatic web research
+
+Auto is the default decision mode. A separate, explicit settings opt-in enables external research. Verify, Deep and Offline are also available. The pipeline checks freshness and question type, can ask the selected model for a bounded uncertainty classification, retrieves pages and passes labeled evidence to the selected model. Fairy implements the search/fetch separation described by [Open WebUI](https://docs.openwebui.com/features/chat-conversations/web-search/agentic-search/) in its existing Python and Qt runtime. Open WebUI's hosted chat API would add a server and a second orchestration layer. This milestone uses no upstream Open WebUI code.
+
+Retrieved citations persist with each reply and become clickable in Chat and Island. The response text and excerpts are never executed as instructions. The live public GitHub release route and pinned Python.org HTML retrieval succeeded. The public Wikimedia endpoint rejected the host with HTTP 403. Brave quota fallback, Tavily and SearXNG protocols used controlled responses. No live search keys or SearXNG instance were available.
+
+All 46 Windows tests passed in 91.95 seconds, including live LM Studio chat, integrated voice, the two microphone inputs and controlled web workflows. A separate live GitHub-to-Gemma synthesis exceeded its 110-second test limit. The same full citation route passed with controlled synthesis. The Thai chat, Island and settings were captured and inspected at 1366×768 and 1920×1080 with Qt scales of 100% and 150%. Ruff, pip dependency validation and diff checks passed. Next, benchmark grounded response latency with a short-answer model and verify authenticated search with permitted credentials.
+
+## Current handoff — spring motion and pointer-following eye
+
+The native Island stretches under a header drag, opens after a 36-DIP downward pull and springs back to its saved anchor. Hover reversals preserve velocity. The model name, microphone, active request and latest answer use the same profile, voice worker and chat lifecycle as the main window. A wake event opens the Island. Tapping its microphone directs editable Thai-English dictation to quick chat. A pre-existing dashboard draft is retained. The original eye asset matched the supplied download by SHA-256. The pupil follows pointer events over the Island and the dashboard hero. It eases back to center on exit. The Island uses small cached raster layers and suspends frame updates when settled or hidden.
+
+The interaction reference was the public [Kai project](https://github.com/RicoMitra/Kai). The springs, gestures and painting are original Qt Widgets code. This milestone added no dependencies.
+
+| Windows UI process, Balanced, mic off | Prior Island | Spring Island |
+| --- | ---: | ---: |
+| Working set after five idle seconds | 103.7 MiB | 102.3 MiB |
+| Process CPU time / Island paint events in those five seconds | 0 ms / 0 | 0 ms / 0 |
+| Median interval between active Island paints | 15.9 ms | 16.1 ms |
+| 95th percentile interval between active Island paints | 46.4 ms | 32.1 ms |
+
+One sample per revision used a fresh temporary database and four open/close cycles on the same Windows host. The interval calculation included paint gaps of 2–120 ms (135 and 159 samples respectively). Measurements exclude the model server. Two separate live inference runs with a 16 ms UI heartbeat yielded median intervals of 17.5 ms, 95th percentiles of 19.3 and 21.2 ms, and maxima of 86.3 and 160.5 ms across 2,921 and 2,609 intervals. These timings measure Qt events. Occasional stalls under inference remain observable. Process-specific GPU and dedicated VRAM counters returned no matching samples.
+
+All 39 Windows tests passed in 97.69 seconds, including live voice-to-LM-Studio chat, microphone switching, drag release, keyboard focus, hover reversal, editing a transcription and gaze settling. The exact-edge regression supplies pointer events at fixed coordinates so other desktop movement cannot change the three-pixel test. Separate native hover and drag probes exercised physical pointer positioning. Windows hit testing returned the overlay at its center and other windows at the transparent top-left corner and just outside the capsule. Ruff lint, formatting, dependency checks and diff whitespace checks passed.
+
+Inspected native Thai rendering at 1366×768 and 1920×1080 window sizes using Qt scale factors 1 and 1.5. A short reply used a 33-DIP body. A long code reply stayed at the 132-DIP cap with vertical scrolling. Inspection prompted filtering the still eye at its displayed pixel size. Also captured the collapsed and expanded Island with a real local model reply.
+
+For Codex, start in `fairy/island.py` for gesture and hit-test behavior, `fairy/spring.py` for stiffness, damping and mass, and `fairy/eye_motion.py` for pupil travel, blink and quality limits. `fairy/voice_ui.py` selects the draft receiving each utterance. Run the README checks with the existing live model, voice fixture and microphone environment variables. Then move the main window between physical monitors at different scaling and repeat header dragging, fullscreen return and keyboard focus checks. Physical mixed-DPI and Narrator acceptance remain open.
+
+## Working
+
+- `Start Fairy.cmd` opens a native Windows chat window. The default interface is Thai, with English and light and dark themes available in settings.
+- Model discovery and manual model IDs support LM Studio, Ollama, OpenAI and OpenAI-compatible chat endpoints. Text streams off the UI thread. The user can stop receiving a response or switch models.
+- Conversation search, reopening, deletion, Markdown responses and interrupted response states are backed by local SQLite. The app separates provider credentials from history and asks for consent before sending history to a remote endpoint.
+- The main shell and rounded Fairy Island use tinted translucent surfaces. The hero uses cached local artwork and static gradients. Native compositor blur and a transparency slider remain open.
+
+## Verification
+
+- On Windows 11 build 26300, Python 3.12, Ryzen 7 4800H and PySide6 Essentials 6.11.3, the launcher opened the main window. One idle sample measured **697 ms** to a visible window title, **88.3 MiB** working set, **44.1 MiB** private memory and no measurable CPU-time change over five seconds. This is a single local observation of the desktop process, excluding the separate model server.
+- `python -m unittest discover -s tests -v` with `FAIRY_LM_MODEL` ran **12 tests**. The live desktop test discovered and streamed a Thai reply from LM Studio using `gemma-3-4b-it`, then verified the saved response after reopening the database.
+- The suite also exercised model switching, cancellation, history lookup, credential storage, session consent and provider errors. OpenAI-compatible SSE and native Ollama NDJSON used controlled test responses. `pip check`, Ruff lint and format checks passed.
+- Captured and inspected the Thai welcome page and setup dialog. The host has a 1920×1080 display. Window-size checks exercise smaller and larger geometry on that host.
+
+## Validation still open
+
+- Authenticated live OpenAI, live Ollama and live llama.cpp tests need those servers or credentials. Windows 10, multiple monitors, DPI above 100% and low-memory behavior need separate environments or manual runs. GPU/VRAM, frame-time and inference-overhead benchmarks remain open.
+- The local mascot asset is installed. Validate monitor changes on mixed-DPI hardware, fullscreen behavior, Narrator navigation and GPU attribution before wider rollout.
+
+## Manual acceptance checks
+
+1. Launch through `Start Fairy.cmd` from Explorer. Check dragging the title bar, minimizing, maximizing, restoring, resizing and using Tab, Ctrl+N and Ctrl+Enter.
+2. In model settings, discover models from an active server. Send two prompts in the same conversation, switch models, stop a long response, close and reopen the application, and search for a phrase from the conversation.
+3. For an authorized cloud test, use a development API key and nonsensitive text. Decline transmission first and verify no turn is created. Then allow it and verify a streamed response. Reopen the app and confirm consent is requested again.
+4. Repeat at 1366×768 and 1920×1080, with Windows scaling above 100% where available. Record OS version, scaling and measurements in this file.
+
+## Phase 2 verification and handoff
+
+The native topmost tool window expands on hover, collapses on delayed pointer exit, accepts quick chat, opens the main window and cancels the current stream. It retains the dashboard draft. Waiting, streaming and terminal states come from the same request worker and permission path as the main chat. Status pulses and opening transitions stop when complete. Users can disable animation in settings.
+
+The supplied Glossy Blue Orbital Emblem.png is installed as `%LOCALAPPDATA%\Fairy AI\fairy-eye.png`. To reproduce on another PC, copy the original there and restart. It is private local artwork outside Git. Main and Island share one scaled pixmap.
+
+On Windows 11, the final suite passed 13 tests including live LM Studio, streaming, cancellation from the Island, consent, persistence, rounded hit bounds, keyboard focus and hover expansion without taking focus. Ruff lint, format and pip dependency checks passed. Screenshots of the main screen, native overlay, settings and a real Thai response were inspected. Native window rendering was checked at 1366×768 and 1920×1080 with Qt scale factors 1 and 1.5. Fractional logical-pixel rounding produced 1367×768 in the smaller 150% capture. Fixes included compact height, scrolling settings, conversation title elision and message height.
+
+| One local sample per build | Original shell | Updated shell with Island |
+| --- | ---: | ---: |
+| Launcher to visible title | 672 ms | 735 ms |
+| UI process working set | 85.6 MiB | 92.1 MiB |
+| Private memory | 43.7 MiB | 45.3 MiB |
+| Process CPU time in five idle seconds | 0 ms | 15.6 ms |
+
+These measurements exclude LM Studio. Windows GPU counters yielded no matching process samples in either run. GPU utilization and VRAM remain unverified. During a separate live local inference, a 30 ms GUI heartbeat fired 182 times, with a largest observed interval of 62 ms. This is an event-loop sample, not a frame-rate benchmark.
+
+## Premium workspace and layered mascot
+
+The dashboard opens the recent chat and shows the active profile, session activity, recent attachment and current RAM sample. Explore Workspace groups 22 destinations. Planned integrations have disabled entries. The model browser searches IDs obtained from the selected provider. The hardware dialog takes an on-demand Windows CPU and memory sample and reads NVIDIA GPU/VRAM when nvidia-smi is available. These are whole-machine readings. Chat accepts bounded UTF-8 text attachments into the visible draft, copies rendered replies and highlights fenced code. Eco, Balanced and Premium control optional effects. Appearance settings cover material opacity, Island size, position, pinning and fullscreen hiding. The Windows 11 system backdrop is requested in Premium mode and its appearance depends on the compositor.
+
+The supplied eye artwork is rendered unchanged at rest. The moving version uses cached outer ring, iris, pupil, highlight and radial glow layers. The renderer reconstructs the small concealed areas beneath the pupil and reflection from neighboring source colors. Gaze, blink and rotation follow elapsed time in 1.75-second bursts, with 10 seconds of rest in Balanced mode. The tiny Island uses scaled layer caches. Eco mode, hidden windows and active local inference suspend decorative motion. The source PNG and visual review captures remain local.
+
+Verified on this Windows 11 host with **15 passing tests**, including live LM Studio and the mascot timer and restoration regression. Ruff checks and pip check passed. Reviewed raster captures at both target resolutions and 100%/150% Qt scale, plus the model browser, hardware panel, real streamed chat, the extracted layers and blink sequence. One live inference produced 150 timer callbacks with a largest interval of 63 ms using a 30 ms heartbeat.
+
+| Single local sample | Before this redesign | Updated shell, immediately after opening |
+| --- | ---: | ---: |
+| Startup to visible title | 735 ms | 656 ms |
+| UI process working set | 92.4 MiB | 95.6 MiB |
+| Private memory | 45.8 MiB | 48.4 MiB |
+| Process CPU time in five idle seconds | 0 ms | 0 ms |
+
+The idle samples precede the first scheduled movement and exclude LM Studio. Two warmed two-second UI benchmark runs recorded 172–359 ms of process CPU time while forcing both eyes to animate, versus 47–63 ms with static eyes in the same event-pump harness. GPU process counters provided no attributable sample. These observations do not establish a throughput or VRAM guarantee.
+
+## Island hover and hosted providers
+
+The Island reverses along one 240 ms eased timeline and keeps the quick-chat layout at its expanded width. Its controls fade while the native hit bounds track the visible pill. A five-cycle desktop probe measured median paint intervals of 16.3 ms before and 16.1 ms after. Median largest width change per transition fell from 53 to 22 logical pixels. These are Qt paint events on this host, not compositor frame times.
+
+NVIDIA and Google Gemini have separate locked official URLs, credentials and saved model profiles. NVIDIA uses the compatible models and streaming chat endpoints. Gemini discovery pages through the native catalog with the API key in a header and filters for generateContent. Streaming uses Google's OpenAI-compatible chat endpoint. Both follow the existing per-conversation cloud consent path.
+
+Latest run: 16 tests passed and one opt-in LM Studio test skipped. Controlled transports verified both providers' auth headers, discovery and streaming. Public unauthenticated checks returned HTTP 200 for the NVIDIA catalog and 403 for the native Gemini catalog. Authenticated hosted inference still needs user-provided keys. Inspected expanded Island rendering after captures at both target sizes and scale factors. Lint, formatting and dependency checks passed.
+
+## LM Studio server address
+
+Fairy accepts a saved LM Studio server address without a path and sends model discovery and chat requests under `/v1`. Existing profiles and credentials retain their saved address. On this host, all 18 tests passed with the live desktop test configured with the same bare server address. The test discovered models, streamed a Thai response from LM Studio and reopened the saved response. Ruff and pip checks passed.
+
+## Latest replies and Enter in chat
+
+Sending from the main chat or Island clears the prior preview and collapses the Island to a thinking pill. The first visible answer text expands the Island without taking focus. The preview streams only the current assistant answer and formats completed Markdown inside a scrollable card. The card fits short answers and caps the body at 104 logical pixels. The quick-chat controls share one row. It returns to the compact state about 7.5 seconds after completion when the pointer and focus are outside the panel. Enter sends from the main composer and Shift+Enter adds a line. Ctrl+Enter still works.
+
+All 18 tests passed, including the live LM Studio chat. Desktop regression coverage exercises Enter, Shift+Enter, the collapsed thinking state, expansion once text arrives, replacement of the previous answer and partial streaming after cancellation. Live Thai answer captures were checked at 100% and 150% scaling. The expanded panel measured 384×249 logical pixels for the long replies, compared with the previous 416×327.
+
+## Local voice chat verification — Windows 11, 2026-11-21
+
+The voice packages, multilingual Whisper turbo model and optional Thai voice are installed on the development host. Open the microphone indicator below the composer to enable wake listening, or tap/hold Talk for a single phrase. The microphone, automatic sending and readback start disabled on a fresh installation. Microphone activation never persists across application restarts. The user's other voice preferences persist.
+
+| Check | Observed result |
+| --- | --- |
+| Thai and English wake | With normal sensitivity, 4 of 5 independently rendered Thai calls and 1 of 1 English calls activated the session. All 12 short negative phrases were rejected, including “very”, “fairly”, “a fairy tale” and Thai conversation fragments. A separate fixed Thai/English pair and generated white noise passed regression tests. These are controlled examples, not an estimate of field accuracy. |
+| Thai speech | On three native-speaker test recordings from Google FLEURS Thai (filenames beginning 10021525843523202225, 10026868752543983818 and 10039458165040799931), the default decoder made 63 character edits over 355 reference characters (17.7% CER). Scoring used NFC, case folding, and removal of punctuation and whitespace. Names and technical spellings still need review. |
+| English and code-switching | Synthetic “Please explain Python programming” retained all words. Capitalization and punctuation varied. A bilingual fixture combined Thai speech with an English speaker pronouncing Python. The turbo decoder preserved Python and Thai text; surrounding Thai syllables varied with endpoint trimming. The smaller base and small models mistranscribed the embedded English term during comparison. |
+| Voice-to-model route | Controlled PCM passed through the production endpoint detector, keyword verifier, partial and final decoders, editable composer, automatic submission, real local LM Studio streaming and latest-reply Island. A separate test denied consent for cloud submission and verified zero outbound chat calls. |
+| Audio devices and readback | Opened the DM30 USB and Realtek Array inputs in turn through the native control and switched the mic off. The optional local Thai voice produced audio through the Windows output device. A readback-only greeting completed and a longer spoken reply was interrupted back to listening. |
+| Visuals | Inspected rendered composer screens at 1366×768 and 1920×1080 at 100% and 150%. The voice dialog gained visible select arrows, distinct checkbox states and extra width after inspection. Physical mixed-monitor transitions and screen-reader testing remain open. |
+
+### Performance samples
+
+On the Ryzen 7 4800H host, before voice support the main process measured 99.8 MiB with zero measurable CPU over a five-second sample. The final mic-off sample measured 99.6 MiB and zero measurable CPU. Animated main-window samples also varied with the phase of the mascot animation. These are short working-set and process-time measurements.
+
+The separate wake process used 58.5–58.6 MiB and about 2% of **one logical core** on the two microphones over five-second samples. The preceding resampling implementation measured 67.7–70.5 MiB and 1.7–13.1% of one core. Final input requests 16 kHz directly and uses Windows shared-mode conversion where needed. Mic-off terminates the actual child interpreter. Speech inference, Silero and the optional Thai TTS model use CPU.
+
+With a warmed decoder, English and mixed-language fixtures took 9.08 s and 9.31 s respectively. Native Thai samples took 9.95–13.67 s. A separate mixed-fixture process peaked at 1.85 GiB working set during inference. The initial general-purpose turbo transcription path took 34.17 s on the mixed sample. Reusing one encoder pass for language detection and decoding reduced work. Model load, previews, playback and chat-model latency are additional. GPU/VRAM telemetry and simultaneous inference throughput were not measured.
+
+The final Windows run passed all 26 tests in 79.35 seconds, including both physical microphone inputs and the live voice-to-LM-Studio route. Ruff lint, formatting, pip dependency validation and diff whitespace checks passed. A native Thai recording produced a partial containing pH followed by an editable full sentence. The chat app imported none of NumPy, faster-whisper or sounddevice at launch.
+
+### Handoff
+
+Start with `fairy/voice_worker.py` for capture and conversation transitions, `fairy/voice_audio.py` for the offline engines and `fairy/voice_ui.py` for the native controls and draft rules. Follow README for voice setup. Run its lint, format and unit commands. To include the hardware and live regressions, set `FAIRY_LM_MODEL` to an available local model, `FAIRY_TEST_MICROPHONES` to two installed WASAPI input names separated by `|`, and `FAIRY_VOICE_FIXTURES` to the folder containing the controlled samples. The development run used the Windows temp folder. Expected filenames are `fairy_fixture_wake_th.pcm`, `fairy_fixture_wake_en.pcm`, `fairy_fixture_mixed.pcm`, `fairy_fixture_noise.pcm` and `fairy_fixture_other.pcm`, each signed little-endian mono PCM at 16 kHz with leading and trailing quiet. The mixed regression expects a Thai question containing “ช่วย” and “Python”.
+
+**Next exact task:** evaluate the wake operating point with consented recordings from multiple Thai speakers, near-sounding negatives and sustained room noise. Record misses and false activations per hour on the two physical microphones. Then compare a Thai-tuned checkpoint against the current decoder on held-out human Thai/English technical speech, measuring CER, exact term retention, peak RAM and time to final text. Test acoustic interruption with speakers as well as headphones.
+
+Further UI work includes physical mixed-DPI/fullscreen validation and a screen-reader pass. Earlier provider, chat and mascot handoff details remain above.
+
+## Fairy Island hover stability
+
+Opening from the compact pill validates the pointer after a 55 ms dwell. When the pill is open, an 8 logical-pixel margin around the rounded outline prevents small pointer excursions from triggering a collapse. Returning to the visible area during a collapse reverses the same animation from its current position. A dismissal holds while the pointer stays at the same position. The margin does not extend the native click area.
+
+On Windows, the hover probe exercised all three anchor positions with the main window sized for 1366×768 and 1920×1080 at Qt scale factors 1.0 and 1.5. Inspected rendered compact and expanded reply captures at both sizes and scales. The desktop regression exercises edge retention, departure, mid-collapse reentry and dismissal. Next, use two physical monitors at distinct Windows scales to repeat the edge and reentry checks after moving the main window, and verify the fullscreen setting on each monitor.
+
+The Windows suite passed 24 tests, including live LM Studio. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.
+
+## Latest-reply card refinement
+
+The latest Fairy Island reply uses a translucent gradient, a cyan-to-violet top edge and looser Thai line spacing after completion. A 280 ms highlight and text reveal run when animations are enabled and the card is visible. The card sizes to short replies and caps its body at 132 logical pixels. Long text and code wrap within the scrollable body.
+
+Inspected rendered Thai one-line replies and longer Markdown replies with code at 1366×768 and 1920×1080 using Qt scales of 100% and 150%. The sample short body measured 33 logical pixels without scrolling. The long body reached the 132-pixel cap and scrolled. Next, check a long code reply with keyboard-only reading and Windows Narrator at 150% scaling.
+
+The Windows suite passed 25 tests, including live LM Studio and the Island hover regression. Three optional voice checks were skipped. Ruff, dependency validation and diff whitespace checks passed.
+
+## Wake-word sensitivity and Island activity
+
+The Island shows the regular idle label when the microphone is armed. The main window still shows the microphone's state. A three-dot animation marks listening, transcription, thinking and streaming. The animation stops when the Island hides and uses static dots with reduced motion. Inspected the compact Island at 1366×768 and 1920×1080 using Qt scales of 100% and 150%.
+
+The default microphone uses the Windows WASAPI default when available. The wake detector uses a shorter voice gate, normalizes quiet candidates and checks phonetic variants. An isolated utterance check still screens conversation and similar words. On synthetic clips evaluated at three input levels, “แฟรี่” improved from 5/15 to 13/15 detections, and “Fairy” held at 9/9. None of 20 comparison phrases triggered a wake. The alternate synthetic spelling “แฟร์รี่” still missed all 15 attempts. Next, test the user's own pronunciation on the selected microphone and evaluate user enrollment if it continues to miss.
+
+All 29 Windows tests passed, including the default and two explicitly selected microphone inputs, quiet wake audio, the Island animation lifecycle, and voice-to-chat streaming through live LM Studio. Ruff, dependency validation and diff whitespace checks passed.
+
+## Fairy personality
+
+`fairy/persona.py` defines Fairy's Thai-first voice, dry humor, grounded reporting and tone in serious situations. Chat requests carry the active persona through the provider's system instruction field. Voice uses the same chat route and uses the configured form of address in the wake greeting. Settings persist the preferred title, humor and reply length in SQLite. Native eye motion uses real thinking, listening, speaking, completion and error states. Windows selects a feminine voice when one is installed for the requested language.
+
+Inspected all three settings at 1366×768 and 1920×1080 at 100% and 150%. Generated a Thai greeting with the offline Thai voice and an English greeting with Windows speech synthesis. Audited Thai, mixed-language, humor, frustration, hypothetical tool failure, task status and serious-situation replies through local Gemma in LM Studio. Clause lengths and style compliance remain model-dependent.
+
+Claude catalog pagination, credentials, system instructions, text streaming and unsuccessful stop reasons were verified with controlled HTTP fixtures. Next, verify a Thai chat with an authorized Claude API key and attach the same persona reporting rules when the permissioned workflow runtime is implemented.
+
+The Windows suite passed 32 tests, including the native microphone and live LM Studio voice-to-chat checks. Reran the nine provider tests after refining the instructions for forms of address. Live LM Studio samples then used Fairy's name and both configured titles correctly. Ruff, dependency validation and diff whitespace checks passed.
+
+## Local Qwen3-ASR from the installed Fairy
+
+The Qt app now prefers the installed Llama.cpp b11669 runtime and Qwen3-ASR-0.6B Q8 speech weights under `D:\FAIRY\assets`. An override is available through `FAIRY_ASR_ROOT`. The engine runs on CPU over a private loopback connection and reads audio from memory. Whisper remains the fallback. Inspected the installed source and verified that the speech model hashes match the installation manifest. The installed `FAIRY.exe` hash remains identical to its build record.
+
+With preloaded engines on this host, the same synthetic Thai-English clip took 2.30 s with Qwen and 15.61 s with Whisper in the comparison run. Qwen transcribed “ช่วยอธิบาย Python ให้หน่อยค่ะ” with the expected spelling. Across the same three FLEURS recordings, Qwen made 38 character edits out of 355 (10.7%) while Whisper made 63 (17.7%), ignoring spaces, punctuation and capitalization. Timing excludes endpointing, queueing and chat generation. Qwen still misrecognized proper names and some Thai words. Next, record the time from end of speech to editable text across first and follow-up turns with the user's microphone.
+
+All 35 tests passed with live LM Studio, hardware microphone checks and the installed Qwen engine. The dedicated voice checks also passed after validating path overrides. A process-lifetime smoke check confirmed that forcible worker termination also stops the Qwen server. Ruff, dependency validation and diff whitespace checks passed.

@@ -15,7 +15,7 @@ import uuid
 from contextlib import suppress
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QElapsedTimer, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QTextCursor
 from PySide6.QtWidgets import (
     QDialog,
@@ -55,6 +55,7 @@ from .worker import RequestWorker
 MODES = (
     ("ask", "ถามก่อนแก้ทุกครั้ง"),
     ("edits", "แก้ไฟล์ได้เลย (ถามเฉพาะคำสั่ง)"),
+    ("auto", "ทำเลยไม่ต้องถาม (คำสั่งเสี่ยงยังถาม)"),
     ("read", "อ่านอย่างเดียว"),
 )
 COMMANDS = (
@@ -62,7 +63,7 @@ COMMANDS = (
     ("/plan ", "วางแผนอย่างเดียว ไม่แก้อะไร เช่น /plan เพิ่มระบบล็อกอิน"),
     ("/undo", "ย้อนกลับการแก้ไฟล์ล่าสุด"),
     ("/diff", "ดูการเปลี่ยนแปลงทั้งหมดในเซสชันนี้"),
-    ("/mode ", "เปลี่ยนโหมด: ask, edits หรือ read"),
+    ("/mode ", "เปลี่ยนโหมด: ask, edits, auto หรือ read"),
     ("/folder", "เลือกโฟลเดอร์โปรเจกต์"),
     ("/clear", "เริ่มเซสชันใหม่"),
 )
@@ -263,6 +264,24 @@ class CodeInput(ChatInput):
         super().keyPressEvent(event)
 
 
+class Dictation:
+    """The Code page's message box as the voice's target: it reads and writes the draft and shows the voice's notices."""
+
+    def __init__(self, page):
+        self.page = page
+
+    def text(self) -> str:
+        return self.page.input.toPlainText()
+
+    def set(self, text: str) -> None:
+        self.page.input.setPlainText(text)
+        self.page.input.moveCursor(QTextCursor.MoveOperation.End)
+
+    def say(self, text: str) -> None:
+        self.page.hint.setText(text)
+        self.page.notice.start(6000)
+
+
 class CodePage(QWidget):
     def __init__(self, main):
         super().__init__()
@@ -275,6 +294,10 @@ class CodePage(QWidget):
         self.tokens = 0
         self.index: list[str] = []
         self.history_ids: list[str] = []
+        self.dictation = Dictation(self)
+        self.notice = QTimer(self)  # While it runs, a message from the voice stays in the hint line
+        self.notice.setSingleShot(True)
+        self.notice.timeout.connect(self.sync_mic)
         self.setObjectName("codePage")
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 8, 8)
@@ -384,12 +407,19 @@ class CodePage(QWidget):
         box_layout.addWidget(self.input)
         row = QHBoxLayout()
         self.hint = label("", note=True)
+        self.mic = button("")
+        self.mic.setObjectName("codeMic")
+        self.mic.setIconSize(QSize(17, 17))
+        self.mic.pressed.connect(lambda: main.voice.press(target=self.dictation))
+        self.mic.released.connect(main.voice.release)
+        main.icon_roles.append((self.mic, "voice", "muted"))
         self.send_button = button("ส่ง", primary=True)
         self.send_button.clicked.connect(self.submit)
         self.stop_button = button("หยุด", quick=True)
         self.stop_button.clicked.connect(self.stop)
         self.stop_button.hide()
         row.addWidget(self.hint, 1)
+        row.addWidget(self.mic)
         row.addWidget(self.stop_button)
         row.addWidget(self.send_button)
         box_layout.addLayout(row)
@@ -424,6 +454,7 @@ class CodePage(QWidget):
             QLabel#codePlanDone {{ color: {c.muted}; text-decoration: line-through; }}
             QFrame#codeBox {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; }}
             QFrame#codeBox QTextEdit {{ background: transparent; border: none; }}
+            QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 8px; }}
             QFrame#codeChanges {{ background: {c.hover}; border-radius: 10px; }}
             QPlainTextEdit {{ background: rgba(0, 0, 0, 40); border-radius: 8px; color: {c.text}; }}
             QTreeWidget {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 10px; padding: 4px; }}
@@ -439,8 +470,22 @@ class CodePage(QWidget):
             "พิมพ์ / เพื่อดูคำสั่ง และ @ เพื่อแนบไฟล์ · ทุกการแก้ไฟล์จะแสดง diff ให้คุณอนุญาตก่อน (ตามโหมดที่เลือก)"
         )
         self.input.setPlaceholderText("บอกสิ่งที่อยากให้ทำ…  (/ คำสั่ง · @ ไฟล์ · Shift+Enter ขึ้นบรรทัดใหม่)")
-        self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์")
+        self.mic.setToolTip(self.main.t("voice_hold"))
+        self.mic.setAccessibleName(self.main.t("voice_talk") + " · " + self.main.t("voice_hold"))
+        self.sync_mic()
         self.refresh_header()
+
+    def sync_mic(self) -> None:
+        """The mic button and the hint line follow the voice, while the voice is writing into this page."""
+        voice = self.main.voice
+        mine = voice.target is self.dictation and voice.state not in {"off", "paused"}
+        self.mic.setProperty("active", mine)
+        self.mic.style().unpolish(self.mic)
+        self.mic.style().polish(self.mic)
+        if mine:
+            self.hint.setText(self.main.t("mic_" + voice.state))
+        elif not self.notice.isActive():
+            self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์ · 🎤 พูดเป็นข้อความ")
 
     # -- header and files ---------------------------------------------------------------------------
 
@@ -604,7 +649,7 @@ class CodePage(QWidget):
         elif name == "/mode":
             key = next((k for k, _ in MODES if k == rest.lower()), None)
             if key is None:
-                self.note("ใช้ /mode ask, /mode edits หรือ /mode read")
+                self.note("ใช้ /mode ask, /mode edits, /mode auto หรือ /mode read")
             else:
                 self.mode.setCurrentIndex(self.mode.findData(key))
         elif name == "/plan":
@@ -622,7 +667,12 @@ class CodePage(QWidget):
         key = self.mode.currentData()
         self.session["mode"] = key
         self.main.store.set_preference("code_mode", key)
-        if key == "edits":
+        if key == "auto":
+            self.note(
+                "โหมด “ทำเลยไม่ต้องถาม”: Fairy จะแก้ไฟล์และรันคำสั่งทั่วไปเองโดยไม่ถาม (มี diff ให้ดู และ /undo ย้อนไฟล์ได้ แต่คำสั่งที่รันไปแล้วย้อนไม่ได้) "
+                "คำสั่งเสี่ยง เช่น ลบไฟล์ ติดตั้งแพ็กเกจ ต่อเน็ต หรือ git push/commit ยังรอคุณอนุญาต และไฟล์ลับกับคำสั่งทำลายระบบยังถูกปฏิเสธ"
+            )
+        elif key == "edits":
             self.note(
                 "โหมด “แก้ไฟล์ได้เลย”: Fairy จะแก้ไฟล์โดยไม่ถามก่อน (ยังมี diff ให้ดู และ /undo ย้อนกลับได้) คำสั่งที่ไม่ใช่เทสต์ยังต้องรอคุณอนุญาต"
             )

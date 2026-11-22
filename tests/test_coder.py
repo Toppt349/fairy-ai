@@ -304,6 +304,28 @@ class EventTests(CoderCase):
         self.assertEqual([e["state"] for e in self.events if e["type"] == "decision"][0], "auto")
         self.assertIn("applied without asking", model.seen[0][0][1])
 
+    def test_auto_mode_runs_ordinary_commands_without_asking_but_risky_ones_still_ask(self):
+        model = FakeModel(
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "run", "command": 'python -c "print(1)"'},
+            {"do": "run", "command": "pip install requests"},
+            {"do": "run", "command": "rm -rf ."},
+            {"do": "done", "say": "x"},
+        )
+        self.run_with(model, mode="auto", approve=Approvals(False))
+        self.assertEqual([(a[0], a[3]) for a in self.approve.asked], [("command", True)])
+        self.assertEqual([c[0] for c in self.agent.commands], ['python -c "print(1)"'])
+        states = [e["state"] for e in self.events if e["type"] == "decision"]
+        self.assertEqual(states, ["auto", "running", "asking", "rejected", "refused"])
+        self.assertIn("a + b", (self.root / "calc.py").read_text())
+        self.assertIn("without asking", model.seen[0][0][1])
+
+    def test_auto_mode_still_keeps_secret_files_out(self):
+        model = FakeModel({"do": "read", "path": ".env"}, {"do": "done", "say": "x"})
+        self.run_with(model, mode="auto")
+        results = [e for e in self.events if e["type"] == "result"]
+        self.assertFalse(results[0]["ok"])
+
     def test_an_error_is_a_failed_result_and_an_unknown_mode_means_ask(self):
         model = FakeModel(
             {"do": "read", "path": ".env"},
