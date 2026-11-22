@@ -567,10 +567,17 @@ class FairyIsland(QWidget):
         QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
         self.watch = QTimer(self, interval=1200)
         self.watch.timeout.connect(self.check_fullscreen)
+        self.tab_only()
         self.configure()
         self.sync()
         self.eye.raise_()
         self.place(0.0)
+
+    def tab_only(self, root=None):
+        """Buttons in the island take the keyboard focus from Tab only, never from a click, so
+        clicking one does not leave a blue focus frame inside the island."""
+        for item in (root or self).findChildren(QPushButton):
+            item.setFocusPolicy(Qt.FocusPolicy.TabFocus)
 
     def configure(self):
         self.align = int(self.main.store.preference("align", "1"))
@@ -998,6 +1005,7 @@ class FairyIsland(QWidget):
             chip.clicked.connect(lambda _=False, i=index: self.main.remove_attachment(i))
             layout.addWidget(chip)
         layout.addStretch()
+        self.tab_only(self.file_bar)
         has_files = bool(self.main.attachments)
         if not has_files:
             self.files_shown = False
@@ -1092,6 +1100,7 @@ class FairyIsland(QWidget):
             )
             + 2
         )
+        self.tab_only(self.ask_bar)
         self.ask_bar.setVisible(True)
         self.attention = "ask"
         self.sync()

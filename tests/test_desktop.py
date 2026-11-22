@@ -1706,6 +1706,38 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(first.width(), second.width())
         self.assertLessEqual(island.reply_card.height(), island.height())
 
+    def test_clicking_in_the_island_leaves_no_blue_frame_inside_it(self):
+        from fairy import asking
+        from fairy.appearance import DARK, LIGHT, stylesheet
+        from fairy.attachments import Attachment
+
+        window = self.window()
+        window.motion_enabled = False
+        island = window.island
+        island.expand(True)
+        # Buttons take focus from the Tab key only, so a click cannot leave a focus frame.
+        island.begin_reply()
+        island.append_reply("x")
+        island.finish_reply(
+            "complete", tail="", question=asking.parse("ASK: Which?\n- Chrome\n- A longer answer")
+        )
+        window.attachments.append(Attachment("a.xlsx", "", False, "", "office", 1000))
+        window.refresh_attachments()
+        island.files_button.click()
+        buttons = island.findChildren(QPushButton)
+        self.assertGreater(len(buttons), 10)
+        for item in buttons:
+            self.assertEqual(
+                item.focusPolicy(), Qt.FocusPolicy.TabFocus, item.objectName() or item.text()
+            )
+        # The on/off state, hover and press of the header icons are fills, never an outline.
+        for palette in (DARK, LIGHT):
+            rules = stylesheet(palette)
+            for state in ("checked", "hover", "pressed"):
+                start = rules.index(f'QPushButton[qbtn="true"]:{state}')
+                end = rules.index("}", start)
+                self.assertIn("border-color: transparent", rules[start:end])
+
     def chat_model(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
