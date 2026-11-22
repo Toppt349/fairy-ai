@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-22 — understanding typos and mis-heard words, and teaching words
+
+- Fairy understands commands with typing or hearing slips: missing tone marks, stretched letters, a misspelled "open", and Thai typed with the English keyboard layout. "เปดโน้ตแพดหนอยค้าบ" now opens Notepad.
+- Tell Fairy "เวลาฉันพูดว่า โครม หมายถึง Google Chrome" and it will read the word that way from then on. The Memory page lists the taught words.
+- The model that decides whether you want something done on the PC now sees the last few turns, so "that one" and "again" make sense.
+
 ## 2026-11-22 — memory and asking about the screen
 
 - Tell Fairy "จำไว้ว่า …" and it remembers; "ลืมเรื่อง …" and it forgets. A new Memory page lists, edits and deletes what it keeps. Memories go to local models by default and to online models only if you allow it. Passwords and secrets are refused.

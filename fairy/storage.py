@@ -8,6 +8,7 @@ from pathlib import Path
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
 from .memory import MAX_COUNT, MAX_LENGTH
 from .persona import Persona
+from .tolerant import MAX_ALIASES, MAX_HEARD, MAX_MEANT
 
 
 class Storage:
@@ -41,6 +42,10 @@ class Storage:
                     exact INTEGER NOT NULL, seconds REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS usage_by_day ON usage(day);
+                CREATE TABLE IF NOT EXISTS aliases (
+                    id INTEGER PRIMARY KEY, heard TEXT NOT NULL, meant TEXT NOT NULL,
+                    at INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS memories (
                     id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL,
                     source TEXT NOT NULL
@@ -255,6 +260,34 @@ class Storage:
     def delete_memory(self, row_id: int) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM memories WHERE id = ?", (row_id,))
+
+    def aliases(self) -> list[tuple[int, str, str, int]]:
+        """(id, heard, meant, saved at): words the user taught Fairy, oldest first."""
+        with self.transaction() as db:
+            return db.execute("SELECT id, heard, meant, at FROM aliases ORDER BY id").fetchall()
+
+    def add_alias(self, heard: str, meant: str) -> tuple[str, int | None]:
+        """Teach a word: ("added" | "updated" | "full", its id). The same word is replaced."""
+        heard, meant = " ".join(heard.split())[:MAX_HEARD], " ".join(meant.split())[:MAX_MEANT]
+        with self.transaction() as db:
+            for row_id, other in db.execute("SELECT id, heard FROM aliases"):
+                if other.casefold() == heard.casefold():
+                    db.execute(
+                        "UPDATE aliases SET meant = ?, at = ? WHERE id = ?",
+                        (meant, int(time.time()), row_id),
+                    )
+                    return "updated", row_id
+            if db.execute("SELECT COUNT(*) FROM aliases").fetchone()[0] >= MAX_ALIASES:
+                return "full", None
+            row_id = db.execute(
+                "INSERT INTO aliases(heard, meant, at) VALUES (?, ?, ?)",
+                (heard, meant, int(time.time())),
+            ).lastrowid
+        return "added", row_id
+
+    def delete_alias(self, row_id: int) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM aliases WHERE id = ?", (row_id,))
 
     def clear_memories(self) -> None:
         with self.transaction() as db:

@@ -7,6 +7,8 @@ local model unless the user allows online models too. Passwords and other secret
 
 import re
 
+from . import tolerant
+
 MAX_LENGTH = 300
 MAX_COUNT = 200
 LOCAL_BUDGET = 1800  # Characters of memories put in front of a local model
@@ -16,13 +18,13 @@ NAME = r"(?:(?:fairy|แฟรี่|เฟรี่)[\s,]*)?"
 POLITE = r"(?:(?:ช่วย|ขอ|กรุณา|please)\s*)*"
 ENDING = re.compile(r"[\s.!?…]*(?:นะคะ|นะครับ|ด้วยนะ|ด้วยค่ะ|ด้วยครับ|ด้วย|นะ|ค่ะ|คะ|ครับ|จ้า|จ้ะ)?[\s.!?…]*$")
 REMEMBER = re.compile(
-    rf"^{NAME}{POLITE}(?:(?:จำไว้|จดไว้|บันทึกไว้|จดจำไว้)(?:นะ)?(?:ว่า)?\s*|"
+    rf"^{NAME}{POLITE}(?:(?:จำไว้|จดไว้|บันทึกไว้|จดจำไว้)(?:นะ)?(?:ว่า|ว้า|วา(?=\s))?\s*|"
     r"(?:remember|note|don'?t\s+forget)(?:\s+that)?\s+)(?P<text>\S.*)$",
     re.I | re.S,
 )
 FORGET = re.compile(
     rf"^{NAME}{POLITE}(?:ลืม(?:เรื่อง|ว่า|ที่(?:ฉัน|ผม|หนู)บอกว่า)|ลบความจำ(?:เรื่อง|ว่า)?|"
-    r"forget(?:\s+(?:that|about))?)\s*(?P<text>\S.*)$",
+    r"forget(?:\s+(?:that|about))?\s+)\s*(?P<text>\S.*)$",
     re.I | re.S,
 )
 SECRET = re.compile(
@@ -35,22 +37,43 @@ SECRET = re.compile(
 
 def clean(text: str) -> str:
     """One tidy line of at most MAX_LENGTH characters, without a trailing polite particle."""
-    text = " ".join(text.split())
+    text = tolerant.clean(text)
     text = ENDING.sub("", text) if text else text
     return text[:MAX_LENGTH].strip()
 
 
-def command(prompt: str) -> tuple[str, str] | None:
-    """("remember" | "forget", text) when the message is a memory command, else None."""
-    prompt = prompt.strip()
-    if not prompt or len(prompt) > 600:
-        return None
+NOT_A_COMMAND = ("ไม่", "ได้", "ไหม", "มั้ย", "เลย", "ยัง")  # "จำไว้ไม่ได้" is a complaint
+FORGET_TAIL = re.compile(r"(?:\s*(?:หน่อย|หนอย|ทีนะ|ที|ด้วย|เลย|ให้ด้วย|ให้หน่อย))+$")
+VERBS = ("จำไว้", "จดไว้", "บันทึกไว้", "ลืมเรื่อง", "ลืมว่า", "remember", "forget")
+
+
+def strict(prompt: str) -> tuple[str, str] | None:
     for kind, pattern in (("forget", FORGET), ("remember", REMEMBER)):
         found = pattern.match(prompt)
         if found:
             text = clean(found.group("text"))
+            if kind == "forget":
+                text = FORGET_TAIL.sub("", text).strip()
+            if kind == "remember" and text.startswith(NOT_A_COMMAND):
+                return None
             return (kind, text) if text and text.casefold() not in {"that", "this"} else None
     return None
+
+
+def command(prompt: str) -> tuple[str, str] | None:
+    """("remember" | "forget", text) when the message is a memory command, else None.
+
+    A command with a slip in it ("จำไวว่า …", "rember that …", stretched letters) still counts.
+    """
+    prompt = prompt.strip()
+    if not prompt or len(prompt) > 600:
+        return None
+    found = strict(prompt)
+    if found is None:
+        for variant in tolerant.variants(prompt, VERBS):
+            if found := strict(variant):
+                break
+    return found
 
 
 def is_secret(text: str) -> bool:

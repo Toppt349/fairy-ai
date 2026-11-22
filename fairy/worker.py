@@ -7,6 +7,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
+from . import tolerant
 from .agent import run_agent
 from .attachments import AttachError
 from .core import Failure, FairyError, Message
@@ -66,6 +67,7 @@ class RequestWorker(QThread):
 INTENT_SYSTEM = """You decide what a user wants from a desktop assistant. The user's message is in Thai or English.
 Answer with exactly one word.
 CONTROL = the user asks the assistant to DO something on their own Windows PC right now: open or close an app or website, search in a browser, play or find a video or song, click, type, scroll, switch windows, change the volume or a setting on screen.
+The message may have typing slips, missing tone marks, stretched letters or mis-heard words, and may refer to the earlier turns ("it", "that one", "again", "อันนั้น", "อีกที"): read it as the user most likely meant it.
 CHAT = anything else: questions, explanations, advice, writing, code help, opinions, small talk, or asking how to do something. Asking for information, prices, news or facts is CHAT even when the user says "search" or "look up": the assistant looks it up on the web itself and answers in the chat. It is CONTROL only when the user wants a window opened or something done in an app or browser they can see.
 Examples:
 "อยากฟังเพลงเศร้า ๆ หน่อย" -> CONTROL
@@ -78,7 +80,10 @@ Examples:
 "ช่วยหาข้อมูลราคา RTX 5090 หน่อย" -> CHAT
 "ค้นหาข่าววันนี้ให้หน่อย" -> CHAT
 "เปิด google แล้วค้นหาราคา RTX 5090" -> CONTROL
-"ค้นหา lofi ใน youtube ให้หน่อย" -> CONTROL"""
+"ค้นหา lofi ใน youtube ให้หน่อย" -> CONTROL
+"เปดยูทูปใหหนอย" -> CONTROL
+"ชวยเพิ่มเสียงหนอยครับ" -> CONTROL
+"อธิบายเรื่อง api หนอย" -> CHAT"""
 
 
 ALERTS = {
@@ -127,9 +132,11 @@ class ChatWorker(RequestWorker):
         screen_ok=True,
         files=None,
         local_reply=None,
+        recent=(),
     ) -> None:
         self.files = files
         self.local_reply = local_reply  # Text to show as is, with no model involved
+        self.recap = tolerant.recap(recent)  # The last few turns, for "that one" and "again"
         self.provider = provider  # Its `calls` say what this turn cost in tokens
         self.screen_ok = screen_ok
         # Set when a screen-control turn stopped and needs the user: "risky" or "stuck".
@@ -155,7 +162,7 @@ class ChatWorker(RequestWorker):
         if self.desktop and self.desktop[0].action == "maybe":
             plan, strings = self.desktop
             label(provider, "other")
-            if await self.control_intent(provider, plan.target):
+            if await self.control_intent(provider, plan.target, self.recap):
                 if not self.screen_ok:
                     # Screen text would leave this PC; that needs a clear yes, not a guess.
                     text = strings("desktop_agent_need_consent", value=plan.target)
@@ -180,6 +187,7 @@ class ChatWorker(RequestWorker):
                         displays=self.displays,
                         cursor=self.cursor_event.emit if self.pointer else None,
                         progress=self.progress.emit,
+                        background=self.recap,
                     )
                 else:
                     key, value = await execute(
@@ -263,9 +271,10 @@ class ChatWorker(RequestWorker):
         return [*context[:-1], Message("user", text, images=pictures)]
 
     @staticmethod
-    async def control_intent(provider, text):
+    async def control_intent(provider, text, recap=""):
         """Ask the model whether a message wants something done on the PC, or is just chat."""
-        question = Message("user", f"Message: {text}\nAnswer CONTROL or CHAT.")
+        earlier = f"{recap}\n\n" if recap else ""
+        question = Message("user", f"{earlier}Message: {text}\nAnswer CONTROL or CHAT.")
         try:
             async with asyncio.timeout(40):
                 call = getattr(provider, "stream", None)

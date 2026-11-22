@@ -320,6 +320,29 @@ STRINGS = {
         "มี {n} เรื่องที่ตรงกัน ยังไม่ได้ลบอะไร:\n{lines}\nเปิดหน้า “ความจำ” เพื่อเลือกลบ หรือบอกให้ชัดขึ้นค่ะ",
         "{n} memories match, so nothing was deleted:\n{lines}\nOpen the Memory page to pick one, or be more specific.",
     ),
+    "alias_saved": (
+        "รับทราบค่ะ ต่อไปเมื่อคุณพูดหรือพิมพ์ว่า “{heard}” Fairy จะเข้าใจว่า “{meant}” ดูหรือลบได้ในหน้า “ความจำ”",
+        "Got it. From now on, when you say or type “{heard}”, Fairy will read it as “{meant}”. See or delete it on the Memory page.",
+    ),
+    "alias_updated": (
+        "แก้แล้วค่ะ “{heard}” จะเข้าใจว่า “{meant}”",
+        "Updated: “{heard}” will now be read as “{meant}”.",
+    ),
+    "alias_full": (
+        "สอนคำได้ไม่เกิน 100 คำค่ะ ลบบางคำในหน้า “ความจำ” ก่อนนะคะ",
+        "You can teach up to 100 words. Delete some on the Memory page first.",
+    ),
+    "alias_title": ("คำที่สอน Fairy ไว้", "Words you taught Fairy"),
+    "alias_note": (
+        "เมื่อคุณพิมพ์หรือพูดคำทางซ้าย Fairy จะแทนด้วยคำทางขวาก่อนทำความเข้าใจคำสั่งเปิดโปรแกรม ไม่เปลี่ยนข้อความที่ส่งให้โมเดล "
+        "สอนในแชตได้ เช่น “เวลาฉันพูดว่า โครม หมายถึง Google Chrome”",
+        "When you type or say the word on the left, Fairy reads it as the one on the right before understanding a command. "
+        "It does not change what is sent to the model. You can also teach in the chat: “when I say chrome I mean Google Chrome”.",
+    ),
+    "alias_heard": ("เมื่อฉันพูดว่า …", "When I say …"),
+    "alias_meant": ("ให้เข้าใจว่า …", "read it as …"),
+    "alias_add": ("สอน", "Teach"),
+    "alias_empty": ("ยังไม่ได้สอนคำไหนเลย", "No words taught yet"),
     "memory_off": (
         "ความจำปิดอยู่ค่ะ เปิดได้ในหน้า “ความจำ”",
         "Memory is switched off. Turn it on on the Memory page.",

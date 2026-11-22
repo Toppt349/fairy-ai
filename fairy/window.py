@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import desktop_control, screen_ask
+from . import desktop_control, screen_ask, tolerant
 from . import memory as remembered
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
@@ -1323,11 +1323,16 @@ class MainWindow(QWidget):
         if self.worker is not None:
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
-        plan = desktop_command(prompt)
-        # "จำไว้ว่า …" and "ลืมเรื่อง …" are answered here, with no model involved.
+        # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
+        taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
+        plan = desktop_command(tolerant.apply_aliases(prompt, taught))
+        # "จำไว้ว่า …", "ลืมเรื่อง …" and teaching a word are answered here, with no model involved.
         local = None
-        if plan is None and not self.attachments and (found := remembered.command(prompt)):
-            local = self.memory_reply(*found)
+        if plan is None and not self.attachments:
+            if lesson := tolerant.teach_command(prompt):
+                local = self.teach_reply(*lesson)
+            elif found := remembered.command(prompt):
+                local = self.memory_reply(*found)
         # Attached files belong to a chat message; a screen command ignores them (and keeps them).
         chat_route = plan is None or plan.action == "maybe"
         attached = self.attachment_text() if chat_route else ""
@@ -1429,6 +1434,9 @@ class MainWindow(QWidget):
                         self.t("allow"),
                     ):
                         return
+            recent = tuple(
+                (m.role, m.content) for m in self.store.messages(self.conversation, limit=6)
+            )
             self.conversation, self.response_id = self.store.begin_turn(self.conversation, prompt)
             if attached:
                 self.attachments.clear()
@@ -1454,6 +1462,7 @@ class MainWindow(QWidget):
             if documents or images
             else None,
             local_reply=local,
+            recent=recent,
         )
         self.worker.progress.connect(self.island.set_progress)
         self.worker.detail.connect(self.island.set_detail)
@@ -1493,6 +1502,16 @@ class MainWindow(QWidget):
             return ""
         budget = remembered.LOCAL_BUDGET if profile.local else remembered.ONLINE_BUDGET
         return remembered.block(remembered.choose(self.store.memories(), prompt, budget))
+
+    def teach_reply(self, heard, meant) -> str:
+        """Learn "when I say X I mean Y" and return what Fairy says back."""
+        t = self.t
+        if remembered.is_secret(heard + " " + meant):
+            return t("memory_secret")
+        state, _ = self.store.add_alias(heard, meant)
+        self.memory_page.refresh()
+        key = {"added": "alias_saved", "updated": "alias_updated", "full": "alias_full"}[state]
+        return t(key, heard=heard, meant=meant)
 
     def memory_reply(self, kind, text) -> str:
         """Do a memory command from the chat and return what Fairy says back."""

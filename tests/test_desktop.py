@@ -1497,6 +1497,57 @@ class DesktopTests(unittest.TestCase):
         window.load_preferences()
         self.assertEqual(window.screen_key.spec, "")
 
+    def test_a_taught_word_is_read_as_what_it_means_in_commands_but_not_in_the_chat(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+
+        async def never(provider, messages, *, system=None):
+            raise AssertionError("the model must not be asked")
+            yield ""
+
+        window.input.setPlainText("เวลาฉันพูดว่า หนังออนไลน์ หมายถึง เปิดยูทูป")
+        with patch.object(ChatProvider, "stream", never):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(
+            self.store.messages(window.conversation)[-1].content,
+            window.t("alias_saved", heard="หนังออนไลน์", meant="เปิดยูทูป"),
+        )
+        self.assertEqual([a[1:3] for a in self.store.aliases()], [("หนังออนไลน์", "เปิดยูทูป")])
+        self.store.set_preference("desktop_control", "1")  # Without it Fairy asks before opening
+        window.input.setPlainText("หนังออนไลน์")
+        with patch("fairy.window.ChatWorker") as worker:
+            worker.return_value.pointer = False
+            self.assertTrue(window.send())
+        plan = worker.call_args.kwargs["desktop"][0]
+        self.assertEqual((plan.action, plan.target), ("website", "YouTube"))
+        window.worker = None
+        # The saved message is what the user typed, not the replacement.
+        self.assertEqual(self.store.messages(window.conversation)[-2].content, "หนังออนไลน์")
+        # Teaching the same word again replaces it; a secret is refused.
+        self.assertEqual(self.store.add_alias("หนังออนไลน์", "เปิดกูเกิล")[0], "updated")
+        self.assertEqual(window.teach_reply("รหัส", "รหัสผ่านคือ 1234"), window.t("memory_secret"))
+
+    def test_the_last_turns_go_to_the_tool_decision_and_slips_in_a_command_still_work(self):
+        self.chat_model()
+        window = self.window()
+        self.store.add_alias("ไลน์", "LINE")
+        conversation, response = self.store.begin_turn(None, "คุยเรื่อง Spotify หน่อย")
+        self.store.finish_turn(response, "Spotify เป็นแอปฟังเพลงค่ะ", "complete")
+        window.conversation = conversation
+        self.store.set_preference("desktop_control", "1")
+        window.input.setPlainText("เปดสปอติฟายหนอยครับ")
+        with patch("fairy.window.ChatWorker") as worker:
+            worker.return_value.pointer = False
+            self.assertTrue(window.send())
+        recent = worker.call_args.kwargs["recent"]
+        self.assertEqual(
+            recent, (("user", "คุยเรื่อง Spotify หน่อย"), ("assistant", "Spotify เป็นแอปฟังเพลงค่ะ"))
+        )
+        window.worker = None
+
     def chat_model(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

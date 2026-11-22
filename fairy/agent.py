@@ -306,8 +306,10 @@ class Agent:
         displays=None,
         cursor=None,
         progress=None,
+        background="",
     ):
         self.goal = goal
+        self.background = background  # A short recap of the chat, for words like "that one"
         self.provider = provider
         self.notify = notify
         self.pause = pause
@@ -438,7 +440,13 @@ class Agent:
                         '{"do":"click","cell":"C4"}, or zoom into one with {"do":"zoom","cell":"C4"}.'
                     )
                 prompt = (
-                    f"Goal: {self.goal}\n\nScreen:\n{state}\n\nReply with one JSON action."
+                    f"Goal: {self.goal}\n\n"
+                    + (
+                        f"{self.background}\n(Use it only to understand the goal.)\n\n"
+                        if self.background
+                        else ""
+                    )
+                    + f"Screen:\n{state}\n\nReply with one JSON action."
                     if not history
                     else f"Screen:\n{state}\n\nReply with one JSON action."
                 )
@@ -768,7 +776,16 @@ class Agent:
 
 
 async def run_agent(
-    goal, provider, notify, *, pause=None, offline=False, displays=None, cursor=None, progress=None
+    goal,
+    provider,
+    notify,
+    *,
+    pause=None,
+    offline=False,
+    displays=None,
+    cursor=None,
+    progress=None,
+    background="",
 ):
     try:
         return await Agent(
@@ -780,6 +797,7 @@ async def run_agent(
             displays=displays,
             cursor=cursor,
             progress=progress,
+            background=background,
         ).run()
     except ControlError:
         raise

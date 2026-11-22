@@ -18,6 +18,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
+from . import tolerant
 from .apps import BROWSERS, App, installed, key, known, resolve, search_url, words
 from .apps import launch as launch_app
 from .research import public_url
@@ -42,7 +43,9 @@ TOOLS = {
     "WaitFor",
 }
 LEAD = re.compile(
-    r"^(?:(?:fairy|แฟรี่|แฟร์รี่)[,\s]*)?(?:(?:ช่วย|ขอ|please|can you|could you)\s*)?", re.I
+    r"^(?:(?:fairy|แฟรี่|แฟรี|แฟร์รี่|เฟรี่)ๆ*[,\s]*)?"
+    r"(?:(?:ช่วย|ชวย|ช้วย|ขอ|please|can you|could you)\s*)?",
+    re.I,
 )
 APP_VERB = re.compile(
     r"^(?:(?P<switch>สลับไป(?:ที่)?|switch\s+to)(?:\s*(?:หน้าต่าง|โปรแกรม|แอป|แอพ))?|"
@@ -57,8 +60,8 @@ FOLLOW_UP = re.compile(
     re.I,
 )
 POLITE = re.compile(
-    r"(?:\s*(?:ให้(?:หน่อย|ที|ด้วย)?|หน่อย|ที|ด้วย|เลย|ได้(?:ไหม|มั้ย|ป่าว|เปล่า)|please|for me|"
-    r"ครับ|ค่ะ|คะ|นะ|จ้า|จ้ะ|[.!?。？]))+$",
+    r"(?:\s*(?:ให้(?:หน่อย|ที|ด้วย)?|หน่อย|หนอย|ที|ด้วย|เลย|ได้(?:ไหม|มั้ย|ป่าว|เปล่า)|please|for me|"
+    r"ครับผม|คร้าบ|ค้าบ|คับ|ครับ|ค่ะ|ค่า|คร่า|คะ|ค้า|นะ|น้า|จ้า|จ้ะ|จ๊ะ|สิ|ซิ|ดิ|เถอะ|เถิด|[.!?。？]))+$",
     re.I,
 )
 CLICK_COMMAND = re.compile(
@@ -91,7 +94,7 @@ DRAG_COMMAND = re.compile(
 DESKTOP_INTENT = re.compile(
     r"^(?:เปิด(?:โปรแกรม|แอป)|คลิก|พิมพ์(?:ลง|ใน|ข้อความ)|เลื่อน(?:หน้าจอ|เมาส์|ขึ้น|ลง)|"
     r"ลาก(?:เมาส์|ไฟล์)|(?:ปรับขนาด|ย้าย)หน้าต่าง|สลับไป|(?:อ่าน|ดู)หน้าจอ|"
-    r"open (?:the )?app|launch |click |type .+\b(?:in|into)\b|scroll |drag |"
+    r"open (?:the )?app|launch (?!(?:date|day|time|event|party|week|plan|price|news|trailer)\b)|click |type .+\b(?:in|into)\b|scroll |drag |"
     r"switch to |resize |move (?:the )?(?:window|mouse)\b)",
     re.I,
 )
@@ -251,6 +254,9 @@ def app_command(text, apps):
     alternatives = []
     for target, kind, value in splits:
         app, others = find_app(target, apps)
+        if app is None and verb["thai_app"] and kind is None:
+            # "เปิดโปรแกรมวาดรูป": the word after "โปรแกรม" may be part of the app's own name.
+            app, _ = find_app("โปรแกรม" + target, apps)
         alternatives = alternatives or others
         if app is None:
             continue
@@ -274,7 +280,37 @@ def app_command(text, apps):
     return None
 
 
+# Actions that are clear commands, so a corrected reading of a slip may replace a doubtful one.
+CONFIDENT = {
+    "launch",
+    "switch",
+    "search",
+    "website",
+    "screen",
+    "screenshot",
+    "status",
+    "scroll",
+    "click",
+    "resize",
+    "move",
+    "drag",
+}
+SLIP_VERBS = ("เปิด", "สลับไป", "รัน", "open", "launch", "start", "switch")
+
+
 def command(text, apps=None):
+    """The plan for a request. A request with a typing or hearing slip is tried again corrected."""
+    plan = _command(text, apps)
+    if plan is not None and plan.action in CONFIDENT:
+        return plan
+    for variant in tolerant.variants(LEAD.sub("", text.strip()).strip(), SLIP_VERBS):
+        better = _command(variant, apps)
+        if better is not None and better.action in CONFIDENT:
+            return better
+    return plan
+
+
+def _command(text, apps=None):
     text = LEAD.sub("", text.strip()).strip()
     if plan := website_command(text):
         return plan

@@ -2,6 +2,23 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Understanding slips, context, and teaching Fairy words (2026-11-22, Claude Code)
+
+**What was asked and what was chosen.** The user asked to "train" the AI to use tools by context and to understand typos, missing tone marks and mis-heard speech. Fine-tuning the local model was **not** done: it needs a GPU, a large labelled set and a conversion back into LM Studio, and it can silently make the model worse. The same goals were reached in Fairy's own layers instead, with numbers.
+
+**What it does**
+- `fairy/tolerant.py`: when a message is not a clear command, Fairy tries corrected readings and accepts one only if it becomes a clear command (launch, switch, search, website, screen, scroll, click…). The readings: invisible characters removed, decomposed sara am joined, stretched letters shortened ("เปิดดดด", "หน่อยยยย"), a mistyped first verb replaced by the real one (tone marks and vowel signs ignored: "เปดโน้ตแพด"; one wrong, missing, extra or swapped letter: "opne", "lauch", "เปิค"), and Thai typed with the English keyboard layout on (Kedmanee table; "l;ylfu" reads as "สวัสดี"). Corrected text is used only for routing; the chat model still gets what the user wrote.
+- More polite endings and openings are understood (ค้าบ, คร้าบ, ค่า, สิ, เถอะ, หนอย…, "แฟรี่ๆ", "ชวย"), and "เปิดโปรแกรมวาดรูป" can be an app's own name. The same tolerance applies to "จำไว้/ลืมเรื่อง/remember/forget" commands; "launch date of GTA 6", "จำไว้ไม่ได้เลย" and "forgetting names…" no longer count as commands.
+- Context for tools: the last four turns are given as a short recap to the model that decides whether a message means "do it on the PC" or chat (`control_intent`), and to the screen-control agent as background, so "that one" and "again" can be understood. The intent prompt now says slips and references are normal and has three noisy examples. The persona prompt tells the model to guess the likely meaning of typos and mis-heard words and to ask back only when meanings really differ.
+- **Teaching words**: "เวลาฉันพูดว่า โครม หมายถึง Google Chrome" or "when I say yt I mean YouTube" saves a word (table `aliases`, up to 100). Before a message is read as a command the taught words are replaced by their meaning; the chat text is not changed. The Memory page lists, adds and deletes them. Secrets are refused.
+
+**Measured** (the phrase sets are `tests/noisy_corpus.py`; "before" is the previous commit):
+- First set, written while building: open-app slips 15/29 → 29/29, wrong keyboard layout 0/4 → 4/4, memory-command slips 2/11 → 11/11, ordinary sentences kept as chat 8/8 → 8/8. This set guided the code, so it is not independent.
+- Second set, written afterwards: commands 6/16 before and 11/16 after the first fixes. The five misses were then fixed by general changes (polite endings, name prefixes, the "โปรแกรม" prefix, "ว่า" without its tone mark), after which it reads 16/16, so **11/16 is the honest independent figure**. Memory slips 3/6 → 5/6 → 6/6. Ordinary sentences kept as chat 8/11 before (three false commands, which came from older patterns) → 11/11.
+- Whole suite 248 tests offscreen: all pass except the same offscreen hover test as before.
+
+**Not done / limits.** Tone-less Thai that never matches the fixed nouns ("ปดหนาตางนี้" for closing a window) is still not recognised as a screen-control request; only commands built on the open/switch verbs, app names and websites were made tolerant. A mis-heard app name is matched by the old fuzzy matching only (similarity thresholds unchanged). Nothing was tried with real microphone transcripts, a real model's intent decisions or the agent using the recap. The phrase sets are small and written by one author. No model was fine-tuned.
+
 ## Memory and asking about the screen (2026-11-22, Claude Code)
 
 **Planned, then built in the same turn as the user asked.**

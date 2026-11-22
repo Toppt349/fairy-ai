@@ -45,6 +45,10 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
+## Tolerance for slips
+
+`tolerant.py` is pure text logic: `variants()` builds corrected readings of a message, and `desktop_control.command()` and `memory.command()` try them only after the strict patterns fail, accepting a reading only when it becomes a clear command. Taught words (`aliases` table) are applied to the text used for routing, never to the chat message. `ChatWorker(recent=…)` passes `tolerant.recap()` of the last turns to `control_intent` and to the agent as background.
+
 ## Memory and screen questions
 
 `memory.py` holds the pure rules: command patterns, secret detection, forget matching and choosing which memories fit the model's budget. `Storage` keeps them in the `memories` table. Chat commands are answered locally by `ChatWorker(local_reply=…)`; otherwise `MainWindow.memory_context` puts the chosen memories into `ChatProvider.memory_context`, which `stream()` appends to the instructions as background data. `screen_ask.py` takes the screen picture under the mouse and writes a temporary JPEG that the normal image attachment path reads; the window deletes it when no chip or request needs it. A second `StopHotkey` instance with its own id handles the ask key.

@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import memory
+from . import memory, tolerant
 from .icons import icon
 from .usage_page import Hero
 from .widgets import Toggle, button, label
@@ -74,6 +74,28 @@ class MemoryRow(QWidget):
 
     def save(self):
         self.page.update(self.row_id, self.editor.text())
+
+
+class AliasRow(QWidget):
+    """One taught word, "heard → meant", with a delete button."""
+
+    def __init__(self, page, row):
+        super().__init__()
+        main = page.main
+        line = QHBoxLayout(self)
+        line.setContentsMargins(0, 6, 0, 6)
+        line.setSpacing(8)
+        text = label(f"{row[1]}  →  {row[2]}", strong=True)
+        text.setWordWrap(True)
+        text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        line.addWidget(text, 1)
+        remove = button("", iconButton=True)
+        remove.setFixedSize(32, 32)
+        remove.setIcon(icon("trash", main.colors.muted, 16, page.devicePixelRatioF()))
+        remove.setToolTip(main.t("memory_delete"))
+        remove.setAccessibleName(f"{main.t('memory_delete')}: {row[1]} → {row[2]}")
+        remove.clicked.connect(lambda: page.delete_alias(row[0]))
+        line.addWidget(remove)
 
 
 class MemoryPage(QScrollArea):
@@ -153,6 +175,35 @@ class MemoryPage(QScrollArea):
         self.list_card.layout().addWidget(self.empty)
         column.addWidget(self.list_card)
 
+        self.alias_card = self.card()
+        self.alias_title = label("", cardTitle=True)
+        self.alias_card.layout().addWidget(self.alias_title)
+        self.alias_note = label("", note=True)
+        self.alias_note.setWordWrap(True)
+        self.alias_card.layout().addWidget(self.alias_note)
+        teach = QHBoxLayout()
+        teach.setSpacing(8)
+        self.heard = QLineEdit()
+        self.heard.setMaxLength(tolerant.MAX_HEARD)
+        self.heard.returnPressed.connect(self.teach)
+        self.meant = QLineEdit()
+        self.meant.setMaxLength(tolerant.MAX_MEANT)
+        self.meant.returnPressed.connect(self.teach)
+        self.teach_button = button("", primary=True)
+        self.teach_button.clicked.connect(self.teach)
+        teach.addWidget(self.heard, 1)
+        teach.addWidget(label("→"), 0)
+        teach.addWidget(self.meant, 1)
+        teach.addWidget(self.teach_button)
+        self.alias_card.layout().addLayout(teach)
+        self.alias_box = QVBoxLayout()
+        self.alias_box.setSpacing(0)
+        self.alias_card.layout().addLayout(self.alias_box)
+        self.alias_empty = label("", note=True)
+        self.alias_empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.alias_card.layout().addWidget(self.alias_empty)
+        column.addWidget(self.alias_card)
+
         foot = QHBoxLayout()
         self.note = label("", muted=True)
         self.note.setWordWrap(True)
@@ -195,6 +246,14 @@ class MemoryPage(QScrollArea):
         self.note.setText(t("memory_private"))
         self.clear.setText(t("memory_clear"))
         self.online.setEnabled(self.use.isChecked())
+        self.alias_title.setText(t("alias_title"))
+        self.alias_note.setText(t("alias_note"))
+        self.heard.setPlaceholderText(t("alias_heard"))
+        self.heard.setAccessibleName(t("alias_heard"))
+        self.meant.setPlaceholderText(t("alias_meant"))
+        self.meant.setAccessibleName(t("alias_meant"))
+        self.teach_button.setText(t("alias_add"))
+        self.alias_empty.setText(t("alias_empty"))
         self.refresh()
 
     def refresh(self):
@@ -204,6 +263,7 @@ class MemoryPage(QScrollArea):
         self.clear.setVisible(count > 0)
         self.find.setVisible(count > 6)
         self.draw()
+        self.draw_aliases()
 
     def draw(self):
         rows = self.main.store.memories()
@@ -225,6 +285,41 @@ class MemoryPage(QScrollArea):
             self.rows_box.addWidget(MemoryRow(self, row))
         self.empty.setVisible(not shown)
         self.empty.setText(self.main.t("memory_no_match" if rows else "memory_empty"))
+
+    def draw_aliases(self):
+        rows = self.main.store.aliases()
+        while self.alias_box.count():
+            widget = self.alias_box.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        for position, row in enumerate(reversed(rows)):
+            if position:
+                rule = QFrame()
+                rule.setFixedHeight(1)
+                rule.setStyleSheet(f"background: {self.main.colors.line};")
+                self.alias_box.addWidget(rule)
+            self.alias_box.addWidget(AliasRow(self, row))
+        self.alias_empty.setVisible(not rows)
+
+    def teach(self):
+        heard, meant = self.heard.text().strip(), self.meant.text().strip()
+        if len(heard) < 2 or not meant or heard.casefold() == meant.casefold():
+            return
+        if memory.is_secret(heard + " " + meant):
+            self.say("memory_secret")
+            return
+        state, _ = self.main.store.add_alias(heard, meant)
+        self.say("alias_full" if state == "full" else "")
+        if state != "full":
+            self.heard.clear()
+            self.meant.clear()
+        self.draw_aliases()
+
+    def delete_alias(self, row_id):
+        self.main.store.delete_alias(row_id)
+        self.draw_aliases()
 
     def say(self, key, **values):
         self.problem.setText(self.main.t(key, **values) if key else "")
