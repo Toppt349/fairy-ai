@@ -51,6 +51,7 @@ from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
 from .icons import icon
+from .rich_text import polish
 from .spring import Spring
 from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links, label
@@ -204,13 +205,15 @@ class ReplyBrowser(QTextBrowser):
             tint.setAlpha(round(55 * self.veil))
             QPainter(self.viewport()).fillRect(event.rect(), tint)
 
-    def finish_markdown(self):
+    def finish_markdown(self, colors=None):
         document = self.document()
         features = QTextDocument.MarkdownFeature
         document.setMarkdown(
             word_breaks(plain(self.toPlainText())),
             features.MarkdownDialectGitHub | features.MarkdownNoHTML,
         )
+        if colors is not None:
+            polish(document, colors)
         spacing = QTextBlockFormat()
         spacing.setLineHeight(120, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         spacing.setNonBreakableLines(False)
@@ -1207,7 +1210,7 @@ class FairyIsland(QWidget):
     def finish_reply(self, state, *, tail, sources=(), question=None):
         self.append_reply(tail)
         if state == "complete":
-            self.reply.finish_markdown()
+            self.reply.finish_markdown(self.main.colors)
             append_sources(self.reply, sources, self.main.t)
             self.fit_reply()
             self.reply.verticalScrollBar().setValue(0)

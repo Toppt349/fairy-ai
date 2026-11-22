@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — chat replies laid out like a finished page
+
+- Replies in the chat are now formatted while Fairy writes them: tables with a tinted header and striped rows, headings, numbered steps, bullets, quotes and code on a card. Fairy is asked to use a table when comparing things and plain sentences for short answers. A table is read aloud as a list, not as "|" signs.
+
 ## 2026-11-22 — a coding mode
 
 - Type "โค้ด: …" (or "code: …") and Fairy works on a project folder you choose, with a local or an online model: it reads and searches the code, proposes changes that you see as a coloured diff and approve one by one, runs tests, and tells you what really changed and whether the tests passed. It never touches secret files, never deletes files, asks before any command that is not a plain test or check, and "โค้ด: ย้อนกลับ" restores the last changed file. Online models are asked about first.

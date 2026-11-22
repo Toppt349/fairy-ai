@@ -2222,6 +2222,42 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(command.deny.isDefault())
         self.assertIsNone(command.colorizer)
 
+    def test_the_reply_is_laid_out_as_it_arrives_with_a_real_table(self):
+        import asyncio
+        import threading
+
+        from fairy.providers import ChatProvider
+        from fairy.rich_text import tables
+        from fairy.widgets import RenderedMessage
+
+        self.chat_model()
+        window = self.window()
+        release = threading.Event()
+        table = "นี่คือตาราง\n\n| ชื่อ | ค่า |\n|---|---|\n| ก | 1 |\n| ข | 2 |\n"
+
+        async def stream(provider, messages, *, system=None):
+            yield table
+            while not release.is_set():
+                await asyncio.sleep(0.02)
+            yield "\n\nจบแล้วค่ะ"
+
+        with patch.object(ChatProvider, "stream", stream):
+            window.input.setPlainText("เปรียบเทียบให้หน่อย")
+            self.assertTrue(window.send())
+            until(
+                lambda: (
+                    window.active_message is not None
+                    and len(tables(window.active_message.document())) == 1
+                )
+            )
+            self.assertIsNotNone(window.worker)  # Still streaming: the table is already a table
+            release.set()
+            until(lambda: window.worker is None)
+        last = self.store.messages(window.conversation)[-1]
+        self.assertIn("จบแล้วค่ะ", last.content)
+        rendered = window.feed.itemAt(window.feed.count() - 2).widget().findChild(RenderedMessage)
+        self.assertEqual(len(tables(rendered.document())), 1)
+
     def chat_model(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

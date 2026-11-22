@@ -1,4 +1,5 @@
 import re
+import time
 from collections import deque
 from dataclasses import replace
 from datetime import datetime
@@ -91,7 +92,6 @@ from .settings import Settings
 from .spring import Spring
 from .storage import Storage
 from .strings import Strings
-from .thai_text import word_breaks
 from .usage import calls_usage
 from .usage_page import UsagePage
 from .voice_ui import Voice
@@ -143,6 +143,7 @@ class MainWindow(QWidget):
         self.closing = False
         self.active_message: RenderedMessage | None = None
         self.parts: list[str] = []
+        self.streamed = ""  # The reply so far, shown as formatted text while it arrives
         self.research = Research()
         self.research_state = ""
         self.events = deque(maxlen=80)
@@ -1839,6 +1840,7 @@ class MainWindow(QWidget):
             self.cloud_consents.add((self.conversation, profile.endpoint))
         self.voice.submitted(quick_prompt is None)
         self.parts.clear()
+        self.streamed = ""
         self.worker = ChatWorker(
             api,
             context,
@@ -2004,10 +2006,13 @@ class MainWindow(QWidget):
         if self.active_message is not None:
             scroll = self.scroll.verticalScrollBar()
             follow = scroll.maximum() - scroll.value() < 42
-            cursor = QTextCursor(self.active_message.document())
-            cursor.movePosition(QTextCursor.MoveOperation.End)
             chunk = "".join(self.parts)
-            cursor.insertText(word_breaks(chunk))
+            self.streamed += chunk
+            started = time.perf_counter()
+            self.active_message.display(self.streamed, markdown=True)
+            # A long reply takes longer to lay out each time: wait longer so typing stays smooth.
+            slow = int((time.perf_counter() - started) * 4000)
+            self.update_stream.setInterval(min(400, max(45, slow)))
             self.island.append_reply(chunk)
             self.parts.clear()
             if follow:

@@ -47,6 +47,7 @@ from PySide6.QtWidgets import (
 from .eye_motion import AnimatedEye
 from .icons import icon, pixmap
 from .research import public_url
+from .rich_text import polish
 from .thai_text import plain, word_breaks
 
 
@@ -787,13 +788,17 @@ class RenderedMessage(QTextBrowser):
 
     def display(self, content: str, *, markdown: bool) -> None:
         if markdown:
-            if "```" in content or "~~~" in content:
+            colors = self.window().colors
+            if ("```" in content or "~~~" in content) and getattr(
+                self, "highlighter", None
+            ) is None:
                 self.highlighter = CodeColors(self.document())
-                self.highlighter.colors = self.window().colors
+                self.highlighter.colors = colors
             features = QTextDocument.MarkdownFeature
             self.document().setMarkdown(
                 word_breaks(content), features.MarkdownDialectGitHub | features.MarkdownNoHTML
             )
+            polish(self.document(), colors)
         else:
             self.setPlainText(word_breaks(content))
         self.fit_content(self.document().size())

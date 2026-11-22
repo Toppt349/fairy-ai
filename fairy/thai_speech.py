@@ -47,6 +47,8 @@ CODE_BLOCK = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 MARKDOWN = re.compile(
     r"(?m)^\s{0,3}(?:#{1,6}|[-*+>]|\d+[.)])\s+|[*_~]{1,3}(?=\S)|(?<=\S)[*_~]{1,3}"
 )
+TABLE_RULE = re.compile(r"(?m)^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
+TABLE_ROW = re.compile(r"(?m)^[ \t]*\|(.*?)\|?[ \t]*$")
 EMOJI = re.compile("[\U0001f000-\U0001faff☀-➿️‍]")
 NUMBER = re.compile(r"(?<![\d.,])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?")
 CLOCK = re.compile(
@@ -118,6 +120,10 @@ def prepare(text: str) -> str:
     """The text as it should be said: Thai letters, English words left for an English voice."""
     text = CODE_BLOCK.sub(" ", text)
     text = LINK.sub(" ", text)
+    text = TABLE_RULE.sub("", text)  # The line under a table's header, and a horizontal rule
+    text = TABLE_ROW.sub(
+        lambda row: ", ".join(c.strip() for c in row.group(1).split("|") if c.strip()) + ".", text
+    )  # A row, said as a list
     text = EMOJI.sub(" ", text)
     text = MARKDOWN.sub("", text)
     text = re.sub(r"(?i)wi-fi", "ไวไฟ", text)

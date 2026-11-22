@@ -2,6 +2,20 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Chat replies laid out like a finished page (2026-11-22, Claude Code)
+
+The user asked for the big chat window to arrange a reply more beautifully while it speaks, with a real table where a table fits, in the manner of ChatGPT.
+
+- **Formatted while it arrives.** The reply used to be plain text until it finished. Now every update (about 45 ms, slower when the text is long, up to 400 ms, so typing stays smooth) re-lays out the whole reply as Markdown, so headings, lists, code and tables appear as they are written. A table shows as a table once its separator line has arrived.
+- **`fairy/rich_text.py` (`polish`)** restyles the document Qt builds from Markdown, with the palette of the current theme (checked dark and light): tables with soft lines, 8 px padding, a tinted bold header, striped rows and full width; headings with room above (the two largest in the accent colour); fenced code on a darker card in Cascadia Mono / Consolas with the Thai text falling back to a Thai font at a readable size; `inline code` on a soft chip; quotes on a tinted bar; paragraph and list spacing. The island's finished reply uses it too.
+- **The model is asked to format** (`persona.FORMATTING`): headings, numbered steps, bullets, bold for key words, code blocks with a language, and a Markdown table when comparing several things across several aspects or when the data is rows and columns; plain sentences for short or chatty answers and for anything that will be read aloud.
+- **Reading aloud** (`thai_speech.prepare`): a table row is read as a list ("โมเดล, ขนาด."), the line under a header and horizontal rules are not read, no "|" or "---" is spoken.
+- Also fixed: a new syntax highlighter was created on every redraw of a message with code; there is now one per message.
+- **Verified.** `tests/test_rich_text.py` (6 tests: table lines, header, stripes, restyling twice without piling up, heading/code/quote/inline styling, text unchanged, no extra highlighters, speech of tables) and a window test that streams a table in two parts and finds a real table in the message before the reply finishes. A real screenshot of the app window was taken in dark and light themes with a sample reply (table, headings, lists, quote, Python and Thai code, rule) and looked right. Cost measured: laying out and restyling a 12 000-character reply takes about 36 ms.
+- **Not verified.** No real model was asked to produce tables: how often `gemma-3-4b-it` actually writes good Markdown tables, and whether it over-formats short answers, is unknown. Qt's Markdown has no "copy code" button, no per-column alignment control and draws horizontal rules in a fixed colour. A very wide table is squeezed to the width of the chat (text wraps in cells) and does not scroll sideways. Only the main chat window and the island reply were checked; the 150% display scaling was not.
+
+**Next acceptance task:** with a real model, ask for "เปรียบเทียบ … เป็นตาราง" and "อธิบายขั้นตอน …" and look at the result at 100% and 150% scaling; adjust `FORMATTING` if the model formats short answers too much.
+
 ## Coding mode, like Claude Code (2026-11-22, Claude Code)
 
 The user asked for a Claude-Code-style coding mode, usable on Fairy's own project and on any other folder, with a local or an online model. Stages 1 to 3 of the roadmap plan are built: read and explain, edits with an approved diff, and tests and commands with approval. Stage 4 (iterating until tests pass) works through the same loop but only as far as the model is able.
