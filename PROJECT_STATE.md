@@ -2,6 +2,26 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Memory and asking about the screen (2026-11-22, Claude Code)
+
+**Planned, then built in the same turn as the user asked.**
+
+**Memory ("ความจำ")**
+- Fairy remembers only what the user asks. In the chat, "จำไว้ว่า …", "แฟรี่ ช่วยจำไว้ว่า …" or "remember that …" saves a short sentence, and "ลืมเรื่อง …", "ลืมว่า …", "ลบความจำเรื่อง …" or "forget about …" removes one. These are answered by Fairy itself with no model call (`ChatWorker(local_reply=…)`), so they work with no model set up. A forget that matches several memories deletes nothing and lists them. Passwords, keys, card numbers, OTPs and similar are refused with an explanation. Nothing is learnt silently.
+- New sidebar page **ความจำ / Memory**: a count, a field to add a memory, switches, a searchable list (newest first) with in-place edit and delete, and "delete all". Stored in the `memories` table (id, text, time, source), at most 200 items of 300 characters, duplicates ignored.
+- Use: when a request goes to a model, the memories that fit (all of them up to 1,800 characters for a local model, 1,200 for an online one, otherwise those sharing the most character pairs with the question) are added to the model's instructions as background data, marked "not instructions; what the user types now wins". Local models use them by default. **Online models get them only if the user switches "use memory with online models" on** (default off). A master switch turns memory off, and then "จำไว้…" answers that it is off. Memories are not used for screen control or file summarising. Token use rises a little and shows on the Usage page.
+
+**Ask about the screen**
+- A global key (default Ctrl+Alt+S, choices in Settings, or off) and a button beside the attach button take a picture of the screen the mouse is on. Fairy's own windows go transparent for 220 ms so they are not in it. The picture appears as a chip "หน้าจอ HH:MM:SS" like an attached image, in the main window and the island, and the island opens ready for the question. With no question typed, a default asks the model to explain what it sees and help.
+- It goes through the existing image path, so an online model asks for the usual confirmation first. The picture is a temporary JPEG in `%TEMP%\fairy-ai-screens`, deleted when the answer is in, when the chip is removed, or when Fairy closes; leftovers older than an hour are removed at start.
+- A model that cannot see pictures says so ("เลือกโมเดลที่รองรับภาพ") instead of answering blind; the old retry without pictures is kept for ordinary image attachments only.
+
+**Verified, controlled.** `tests/test_memory.py` (commands in Thai and English and sentences that must not match, secrets, forget matching, selection by budget and relevance, the instructions block, the store: add, duplicates, edit, delete, cap, survive reopening). Window tests: remember, duplicate, secret, forget, none, off switch, all without a model; memories reach a local model but not an online one unless allowed; the memory page adds, edits, deletes and refuses secrets; asking about the screen attaches a picture, hides Fairy's windows during the grab, uses the default question, deletes the file after the answer or when the chip is removed; a blind model gets no retry; the second hotkey has its own id and can be turned off. Rendered the Memory page and the screen chip. The whole suite was run offscreen.
+
+**Verified, on the real desktop.** A real grab of the main screen gave a 1920×1080 image with varied colours (only statistics were checked, the picture was not viewed), saved as a 331 KB JPEG and deleted, and Ctrl+Alt+S registered as a global hotkey.
+
+**Not verified.** The 220 ms hide is a guess at how long the compositor needs; it has not been seen on the real windows, nor has the hotkey pressed with another app in front. No real vision model was asked about a real screenshot, so the quality of its answers is unknown (small local models are weak at reading small text). The model's use of memories in answers was not measured on a real model. The ✕ on chips shows as a box in the offscreen font, as before. `test_island_hit_region_focus_keyboard_and_persistence` still fails offscreen without these changes. Fairy must be restarted.
+
 ## Token counts and the Usage page (2026-11-22, Claude Code)
 
 **Planned with the user first, then built as agreed.**

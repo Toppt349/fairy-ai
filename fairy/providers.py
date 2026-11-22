@@ -41,12 +41,14 @@ class ChatProvider:
         *,
         persona: Persona = Persona(),
         desktop_context: str = "",
+        memory_context: str = "",
     ) -> None:
         self.profile = Profile.checked(profile.provider, profile.endpoint, profile.model)
         self.secret = secret
         self.transport = transport
         self.persona = persona
         self.desktop_context = desktop_context
+        self.memory_context = memory_context  # What the user asked Fairy to remember
         # None until tried: whether this model accepts images and native tool calls.
         self.can_see: bool | None = None
         self.tools_ok: bool | None = None
@@ -140,6 +142,8 @@ class ChatProvider:
             system = self.persona.instructions()
             if self.desktop_context:
                 system += "\n\n" + self.desktop_context
+            if self.memory_context:
+                system += "\n\n" + self.memory_context
         turns = self._turns(messages)
         payload = {"model": self.profile.model, "stream": True, "messages": turns}
         claude = self.profile.provider is Provider.CLAUDE

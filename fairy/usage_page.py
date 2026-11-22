@@ -541,12 +541,12 @@ class UsagePage(QScrollArea):
         t, store, colors = self.main.t, self.main.store, self.main.colors
         for box in (self.models_box, self.kinds_box):
             while box.count():
-                item = box.takeAt(0)
-                if item.widget():
+                widget = box.takeAt(0).widget()
+                if widget is not None:
                     # Hide it at once: a widget only waiting to be deleted is still painted.
-                    item.widget().hide()
-                    item.widget().setParent(None)
-                    item.widget().deleteLater()
+                    widget.hide()
+                    widget.setParent(None)
+                    widget.deleteLater()
         self.rows = []
         for model, local, tokens_in, tokens_out, calls in store.usage_models(first, last)[:6]:
             tokens = tokens_in + tokens_out

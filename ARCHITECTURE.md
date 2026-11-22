@@ -45,6 +45,10 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
+## Memory and screen questions
+
+`memory.py` holds the pure rules: command patterns, secret detection, forget matching and choosing which memories fit the model's budget. `Storage` keeps them in the `memories` table. Chat commands are answered locally by `ChatWorker(local_reply=…)`; otherwise `MainWindow.memory_context` puts the chosen memories into `ChatProvider.memory_context`, which `stream()` appends to the instructions as background data. `screen_ask.py` takes the screen picture under the mouse and writes a temporary JPEG that the normal image attachment path reads; the window deletes it when no chip or request needs it. A second `StopHotkey` instance with its own id handles the ask key.
+
 ## Token usage
 
 `ChatProvider` records a `usage.Call` for each request (the model's reported counts, else a marked estimate) in `provider.calls`, tagged with `provider.kind`, which `worker.py` sets as the turn moves between chat, file summaries, screen control, web search and routing checks. The Qt thread stores them with `Storage.record_usage` in the `usage` table once a turn ends (the worker thread never touches SQLite). `usage_page.py` paints the Usage page from the aggregation queries; `usage.py` holds the pure helpers.

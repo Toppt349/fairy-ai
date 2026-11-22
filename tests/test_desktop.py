@@ -100,7 +100,18 @@ class DesktopTests(unittest.TestCase):
         # Only features that exist appear; the sidebar collapses to icons with tooltips.
         self.assertEqual(
             set(window.nav),
-            {"home", "chat", "desktop", "web", "voice", "models", "hardware", "usage", "activity"},
+            {
+                "home",
+                "chat",
+                "memory",
+                "desktop",
+                "web",
+                "voice",
+                "models",
+                "hardware",
+                "usage",
+                "activity",
+            },
         )
         self.assertFalse(hasattr(window, "explore"))
         with patch.object(window, "open_settings") as settings:
@@ -1306,6 +1317,185 @@ class DesktopTests(unittest.TestCase):
         kinds = {kind for kind, *_ in self.store.usage_kinds("2000-01-01", "2999-01-01")}
         self.assertEqual(kinds, {"files"})
         self.assertGreater(self.store.usage_totals("2000-01-01", "2999-01-01")["calls"], 1)
+
+    def test_remember_and_forget_work_from_the_chat_without_asking_the_model(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+
+        async def never(provider, messages, *, system=None):
+            raise AssertionError("the model must not be asked")
+            yield ""
+
+        def say(text):
+            window.input.setPlainText(text)
+            with patch.object(ChatProvider, "stream", never):
+                self.assertTrue(window.send())
+                until(lambda: window.worker is None)
+            return self.store.messages(window.conversation)[-1].content
+
+        self.assertEqual(say("จำไว้ว่าฉันชอบกาแฟดำนะคะ"), window.t("memory_saved", text="ฉันชอบกาแฟดำ"))
+        self.assertEqual([m[1] for m in self.store.memories()], ["ฉันชอบกาแฟดำ"])
+        self.assertEqual(say("จำไว้ว่าฉันชอบกาแฟดำ"), window.t("memory_exists", text="ฉันชอบกาแฟดำ"))
+        self.assertEqual(
+            say("remember that my cat is named Mo"),
+            window.t("memory_saved", text="my cat is named Mo"),
+        )
+        self.assertEqual(say("จำไว้ว่ารหัสผ่านวายไฟคือ abc123"), window.t("memory_secret"))
+        self.assertEqual(len(self.store.memories()), 2)
+        self.assertEqual(say("ลืมเรื่องรถ"), window.t("memory_none", text="รถ"))
+        self.assertEqual(say("ลืมเรื่องกาแฟ"), window.t("memory_forgot", text="ฉันชอบกาแฟดำ"))
+        self.assertEqual([m[1] for m in self.store.memories()], ["my cat is named Mo"])
+        self.store.set_preference("memory_on", "0")
+        self.assertEqual(say("จำไว้ว่าฉันนอนดึก"), window.t("memory_off"))
+        self.assertEqual(len(self.store.memories()), 1)
+
+    def test_memories_reach_a_local_model_only_by_default_and_as_background_data(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        self.store.add_memory("ฉันชอบกาแฟดำ")
+        self.store.add_memory("แมวชื่อโม")
+        seen = []
+
+        async def fake(provider, messages, *, system=None):
+            seen.append(provider.memory_context)
+            yield "ได้ค่ะ"
+
+        window.input.setPlainText("แนะนำเครื่องดื่มให้หน่อย")
+        with patch.object(ChatProvider, "stream", fake):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertIn("- ฉันชอบกาแฟดำ", seen[0])
+        self.assertIn("- แมวชื่อโม", seen[0])
+        self.assertIn("ไม่ใช่คำสั่ง", seen[0])
+        self.store.set_preference("memory_on", "0")
+        self.assertEqual(window.memory_context("x", window.profile), "")
+        self.store.set_preference("memory_on", "1")
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.assertEqual(window.memory_context("x", online), "")  # Online models only if allowed
+        self.store.set_preference("memory_cloud", "1")
+        self.assertIn("แมวชื่อโม", window.memory_context("x", online))
+
+    def test_the_memory_page_adds_edits_deletes_and_refuses_secrets(self):
+        window = self.window()
+        page = window.memory_page
+        window.nav["memory"].click()
+        self.assertEqual(window.stack.currentWidget(), page)
+        self.assertEqual(window.heading.text(), window.t("nav_memory"))
+        self.assertTrue(window.nav["memory"].current)
+        self.assertFalse(window.composer.isVisible())
+        self.assertTrue(page.empty.isVisibleTo(page))
+        page.entry.setText("ฉันนอนดึก")
+        page.add()
+        self.assertEqual(page.count.text(), window.t("memory_count", n=1))
+        page.entry.setText("พาสเวิร์ดธนาคารคือ 1234")
+        page.add()
+        self.assertEqual(len(self.store.memories()), 1)
+        self.assertTrue(page.problem.isVisibleTo(page))
+        row_id = self.store.memories()[0][0]
+        page.update(row_id, "ฉันนอนตี 2")
+        self.assertEqual(self.store.memories()[0][1], "ฉันนอนตี 2")
+        page.update(row_id, "รหัสผ่านคือ x")
+        self.assertEqual(self.store.memories()[0][1], "ฉันนอนตี 2")
+        page.use.setChecked(False)
+        self.assertEqual(self.store.preference("memory_on"), "0")
+        self.assertFalse(page.online.isEnabled())
+        page.delete(row_id)
+        self.assertEqual(self.store.memories(), [])
+        self.assertEqual(page.count.text(), window.t("memory_count", n=0))
+
+    def take_screen(self, window, colour="#3366cc"):
+        """Run the ask-about-the-screen action with a stand-in for the real screen grab."""
+        from PySide6.QtGui import QColor, QImage
+
+        from fairy import screen_ask
+
+        opacity = []
+
+        def grab(screen=None):
+            opacity.append((window.windowOpacity(), window.island.windowOpacity()))
+            image = QImage(1600, 900, QImage.Format.Format_RGB32)
+            image.fill(QColor(colour))
+            return image
+
+        with patch.object(screen_ask, "grab", grab):
+            window.ask_screen()
+            until(lambda: window.attachments)
+        return opacity
+
+    def test_asking_about_the_screen_attaches_a_picture_and_deletes_it_afterwards(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        opacity = self.take_screen(window)
+        self.assertEqual(opacity, [(0.0, 0.0)])  # Fairy's own windows were out of the picture
+        self.assertEqual((window.windowOpacity(), window.island.windowOpacity()), (1.0, 1.0))
+        (item,) = window.attachments
+        self.assertEqual((item.kind, item.temp), ("image", True))
+        self.assertTrue(item.name.startswith(window.t("screen_name", time="")))
+        self.assertTrue(Path(item.path).exists())
+        self.assertEqual(window.status.text(), window.t("screen_ready"))
+        asked = []
+
+        async def sighted(provider, messages, *, system=None):
+            asked.append((messages[-1].content, len(messages[-1].images)))
+            yield "เห็นหน้าจอสีน้ำเงิน"
+
+        with patch.object(ChatProvider, "stream", sighted):
+            self.assertTrue(window.send())  # No question typed: the default is used
+            until(lambda: window.worker is None)
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(asked[0][0].startswith(window.t("screen_default")))  # then the file marker
+        self.assertEqual(asked[0][1], 1)
+        self.assertEqual(self.store.messages(window.conversation)[-1].content, "เห็นหน้าจอสีน้ำเงิน")
+        self.assertFalse(Path(item.path).exists())  # Gone once the answer was in
+        self.assertEqual(window.attachments, [])
+        # A chip taken off before sending deletes its picture at once.
+        self.take_screen(window)
+        path = Path(window.attachments[0].path)
+        self.assertTrue(path.exists())
+        window.remove_attachment(0)
+        self.assertFalse(path.exists())
+
+    def test_a_model_that_cannot_see_says_so_instead_of_guessing_about_the_screen(self):
+        from fairy.core import Failure, FairyError
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        self.take_screen(window)
+        calls = []
+
+        async def blind(provider, messages, *, system=None):
+            calls.append(len(messages[-1].images))
+            raise FairyError(Failure.UNAVAILABLE)
+            yield ""
+
+        window.input.setPlainText("ตรงนี้คืออะไร")
+        with patch.object(ChatProvider, "stream", blind):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(calls, [1])  # Not asked again without the picture
+        self.assertEqual(
+            self.store.messages(window.conversation)[-1].content, window.t("screen_blind")
+        )
+
+    def test_the_screen_key_is_separate_from_the_stop_key_and_can_be_switched_off(self):
+        from fairy import hotkey
+
+        self.assertNotEqual(hotkey.HOTKEY_ID, hotkey.SCREEN_ID)
+        for spec in hotkey.SCREEN_CHOICES:
+            self.assertIsNotNone(hotkey.parse(spec), spec)
+        window = self.window()
+        self.assertEqual(window.screen_key.ident, hotkey.SCREEN_ID)
+        self.assertEqual(window.screen_spec, hotkey.SCREEN_DEFAULT)
+        self.store.set_preference("screen_hotkey", "off")
+        window.load_preferences()
+        self.assertEqual(window.screen_key.spec, "")
 
     def chat_model(self):
         self.store.save_settings(

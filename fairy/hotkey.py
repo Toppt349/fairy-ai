@@ -8,10 +8,13 @@ from PySide6.QtCore import QAbstractNativeEventFilter
 
 CHOICES = ("Ctrl+Alt+X", "Ctrl+Shift+X", "Ctrl+Alt+S", "Ctrl+Alt+Space", "Ctrl+Alt+Esc")
 DEFAULT = CHOICES[0]
+SCREEN_CHOICES = ("Ctrl+Alt+S", "Ctrl+Alt+A", "Ctrl+Alt+F9", "Ctrl+Alt+Space")
+SCREEN_DEFAULT = SCREEN_CHOICES[0]
 MODIFIERS = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
 NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 HOTKEY_ID = 0x46414952  # "FAIR"
+SCREEN_ID = 0x46414953
 NAMED = {"space": 0x20, "esc": 0x1B, "escape": 0x1B, "pause": 0x13, "f9": 0x78, "f10": 0x79}
 
 
@@ -38,9 +41,10 @@ def label(spec):
 class StopHotkey(QAbstractNativeEventFilter):
     """Registers one global hotkey and calls back on the Qt thread when it is pressed."""
 
-    def __init__(self, callback):
+    def __init__(self, callback, ident=HOTKEY_ID):
         super().__init__()
         self.callback = callback
+        self.ident = ident
         self.spec = ""
 
     def register(self, spec):
@@ -48,7 +52,7 @@ class StopHotkey(QAbstractNativeEventFilter):
         self.unregister()
         parsed = parse(spec)
         if parsed is None or not ctypes.windll.user32.RegisterHotKey(
-            None, HOTKEY_ID, parsed[0] | NOREPEAT, parsed[1]
+            None, self.ident, parsed[0] | NOREPEAT, parsed[1]
         ):
             return False
         self.spec = spec
@@ -56,13 +60,13 @@ class StopHotkey(QAbstractNativeEventFilter):
 
     def unregister(self):
         if self.spec:
-            ctypes.windll.user32.UnregisterHotKey(None, HOTKEY_ID)
+            ctypes.windll.user32.UnregisterHotKey(None, self.ident)
             self.spec = ""
 
     def nativeEventFilter(self, event_type, message):
         if event_type == b"windows_generic_MSG":
             msg = wintypes.MSG.from_address(int(message))
-            if msg.message == WM_HOTKEY and msg.wParam == HOTKEY_ID:
+            if msg.message == WM_HOTKEY and msg.wParam == self.ident:
                 self.callback()
                 return True, 0
         return False, 0

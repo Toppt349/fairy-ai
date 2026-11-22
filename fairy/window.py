@@ -1,4 +1,5 @@
 from collections import deque
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -41,7 +42,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import desktop_control
+from . import desktop_control, screen_ask
+from . import memory as remembered
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
@@ -53,12 +55,13 @@ from .desktop_control import model_capabilities
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
 from .hotkey import DEFAULT as DEFAULT_HOTKEY
-from .hotkey import StopHotkey
+from .hotkey import SCREEN_DEFAULT, SCREEN_ID, StopHotkey
 from .hotkey import label as hotkey_label
 from .icons import icon
 from .island import FairyIsland
 from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
+from .memory_page import MemoryPage
 from .model_browser import ModelBrowser
 from .persona import clock_note
 from .providers import ChatProvider
@@ -102,8 +105,12 @@ class MainWindow(QWidget):
         self.cloud_consents: set[tuple[int, str]] = set()
         self.screen_consents: set[str] = set()
         self.stop_key = StopHotkey(self.stop_desktop_control)
+        self.screen_key = StopHotkey(self.ask_screen, SCREEN_ID)
+        self.temp_paths: set[str] = set()
+        screen_ask.sweep()
         self.ai_cursor: AICursor | None = None
         QApplication.instance().installNativeEventFilter(self.stop_key)
+        QApplication.instance().installNativeEventFilter(self.screen_key)
         self.worker: ChatWorker | None = None
         self.response_id: int | None = None
         self.closing = False
@@ -156,6 +163,9 @@ class MainWindow(QWidget):
             self.stop_key.register(spec)
         else:
             self.stop_key.unregister()
+        self.screen_spec = self.store.preference("screen_hotkey", SCREEN_DEFAULT)
+        if self.screen_spec == "off" or not self.screen_key.register(self.screen_spec):
+            self.screen_key.unregister()
         self.motion_enabled = self.store.preference("motion", "1") == "1"
         self.quality = self.store.preference("quality", "Balanced")
         self.glass_alpha = int(self.store.preference("glass", "245"))
@@ -228,7 +238,7 @@ class MainWindow(QWidget):
         self.nav = {}
         self.section_labels = [self.workspace]
         for group, items in (
-            ("nav_main", (("home", "home"), ("chat", "chat"))),
+            ("nav_main", (("home", "home"), ("chat", "chat"), ("memory", "memory"))),
             ("nav_tools", (("desktop", "desktop"), ("web", "web"), ("voice", "voice"))),
             (
                 "nav_system",
@@ -246,7 +256,7 @@ class MainWindow(QWidget):
                 self.section_labels.append(section)
                 nav_layout.addWidget(section)
             for route, glyph in items:
-                item = NavButton(glyph, selectable=route in ("home", "chat", "usage"))
+                item = NavButton(glyph, selectable=route in ("home", "chat", "usage", "memory"))
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 self.nav[route] = item
                 nav_layout.addWidget(item)
@@ -301,6 +311,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.chat_page())
         self.usage_page = UsagePage(self)
         self.stack.addWidget(self.usage_page)
+        self.memory_page = MemoryPage(self)
+        self.stack.addWidget(self.memory_page)
         self.composer = self.composer_card()
         pane.addWidget(self.composer)
         footer = QHBoxLayout()
@@ -416,7 +428,10 @@ class MainWindow(QWidget):
         self.nav["home"].setChecked(index == 0)
         self.nav["chat"].setChecked(index == 1)
         self.nav["usage"].setChecked(index == 2)
-        self.composer.setVisible(index != 2)  # A statistics page has no use for the message box
+        self.nav["memory"].setChecked(index == 3)
+        self.composer.setVisible(
+            index not in (2, 3)
+        )  # A statistics page has no use for the message box
         page = self.stack.currentWidget()
         if not self.motion_enabled or not self.isVisible():
             return
@@ -722,6 +737,10 @@ class MainWindow(QWidget):
             self.open_settings()
         elif route == "mascot":
             self.focus_island()
+        elif route == "memory":
+            self.memory_page.refresh()
+            self.switch_page(3)
+            self.heading.setText(self.t("nav_memory"))
         elif route == "usage":
             self.usage_page.refresh()
             self.switch_page(2)
@@ -817,6 +836,12 @@ class MainWindow(QWidget):
         self.icon_roles.append((self.attach, "attach", "muted"))
         self.attach.clicked.connect(self.attach_text)
         actions.addWidget(self.attach)
+        self.screen_btn = button("", iconButton=True)
+        self.screen_btn.setFixedSize(38, 38)
+        self.screen_btn.setIconSize(QSize(18, 18))
+        self.icon_roles.append((self.screen_btn, "desktop", "muted"))
+        self.screen_btn.clicked.connect(self.ask_screen)
+        actions.addWidget(self.screen_btn)
         self.talk = button("")
         self.talk.setIconSize(QSize(17, 17))
         self.icon_roles.append((self.talk, "voice", "muted"))
@@ -887,9 +912,59 @@ class MainWindow(QWidget):
             self.refresh_dashboard()
             self.input.setFocus()
 
+    def ask_screen(self, checked=False):
+        """Take a picture of the screen the mouse is on and attach it, ready for a question."""
+        if self.worker is not None:
+            return
+        if len(self.attachments) >= MAX_FILES:
+            self.status.setText(self.error_text(AttachError("limit", "")))
+            return
+        # Fairy's own windows step aside for a moment so they are not in the picture.
+        hidden = [w for w in (self, self.island) if w.isVisible() and w.windowOpacity() > 0.0]
+        for window in hidden:
+            window.setWindowOpacity(0.0)
+        QTimer.singleShot(220, lambda: self.finish_screen(hidden))
+
+    def finish_screen(self, hidden):
+        image = screen_ask.grab()
+        for window in hidden:
+            window.setWindowOpacity(1.0)
+        path = screen_ask.save(image) if image is not None else None
+        try:
+            item = replace(load(path), temp=True) if path else None
+        except AttachError:
+            item = None
+        if item is None:
+            if path:
+                screen_ask.discard(path)
+            self.status.setText(self.t("screen_failed"))
+            return
+        item = replace(item, name=self.t("screen_name", time=datetime.now().strftime("%H:%M:%S")))
+        self.temp_paths.add(str(path))
+        self.attachments.append(item)
+        self.refresh_attachments()
+        self.status.setText(self.t("screen_ready"))
+        if self.island_toggle.isChecked():
+            self.focus_island()
+        else:
+            self.show()
+            self.raise_()
+            self.activateWindow()
+            self.input.setFocus()
+
+    def drop_temp_files(self):
+        """Delete screen pictures that no chip and no running request still needs."""
+        keep = {item.path for item in self.attachments if item.temp}
+        if self.worker is not None:
+            keep |= {item.path for item in self.worker.files.images} if self.worker.files else set()
+        for path in list(self.temp_paths - keep):
+            screen_ask.discard(path)
+            self.temp_paths.discard(path)
+
     def remove_attachment(self, index):
         if 0 <= index < len(self.attachments):
             del self.attachments[index]
+            self.drop_temp_files()
             self.refresh_attachments()
 
     def refresh_attachments(self):
@@ -956,6 +1031,7 @@ class MainWindow(QWidget):
             ("voice", "nav_voice"),
             ("models", "nav_models"),
             ("hardware", "hardware"),
+            ("memory", "nav_memory"),
             ("usage", "nav_usage"),
             ("activity", "nav_activity"),
         ):
@@ -966,17 +1042,27 @@ class MainWindow(QWidget):
         self.voice.sync()
         self.attach.setToolTip(self.t("attach"))
         self.attach.setAccessibleName(self.t("attach"))
+        tip = self.t(
+            "screen_ask_tip",
+            combo=hotkey_label(self.screen_spec) if self.screen_spec != "off" else "—",
+        )
+        self.screen_btn.setToolTip(tip)
+        self.screen_btn.setAccessibleName(tip)
         title = self.persona.title(self.t.language)
         self.greeting.setText(self.t("greeting", title=f" {title}" if title else ""))
         self.nav["home"].setChecked(self.stack.currentIndex() == 0)
         self.nav["chat"].setChecked(self.stack.currentIndex() == 1)
         self.nav["usage"].setChecked(self.stack.currentIndex() == 2)
+        self.nav["memory"].setChecked(self.stack.currentIndex() == 3)
         self.usage_page.retranslate()
+        self.memory_page.retranslate()
         self.refresh_dashboard()
         if self.stack.currentIndex() == 0:
             self.heading.setText(self.t("home"))
         elif self.stack.currentIndex() == 2:
             self.heading.setText(self.t("nav_usage"))
+        elif self.stack.currentIndex() == 3:
+            self.heading.setText(self.t("nav_memory"))
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()
@@ -1238,6 +1324,10 @@ class MainWindow(QWidget):
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         plan = desktop_command(prompt)
+        # "จำไว้ว่า …" and "ลืมเรื่อง …" are answered here, with no model involved.
+        local = None
+        if plan is None and not self.attachments and (found := remembered.command(prompt)):
+            local = self.memory_reply(*found)
         # Attached files belong to a chat message; a screen command ignores them (and keeps them).
         chat_route = plan is None or plan.action == "maybe"
         attached = self.attachment_text() if chat_route else ""
@@ -1245,8 +1335,15 @@ class MainWindow(QWidget):
         images = tuple(i for i in self.attachments if i.kind == "image")
         if not chat_route:
             documents = images = ()
+        screen = any(item.temp for item in images)
         if (documents or images) and not prompt.strip():
-            prompt = self.t("doc_default_question" if documents else "doc_default_image")
+            prompt = self.t(
+                "doc_default_question"
+                if documents
+                else "screen_default"
+                if screen
+                else "doc_default_image"
+            )
         if attached:
             prompt += attached
         if plan is not None and plan.action == "maybe":
@@ -1254,7 +1351,7 @@ class MainWindow(QWidget):
             # allowed; otherwise this is just a chat message.
             if self.store.preference("desktop_control") != "1":
                 plan = None
-        if (plan is None or plan.action == "maybe") and not self.profile.model:
+        if (plan is None or plan.action == "maybe") and not self.profile.model and local is None:
             self.open_settings()
             return
         if not prompt:
@@ -1264,7 +1361,9 @@ class MainWindow(QWidget):
             return
         try:
             mode = self.store.preference("web_mode", "auto")
-            if plan is not None and plan.action != "maybe":
+            if local is not None:
+                profile, api, context, research = None, None, [], None
+            elif plan is not None and plan.action != "maybe":
                 if plan.action == "unsupported":
                     self.status.setText(self.t("desktop_unsupported"))
                     return
@@ -1351,9 +1450,10 @@ class MainWindow(QWidget):
             displays=display_choice(self.store.preference("desktop_displays", "all")),
             screen_ok=profile is None or profile.local or profile.endpoint in self.screen_consents,
             pointer=self.store.preference("desktop_cursor", "1") == "1",
-            files=Files(documents, images, self.t, bool(profile and profile.local))
+            files=Files(documents, images, self.t, bool(profile and profile.local), screen)
             if documents or images
             else None,
+            local_reply=local,
         )
         self.worker.progress.connect(self.island.set_progress)
         self.worker.detail.connect(self.island.set_detail)
@@ -1385,6 +1485,37 @@ class MainWindow(QWidget):
         self.worker.start()
         return True
 
+    def memory_context(self, prompt, profile) -> str:
+        """What the user asked Fairy to remember, for the model's instructions; may be empty."""
+        if self.store.preference("memory_on", "1") != "1":
+            return ""
+        if not profile.local and self.store.preference("memory_cloud", "0") != "1":
+            return ""
+        budget = remembered.LOCAL_BUDGET if profile.local else remembered.ONLINE_BUDGET
+        return remembered.block(remembered.choose(self.store.memories(), prompt, budget))
+
+    def memory_reply(self, kind, text) -> str:
+        """Do a memory command from the chat and return what Fairy says back."""
+        t, store = self.t, self.store
+        if self.store.preference("memory_on", "1") != "1":
+            return t("memory_off")
+        if kind == "remember":
+            if remembered.is_secret(text):
+                return t("memory_secret")
+            state, _ = store.add_memory(text, "chat")
+            self.memory_page.refresh()
+            key = {"added": "memory_saved", "exists": "memory_exists", "full": "memory_full"}[state]
+            return t(key, text=text)
+        found = remembered.matches(store.memories(), text)
+        if not found:
+            return t("memory_none", text=text)
+        if len(found) > 1:
+            lines = "\n".join(f"- {row[1]}" for row in found[:6])
+            return t("memory_many", n=len(found), lines=lines)
+        store.delete_memory(found[0][0])
+        self.memory_page.refresh()
+        return t("memory_forgot", text=found[0][1])
+
     def prepare_chat(self, prompt, mode, quick_prompt):
         profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
         if mode == "offline" and not profile.local:
@@ -1400,6 +1531,7 @@ class MainWindow(QWidget):
             )
             + "\n\n"
             + clock_note(),
+            memory_context=self.memory_context(prompt, profile),
         )
         if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
             if quick_prompt is not None:
@@ -1528,6 +1660,7 @@ class MainWindow(QWidget):
             self.worker.deleteLater()
             self.worker = None
         self.motion_enabled = self.quality != "Eco" and self.store.preference("motion", "1") == "1"
+        self.drop_temp_files()
         self.voice.finished()
         self.island.clear_live()
         if alert:
@@ -1597,6 +1730,7 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self.stop_key.unregister()
+        self.screen_key.unregister()
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()
@@ -1610,6 +1744,8 @@ class MainWindow(QWidget):
                     event.ignore()
                     return
         self.closing = True
+        for path in list(self.temp_paths):
+            screen_ask.discard(path)
         self.update_stream.stop()
         self.voice.stop()
         desktop_host.shutdown()

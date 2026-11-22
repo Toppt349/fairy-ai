@@ -183,6 +183,7 @@ def stylesheet(p: Palette) -> str:
         QDialog QListWidget::item {{ padding: 9px 10px; border-radius: 9px; }}
         QDialog QListWidget::item:selected {{ background: {rgba(p.accent, 0.16)}; color: {p.text}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
+        QLabel[bigNumber="true"][medium="true"] {{ font-size: 34px; }}
         QLabel[usageLine="true"] {{ color: {p.muted}; font-size: 11px; }}
         QLabel[bigNumber="true"] {{ color: {p.text}; font-size: 50px; font-weight: 700; }}
         QLabel[deltaChip="true"] {{ color: {p.accent}; font-size: 12px; font-weight: 600;

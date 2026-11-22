@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
+from .memory import MAX_COUNT, MAX_LENGTH
 from .persona import Persona
 
 
@@ -40,6 +41,10 @@ class Storage:
                     exact INTEGER NOT NULL, seconds REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS usage_by_day ON usage(day);
+                CREATE TABLE IF NOT EXISTS memories (
+                    id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL,
+                    source TEXT NOT NULL
+                );
                 """)
             with self.db:
                 columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
@@ -217,6 +222,43 @@ class Storage:
                 "WHERE day BETWEEN ? AND ? GROUP BY kind ORDER BY SUM(tokens_in + tokens_out) DESC",
                 (first, last),
             ).fetchall()
+
+    def memories(self) -> list[tuple[int, str, int, str]]:
+        """(id, text, saved at, source) of everything Fairy was asked to remember, oldest first."""
+        with self.transaction() as db:
+            return db.execute("SELECT id, text, at, source FROM memories ORDER BY id").fetchall()
+
+    def add_memory(self, text: str, source: str = "user") -> tuple[str, int | None]:
+        """Keep one memory: ("added" | "exists" | "full", its id)."""
+        text = " ".join(text.split())[:MAX_LENGTH]
+        with self.transaction() as db:
+            for row_id, other in db.execute("SELECT id, text FROM memories"):
+                if other.casefold() == text.casefold():
+                    return "exists", row_id
+            if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= MAX_COUNT:
+                return "full", None
+            row_id = db.execute(
+                "INSERT INTO memories(text, at, source) VALUES (?, ?, ?)",
+                (text, int(time.time()), source),
+            ).lastrowid
+        return "added", row_id
+
+    def update_memory(self, row_id: int, text: str) -> bool:
+        text = " ".join(text.split())[:MAX_LENGTH]
+        if not text:
+            return False
+        with self.transaction() as db:
+            return (
+                db.execute("UPDATE memories SET text = ? WHERE id = ?", (text, row_id)).rowcount > 0
+            )
+
+    def delete_memory(self, row_id: int) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM memories WHERE id = ?", (row_id,))
+
+    def clear_memories(self) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM memories")
 
     def clear_usage(self) -> None:
         with self.transaction() as db:

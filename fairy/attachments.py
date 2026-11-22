@@ -60,6 +60,7 @@ class Attachment:
     path: str = ""
     kind: str = "text"  # text, office, pdf or image
     size: int = 0
+    temp: bool = False  # A screen picture Fairy took itself; deleted when no longer needed
 
     @property
     def deferred(self):

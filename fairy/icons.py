@@ -81,6 +81,21 @@ def _path(name):
         s.moveTo(10, 11.5)
         s.lineTo(13.2, 8.2)
         f.addEllipse(QPointF(10, 11.5), 1.3, 1.3)
+    elif name == "memory":
+        s.addRoundedRect(QRectF(4, 3.5, 12, 13), 2.5, 2.5)
+        s.moveTo(7.2, 8)
+        s.lineTo(12.8, 8)
+        s.moveTo(7.2, 11)
+        s.lineTo(11, 11)
+    elif name == "edit":
+        s.moveTo(4, 16)
+        s.lineTo(4.8, 12.4)
+        s.lineTo(12.6, 4.6)
+        s.lineTo(15.4, 7.4)
+        s.lineTo(7.6, 15.2)
+        s.closeSubpath()
+        s.moveTo(11, 6.2)
+        s.lineTo(13.8, 9)
     elif name == "usage":
         s.moveTo(4.5, 16)
         s.lineTo(4.5, 11)

@@ -97,6 +97,7 @@ class Files:
     images: tuple
     strings: Callable
     local: bool
+    screen: bool = False  # One of the pictures is a shot of the user's screen
 
 
 def label(provider, kind: str) -> None:
@@ -125,8 +126,10 @@ class ChatWorker(RequestWorker):
         pointer=False,
         screen_ok=True,
         files=None,
+        local_reply=None,
     ) -> None:
         self.files = files
+        self.local_reply = local_reply  # Text to show as is, with no model involved
         self.provider = provider  # Its `calls` say what this turn cost in tokens
         self.screen_ok = screen_ok
         # Set when a screen-control turn stopped and needs the user: "risky" or "stuck".
@@ -145,6 +148,10 @@ class ChatWorker(RequestWorker):
         super().__init__(self.collect(provider, context), parent)
 
     async def collect(self, provider: ChatProvider, context: list[Message]) -> None:
+        if self.local_reply is not None:
+            self.parts.append(self.local_reply)
+            self.delta.emit(self.local_reply)
+            return
         if self.desktop and self.desktop[0].action == "maybe":
             plan, strings = self.desktop
             label(provider, "other")
@@ -214,6 +221,12 @@ class ChatWorker(RequestWorker):
         except FairyError:
             if self.parts or not any(message.images for message in context):
                 raise
+            if self.files.screen:
+                # A question about the screen is no use without seeing it; do not guess.
+                notice = self.files.strings("screen_blind")
+                self.parts.append(notice)
+                self.delta.emit(notice)
+                return
             # The model or its server refused the picture: say so and answer without it.
             notice = self.files.strings("doc_blind") + "\n\n"
             self.parts.append(notice)

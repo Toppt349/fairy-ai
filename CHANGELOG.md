@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — memory and asking about the screen
+
+- Tell Fairy "จำไว้ว่า …" and it remembers; "ลืมเรื่อง …" and it forgets. A new Memory page lists, edits and deletes what it keeps. Memories go to local models by default and to online models only if you allow it. Passwords and secrets are refused.
+- Press Ctrl+Alt+S (or the button by the message box) to take a picture of the screen you are on, then ask about it. The picture is deleted once answered.
+
 ## 2026-11-22 — token counts and the Usage page
 
 - Fairy counts the tokens of every model request and shows them under each answer. A new Usage page adds up today's tokens across all models, with a chart over hours or days and breakdowns by model and by kind of work. Only numbers are kept.
