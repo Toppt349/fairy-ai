@@ -1,16 +1,34 @@
-"""What Fairy remembers about the user: only what the user asks it to keep.
+"""What Fairy remembers about the user: what the user asks it to keep, and what it carefully learns.
 
-Memories are short plain sentences saved by "จำไว้ว่า …" / "remember that …" or typed into the
-Memory page. They are sent to the model as background data, never as instructions, and only to a
+Memories are short plain sentences saved by "จำไว้ว่า …" / "remember that …", typed into the
+Memory page, or learned from the chat after a filter (see the end of this file) with a notice each time. They are sent to the model as background data, never as instructions, and only to a
 local model unless the user allows online models too. Passwords and other secrets are refused.
 """
 
+import json
 import re
+import time
+from typing import NamedTuple
 
 from . import tolerant
 
 MAX_LENGTH = 300
-MAX_COUNT = 200
+
+
+class Memory(NamedTuple):
+    """One remembered sentence with what Fairy knows about it."""
+
+    id: int
+    text: str
+    at: int  # When it was saved
+    source: str  # "user" (asked for), "chat" (said in the chat) or "auto" (learned, with a notice)
+    category: str
+    importance: int  # 1 minor .. 5 very useful
+    uses: int  # How many times it was given to the model
+    last_used: int  # When it was last given to the model (0 = never)
+
+
+MAX_COUNT = 600
 LOCAL_BUDGET = 1800  # Characters of memories put in front of a local model
 ONLINE_BUDGET = 1200
 
@@ -133,3 +151,215 @@ def block(texts: list[str]) -> str:
         "ถ้าขัดกับสิ่งที่ผู้ใช้พิมพ์ในตอนนี้ ให้ยึดตามที่พิมพ์ในตอนนี้ "
         "และอย่าพูดถึงความจำเหล่านี้เองถ้าไม่เกี่ยวกับเรื่องที่ถาม):\n" + lines
     )
+
+
+# -- categories, filtering and recall ---------------------------------------------------------------------
+
+CATEGORIES = {
+    "profile": ("ข้อมูลส่วนตัว", "About you"),
+    "likes": ("ความชอบ", "Likes"),
+    "work": ("งานและการเรียน", "Work & study"),
+    "projects": ("โปรเจกต์", "Projects"),
+    "tech": ("คอมและเทคโนโลยี", "Tech & setup"),
+    "habits": ("นิสัยและกิจวัตร", "Habits"),
+    "people": ("ผู้คนและสัตว์เลี้ยง", "People & pets"),
+    "goals": ("เป้าหมายและแผน", "Goals & plans"),
+    "events": ("นัดหมายและเหตุการณ์", "Events"),
+    "feelings": ("อารมณ์และชวนคุย", "Feelings & chats"),
+    "health": ("สุขภาพ", "Health"),
+    "other": ("อื่น ๆ", "Other"),
+}
+
+HINTS = {
+    "profile": r"ชื่อ|อายุ|เกิดที่|เกิดปี|อาศัยอยู่|อยู่ที่|อยู่จังหวัด|เรียกฉันว่า|เรียกผมว่า|my name|\bi live\b|\bborn\b|\bi am \d",
+    "likes": r"ชอบ|รัก|เกลียด|โปรด|อร่อย|เพลง|หนัง|ซีรีส์|อนิเมะ|การ์ตูน|\blove\b|\blike\b|favou?rite|prefer|\bhate\b",
+    "work": r"ทำงาน|บริษัท|อาชีพ|เรียน|มหาวิทยาลัย|โรงเรียน|คณะ|ตำแหน่ง|เจ้านาย|ลูกค้า|\bwork\b|\bjob\b|study|student|company|career",
+    "projects": r"โปรเจกต์|โปรเจค|project|แอป|เว็บไซต์|กำลังทำ|กำลังสร้าง|repo|github|startup",
+    "tech": r"คอมพิวเตอร์|พีซี|การ์ดจอ|\bgpu\b|\bcpu\b|\bram\b|windows|python|เซิร์ฟเวอร์|โมเดล|lm studio|คีย์บอร์ด|เมาส์|โน้ตบุ๊ก|laptop|vscode|vs code|linux|เขียนโค้ด|เขียนโปรแกรม",
+    "habits": r"ทุกวัน|ทุกเช้า|ทุกคืน|มักจะ|ประจำ|นอนดึก|ตื่น|ออกกำลัง|กิจวัตร|\balways\b|\busually\b|\bevery\b|habit",
+    "people": r"พ่อ|แม่|พี่|น้อง|แฟน|เพื่อน|ลูก|สามี|ภรรยา|ครอบครัว|หมา|แมว|สุนัข|สัตว์เลี้ยง|friend|wife|husband|\bdog\b|\bcat\b|\bmom\b|\bdad\b|sister|brother",
+    "goals": r"อยาก|เป้าหมาย|แผน|ฝัน|ตั้งใจ|วางแผน|\bgoal\b|\bplan\b|want to|dream",
+    "events": r"พรุ่งนี้|วันที่|นัด|สัปดาห์หน้า|เดือนหน้า|วันเกิด|ประชุม|สอบ|deadline|appointment|birthday|\btrip\b|เดินทาง|เที่ยว",
+    "feelings": r"เหนื่อย|เครียด|เหงา|เศร้า|ดีใจ|กังวล|หงุดหงิด|มีความสุข|ท้อ|\bfeel\b|tired|stressed|lonely|happy|sad",
+    "health": r"ป่วย|โรค|แพ้|หมอ|ผ่าตัด|สุขภาพ|ยาประจำ|allerg|medic|diagnos|surgery",
+}
+HINT_RULES = {key: re.compile(pattern, re.I) for key, pattern in HINTS.items()}
+PRIORITY = (
+    "health",
+    "people",
+    "events",
+    "projects",
+    "tech",
+    "goals",
+    "work",
+    "habits",
+    "feelings",
+    "likes",
+    "profile",
+)
+
+# What Fairy never learns on its own (the user can still ask it to remember such a thing, except secrets).
+SENSITIVE = re.compile(
+    r"ป่วย|โรค|แพ้ยา|ผ่าตัด|ซึมเศร้า|สุขภาพจิต|ยาประจำ|allerg|diagnos|surgery|depress|"
+    r"เงินเดือน|หนี้|ภาษี|บัญชีธนาคาร|salary|\bdebt\b|\btax\b|bank|"
+    r"เลขบัตร|พาสปอร์ต|passport|ที่อยู่บ้าน|เลขที่\s*\d|"
+    r"ศาสนา|พรรคการเมือง|การเมือง|เพศสัมพันธ์|\bsex\b|religio|political",
+    re.I,
+)
+MAX_LEARNED_PER_TURN = 3
+LEARN_LENGTH = (6, 140)
+
+
+def category_name(key: str, language: str = "th") -> str:
+    names = CATEGORIES.get(key, CATEGORIES["other"])
+    return names[1] if language == "en" else names[0]
+
+
+def classify(text: str) -> str:
+    """The category a sentence most likely belongs to, by its words (the page lets the user change it)."""
+    best, score = "other", 0
+    for key in PRIORITY:  # The first of equal matches wins, so the specific kinds beat "about you"
+        hits = len(HINT_RULES[key].findall(text))
+        if hits > score:
+            best, score = key, hits
+    return best
+
+
+def clean_category(value, text: str = "") -> str:
+    key = str(value or "").strip().lower()
+    return key if key in CATEGORIES else classify(text)
+
+
+FIRST_PERSON = re.compile(
+    r"ฉัน|ผม|หนู|เรา|ดิฉัน|กู|ตัวเอง|\bI\b|\bI['’]m\b|\bI['’]ve\b|\bmy\b|\bme\b|\bwe\b|\bour\b"
+)
+SIGNAL = re.compile(
+    r"ชอบ|รัก|เกลียด|โปรด|ทำงาน|เรียน|อยู่|มี|ชื่อ|อายุ|เกิด|กำลัง|อยาก|ตั้งใจ|เคย|ใช้|ซื้อ|เป็น|คือ|ทุก|มัก|กลัว|นัด|"
+    r"พรุ่งนี้|วางแผน|เหนื่อย|เครียด|เหงา|\blike\b|\blove\b|\bwork\b|\blive\b|\bhave\b|\bam\b|\bwant\b|\bplan\b|\busually\b|\bmy\b",
+    re.I,
+)
+
+
+def worth_learning(prompt: str) -> bool:
+    """A cheap first filter: only a message that says something about the user is worth a model call."""
+    text = " ".join((prompt or "").split())
+    if not (12 <= len(text) <= 800):
+        return False
+    if re.match(r"(?i)\s*(?:โค้ด|code|เขียนโค้ด)\s*[:：]", text):
+        return False
+    return bool(FIRST_PERSON.search(text) and SIGNAL.search(text))
+
+
+LEARN_SYSTEM = """You keep a small personal memory for a Thai assistant called Fairy.
+From the user's latest message (and the assistant's reply, for context only) pick at most 3 durable facts ABOUT THE USER that would help in future chats: stable facts, preferences, projects, people and pets in their life, goals, routines, upcoming dates.
+Do NOT pick: one-off requests, questions, general knowledge, anything the assistant said, temporary moods, anything about health, money, passwords, ID numbers, addresses, religion, politics or intimate life, private details of other people, or facts already known.
+Write each fact as one short Thai sentence (at most 120 characters) in the user's own terms.
+Categories: profile, likes, work, projects, tech, habits, people, goals, events, feelings, other. Importance 1 (minor) to 5 (very useful).
+Reply with JSON only, for example {"memories":[{"text":"ชอบกาแฟดำไม่ใส่น้ำตาล","category":"likes","importance":3}]}. If nothing is worth keeping reply {"memories":[]}."""
+
+
+def learn_prompt(prompt: str, reply: str, known: list[str]) -> str:
+    known_lines = "\n".join(f"- {text}" for text in known[:40])
+    return (
+        f"Already known:\n{known_lines}\n\n" if known_lines else ""
+    ) + f"User's message:\n{prompt[:800]}\n\nAssistant's reply (context only):\n{reply[:400]}"
+
+
+def parse_learned(text: str) -> list[dict]:
+    """The facts in a model's answer: a list of {"text", "category", "importance"}, however it was wrapped."""
+    text = re.sub(r"```(?:json)?", "", text or "")
+    decoder = json.JSONDecoder()
+    for start, char in enumerate(text):
+        if char not in "{[":
+            continue
+        try:
+            data, _ = decoder.raw_decode(text[start:])
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            data = data.get("memories")
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
+    return []
+
+
+def similar(a: str, b: str) -> float:
+    pa, pb = grams(a), grams(b)
+    return len(pa & pb) / len(pa | pb) if pa | pb else 0.0
+
+
+def accept(
+    candidates: list[dict], known: list[str], limit=MAX_LEARNED_PER_TURN
+) -> list[tuple[str, str, int]]:
+    """(text, category, importance) of what may really be kept: short, not secret or sensitive, and new."""
+    kept: list[tuple[str, str, int]] = []
+    seen = [text.casefold() for text in known]
+    for item in candidates:
+        text = clean(item.get("text", ""))
+        low, high = LEARN_LENGTH
+        if not (low <= len(text) <= high) or is_secret(text) or SENSITIVE.search(text):
+            continue
+        folded = text.casefold()
+        if any(
+            folded in other or other in folded or similar(folded, other) >= 0.6 for other in seen
+        ):
+            continue
+        try:
+            importance = max(1, min(5, int(item.get("importance", 3))))
+        except (TypeError, ValueError):
+            importance = 3
+        kept.append((text, clean_category(item.get("category"), text), importance))
+        seen.append(folded)
+        if len(kept) >= limit:
+            break
+    return kept
+
+
+SITUATIONS = {
+    "work": r"โค้ด|โปรแกรม|บั๊ก|งาน|รายงาน|สอบ|การบ้าน|บริษัท|code|bug|python|function|deploy|report|meeting",
+    "projects": r"โปรเจกต์|โปรเจค|project|แอป|เว็บ|repo|github|ระบบ",
+    "tech": r"คอม|พีซี|การ์ดจอ|gpu|cpu|ram|windows|โมเดล|ติดตั้ง|ตั้งค่า|install|driver|setup",
+    "likes": r"กิน|อาหาร|ร้าน|เพลง|หนัง|ซีรีส์|เกม|แนะนำ|ซื้อ|ของขวัญ|recommend|music|movie|game|food|gift",
+    "people": r"พ่อ|แม่|เพื่อน|แฟน|ครอบครัว|หมา|แมว|friend|family|wife|husband",
+    "events": r"พรุ่งนี้|วันนี้|สัปดาห์|เดือนหน้า|นัด|ตาราง|วันเกิด|เดินทาง|schedule|tomorrow|calendar|trip",
+    "goals": r"เป้าหมาย|แผน|อยาก|ตั้งใจ|วางแผน|goal|plan|improve|เก่งขึ้น",
+    "feelings": r"เหนื่อย|เครียด|เหงา|เศร้า|ดีใจ|กังวล|หงุดหงิด|เบื่อ|tired|stress|lonely|bored",
+    "habits": r"ทุกวัน|กิจวัตร|นอน|ตื่น|ออกกำลัง|routine|sleep|workout",
+}
+SITUATION_RULES = {key: re.compile(pattern, re.I) for key, pattern in SITUATIONS.items()}
+
+
+def situation(prompt: str) -> set[str]:
+    """The categories the message points at, so a memory from there is brought forward."""
+    return {key for key, rule in SITUATION_RULES.items() if rule.search(prompt or "")}
+
+
+def score(item, prompt: str, wanted: set[str], now: float) -> float:
+    """How useful a memory is for this message: relevance first, then situation, importance and freshness."""
+    value = relevance(item.text, prompt) * 3.0
+    if item.category in wanted:
+        value += 0.9
+    if item.category == "profile":
+        value += 0.6  # Name, age and where they live help almost everywhere
+    value += 0.12 * item.importance
+    age_days = max(0.0, (now - max(item.at, item.last_used)) / 86400)
+    value += 0.3 / (1 + age_days / 30)
+    value += min(0.3, 0.05 * item.uses)
+    return value
+
+
+def recall(items, prompt: str, budget: int, *, now: float | None = None) -> list:
+    """The memories to give the model: all when they fit, else the best for this message, in saved order."""
+    rows = list(items)
+    if sum(len(row.text) + 3 for row in rows) <= budget:
+        return rows
+    now = time.time() if now is None else now
+    wanted = situation(prompt)
+    ranked = sorted(rows, key=lambda row: (score(row, prompt, wanted, now), row.id), reverse=True)
+    picked, used = [], 0
+    for row in ranked:
+        if used + len(row.text) + 3 > budget:
+            continue
+        picked.append(row)
+        used += len(row.text) + 3
+    return sorted(picked, key=lambda row: row.id)

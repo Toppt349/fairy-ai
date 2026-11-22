@@ -981,6 +981,13 @@ class FairyIsland(QWidget):
         self.notice_timer.start()
         self.sync()
 
+    def say_notice(self, text):
+        """A short message on the pill for a moment (for example, that something was remembered)."""
+        self.notice = text
+        self.eye.react("success")
+        self.notice_timer.start()
+        self.sync()
+
     def clear_notice(self):
         self.notice = ""
         self.sync()

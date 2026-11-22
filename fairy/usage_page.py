@@ -29,6 +29,7 @@ KIND_COLORS = {
     "translate": "#5AA9F5",
     "code": "#E0709B",
     "companion": "#F5B454",
+    "memory": "#A68BFA",
     "other": "muted",
 }
 

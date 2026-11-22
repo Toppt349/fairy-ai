@@ -3,8 +3,10 @@
 from datetime import datetime
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLineEdit,
     QScrollArea,
@@ -13,9 +15,10 @@ from PySide6.QtWidgets import (
 )
 
 from . import memory, tolerant
+from .brain_view import CATEGORY_COLORS, BrainView
 from .icons import icon
 from .usage_page import Hero
-from .widgets import Toggle, button, label
+from .widgets import Select, Toggle, button, label
 
 
 class MemoryRow(QWidget):
@@ -52,11 +55,26 @@ class MemoryRow(QWidget):
         self.remove.setToolTip(main.t("memory_delete"))
         self.remove.setAccessibleName(f"{main.t('memory_delete')}: {row[1]}")
         self.remove.clicked.connect(lambda: page.delete(self.row_id))
+        self.kind = Select()
+        self.kind.setFixedWidth(190)
+        for key in memory.CATEGORIES:
+            self.kind.addItem(memory.category_name(key, main.t.language), key)
+        self.kind.setCurrentIndex(self.kind.findData(row.category))
+        self.kind.setAccessibleName(f"{main.t('memory_category')}: {row[1]}")
+        self.kind.currentIndexChanged.connect(
+            lambda _: page.set_category(self.row_id, self.kind.currentData())
+        )
+        line.addWidget(self.kind, 0, Qt.AlignmentFlag.AlignTop)
         line.addWidget(self.edit, 0, Qt.AlignmentFlag.AlignTop)
         line.addWidget(self.remove, 0, Qt.AlignmentFlag.AlignTop)
         layout.addLayout(line)
         stamp = datetime.fromtimestamp(row[2]).strftime("%d/%m/%Y")
-        layout.addWidget(label(main.t("memory_saved_on", date=stamp), note=True))
+        meta = main.t("memory_saved_on", date=stamp)
+        if row.source == "auto":
+            meta += " · " + main.t("memory_learned_tag")
+        if row.uses:
+            meta += " · " + main.t("memory_used", n=row.uses)
+        layout.addWidget(label(meta, note=True))
 
     def begin(self):
         self.shown.hide()
@@ -152,9 +170,51 @@ class MemoryPage(QScrollArea):
         self.online.toggled.connect(lambda on: self.preference("memory_cloud", on))
         self.online_note = label("", note=True)
         self.online_note.setWordWrap(True)
-        for item in (self.use, self.online, self.online_note):
+        self.auto = Toggle("")
+        self.auto.setChecked(main.store.preference("memory_auto", "1") == "1")
+        self.auto.toggled.connect(lambda on: self.preference("memory_auto", on))
+        self.auto_note = label("", note=True)
+        self.auto_note.setWordWrap(True)
+        for item in (self.use, self.online, self.online_note, self.auto, self.auto_note):
             self.rules.layout().addWidget(item)
         column.addWidget(self.rules)
+
+        self.filter: set[str] = set()
+        self.brain_card = self.card()
+        self.brain_title = label("", cardTitle=True)
+        self.brain_card.layout().addWidget(self.brain_title)
+        self.brain_hint = label("", note=True)
+        self.brain_hint.setWordWrap(True)
+        self.brain_card.layout().addWidget(self.brain_hint)
+        self.chips = {}
+        chip_grid = QGridLayout()
+        chip_grid.setSpacing(6)
+        for index, key in enumerate(memory.CATEGORIES):
+            chip = button("", quick=True)
+            chip.setCheckable(True)
+            chip.clicked.connect(lambda _=False, k=key: self.toggle_category(k))
+            self.chips[key] = chip
+            chip_grid.addWidget(chip, index // 4, index % 4)
+        self.brain_card.layout().addLayout(chip_grid)
+        self.brain = BrainView(main)
+        self.brain.setMinimumHeight(430)
+        self.brain.selected.connect(self.brain_selected)
+        self.brain_card.layout().addWidget(self.brain)
+        self.pick = QWidget()
+        self.pick.setObjectName("brainPick")
+        pick = QVBoxLayout(self.pick)
+        pick.setContentsMargins(0, 0, 0, 0)
+        pick.setSpacing(4)
+        self.pick_text = label("", strong=True)
+        self.pick_text.setWordWrap(True)
+        self.pick_text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.pick_meta = label("", note=True)
+        self.pick_meta.setWordWrap(True)
+        pick.addWidget(self.pick_text)
+        pick.addWidget(self.pick_meta)
+        self.pick.hide()
+        self.brain_card.layout().addWidget(self.pick)
+        column.addWidget(self.brain_card)
 
         self.list_card = self.card()
         head = QHBoxLayout()
@@ -246,6 +306,13 @@ class MemoryPage(QScrollArea):
         self.note.setText(t("memory_private"))
         self.clear.setText(t("memory_clear"))
         self.online.setEnabled(self.use.isChecked())
+        self.auto.setText(t("memory_auto"))
+        self.auto.setAccessibleName(t("memory_auto"))
+        self.auto_note.setText(t("memory_auto_note"))
+        self.brain_title.setText(t("brain_title"))
+        self.brain_hint.setText(t("brain_hint"))
+        for key, chip in self.chips.items():
+            chip.setAccessibleName(memory.category_name(key, t.language))
         self.alias_title.setText(t("alias_title"))
         self.alias_note.setText(t("alias_note"))
         self.heard.setPlaceholderText(t("alias_heard"))
@@ -257,7 +324,24 @@ class MemoryPage(QScrollArea):
         self.refresh()
 
     def refresh(self):
-        count = len(self.main.store.memories())
+        items = self.main.store.memory_items()
+        count = len(items)
+        counts = {key: sum(1 for row in items if row.category == key) for key in memory.CATEGORIES}
+        language = self.main.t.language
+        for key, chip in self.chips.items():
+            ink = CATEGORY_COLORS[key]
+            chip.setText(f"{memory.category_name(key, language)} {counts[key]}")
+            chip.setChecked(key in self.filter)
+            chip.setVisible(counts[key] > 0 or key in self.filter)
+            chip.setStyleSheet(
+                f"QPushButton {{ border: 1px solid {ink}; border-radius: 13px; padding: 3px 11px;"
+                f" font-size: 12px; background: transparent; color: {self.main.colors.text}; }}"
+                f"QPushButton:checked {{ background: {QColor(ink).name()}55; }}"
+            )
+        self.brain.set_items(items)
+        self.brain.filter(self.filter)
+        self.brain_card.setVisible(True)
+        self.brain_selected(self.brain.chosen)
         self.count.setText(self.main.t("memory_count", n=count))
         self.count.setAccessibleName(self.count.text())
         self.clear.setVisible(count > 0)
@@ -266,9 +350,13 @@ class MemoryPage(QScrollArea):
         self.draw_aliases()
 
     def draw(self):
-        rows = self.main.store.memories()
+        rows = self.main.store.memory_items()
         query = self.find.text().strip().casefold() if self.find.isVisible() else ""
-        shown = [row for row in rows if query in row[1].casefold()]
+        shown = [
+            row
+            for row in rows
+            if query in row.text.casefold() and (not self.filter or row.category in self.filter)
+        ]
         while self.rows_box.count():
             widget = self.rows_box.takeAt(0).widget()
             if widget is not None:
@@ -285,6 +373,42 @@ class MemoryPage(QScrollArea):
             self.rows_box.addWidget(MemoryRow(self, row))
         self.empty.setVisible(not shown)
         self.empty.setText(self.main.t("memory_no_match" if rows else "memory_empty"))
+
+    def toggle_category(self, key):
+        """A category chip was pressed: show only those categories in the list and the brain."""
+        if key in self.filter:
+            self.filter.discard(key)
+        else:
+            self.filter.add(key)
+        for name, chip in self.chips.items():
+            chip.setChecked(name in self.filter)
+        self.brain.filter(self.filter)
+        self.draw()
+
+    def set_category(self, row_id, key):
+        self.main.store.set_memory_category(row_id, key)
+        self.refresh()
+
+    def brain_selected(self, memory_id):
+        """A point in the brain was chosen: say what it is and how it connects."""
+        item = next((m for m in self.main.store.memory_items() if m.id == memory_id), None)
+        self.pick.setVisible(item is not None)
+        if item is None:
+            return
+        t = self.main.t
+        linked = len(self.brain.neighbours())
+        self.pick_text.setText(item.text)
+        stamp = datetime.fromtimestamp(item.at).strftime("%d/%m/%Y")
+        self.pick_meta.setText(
+            " · ".join(
+                (
+                    memory.category_name(item.category, t.language),
+                    t("memory_importance", n=item.importance),
+                    t("brain_links", n=linked),
+                    t("memory_saved_on", date=stamp),
+                )
+            )
+        )
 
     def draw_aliases(self):
         rows = self.main.store.aliases()

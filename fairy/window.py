@@ -164,6 +164,9 @@ class MainWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowIcon(QIcon(eye_image()))
         self.music_on = False
+        self.turn_prompt = ""  # What the user wrote in the turn being answered
+        self.last_reply = None  # The message view of the newest finished reply
+        self.learning = None  # The request that picks memories out of a chat, while it runs
         self.track = None  # What Windows says is playing (a media_session.Track) or None
         self.media = MediaWatcher(self)
         self.media.changed.connect(self.track_changed)
@@ -1900,6 +1903,7 @@ class MainWindow(QWidget):
         self.voice.submitted(quick_prompt is None)
         self.parts.clear()
         self.streamed = ""
+        self.turn_prompt = prompt
         self.worker = ChatWorker(
             api,
             context,
@@ -1956,7 +1960,105 @@ class MainWindow(QWidget):
         if not profile.local and self.store.preference("memory_cloud", "0") != "1":
             return ""
         budget = remembered.LOCAL_BUDGET if profile.local else remembered.ONLINE_BUDGET
-        return remembered.block(remembered.choose(self.store.memories(), prompt, budget))
+        items = self.store.memory_items()
+        picked = remembered.recall(items, prompt, budget)
+        if len(picked) < len(items):  # Only when it had to choose does "used" mean something
+            self.store.touch_memories([m.id for m in picked])
+        return remembered.block([m.text for m in picked])
+
+    def learn_from_turn(self, reply: str) -> None:
+        """After a reply, let the model pick what is worth remembering about the user (with a notice)."""
+        worker, store = self.worker, self.store
+        if (
+            worker is None
+            or self.learning is not None
+            or worker.local_reply is not None
+            or worker.code
+            or worker.desktop
+            or worker.research_failed
+            or not self.profile.model
+            or store.preference("memory_on", "1") != "1"
+            or store.preference("memory_auto", "1") != "1"
+            or not remembered.worth_learning(self.turn_prompt)
+        ):
+            return
+        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+        api = ChatProvider(profile, self.credentials.read(profile))
+        api.kind = "memory"
+        known = [m.text for m in store.memory_items()]
+        shown = known if profile.local or store.preference("memory_cloud", "0") == "1" else []
+        messages = [Message("user", remembered.learn_prompt(self.turn_prompt, reply, shown))]
+
+        async def work():
+            text = ""
+            async for piece in api.stream(messages, system=remembered.LEARN_SYSTEM):
+                text += piece
+                if len(text) > 3000:
+                    break
+            return text
+
+        job = RequestWorker(work(), self)
+        job.outcome.connect(lambda state, result: self.memory_learned(state, result, api))
+        job.finished.connect(job.deleteLater)
+        self.learning = job
+        job.start()
+
+    def memory_learned(self, state, result, api) -> None:
+        self.learning = None
+        try:
+            self.store.record_usage(list(api.calls))
+        except FairyError:
+            pass
+        if state != "complete":
+            return
+        known = [m.text for m in self.store.memory_items()]
+        added = []
+        for text, category, importance in remembered.accept(
+            remembered.parse_learned(result), known
+        ):
+            outcome, row_id = self.store.add_memory(text, "auto", category, importance)
+            if outcome == "added":
+                added.append((row_id, text))
+        if not added:
+            return
+        self.memory_page.refresh()
+        self.show_memory_note(added)
+
+    def show_memory_note(self, added) -> None:
+        """Tell the user what was remembered: under the reply (with a delete button) and on the island."""
+        t = self.t
+        text = added[0][1] if len(added) == 1 else t("memory_learned_many", n=len(added))
+        self.island.say_notice(t("memory_learned", text=text))
+        view = self.last_reply
+        if view is None or view.parentWidget() is None:
+            return
+        bar = getattr(view, "memory_bar", None)
+        if bar is None:
+            bar = view.memory_bar = QWidget()
+            QVBoxLayout(bar).setContentsMargins(0, 4, 0, 0)
+            bar.layout().setSpacing(4)
+            view.parentWidget().layout().addWidget(bar)
+        for row_id, memo in added:
+            line = QWidget()
+            row = QHBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(6)
+            note = label(t("memory_learned", text=memo), usageLine=True)
+            note.setWordWrap(True)
+            forget = button(t("memory_undo"), quick=True)
+            forget.setToolTip(t("memory_delete") + ": " + memo)
+            forget.setAccessibleName(t("memory_delete") + ": " + memo)
+            forget.clicked.connect(lambda _=False, i=row_id, w=line: self.forget_learned(i, w))
+            row.addWidget(note, 1)
+            row.addWidget(forget)
+            bar.layout().addWidget(line)
+        bar.show()
+
+    def forget_learned(self, row_id, line) -> None:
+        self.store.delete_memory(row_id)
+        line.hide()
+        line.deleteLater()
+        self.memory_page.refresh()
 
     def teach_reply(self, heard, meant) -> str:
         """Learn "when I say X I mean Y" and return what Fairy says back."""
@@ -2120,6 +2222,7 @@ class MainWindow(QWidget):
             append_sources(self.active_message, self.visible_sources(sources), self.t)
             if self.worker.desktop_image:
                 self.show_desktop_image(self.active_message, self.worker.desktop_image)
+            self.last_reply = self.active_message
             self.active_message = None
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
         self.island.finish_reply(
@@ -2140,6 +2243,8 @@ class MainWindow(QWidget):
             play_reply_sound()
         if state == "complete" and not (self.worker.research_failed or self.worker.desktop):
             self.seen_endpoints.add(self.profile.endpoint)
+        if state == "complete":
+            self.learn_from_turn(content)
         self.refresh_dashboard()
         self.response_id = None
         self.parts.clear()

@@ -332,6 +332,32 @@ STRINGS = {
     "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
     "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
+    "usage_kind_memory": ("เรียนรู้ความจำ", "Learning memories"),
+    "memory_category": ("หมวดหมู่", "Category"),
+    "memory_auto": (
+        "ให้ Fairy เรียนรู้ความจำจากการคุยเอง (คัดกรอง และแจ้งทุกครั้ง)",
+        "Let Fairy learn memories from our chats (filtered, and it tells me every time)",
+    ),
+    "memory_auto_note": (
+        "หลังตอบ ถ้าข้อความของคุณบอกอะไรเกี่ยวกับตัวคุณ Fairy จะให้โมเดลคัดเฉพาะเรื่องที่ควรจำระยะยาว (ชื่อ ความชอบ งาน โปรเจกต์ ผู้คนใกล้ตัว เป้าหมาย กิจวัตร นัดหมาย) "
+        "ไม่จำรหัสผ่าน สุขภาพ การเงิน เลขประจำตัว ศาสนา การเมือง และไม่จำเรื่องที่มีอยู่แล้ว สูงสุด 3 เรื่องต่อข้อความ กดลบได้ทันทีที่แจ้ง",
+        "After a reply, if your message says something about you, the model picks only what is worth keeping long term (name, likes, work, projects, people close to you, goals, routines, dates). "
+        "Never passwords, health, money, ID numbers, religion or politics, and nothing already known; at most 3 per message. You can delete it right where it is announced.",
+    ),
+    "memory_learned_tag": ("เรียนรู้เอง", "learned by Fairy"),
+    "memory_used": ("ใช้ไป {n} ครั้ง", "used {n} times"),
+    "memory_importance": ("ความสำคัญ {n}/5", "importance {n}/5"),
+    "memory_learned": ("จำไว้แล้ว: {text}", "Remembered: {text}"),
+    "memory_learned_many": ("จำไว้แล้ว {n} เรื่อง", "Remembered {n} things"),
+    "memory_undo": ("ลบ", "Delete"),
+    "brain_title": ("สมองความจำ 3 มิติ", "Memory brain in 3D"),
+    "brain_hint": (
+        "จุดแต่ละจุดคือความจำหนึ่งเรื่อง อยู่ในส่วนของสมองตามหมวด เส้นคือความเชื่อมโยงระหว่างเรื่อง ลากเพื่อหมุน เลื่อนล้อเพื่อซูม คลิกจุดเพื่อดูว่าเชื่อมกับอะไร (ใช้ปุ่มซ้าย/ขวาเลื่อนดูทีละจุดได้) กดหมวดด้านล่างเพื่อกรอง",
+        "Each point is one memory, placed in the part of the brain for its category; lines join related memories. Drag to turn, scroll to zoom, click a point to see what it connects to (Left/Right keys step through them). Press a category to filter.",
+    ),
+    "brain_summary": ("สมองความจำ {n} จุด {m} เส้นเชื่อม", "Memory brain: {n} points, {m} links"),
+    "brain_empty": ("ยังไม่มีความจำให้แสดงในสมอง", "No memories to show in the brain yet"),
+    "brain_links": ("เชื่อมกับ {n} เรื่อง", "linked to {n}"),
     "usage_kind_companion": ("ชวนคุย", "Companion"),
     "companion_settings": ("ชวนคุย", "Companion"),
     "companion_on": ("ให้ Fairy ชวนคุยเอง", "Let Fairy start a chat by itself"),
@@ -448,8 +474,8 @@ STRINGS = {
     "memory_title": ("ความจำของ Fairy", "Fairy's memory"),
     "memory_count": ("จำไว้ {n} เรื่อง", "{n} things remembered"),
     "memory_how": (
-        "บอกในแชตว่า “จำไว้ว่า …” ก็ได้ หรือพิมพ์เพิ่มตรงนี้ Fairy ไม่จำเองเงียบ ๆ และไม่เก็บรหัสผ่านหรือข้อมูลลับ",
-        "Say “remember that …” in the chat, or type it here. Fairy never remembers things on its own, and refuses passwords and other secrets.",
+        "บอกในแชตว่า “จำไว้ว่า …” ก็ได้ พิมพ์เพิ่มตรงนี้ หรือให้ Fairy เรียนรู้จากการคุยเอง (ถ้าเปิดไว้) โดยจะแจ้งทุกครั้งที่จำ และไม่จำรหัสผ่าน ข้อมูลลับ สุขภาพ หรือการเงิน",
+        "Say “remember that …” in the chat, type it here, or let Fairy learn from your chats (if on). It tells you every time it remembers something, and never keeps passwords, secrets, health or money details.",
     ),
     "memory_placeholder": ("เช่น ฉันชอบกาแฟดำไม่ใส่น้ำตาล", "For example: I take my coffee black"),
     "memory_keep": ("จำไว้", "Remember"),

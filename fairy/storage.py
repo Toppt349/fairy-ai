@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
-from .memory import MAX_COUNT, MAX_LENGTH
+from .memory import MAX_COUNT, MAX_LENGTH, Memory, clean_category
 from .persona import Persona
 from .tolerant import MAX_ALIASES, MAX_HEARD, MAX_MEANT
 
@@ -52,6 +52,15 @@ class Storage:
                 );
                 """)
             with self.db:
+                have = {row[1] for row in self.db.execute("PRAGMA table_info(memories)")}
+                for name, definition in (
+                    ("category", "TEXT NOT NULL DEFAULT ''"),
+                    ("importance", "INTEGER NOT NULL DEFAULT 3"),
+                    ("uses", "INTEGER NOT NULL DEFAULT 0"),
+                    ("last_used", "INTEGER NOT NULL DEFAULT 0"),
+                ):
+                    if name not in have:
+                        self.db.execute(f"ALTER TABLE memories ADD COLUMN {name} {definition}")
                 columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
                 if "sources" not in columns:
                     self.db.execute(
@@ -233,9 +242,40 @@ class Storage:
         with self.transaction() as db:
             return db.execute("SELECT id, text, at, source FROM memories ORDER BY id").fetchall()
 
-    def add_memory(self, text: str, source: str = "user") -> tuple[str, int | None]:
+    def memory_items(self) -> list[Memory]:
+        """Everything Fairy remembers with its category, importance and use, oldest first."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT id, text, at, source, category, importance, uses, last_used "
+                "FROM memories ORDER BY id"
+            ).fetchall()
+        return [Memory(*row[:4], clean_category(row[4], row[1]), *row[5:]) for row in rows]
+
+    def touch_memories(self, ids, now: int | None = None) -> None:
+        """Note that these memories were given to the model, so useful ones stay near the top."""
+        stamp = int(time.time()) if now is None else now
+        with self.transaction() as db:
+            db.executemany(
+                "UPDATE memories SET uses = uses + 1, last_used = ? WHERE id = ?",
+                [(stamp, row_id) for row_id in ids],
+            )
+
+    def set_memory_category(self, row_id: int, category: str) -> None:
+        with self.transaction() as db:
+            row = db.execute("SELECT text FROM memories WHERE id = ?", (row_id,)).fetchone()
+            if row is not None:  # A category that does not exist falls back to what the words say
+                db.execute(
+                    "UPDATE memories SET category = ? WHERE id = ?",
+                    (clean_category(category, row[0]), row_id),
+                )
+
+    def add_memory(
+        self, text: str, source: str = "user", category: str = "", importance: int = 3
+    ) -> tuple[str, int | None]:
         """Keep one memory: ("added" | "exists" | "full", its id)."""
         text = " ".join(text.split())[:MAX_LENGTH]
+        category = clean_category(category, text)
+        importance = max(1, min(5, int(importance)))
         with self.transaction() as db:
             for row_id, other in db.execute("SELECT id, text FROM memories"):
                 if other.casefold() == text.casefold():
@@ -243,8 +283,8 @@ class Storage:
             if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= MAX_COUNT:
                 return "full", None
             row_id = db.execute(
-                "INSERT INTO memories(text, at, source) VALUES (?, ?, ?)",
-                (text, int(time.time()), source),
+                "INSERT INTO memories(text, at, source, category, importance) VALUES (?, ?, ?, ?, ?)",
+                (text, int(time.time()), source, category, importance),
             ).lastrowid
         return "added", row_id
 

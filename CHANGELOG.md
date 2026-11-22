@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-22 — memory in categories, careful learning, and a 3D brain
+
+- Memories now have 12 categories, an importance and a use count, and up to 600 can be kept. Fairy brings forward the ones that fit what you are talking about.
+- Fairy can learn from your chats by itself: only facts about you that are worth keeping, never passwords, health, money or ID numbers, at most 3 per message, and it tells you each time, with a button to delete. A switch on the Memory page turns it off.
+- The Memory page has a 3D model brain: each memory is a point in the part of the brain for its category, lines show how memories relate. Drag to turn, scroll to zoom, click a point to see its links; the category chips filter the brain and the list.
+
 ## 2026-11-22 — Fairy starts a chat by itself
 
 - A new Settings page "ชวนคุย": choose how often (from 20 seconds to 2 hours) Fairy speaks first. Now and then it looks at your screen and talks about what you are doing, in the character you set; other times it just chats. It shows the text on the island, saves it in the chat and can read it aloud. It stays quiet while it is busy, when you are away, or when an app is full screen. Off until you turn it on.

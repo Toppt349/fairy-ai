@@ -13,13 +13,21 @@ from uuid import uuid4
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidget, QPushButton, QTextBrowser, QWidget
+from PySide6.QtWidgets import (
+    QApplication,
+    QLabel,
+    QListWidget,
+    QPushButton,
+    QTextBrowser,
+    QWidget,
+)
 
 from fairy import companion
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
 from fairy.island import REPLY_MAX_HEIGHT
+from fairy.memory_page import MemoryRow
 from fairy.persona import Persona
 from fairy.providers import ChatProvider
 from fairy.research import Source
@@ -2609,6 +2617,167 @@ class DesktopTests(unittest.TestCase):
             again.try_companion()
             tick.assert_called_once_with(force=True)
         self.assertIn("busy", window.status.text())
+
+    def learning_model(self, learned, replies=None):
+        """A model that answers chat normally and, when asked to pick memories, returns `learned`."""
+        import json
+
+        from fairy import memory as remembered_module
+        from fairy.providers import ChatProvider
+
+        calls = []
+
+        async def stream(provider, messages, *, system=None):
+            if system == remembered_module.LEARN_SYSTEM:
+                calls.append(("learn", provider.kind, messages[-1].content))
+                yield json.dumps({"memories": learned}, ensure_ascii=False)
+            else:
+                calls.append(("chat", provider.kind, messages[-1].content))
+                yield (replies or ["ส้มตำอร่อยเลยค่ะ"]).pop(0)
+
+        patcher = patch.object(ChatProvider, "stream", stream)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def say_and_wait(self, window, text, *, learn=True):
+        window.input.setPlainText(text)
+        self.assertTrue(window.send())
+        until(lambda: window.worker is None)
+        if learn:
+            until(lambda: window.learning is None)
+
+    def test_fairy_learns_from_the_chat_tells_the_user_and_the_user_can_take_it_back(self):
+        self.chat_model()
+        window = self.window()
+        calls = self.learning_model(
+            [
+                {"text": "ชอบกินส้มตำปูปลาร้า", "category": "likes", "importance": 4},
+                {"text": "ป่วยเป็นโรคภูมิแพ้", "category": "health"},  # Never learned on its own
+            ]
+        )
+        self.say_and_wait(window, "ฉันชอบกินส้มตำปูปลาร้ามากเลย")
+        self.assertEqual([c[0] for c in calls], ["chat", "learn"])
+        self.assertEqual(calls[1][1], "memory")  # Counted under its own usage kind
+        self.assertIn("ฉันชอบกินส้มตำปูปลาร้ามากเลย", calls[1][2])
+        self.assertIn("ส้มตำอร่อยเลยค่ะ", calls[1][2])  # The reply is only context
+        (kept,) = self.store.memory_items()
+        self.assertEqual(
+            (kept.text, kept.category, kept.importance, kept.source),
+            ("ชอบกินส้มตำปูปลาร้า", "likes", 4, "auto"),
+        )
+        # Told on the island and under the reply, with a way to take it back.
+        self.assertIn("ชอบกินส้มตำปูปลาร้า", window.island.notice)
+        bar = window.last_reply.memory_bar
+        notes = [w.text() for w in bar.findChildren(QLabel)]
+        self.assertTrue(any("จำไว้แล้ว" in n and "ส้มตำ" in n for n in notes))
+        undo = next(b for b in bar.findChildren(QPushButton) if b.text() == window.t("memory_undo"))
+        undo.click()
+        self.assertEqual(self.store.memory_items(), [])
+        self.assertEqual(len(window.memory_page.rows_box.parentWidget().findChildren(MemoryRow)), 0)
+
+    def test_nothing_is_learned_from_questions_when_switched_off_or_from_commands(self):
+        self.chat_model()
+        window = self.window()
+        calls = self.learning_model(
+            [{"text": "ชอบกาแฟดำ", "category": "likes"}], replies=["ก", "ข", "ค", "ง"]
+        )
+        self.say_and_wait(window, "ช่วยอธิบาย API ให้หน่อย")  # Not about the user
+        self.store.set_preference("memory_auto", "0")
+        self.say_and_wait(window, "ฉันชอบดื่มกาแฟดำทุกเช้า")  # Switched off
+        self.store.set_preference("memory_auto", "1")
+        self.store.set_preference("memory_on", "0")
+        self.say_and_wait(window, "ผมทำงานเป็นนักพัฒนาซอฟต์แวร์")  # Memory off altogether
+        self.store.set_preference("memory_on", "1")
+        self.say_and_wait(
+            window, "จำไว้ว่าฉันชอบชาเขียว", learn=False
+        )  # A command, answered by Fairy itself
+        self.assertEqual({c[0] for c in calls}, {"chat"})
+        self.assertEqual([m.text for m in self.store.memory_items()], ["ฉันชอบชาเขียว"])
+        self.assertEqual(self.store.memory_items()[0].source, "chat")
+
+    def test_what_is_already_known_is_not_remembered_again_and_is_shown_to_a_local_model(self):
+        self.chat_model()
+        self.store.add_memory("ชอบกินส้มตำปูปลาร้า", "user")
+        window = self.window()
+        calls = self.learning_model([{"text": "ชอบกินส้มตำปูปลาร้ามาก", "category": "likes"}])
+        self.say_and_wait(window, "ฉันชอบกินส้มตำปูปลาร้ามากเลย")
+        self.assertIn("- ชอบกินส้มตำปูปลาร้า", calls[1][2])  # So the model can skip it
+        self.assertEqual(len(self.store.memory_items()), 1)
+        self.assertEqual(window.island.notice, "")
+
+    def test_an_online_model_is_not_shown_the_memories_unless_that_is_allowed(self):
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        key = patch.object(self.vault, "read", return_value="test-key")
+        key.start()
+        self.addCleanup(key.stop)
+        self.store.add_memory("ชอบกาแฟดำ", "user")
+        window = self.window()
+        window.cloud_consents.add((None, online.endpoint))
+        calls = self.learning_model([])
+        with patch.object(window, "confirm", return_value=True):
+            self.say_and_wait(window, "ฉันชอบดื่มชาเย็นตอนบ่าย")
+        learn = next(c for c in calls if c[0] == "learn")
+        self.assertNotIn("Already known", learn[2])
+        self.assertIn("ฉันชอบดื่มชาเย็นตอนบ่าย", learn[2])
+
+    def test_memories_are_brought_forward_for_the_situation_and_counted_when_it_has_to_choose(self):
+        self.chat_model()
+        for number in range(40):
+            self.store.add_memory(
+                f"เรื่องทั่วไปหมายเลข {number} ที่ยาวพอสมควรสำหรับทดสอบ", "user", "other", 1
+            )
+        self.store.add_memory("เขียนโค้ดด้วย Python เป็นหลัก", "user", "tech", 3)
+        window = self.window()
+        profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny")
+        text = window.memory_context("ช่วยดูบั๊กในโปรแกรมให้หน่อย", profile)
+        self.assertIn("เขียนโค้ดด้วย Python", text)
+        used = {m.text: m.uses for m in self.store.memory_items()}
+        self.assertEqual(used["เขียนโค้ดด้วย Python เป็นหลัก"], 1)
+        # With few memories they all fit: nothing is chosen, so nothing is counted.
+        self.store.clear_memories()
+        self.store.add_memory("ชอบกาแฟ", "user")
+        window.memory_context("อะไรก็ได้", profile)
+        self.assertEqual(self.store.memory_items()[0].uses, 0)
+
+    def test_the_memory_page_has_categories_a_brain_and_the_learning_switch(self):
+        self.chat_model()
+        for text in ("ชอบกินส้มตำ", "ชอบฟังเพลงร็อก", "มีแมวชื่อมะลิ", "กำลังทำโปรเจกต์ Fairy"):
+            self.store.add_memory(text, "auto")
+        window = self.window()
+        page = window.memory_page
+        page.refresh()
+        self.assertEqual(len(page.brain.items), 4)
+        self.assertEqual(page.chips["likes"].text(), "ความชอบ 2")
+        self.assertTrue(page.chips["likes"].isVisibleTo(page))
+        self.assertFalse(page.chips["health"].isVisibleTo(page))  # No memory there
+        self.assertEqual(len(page.findChildren(MemoryRow)), 4)
+        page.chips["likes"].click()  # Only that category, in the list and in the brain
+        self.assertEqual(page.filter, {"likes"})
+        self.assertEqual(len(page.findChildren(MemoryRow)), 2)
+        self.assertEqual(page.brain.only, {"likes"})
+        page.chips["likes"].click()
+        self.assertEqual(len(page.findChildren(MemoryRow)), 4)
+        # Choosing a point says what it is and how it connects.
+        target = next(m for m in page.brain.items if "โปรเจกต์" in m.text)
+        page.brain.select(target.id)
+        self.assertFalse(page.pick.isHidden())
+        self.assertEqual(page.pick_text.text(), target.text)
+        self.assertIn("โปรเจกต์", page.pick_meta.text())
+        page.brain.select(0)
+        self.assertTrue(page.pick.isHidden())
+        # Changing a category in the list is kept.
+        row = next(r for r in page.findChildren(MemoryRow) if r.text == "ชอบกินส้มตำ")
+        row.kind.setCurrentIndex(row.kind.findData("habits"))
+        self.assertEqual(
+            next(m for m in self.store.memory_items() if m.text == "ชอบกินส้มตำ").category, "habits"
+        )
+        self.assertEqual(page.chips["habits"].text(), "นิสัยและกิจวัตร 1")
+        # The learning switch is saved.
+        self.assertTrue(page.auto.isChecked())
+        page.auto.setChecked(False)
+        self.assertEqual(self.store.preference("memory_auto"), "0")
 
     def chat_model(self):
         self.store.save_settings(

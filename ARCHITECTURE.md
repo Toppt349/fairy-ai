@@ -47,6 +47,8 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 ## Translating the screen
 
+`memory.py` also holds the categories, `classify`, the first filter `worth_learning`, the learning prompt, `parse_learned`, `accept` and `recall`; `Storage.memory_items` returns `Memory` rows (the table gained `category`, `importance`, `uses`, `last_used`). `MainWindow.learn_from_turn` runs one extra `RequestWorker` after an ordinary reply, `memory_learned` stores what `accept` allows and `show_memory_note` announces it. `memory_graph.py` (pure) computes the links and each memory's fixed place in the brain; `brain_view.BrainView` draws it in 3D with QPainter and the Memory page hosts it.
+
 `companion.py` holds the pure rules (`blocked`, `directive`, `clean_remark`, interval helpers) and the `Companion` runner: a single-shot `QTimer`, the same hide-windows-and-grab sequence as the screen look, one `RequestWorker` that streams a short remark from a `ChatProvider` labelled "companion", and `MainWindow.say_remark`, which stores it with `Storage.add_remark`, shows it on the island and speaks it. `ChatProvider._alternating` and `chat_context` keep chats that Fairy started valid for every chat template.
 
 `loader25d.py` draws the island's small 2.5D pictures (thinking, working, music) as isometric blocks from the time alone; `ActivityDots` picks one by `mode`. `media_session.MediaWatcher` polls Windows' media session in a thread and `MainWindow.track_changed` hands the track to the island, which shows the music only when nothing of Fairy's own is going on.
