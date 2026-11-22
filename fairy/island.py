@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop_control as control
+from . import loader25d
 from .appearance import stylesheet
 from .attachments import chip_text
 from .core import FairyError
@@ -231,28 +232,41 @@ class ReplyBrowser(QTextBrowser):
 
 
 class ActivityDots(QWidget):
+    """The header's small moving picture: Fairy thinking, Fairy working, music playing, or the mic level.
+
+    The first three are 2.5D isometric blocks (`loader25d`); the microphone shows four level bars.
+    """
+
+    WIDTH, HEIGHT = 44, 30
+
     def __init__(self, island):
         super().__init__(island)
         self.island = island
-        self.setFixedSize(36, 24)
+        self.setFixedSize(self.WIDTH, self.HEIGHT)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.step = 0
         self.level = 0.0
-        self.thinking = False
+        self.mode = None  # "thinking", "working", "music" or None
+        self.playing = True  # For "music": the pillars dance, or rest when it is paused
         self.clock = QElapsedTimer()
-        self.timer = QTimer(self, interval=85)
+        self.timer = QTimer(self, interval=34)
         self.timer.timeout.connect(self.advance)
         self.hide()
 
+    @property
+    def thinking(self):
+        return self.mode == "thinking"
+
     def advance(self):
-        self.step = (self.step + 1) % 12
+        self.step += 1
         self.update()
 
-    def sync(self, active, *, thinking):
-        if self.thinking != thinking:
-            self.thinking = thinking
+    def sync(self, active, *, thinking=False, mode=None):
+        """`mode` names the picture; with only `thinking` given, busy work shows as "working"."""
+        mode = mode or ("thinking" if thinking else "working")
+        if self.mode != mode:
+            self.mode = mode
             self.step = 0
-            self.timer.setInterval(34 if thinking else 85)
             self.clock.start()
         self.setVisible(active)
         if self.isVisible() and self.island.main.motion_enabled:
@@ -264,6 +278,12 @@ class ActivityDots(QWidget):
             self.step = 0
         self.update()
 
+    def seconds(self):
+        """Animation time; a calm fixed moment while motion is off."""
+        if self.timer.isActive():
+            return self.clock.elapsed() / 1000
+        return {"thinking": 0.4, "working": 0.3, "music": 0.8}.get(self.mode, 0.0)
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -272,15 +292,14 @@ class ActivityDots(QWidget):
         if voice is not None and voice.state == "listening" and not self.island.main.worker:
             self.paint_level(painter)
             return
-        if self.thinking:
-            self.paint_thought(painter)
-            return
-        for index in range(3):
-            distance = (self.step - index * 4) % 12
-            ink = QColor(self.island.main.colors.accent)
-            ink.setAlpha(90 + 24 * max(0, 6 - min(distance, 12 - distance)))
-            painter.setBrush(ink)
-            painter.drawEllipse(QRectF(8 + index * 7, 10, 4, 4))
+        rect = QRectF(0, 0, self.WIDTH, self.HEIGHT)
+        colors = self.island.main.colors
+        if self.mode == "music":
+            loader25d.paint_music(painter, rect, self.seconds(), colors, self.playing)
+        elif self.mode == "thinking":
+            loader25d.paint_thinking(painter, rect, self.seconds(), colors)
+        else:
+            loader25d.paint_working(painter, rect, self.seconds(), colors)
 
     def paint_level(self, painter):
         """Four bars that follow the real microphone level, so the user sees Fairy hearing them."""
@@ -291,47 +310,7 @@ class ActivityDots(QWidget):
             ink = QColor(self.island.main.colors.accent)
             ink.setAlpha(150 + round(90 * min(1.0, self.level * 2)))
             painter.setBrush(ink)
-            painter.drawRoundedRect(QRectF(6 + index * 7, 12 - height / 2, 4, height), 2, 2)
-
-    def paint_thought(self, painter):
-        colors = self.island.main.colors
-        phase = self.clock.elapsed() / 1850 * tau if self.timer.isActive() else 0.25 * tau
-        orbit = QRectF(4, 6, 28, 12)
-        rim = QColor(colors.accent)
-        rim.setAlpha(82)
-        fill = QColor(colors.violet)
-        fill.setAlpha(24)
-        painter.setPen(QPen(rim, 1))
-        painter.setBrush(fill)
-        painter.drawEllipse(orbit)
-        painter.setPen(Qt.PenStyle.NoPen)
-
-        for index, tone in enumerate((colors.accent, colors.violet)):
-            angle = phase + index * tau / 2
-            depth = (1 + sin(angle)) / 2
-            ink = QColor(tone)
-            ink.setAlpha(round(130 + 100 * depth))
-            radius = 1.4 + 0.85 * depth
-            x = orbit.center().x() + 14 * cos(angle)
-            y = orbit.center().y() + 6 * sin(angle)
-            painter.setBrush(ink)
-            painter.drawRoundedRect(QRectF(x - radius, y - radius, 2 * radius, 2 * radius), 1, 1)
-
-        spark = QColor(colors.accent)
-        spark.setAlpha(round(188 + 45 * cos(phase)))
-        painter.setBrush(spark)
-        y = 12 + 1.4 * sin(phase)
-        path = QPainterPath()
-        path.moveTo(18, y - 4)
-        path.lineTo(19.25, y - 1.25)
-        path.lineTo(22, y)
-        path.lineTo(19.25, y + 1.25)
-        path.lineTo(18, y + 4)
-        path.lineTo(16.75, y + 1.25)
-        path.lineTo(14, y)
-        path.lineTo(16.75, y - 1.25)
-        path.closeSubpath()
-        painter.drawPath(path)
+            painter.drawRoundedRect(QRectF(10 + index * 7, 15 - height / 2, 4, height), 2, 2)
 
 
 class FairyIsland(QWidget):
@@ -653,6 +632,14 @@ class FairyIsland(QWidget):
             self.settle_motion()
         status = t("island_thinking" if self.state == "waiting" else self.state)
         voice = getattr(self.main, "voice", None)
+        busy = (
+            self.state
+            in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
+            or self.state.startswith("desktop_")
+            or (voice is not None and voice.state in ("listening", "transcribing"))
+        )
+        track = self.main.playing_track()
+        music = track is not None and not busy and not self.main.worker
         if (
             voice
             and voice.state in ("speaking", "listening", "transcribing")
@@ -665,6 +652,8 @@ class FairyIsland(QWidget):
                 status = t("mic_countdown", seconds=left)
             elif voice.state == "armed" and self.state == "idle":
                 status = t("mic_armed")
+        if music and self.state in ("idle", "complete") and not self.live:
+            status = "♪ " + track.line()
         if self.main.worker and self.live:
             done, total = self.step
             # The count comes first so a long step name is the part that gets shortened.
@@ -678,14 +667,12 @@ class FairyIsland(QWidget):
             self.mic_tick.start()
         else:
             self.mic_tick.stop()
-        shows_more = (self.main.worker and self.live) or self.attention or self.notice
+        shows_song = music and self.state in ("idle", "complete") and not self.live
+        shows_more = (self.main.worker and self.live) or self.attention or self.notice or shows_song
         self.set_wide(LIVE_EXTRA if shows_more else 0)
         self.activity_dots.sync(
-            self.state
-            in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
-            or self.state.startswith("desktop_")
-            or (voice is not None and voice.state in ("listening", "transcribing")),
-            thinking=self.state == "waiting",
+            busy or music,
+            mode="music" if music else ("thinking" if self.state == "waiting" else "working"),
         )
         self.summary.setText(
             self.summary.fontMetrics().elidedText(
@@ -694,8 +681,8 @@ class FairyIsland(QWidget):
                 max(
                     40,
                     self.summary.width()
-                    + int(self.wide.target)
-                    - (92 if self.summary.property("centered") else 76),
+                    + int((self.wide.target - self.wide.value) * (1 - self.phase))
+                    - (100 if self.summary.property("centered") else 84),
                 ),
             )
         )
@@ -1462,7 +1449,7 @@ class FairyIsland(QWidget):
             chip.move(left + width - 50 - 6 - (QUICK_ICON + 4) * (step + 1) + 4, 13)
             chip.setVisible(header_open and self.expanded)
         dots_x = width - 50 - 6 - (QUICK_ICON + 4) * 3 - self.activity_dots.width() - 2
-        self.activity_dots.move(left + (dots_x if header_open else width - 44), 11)
+        self.activity_dots.move(left + (dots_x if header_open else width - 52), 8)
         self.eye.move(left + 12, 4 + round(5 * phase))
         size = round(2 * r2)
         self.bud_button.setGeometry(

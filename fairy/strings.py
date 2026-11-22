@@ -332,6 +332,10 @@ STRINGS = {
     "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
     "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
+    "music_island": (
+        "แสดงแอนิเมชันและชื่อเพลงบน Island ตอนกำลังเล่นเพลง (อ่านชื่อเพลงจาก Windows เท่านั้น ไม่อัดเสียง)",
+        "Show an animation and the song title on the island while music plays (reads the title from Windows only; no audio is recorded)",
+    ),
     "screen_auto": (
         "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
         "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",

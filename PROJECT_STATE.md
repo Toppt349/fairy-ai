@@ -2,6 +2,17 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## 2.5D loading animations and music on the Dynamic Island (2026-11-22, Claude Code)
+
+The user asked for a new, beautiful 2.5D look for "thinking" and "working", and an animation while music plays in Spotify, YouTube or other apps. Answers given: install the Windows media package; GitHub examples may be used.
+
+- **`fairy/loader25d.py`** draws isometric blocks with QPainter (lit top, lighter left side, darker right side, a soft shadow that shrinks as a block rises): **thinking** is three blocks that rise and fall in a wave; **working** (streaming, web search, screen control) is a 2 by 2 floor whose blocks lift in turn around the square; **music** is five pillars dancing, resting low and still when the music is paused. The picture is a pure function of time, loops without a jump, and is a fixed calm frame when reduced motion is on. The header slot grew from 36x24 to 44x30; the microphone's four level bars are unchanged.
+- **Music** (`fairy/media_session.py`): every 2 seconds a background thread asks Windows (System Media Transport Controls, the same source as the volume pop-up) for the title, artist, app and playing/paused. A playing track wins over paused ones. The island shows the pillars and "♪ Title — Artist" in a slightly wider pill while idle; Fairy's own work (thinking, working, listening) takes the place of the music and it comes back afterwards. Nothing is recorded and nothing is sent; a switch in Settings, Island ("แสดงแอนิเมชันและชื่อเพลงบน Island…", on by default) stops the reading.
+- **Installed with the user's permission:** `winrt-Windows.Media.Control` (MIT, the same PyWinRT project as the OCR parts), the optional extra `pip install -e .[music]`.
+- Fixed on the way: the text on the pill was cut to a width that counted the widening twice when the pill was already wide; it now counts it once, so a long Thai title ends with "…" before it reaches the eye or the animation.
+- **Verified.** `tests/test_music.py` (12 tests: every picture draws inside its box in both themes, same time same picture, loops, lit top and darker sides, paused music is still, track and app names, which track wins, the watcher announces only changes and survives a failure, the real Windows call returns a track or nothing) and two window tests (the island's mode, text, visibility and timer through music, pause, thinking, working, reduced motion and the setting off; the Settings switch starts and stops the reading). Frames were drawn and looked at in both themes, and the real island was captured with the thinking, working and music states (also with a long Thai title).
+- **Not verified.** Music was checked only against this PC's real Windows API (a paused Chrome tab was listed) and scripted readings; no Spotify or YouTube was playing while testing, so the playing state with a real app is unchecked. The dancing is not driven by the real sound (it is a lively pattern while the player says "playing"). Album art and play/pause buttons were not built. The look on the user's own screen, at 150% scaling and with Narrator, is unchecked.
+
 ## Charts, flow diagrams and call-out boxes in replies (2026-11-22, Claude Code)
 
 The user asked for graphs and "other things" that suit the situation, in the chat that already looks like ChatGPT.

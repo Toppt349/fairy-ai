@@ -22,6 +22,8 @@ translate = [
     "winrt-Windows.Graphics.Imaging>=4!10,<5!0",
     "winrt-Windows.Globalization>=4!10,<5!0",
 ]
+# Showing what music is playing on the island
+music = ["winrt-Windows.Media.Control>=4!10,<5!0"]
 files = ["pypdf>=5,<7"]
 dev = ["ruff>=0.15,<0.16"]
 

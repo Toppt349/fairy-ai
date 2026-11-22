@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — 2.5D loading animations and music on the island
+
+- Thinking and working now show small 2.5D isometric blocks on the Dynamic Island instead of dots. When Spotify, YouTube in a browser or another player is playing, the island shows dancing pillars and the song title; it goes still when the music pauses. A switch in Settings turns the music part off. Only the title is read from Windows; no sound is recorded.
+
 ## 2026-11-22 — charts, flow diagrams and call-out boxes
 
 - Ask Fairy for a graph ("ทำกราฟยอดขาย…") and it can draw a bar, line, area, pie or donut chart right in the reply, in the colours of your theme, and a flow diagram for steps. Tips and warnings appear as coloured boxes. Copying the message gives the chart's numbers as text. Everything is drawn on your PC; no new package.

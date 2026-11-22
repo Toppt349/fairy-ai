@@ -86,6 +86,7 @@ class DesktopTests(unittest.TestCase):
         self.store = Storage(self.db)
         self.store.set_preference("reply_sound", "0")
         self.store.set_preference("wake_sound", "0")  # Tests must stay silent
+        self.store.set_preference("music_island", "0")  # Do not read what the PC is playing
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
 
@@ -2323,6 +2324,62 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(reply.document().find("￼").isNull())
         self.assertNotIn('"type"', reply.toPlainText())
         self.assertIn("ชื่อ", reply.toPlainText().replace("​", ""))
+
+    def test_the_island_shows_music_with_its_own_animation_and_goes_quiet_when_paused_or_off(self):
+        from fairy.media_session import Track
+
+        window = self.window()
+        island = window.island
+        dots = island.activity_dots
+        ready = island.summary.text()
+        window.music_on = True
+        window.track_changed(Track("Spotify", "Blinding Lights", "The Weeknd", True))
+        self.assertEqual(dots.mode, "music")
+        self.assertTrue(dots.isVisible())
+        self.assertTrue(dots.timer.isActive())
+        self.assertIn("♪ Blinding Lights", island.summary.text())
+        first = dots.grab().toImage()
+        until(lambda: dots.grab().toImage() != first)  # The pillars move
+        window.track_changed(Track("Spotify", "Blinding Lights", "The Weeknd", False))
+        self.assertFalse(dots.isVisible())  # Paused: nothing moves
+        self.assertEqual(island.summary.text(), ready)
+        window.track_changed(Track("Chrome", "วิดีโอ", "", True))
+        island.set_state("waiting")  # Fairy's own work takes the place of the music
+        self.assertEqual(dots.mode, "thinking")
+        self.assertEqual(island.summary.text(), window.t("island_thinking"))
+        island.set_state("streaming")
+        self.assertEqual(dots.mode, "working")
+        island.set_state("idle")
+        self.assertEqual(dots.mode, "music")
+        window.motion_enabled = False
+        island.sync()
+        self.assertFalse(dots.timer.isActive())  # Reduced motion: a still picture
+        self.assertTrue(dots.isVisible())
+        window.motion_enabled = True
+        self.store.set_preference("music_island", "0")
+        window.update_media()
+        island.sync()
+        self.assertIsNone(window.playing_track())
+        self.assertFalse(dots.isVisible())
+        self.assertEqual(island.summary.text(), ready)
+
+    def test_the_music_switch_is_in_settings_and_starts_and_stops_the_reading(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertFalse(dialog.music_island.isChecked())  # The tests turn it off
+        dialog.music_island.setChecked(True)
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("music_island"), "1")
+        with (
+            patch.object(window.media, "start") as start,
+            patch.object(window.media, "stop") as stop,
+        ):
+            window.update_media()
+            start.assert_called_once()
+            self.store.set_preference("music_island", "0")
+            window.update_media()
+            stop.assert_called_once()
 
     def chat_model(self):
         self.store.save_settings(

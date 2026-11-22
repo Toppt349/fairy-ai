@@ -283,6 +283,9 @@ class Settings(QDialog):
         self.pin = Toggle(t("pin"))
         self.pin.setChecked(store.preference("pin", "1") == "1")
         form.addRow(self.pin)
+        self.music_island = Toggle(t("music_island"))
+        self.music_island.setChecked(store.preference("music_island", "1") == "1")
+        form.addRow(self.music_island)
         self.magnet_open = Toggle(t("island_drop_magnet"))
         self.magnet_open.setChecked(store.preference("island_magnet", "1") == "1")
         form.addRow(self.magnet_open)
@@ -541,6 +544,7 @@ class Settings(QDialog):
                 ("island_scale", self.island_size.value()),
                 ("hide_full", int(self.full.isChecked())),
                 ("island_magnet", int(self.magnet_open.isChecked())),
+                ("music_island", int(self.music_island.isChecked())),
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),
                 ("show_sources", int(self.show_sources.isChecked())),

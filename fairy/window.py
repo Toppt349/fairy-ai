@@ -82,6 +82,7 @@ from .icons import icon
 from .island import FairyIsland
 from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
+from .media_session import MediaWatcher
 from .memory_page import MemoryPage
 from .model_browser import ModelBrowser
 from .persona import DRAWINGS, clock_note, wants_drawing
@@ -161,6 +162,10 @@ class MainWindow(QWidget):
         self.resize(min(1120, available.width()), min(730, available.height()))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowIcon(QIcon(eye_image()))
+        self.music_on = False
+        self.track = None  # What Windows says is playing (a media_session.Track) or None
+        self.media = MediaWatcher(self)
+        self.media.changed.connect(self.track_changed)
         self.load_preferences()
         self.island = FairyIsland(self)
         self.setAcceptDrops(True)
@@ -209,6 +214,26 @@ class MainWindow(QWidget):
         provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
         self.profile = self.store.profile(provider)
         self.setStyleSheet(stylesheet(self.colors))
+        self.update_media()
+
+    def update_media(self) -> None:
+        """Start or stop reading what is playing, following the setting (read once, not on every paint)."""
+        self.music_on = self.store.preference("music_island", "1") == "1"
+        if self.music_on:
+            self.media.start()
+        else:
+            self.media.stop()
+            self.track = None
+
+    def playing_track(self):
+        """The track to show on the island: only while the setting is on and it is really playing."""
+        track = self.track
+        return track if self.music_on and track is not None and track.playing else None
+
+    def track_changed(self, track) -> None:
+        self.track = track
+        if hasattr(self, "island"):
+            self.island.sync()
 
     def build(self) -> None:
         self.icon_roles = []
@@ -2165,6 +2190,7 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        self.media.stop()
         self.stop_key.unregister()
         self.screen_key.unregister()
         self.close_translation()
