@@ -1,8 +1,10 @@
-"""The MediaPipe model files: where they are kept, and downloading them (only when the user has said yes).
+"""The model files: where they are kept, and downloading them (only when the user has said yes).
 
-Only the four official files below can be fetched, only from Google's MediaPipe model storage, and a download is
-written to a temporary name and renamed once its size matches the server's, so a half file never looks complete.
-The licence of each model card on Hugging Face (litert-community) is Apache-2.0, as read from the card's metadata.
+Only the official files below can be fetched: the four MediaPipe files from Google's MediaPipe model storage, and the
+YOLOX object detector from the YOLOX project's GitHub release. A download is written to a temporary name and renamed once
+its size matches the server's (and, where a checksum is pinned, once the checksum matches), so a half or altered file never
+looks complete. The licence of each MediaPipe model card on Hugging Face (litert-community) is Apache-2.0, as read from
+the card's metadata; YOLOX is Apache-2.0 per its GitHub repository's licence.
 """
 
 import hashlib
@@ -10,11 +12,22 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 BASE = "https://storage.googleapis.com/mediapipe-models/"
 HOST = "storage.googleapis.com"
 CHUNK = 64 * 1024
 LICENCE = "Apache-2.0 (ตามการ์ดโมเดลของ Google บน Hugging Face)"
+YOLOX_URL = (
+    "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx"
+)
+# Where a download may start and where GitHub's release storage may send it on to; nothing else is accepted.
+ALLOWED_HOSTS = {
+    "storage.googleapis.com",
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "objects.githubusercontent.com",
+}
 
 
 @dataclass(frozen=True)
@@ -24,6 +37,10 @@ class ModelFile:
     path: str  # Under BASE
     megabytes: float
     use: str  # What it is for, in Thai
+    url: str = ""  # A full address, when it is not under BASE
+    sha256: str = ""  # Pinned checksum, when known
+    origin: str = "storage.googleapis.com/mediapipe-models/"
+    licence: str = LICENCE
 
 
 MODELS = {
@@ -55,6 +72,17 @@ MODELS = {
         3.8,
         "จุดบนใบหน้า (ไม่ระบุตัวตน)",
     ),
+    "objects": ModelFile(
+        "objects",
+        "yolox_tiny.onnx",
+        "",
+        19.3,
+        "ตรวจจับวัตถุรอบตัว 80 ชนิด (YOLOX-Tiny)",
+        YOLOX_URL,
+        "427cc366d34e27ff7a03e2899b5e3671425c262ea2291f88bb942bc1cc70b0f7",
+        "github.com/Megvii-BaseDetection/YOLOX (ไฟล์ release 0.1.1rc0)",
+        "Apache-2.0 (ตามสัญญาอนุญาตของที่เก็บ YOLOX บน GitHub)",
+    ),
 }
 
 
@@ -80,8 +108,8 @@ class ModelStore:
     def download(self, key: str, progress: Callable[[int, int], None] | None = None) -> Path:
         """Fetch one official file. Raises OSError on any failure (and leaves no partial file behind)."""
         model = MODELS[key]
-        url = BASE + model.path
-        if not url.startswith("https://" + HOST + "/"):
+        url = model.url or BASE + model.path
+        if urlsplit(url).scheme != "https" or urlsplit(url).hostname not in ALLOWED_HOSTS:
             raise OSError("not an allowed source")
         self.folder.mkdir(parents=True, exist_ok=True)
         target = self.path(key)
@@ -90,6 +118,9 @@ class ModelStore:
         digest = hashlib.sha256()
         try:
             with self.opener(request, timeout=60) as response, temporary.open("wb") as out:
+                landed = getattr(response, "geturl", lambda: url)()  # Where redirects ended up
+                if urlsplit(landed).hostname not in ALLOWED_HOSTS:
+                    raise OSError("redirected to a source that is not allowed")
                 expected = int(response.headers.get("Content-Length", 0) or 0)
                 done = 0
                 while chunk := response.read(CHUNK):
@@ -102,6 +133,8 @@ class ModelStore:
                 raise OSError(f"incomplete download ({done} of {expected} bytes)")
             if done < 1_000_000:
                 raise OSError("the file is too small to be a model")
+            if model.sha256 and digest.hexdigest() != model.sha256:
+                raise OSError("the file does not match its checksum")
             temporary.replace(target)
         except (OSError, ValueError):
             temporary.unlink(missing_ok=True)

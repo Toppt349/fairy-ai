@@ -26,11 +26,22 @@ from .geometry import (
 )
 from .gestures import GestureFilter, PoseFilter, WaveDetector, arms_raised
 from .models import MODELS, ModelStore
+from .objects import ObjectDetector, ObjectTracker, held_by_hands
 from .trackers import FaceTracker, HandTracker, ModelMissing, PoseTracker
 
-LAYERS = ("hands", "pose", "face")
-LAYER_NAMES = {"hands": "มือและท่าทาง", "pose": "โครงร่างตัว", "face": "จุดบนใบหน้า"}
-LAYER_MODELS = {"hands": ("gestures",), "pose": ("pose",), "face": ("face",)}
+LAYERS = ("hands", "pose", "face", "objects")
+LAYER_NAMES = {
+    "hands": "มือและท่าทาง",
+    "pose": "โครงร่างตัว",
+    "face": "จุดบนใบหน้า",
+    "objects": "วัตถุรอบตัว",
+}
+LAYER_MODELS = {
+    "hands": ("gestures",),
+    "pose": ("pose",),
+    "face": ("face",),
+    "objects": ("objects",),
+}
 
 
 @dataclass(frozen=True)
@@ -90,6 +101,12 @@ class Analysis:
     hands: list = field(default_factory=list)
     pose: PoseInfo | None = None
     face: FaceInfo | None = None
+    objects: list = field(
+        default_factory=list
+    )  # ObjectInfo of the things followed for a few pictures
+    holding: list = field(
+        default_factory=list
+    )  # [(ObjectInfo, hand label)] lying over a hand's place
     latency: dict = field(default_factory=dict)  # Milliseconds per layer, measured
     events: list = field(default_factory=list)  # Gestures that just became deliberate
     problems: dict = field(default_factory=dict)  # layer -> code
@@ -112,6 +129,8 @@ def default_factory(store: ModelStore) -> Callable:
             )
         if layer == "pose":
             return PoseTracker(store, confidence=settings.confidence)
+        if layer == "objects":
+            return ObjectDetector(store, confidence=max(0.4, settings.confidence))
         return FaceTracker(store, confidence=settings.confidence)
 
     return make
@@ -130,6 +149,7 @@ class Analyzer:
         self.previous: dict[str, tuple] = {}
         self.gesture_filter = GestureFilter()
         self.pose_filter = PoseFilter()
+        self.object_tracker = ObjectTracker()
 
     # -- layers ----------------------------------------------------------------------------------
 
@@ -168,6 +188,8 @@ class Analyzer:
             self.smoothers.clear()
             self.previous.clear()
             self.gesture_filter = GestureFilter()
+        if layer == "objects":
+            self.object_tracker.reset()
 
     def close(self) -> None:
         for layer in list(self.trackers):
@@ -194,14 +216,22 @@ class Analyzer:
                     self.read_hands(result, tracker.detect(rgb, self.last_ms), now)
                 elif layer == "pose":
                     self.read_pose(result, tracker.detect(rgb, self.last_ms))
+                elif layer == "objects":
+                    self.read_objects(result, tracker.detect(rgb, self.last_ms), now)
                 else:
                     self.read_face(result, tracker.detect(rgb, self.last_ms))
             except Exception as error:
                 self.problems[layer] = f"error:{type(error).__name__}"
                 self.close_layer(layer)
             result.latency[layer] = round((time.perf_counter() - started) * 1000, 1)
+        if result.objects and result.hands:
+            result.holding = held_by_hands(result.objects, result.hands)
         result.problems = dict(self.problems)
         return result
+
+    def read_objects(self, result: Analysis, raw_objects, now: float) -> None:
+        result.objects, events = self.object_tracker.update(raw_objects, now)
+        result.events.extend(events)
 
     def read_hands(self, result: Analysis, raw_hands, now: float) -> None:
         seen: dict[str, tuple] = {}

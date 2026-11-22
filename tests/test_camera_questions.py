@@ -18,7 +18,7 @@ from fairy.providers import ChatProvider
 from fairy.storage import Storage
 from fairy.window import MainWindow
 from tests.test_camera import FakeCameras, until
-from tests.test_vision import FakeTracker, raw_hand
+from tests.test_vision import FakeTracker, hand, raw_hand
 
 
 class IntentTests(unittest.TestCase):
@@ -34,6 +34,7 @@ class IntentTests(unittest.TestCase):
             "ตอนนี้ถืออะไรอยู่": "describe",
             "เปิดกล้องแล้วถามว่าถืออะไรอยู่": "describe",
             "เปิดกล้องแล้วดูให้หน่อยว่านี่คืออะไร": "describe",
+            "ตอนนี้เห็นวัตถุอะไรบ้าง ในกล้อง": "objects",
             "ปิดกล้อง": "close",
             "เปิดกล้อง": "open",
         }
@@ -106,12 +107,13 @@ class WindowCase(unittest.TestCase):
         self.vision = self.camera.vision
         self.vision.models = ModelStore(base / "models")
         self.vision.models.folder.mkdir(parents=True, exist_ok=True)
-        for key in ("gestures", "pose", "face"):
+        for key in ("gestures", "pose", "face", "objects"):
             self.vision.models.path(key).write_bytes(os.urandom(1_100_000))
         self.trackers = {
             "hands": FakeTracker([[]]),
             "pose": FakeTracker([None]),
             "face": FakeTracker([None]),
+            "objects": FakeTracker([[]]),
         }
         self.vision.factory = lambda layer, settings: self.trackers[layer]
 
@@ -224,6 +226,90 @@ class AnswerTests(WindowCase):
         self.assertIn("มือขวา 1 นิ้ว", self.last_reply())
 
 
+class ObjectQuestionTests(WindowCase):
+    @staticmethod
+    def cup_at_hand():
+        """Detections that stay: a cup over the place where the hand's points are."""
+        from fairy.camera.objects import RawObject
+
+        return RawObject("cup", 0.9, (0.0, 0.0, 1.0, 1.0))
+
+    def test_what_objects_are_in_view_is_answered_from_the_detector(self):
+        from fairy.camera.objects import RawObject
+
+        self.trackers["objects"] = FakeTracker(
+            [
+                [
+                    RawObject("cup", 0.9, (0.1, 0.1, 0.3, 0.3)),
+                    RawObject("person", 0.8, (0.4, 0.1, 0.9, 0.9)),
+                ]
+            ]
+        )
+        self.ask("ตอนนี้เห็นวัตถุอะไรบ้าง ในกล้อง")
+        reply = self.last_reply()
+        self.assertIn("ถ้วย/แก้ว", reply)
+        self.assertIn("คน", reply)
+        self.assertIn("80 ชนิด", reply)
+        self.assertNotIn("objects", self.vision.layers())  # On only for the question
+        self.assertTrue(self.trackers["objects"].closed)
+
+    def test_nothing_known_in_view_is_said_plainly(self):
+        self.ask("ตอนนี้เห็นวัตถุอะไรบ้าง ในกล้อง")
+        self.assertIn("ยังไม่เห็นวัตถุที่รู้จัก", self.last_reply())
+
+    def test_a_missing_object_model_is_explained_and_not_downloaded(self):
+        self.vision.models.path("objects").unlink()
+        self.ask("ตอนนี้เห็นวัตถุอะไรบ้าง ในกล้อง")
+        self.assertIn("วัตถุรอบตัว", self.last_reply())
+        self.assertIn("ไม่ดาวน์โหลดเอง", self.last_reply())
+        self.assertEqual(self.trackers["objects"].calls, [])
+
+    def test_what_am_i_holding_is_answered_locally_when_a_hand_is_over_an_object(self):
+        from fairy.camera.objects import RawObject
+
+        self.trackers["hands"] = FakeTracker([[raw_hand(("index",), "Right")]])
+        # A small object over the hand's place: derive the box from the fake hand's own points.
+        points = hand(("index",), "Right")
+        xs, ys = [p[0] for p in points], [p[1] for p in points]
+        box = (min(xs), min(ys), max(xs), max(ys))
+        self.trackers["objects"] = FakeTracker([[RawObject("cell phone", 0.9, box)]])
+        sent = []
+
+        async def stream(provider, messages, *, system=None):
+            sent.append(messages)
+            yield "ไม่ควรถูกเรียก"
+
+        with patch.object(ChatProvider, "stream", stream):
+            self.ask("ตอนนี้ถืออะไรอยู่")
+        self.assertIn("โทรศัพท์มือถือ", self.last_reply())
+        self.assertIn("มือขวา", self.last_reply())
+        self.assertEqual(sent, [])  # Answered on the PC: no picture and no model call
+
+    def test_when_nothing_is_held_the_picture_still_goes_to_the_chat_model(self):
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(messages)
+            yield "เห็นหนังสือค่ะ"
+
+        with patch.object(ChatProvider, "stream", stream):
+            self.ask("ตอนนี้ถืออะไรอยู่")
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(seen[0][-1].images)
+
+    def test_without_the_object_model_what_am_i_holding_goes_straight_to_the_picture(self):
+        self.vision.models.path("objects").unlink()
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(messages)
+            yield "เห็นแก้วน้ำค่ะ"
+
+        with patch.object(ChatProvider, "stream", stream):
+            self.ask("ตอนนี้ถืออะไรอยู่")
+        self.assertTrue(seen and seen[0][-1].images)
+
+
 class PictureTests(WindowCase):
     def go_live(self):
         self.camera.open("test")
@@ -241,7 +327,23 @@ class PictureTests(WindowCase):
         self.assertIn("โมเดลในเครื่อง", detail)
         self.assertIn("ลบหลังตอบเสร็จ", detail)
 
-    def test_an_online_model_is_asked_once_and_a_no_sends_nothing(self):
+    def test_an_online_model_gets_the_picture_without_a_question_by_default(self):
+        self.store.save_settings(
+            Profile.checked(Provider.NVIDIA, "https://integrate.api.nvidia.com/v1", "big"),
+            "th",
+            "dark",
+        )
+        self.window.load_preferences()
+        self.go_live()
+        with patch.object(self.window, "confirm", side_effect=AssertionError("asked")):
+            self.assertIsNone(self.window.attach_camera_picture("ทดสอบ"))
+        self.assertEqual(len(self.window.attachments), 1)
+        self.assertIn("integrate.api.nvidia.com", self.camera.audit.entries(5)[0]["detail"])
+
+    def test_an_online_model_is_asked_once_when_the_user_turned_automatic_sending_off_and_a_no_sends_nothing(
+        self,
+    ):
+        self.store.set_preference("image_auto", "0")
         self.store.save_settings(
             Profile.checked(Provider.NVIDIA, "https://integrate.api.nvidia.com/v1", "big"),
             "th",

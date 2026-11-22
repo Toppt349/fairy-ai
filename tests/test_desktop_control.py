@@ -648,7 +648,9 @@ class ControlIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await ChatWorker.control_intent(broken, "เปิดเพลง"))
 
     def test_long_or_plain_messages_are_not_sent_for_a_decision(self):
-        self.assertIsNone(command("ช่วยดูโค้ดนี้ให้หน่อย " + "x" * 400, []))
+        self.assertIsNone(
+            command("ช่วยดูโค้ดนี้ให้หน่อย " + "x" * 1000, [])
+        )  # Over 900 characters: not a command
         self.assertIsNone(command("สวัสดีวันนี้เป็นอย่างไรบ้าง", []))
 
 

@@ -132,7 +132,7 @@ class Command:
 
 
 CONTROL_VERB = re.compile(
-    r"^(?:กด|คลิก|แตะ|พิมพ์|ค้นหา|ไปที่|ไป|เข้า|เปิด|ปิด|เลือก|เลื่อน|ลาก|ย่อ|ขยาย|ปรับ|เพิ่ม|ลด|เล่น|หยุด|ดู|หา|"
+    r"^(?:กด|คลิก|แตะ|พิมพ์|ค้นหา|ไปที่|ไป|เข้า|เปิด|ปิด|เลือก|เลื่อน|ลาก|ย่อ|ขยาย|ปรับ|เพิ่ม|ลด|เล่น|หยุด|ดู|หา|สร้าง|บันทึก|ข้าม|ซูม|รีเฟรช|แคป|"
     r"(?:open|go to|click|press|tap|type|search|play|pause|close|select|scroll|find|turn|set|watch|"
     r"visit|navigate|download|install)\b)\s*",
     re.I,
@@ -168,9 +168,9 @@ REQUEST_MARK = re.compile(
 )
 ACTION_WORD = re.compile(
     r"เปิด|ปิด|เล่น|ฟัง|ดู|ค้นหา|หา|ไป|เข้า|พิมพ์|กด|คลิก|เลื่อน|ปรับ|เพิ่ม|ลด|ย่อ|ขยาย|สลับ|ย้าย|ลาก|"
-    r"ดาวน์โหลด|เปลี่ยน|"
+    r"ดาวน์โหลด|เปลี่ยน|บันทึก|ข้าม|ถ่ายหน้าจอ|แคป|สร้าง|ซูม|รีเฟรช|สว่าง|มืด|"
     r"\b(?:open|play|search|find|go|click|type|close|watch|listen|download|turn|set|switch|move|"
-    r"minimize|maximize|scroll|change)\b",
+    r"minimize|maximize|scroll|change|save|skip|refresh|zoom|create)\b",
     re.I,
 )
 
@@ -181,11 +181,23 @@ def looks_like_request(text):
     It is only a cheap filter. Whether it really is such a request is decided by the chat model,
     so wording nobody listed ("อยากฟังเพลงเศร้า ๆ หน่อย") is still understood from context.
     """
-    if len(text) > 300 or QUESTION.search(text):
+    if len(text) > 900 or QUESTION.search(text):
         return False
     return bool(
         CONTROL_VERB.match(text) or (REQUEST_MARK.search(text) and ACTION_WORD.search(text))
     )
+
+
+# Short words that continue the last turn ("again", "the second one", "go on"): the model decides, with the chat as context.
+CONTINUES = re.compile(
+    r"^(?:ทำต่อ|ต่อเลย|ต่อไป|อีกที|อีกครั้ง|ลองใหม่|ลองอีก|เอาอัน|อันที่|อันนั้น|อันนี้|ถัดไป|ก่อนหน้า|ย้อนกลับ|"
+    r"ข้าม|ปิดอันนั้น|เลือกอัน|(?:do it |try )?again\b|go on\b|continue\b|next one\b|the (?:first|second|third) one\b)",
+    re.I,
+)
+
+
+def continues_control(text):
+    return len(text.strip()) <= 80 and bool(CONTINUES.match(LEAD.sub("", text.strip()).strip()))
 
 
 def agent_goal(text, apps):
@@ -447,7 +459,11 @@ def launcher():
     return str(path) if path.is_file() else None
 
 
-def model_capabilities(*, control, launch):
+CONTROL_MARK = "[[CONTROL:"
+
+
+def model_capabilities(*, control, launch, marker=False):
+    """What the chat model is told about Fairy's real tools. `marker`: the model may start screen control itself."""
     app_access = "allowed" if control or launch else "requires user permission"
     input_access = (
         "disabled in Fairy settings"
@@ -456,16 +472,41 @@ def model_capabilities(*, control, launch):
         if launcher()
         else "enabled in Fairy settings; Windows-MCP installation was not found"
     )
+    if marker:
+        act = (
+            "If the user clearly wants something DONE on this PC and Fairy has not already started it (for example "
+            "the request needs several steps, or is worded unusually, or continues the earlier turns), reply with "
+            f"exactly one line and nothing else: {CONTROL_MARK} <the complete goal in the user's own language, with "
+            "any details from earlier turns>]]. Fairy then does it step by step and reports the real result. "
+            "Never use it for questions, explanations, advice or code help."
+        )
+    elif control:
+        act = (
+            "If the user wants something done on the PC and you are answering in chat, tell them to type "
+            "«คุมจอ: <what to do>» (the current model is online, so Fairy asks that they confirm it)."
+        )
+    else:
+        act = (
+            "Screen control is turned off: if the user wants something done on the PC, tell them to turn on "
+            "«ควบคุมหน้าจอ» in Settings."
+        )
     return (
         f"Runtime desktop configuration. Opening installed apps: {app_access}. "
         f"Windows-MCP input, screen capture and inspection: {input_access}. "
-        "Fairy's app routes supported desktop commands to real tools outside this chat model. "
-        "Supported operations include opening installed apps and website shortcuts such as YouTube, identifying or capturing the screen, "
-        "switching supported windows, and verified typing in a new Notepad tab. "
-        "If the user asks about capability, describe these specific functions and limits. "
+        "FAIRY HAS REAL TOOLS, run by Fairy outside this chat model (you do not call them yourself, but they exist; "
+        "never say you have no tools or cannot control the PC): "
+        "(1) Screen control: opening or closing apps and websites, searching or playing on YouTube, clicking, typing, "
+        "scrolling, switching windows, volume and settings, as a step-by-step controller (up to 40 steps) that checks "
+        "the screen after each step and tries another way when one fails. "
+        "(2) Web search over Bing, DuckDuckGo, Wikipedia, Stack Overflow, GitHub and OpenAlex, with sources kept; "
+        "the user allows it once. "
+        "(3) Camera, after the user's permission and with a visible indicator: opening it, counting fingers, "
+        "gestures, people in view, objects in view and what the user is holding. "
+        "(4) Reading the screen: «ดูหน้าจอ» attaches a screenshot. "
+        f"{act} "
+        "If the user asks about capability, describe these functions and limits briefly. "
         "For an ambiguous desktop request, ask for the exact app or action. Never claim an action "
-        "was executed unless Fairy reports the result. Never infer that Fairy lacks tools just "
-        "because you do not directly invoke them. To check the live connection, the user can ask "
+        "was executed unless Fairy reports the result. To check the live connection, the user can ask "
         "«สถานะควบคุมหน้าจอ»."
     )
 

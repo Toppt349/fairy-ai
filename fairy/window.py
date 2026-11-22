@@ -99,7 +99,7 @@ from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .deck_model import THEMES, pick_count
 from .deck_ui import DeckWorker
-from .desktop_control import Command, model_capabilities
+from .desktop_control import Command, continues_control, model_capabilities
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
@@ -1183,10 +1183,15 @@ class MainWindow(QWidget):
             and not tolerant.teach_command(prompt)
         )
 
+    def images_sent_freely(self, profile) -> bool:
+        """True when pictures (an attached image, the screen, the camera) may go to an online model without asking.
+        The user chose this in Settings (on by default, because asking every time was not wanted)."""
+        return profile.local or self.store.preference("image_auto", "1") == "1"
+
     def look_then_send(self, prompt, quick_prompt) -> bool:
         """Take a picture of the screen, then send the message with it, so Fairy can see what is meant."""
         profile = self.profile
-        if not profile.local and profile.endpoint not in self.screen_consents:
+        if not self.images_sent_freely(profile) and profile.endpoint not in self.screen_consents:
             # The picture would leave this PC: ask once per run, and send without it if refused.
             if quick_prompt is not None:
                 self.island.open_chat()
@@ -2006,7 +2011,7 @@ class MainWindow(QWidget):
         frame = self.camera.latest_frame(max_age=1.5)
         if frame is None:
             return "ยังไม่ได้ภาพสดจากกล้องค่ะ ลองถามอีกครั้ง"
-        if not profile.local and profile.endpoint not in self.camera_consents:
+        if not self.images_sent_freely(profile) and profile.endpoint not in self.camera_consents:
             host = urlsplit(profile.endpoint).netloc
             if not self.confirm(
                 "ส่งภาพจากกล้องให้โมเดลออนไลน์",
@@ -2119,6 +2124,15 @@ class MainWindow(QWidget):
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
         plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        if (
+            plan is None
+            and forced_plan is None
+            and continues_control(prompt)
+            and self.last_turn_was_desktop()
+        ):
+            plan = Command(
+                "maybe", prompt
+            )  # "again", "the second one": the model reads it with the chat
         if (
             forced_plan is None
             and local_text is None
@@ -2329,7 +2343,15 @@ class MainWindow(QWidget):
                 only_screen = profile.endpoint in self.screen_consents and all(
                     item.temp for item in self.attachments
                 )  # Its owner already agreed to send the screen
-                if attached and not profile.local and not only_screen:
+                pictures_only = bool(self.attachments) and all(
+                    item.kind == "image" for item in self.attachments
+                )
+                if (
+                    attached
+                    and not profile.local
+                    and not only_screen
+                    and not (pictures_only and self.images_sent_freely(profile))
+                ):
                     names = ", ".join(item.name for item in self.attachments)
                     if not self.confirm(
                         self.t("attach_cloud_title"),
@@ -2374,6 +2396,14 @@ class MainWindow(QWidget):
             recent=recent,
             can_ask=self.turn_can_ask,
             code=(*code, self.t) if code else None,
+            control_marker=(
+                self.t
+                if profile is not None
+                and local is None
+                and not attached
+                and self.control_marker_allowed(profile, mode)
+                else None
+            ),
         )
         self.worker.approval.connect(self.show_approval)
         self.worker.progress.connect(self.island.set_progress)
@@ -2545,6 +2575,25 @@ class MainWindow(QWidget):
         self.memory_page.refresh()
         return t("memory_forgot", text=found[0][1])
 
+    def last_turn_was_desktop(self) -> bool:
+        """Was the user's latest earlier message a request to do something on the PC?"""
+        if self.conversation is None:
+            return False
+        users = [m for m in self.store.messages(self.conversation, limit=6) if m.role == "user"]
+        if not users:
+            return False
+        earlier = desktop_command(users[-1].content)
+        return earlier is not None and earlier.action != "maybe"
+
+    def control_marker_allowed(self, profile, mode) -> bool:
+        """May the chat model start screen control itself (with [[CONTROL: goal]])? Only when the user allowed
+        control, the screen text may go to this model, and nothing is offline."""
+        return (
+            self.store.preference("desktop_control") == "1"
+            and mode != "offline"
+            and (profile.local or profile.endpoint in self.screen_consents)
+        )
+
     def prepare_chat(self, prompt, mode, quick_prompt):
         profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
         if mode == "offline" and not profile.local:
@@ -2557,6 +2606,7 @@ class MainWindow(QWidget):
             desktop_context=model_capabilities(
                 control=self.store.preference("desktop_control") == "1",
                 launch=self.store.preference("desktop_launch") == "1",
+                marker=self.control_marker_allowed(profile, mode),
             )
             + "\n\n"
             + clock_note()

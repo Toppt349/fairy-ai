@@ -533,16 +533,18 @@ class ModelStoreTests(unittest.TestCase):
 
         return ModelStore(self.folder, opener)
 
-    def test_the_four_official_files_and_their_sizes(self):
-        self.assertEqual(set(models.MODELS), {"hands", "gestures", "pose", "face"})
-        for model in models.MODELS.values():
+    def test_the_official_files_and_their_sizes(self):
+        self.assertEqual(set(models.MODELS), {"hands", "gestures", "pose", "face", "objects"})
+        for key, model in models.MODELS.items():
+            if key == "objects":
+                continue
             self.assertTrue(
                 (models.BASE + model.path).startswith(
                     "https://storage.googleapis.com/mediapipe-models/"
                 )
             )
             self.assertTrue(model.filename.endswith(".task"))
-        self.assertEqual(models.total_megabytes(), 25.8)
+        self.assertEqual(models.total_megabytes(), 45.1)
         self.assertEqual(models.total_megabytes(["pose", "face"]), 9.6)
 
     def test_a_download_is_checked_and_kept_under_its_real_name(self):
@@ -553,9 +555,47 @@ class ModelStoreTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), data)
         self.assertEqual(seen[-1], (len(data), len(data)))
         self.assertTrue(store.has("pose"))
-        self.assertEqual(store.missing(), ["hands", "gestures", "face"])
+        self.assertEqual(store.missing(), ["hands", "gestures", "face", "objects"])
         self.assertEqual(self.requests, [models.BASE + models.MODELS["pose"].path])
         self.assertFalse(list(self.folder.glob("*.part")))
+
+    def test_the_object_model_comes_from_the_yolox_release_and_must_match_its_checksum(self):
+        import hashlib
+
+        data = os.urandom(2_000_000)
+        model = models.MODELS["objects"]
+        self.assertTrue(
+            model.url.startswith("https://github.com/Megvii-BaseDetection/YOLOX/releases/")
+        )
+        self.assertEqual(len(model.sha256), 64)
+        self.assertIn("Apache-2.0", model.licence)
+        # A file that does not match the pinned checksum is refused and nothing is kept.
+        store = self.store(data)
+        with self.assertRaises(OSError) as caught:
+            store.download("objects")
+        self.assertIn("checksum", str(caught.exception))
+        self.assertEqual(list(self.folder.glob("*")), [])
+        # The same file with its checksum pinned is accepted, and the request went to the release address.
+        pinned = models.ModelFile(
+            "objects", "yolox_tiny.onnx", "", 19.3, "x", model.url, hashlib.sha256(data).hexdigest()
+        )
+        with patch.dict(models.MODELS, {"objects": pinned}):
+            store.download("objects")
+        self.assertTrue(store.has("objects"))
+        self.assertEqual(self.requests[-1], model.url)
+
+    def test_a_redirect_to_another_host_is_refused(self):
+        class Elsewhere(Reply):
+            def geturl(self):
+                return "https://evil.example/yolox_tiny.onnx"
+
+        def opener(request, timeout=0):
+            return Elsewhere(os.urandom(2_000_000), None)
+
+        with self.assertRaises(OSError) as caught:
+            ModelStore(self.folder, opener).download("objects")
+        self.assertIn("not allowed", str(caught.exception))
+        self.assertEqual(list(self.folder.glob("*")), [])
 
     def test_a_cut_off_or_tiny_download_leaves_nothing_behind(self):
         for data, length in ((os.urandom(2_000_000), 3_000_000), (b"tiny", None)):
@@ -928,13 +968,51 @@ class VisionPageTests(WindowCase):
         self.camera.set_option("mirror", False)
         self.assertFalse(self.page.preview.grab().isNull())
 
+    def test_the_object_layer_asks_naming_the_yolox_file_its_source_and_its_licence(self):
+        self.assertIn("objects", self.page.layer_toggles)
+        with patch.object(self.window, "confirm", return_value=False) as ask:
+            self.page.layer_toggles["objects"].setChecked(True)
+        body = ask.call_args.args[1]
+        self.assertIn("yolox_tiny.onnx", body)
+        self.assertIn("github.com/Megvii-BaseDetection/YOLOX", body)
+        self.assertIn("Apache-2.0", body)
+        self.assertIn("19.3 MB", body)
+        self.assertEqual(self.requests, [])
+        self.assertNotIn("objects", self.vision.layers())
+
+    def test_objects_in_view_are_listed_boxed_and_the_object_held_is_named(self):
+        from fairy.camera.objects import ObjectInfo, thai_name
+
+        self.vision.set_layer("hands", True)  # The page shows nothing while every layer is off
+        found = analysis_module.Analysis(1.0, 64, 48, ("hands", "objects"))
+        cup = ObjectInfo(1, "cup", thai_name("cup"), 0.9, (0.2, 0.2, 0.4, 0.5), 5, True)
+        person = ObjectInfo(2, "person", thai_name("person"), 0.8, (0.5, 0.1, 0.9, 0.9), 5, True)
+        found.objects = [person, cup]
+        found.holding = [(cup, "Right")]
+        self.page.show_seen(found)
+        text = self.page.seen.text()
+        self.assertIn("เห็นวัตถุ: คน, ถ้วย/แก้ว", text)
+        self.assertIn("ตำแหน่งของมือขวาทับกับ “ถ้วย/แก้ว”", text)
+        empty = analysis_module.Analysis(2.0, 64, 48, ("objects",))
+        self.page.show_seen(empty)
+        self.assertIn("ยังไม่เห็นวัตถุที่รู้จัก", self.page.seen.text())
+        # Drawing the boxes over the preview does not fail, mirrored or not.
+        self.go_live()
+        self.assertTrue(until(lambda: self.page.preview.image is not None))
+        self.vision.last = found
+        self.assertFalse(self.page.preview.grab().isNull())
+        self.camera.set_option("mirror", False)
+        self.assertFalse(self.page.preview.grab().isNull())
+
     def test_the_download_button_shows_what_is_still_missing(self):
         self.page.fill_detection()
         self.assertFalse(self.page.download_button.isHidden())
-        self.assertIn("18.0 MB", self.page.download_button.text())  # gestures + pose + face
+        self.assertIn(
+            "37.3 MB", self.page.download_button.text()
+        )  # gestures + pose + face + objects
         self.assertIn("Apache-2.0", self.page.models_note.text())
         self.vision.models.folder.mkdir(parents=True, exist_ok=True)
-        for key in ("gestures", "pose", "face"):
+        for key in ("gestures", "pose", "face", "objects"):
             self.vision.models.path(key).write_bytes(os.urandom(1_100_000))
         self.page.fill_detection()
         self.assertTrue(self.page.download_button.isHidden())

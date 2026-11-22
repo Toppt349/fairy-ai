@@ -1,4 +1,5 @@
 import asyncio
+import re
 from collections.abc import Callable, Coroutine
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -13,7 +14,7 @@ from .attachments import AttachError
 from .code_tools import WorkspaceError
 from .coder import CodeAgent, CodeError
 from .core import Failure, FairyError, Message
-from .desktop_control import Command, DesktopError, execute
+from .desktop_control import CONTROL_MARK, Command, DesktopError, execute
 from .documents import DocumentError, image_jpeg
 from .providers import ChatProvider
 from .research import CitationStripper, clean_web_answer, evidence_prompt
@@ -68,8 +69,8 @@ class RequestWorker(QThread):
 
 INTENT_SYSTEM = """You decide what a user wants from a desktop assistant. The user's message is in Thai or English.
 Answer with exactly one word.
-CONTROL = the user asks the assistant to DO something on their own Windows PC right now: open or close an app or website, search in a browser, play or find a video or song, click, type, scroll, switch windows, change the volume or a setting on screen.
-The message may have typing slips, missing tone marks, stretched letters or mis-heard words, and may refer to the earlier turns ("it", "that one", "again", "อันนั้น", "อีกที"): read it as the user most likely meant it.
+CONTROL = the user asks the assistant to DO something on their own Windows PC right now: open or close an app or website, search in a browser, play or find a video or song, click, type, scroll, switch windows, change the volume or a setting on screen, save or create something in an open app, skip, go back, take a screenshot. A long message with several steps is CONTROL when its main wish is to have things done on the PC.
+The message may have typing slips, missing tone marks, stretched letters or mis-heard words, and may refer to the earlier turns ("it", "that one", "again", "อันนั้น", "อีกที", "ทำต่อ", "เอาอันที่สอง"): read it as the user most likely meant it. If the earlier turns were about doing something on the PC, a short follow-up like these is CONTROL.
 CHAT = anything else: questions, explanations, advice, writing, code help, opinions, small talk, or asking how to do something. Asking for information, prices, news or facts is CHAT even when the user says "search" or "look up": the assistant looks it up on the web itself and answers in the chat. It is CONTROL only when the user wants a window opened or something done in an app or browser they can see.
 Examples:
 "อยากฟังเพลงเศร้า ๆ หน่อย" -> CONTROL
@@ -85,7 +86,16 @@ Examples:
 "ค้นหา lofi ใน youtube ให้หน่อย" -> CONTROL
 "เปดยูทูปใหหนอย" -> CONTROL
 "ชวยเพิ่มเสียงหนอยครับ" -> CONTROL
-"อธิบายเรื่อง api หนอย" -> CHAT"""
+"อธิบายเรื่อง api หนอย" -> CHAT
+"ช่วยเปิดเพลงที่ฟังเมื่อวานให้หน่อย แล้วปรับเสียงให้พอดี" -> CONTROL
+"ข้ามโฆษณาให้หน่อย" -> CONTROL
+"ทำให้หน้าจอสว่างขึ้นหน่อย" -> CONTROL
+"ช่วยบันทึกไฟล์นี้" -> CONTROL
+"เปิดเอกสารใหม่ ตั้งชื่อว่ารายงาน แล้วพิมพ์หัวข้อสามข้อ" -> CONTROL
+"ทำต่อเลย" (after a PC task) -> CONTROL
+"เอาอันที่สอง" (after a list of results on screen) -> CONTROL
+"ทำไมคอมช้า" -> CHAT
+"สรุปบทความนี้ให้หน่อย" -> CHAT"""
 
 
 ALERTS = {
@@ -138,7 +148,11 @@ class ChatWorker(RequestWorker):
         recent=(),
         can_ask=True,
         code=None,
+        control_marker=None,
     ) -> None:
+        # control_marker: the app's translator, when the model may start screen control with [[CONTROL: goal]]
+        self.control_marker = control_marker
+        self.marker_goal = ""
         self.can_ask = can_ask
         self.code = code  # (workspace, task, strings) for a coding-mode turn
         self.pending = None
@@ -184,36 +198,7 @@ class ChatWorker(RequestWorker):
             else:
                 self.desktop = None
         if self.desktop:
-            plan, strings = self.desktop
-            self.resume_signal = asyncio.Event()
-            try:
-                label(provider, "control")
-                if plan.action == "agent":
-                    key, value = await run_agent(
-                        plan.target,
-                        provider,
-                        self.research_step.emit,
-                        pause=self.pause_desktop_step,
-                        offline=self.offline,
-                        displays=self.displays,
-                        cursor=self.cursor_event.emit if self.pointer else None,
-                        progress=self.progress.emit,
-                        background=self.recap,
-                        can_ask=self.can_ask,
-                    )
-                else:
-                    key, value = await execute(
-                        plan, self.research_step.emit, pause=self.pause_desktop_step
-                    )
-                if isinstance(value, bytes):
-                    self.desktop_image = value
-                    value = ""
-                text = strings(key, value=value)
-            except DesktopError as error:
-                self.alert = ALERTS.get(error.reason, "")
-                text = strings(error.reason, value=error.value)
-            self.parts.append(text)
-            self.delta.emit(text)
+            await self.run_desktop(provider)
             return
         if self.files and (self.files.documents or self.files.images):
             # The message now carries file notes or pictures; searching the web for it makes no sense.
@@ -252,6 +237,44 @@ class ChatWorker(RequestWorker):
             self.parts.append(notice)
             self.delta.emit(notice)
             await self.stream_answer(provider, [replace(m, images=()) for m in context])
+        if self.marker_goal:
+            # The model asked Fairy to do it on the PC: run the controller and report what really happened.
+            self.parts.clear()
+            self.desktop = (Command("agent", self.marker_goal), self.control_marker)
+            await self.run_desktop(provider)
+
+    async def run_desktop(self, provider):
+        """Carry out the planned screen-control job and put its true result in the chat."""
+        plan, strings = self.desktop
+        self.resume_signal = asyncio.Event()
+        try:
+            label(provider, "control")
+            if plan.action == "agent":
+                key, value = await run_agent(
+                    plan.target,
+                    provider,
+                    self.research_step.emit,
+                    pause=self.pause_desktop_step,
+                    offline=self.offline,
+                    displays=self.displays,
+                    cursor=self.cursor_event.emit if self.pointer else None,
+                    progress=self.progress.emit,
+                    background=self.recap,
+                    can_ask=self.can_ask,
+                )
+            else:
+                key, value = await execute(
+                    plan, self.research_step.emit, pause=self.pause_desktop_step
+                )
+            if isinstance(value, bytes):
+                self.desktop_image = value
+                value = ""
+            text = strings(key, value=value)
+        except DesktopError as error:
+            self.alert = ALERTS.get(error.reason, "")
+            text = strings(error.reason, value=error.value)
+        self.parts.append(text)
+        self.delta.emit(text)
 
     async def run_code(self, provider):
         """Work on the chosen project folder, asking the user before every change and command."""
@@ -301,6 +324,8 @@ class ChatWorker(RequestWorker):
         size = 0
         # Web answers carry no citation numbers: the sources are kept apart from the words.
         strip = CitationStripper() if self.sources else None
+        # Until it is clear whether the answer is a [[CONTROL: ...]] request, the first words are held back.
+        head, undecided, marked = "", bool(self.control_marker), ""
         async with aclosing(provider.stream(context)) as stream:
             async for text in stream:
                 if not isinstance(text, str):
@@ -308,11 +333,39 @@ class ChatWorker(RequestWorker):
                 size += len(text)
                 if size > 100_000:
                     raise FairyError(Failure.INCOMPLETE)
+                if undecided:
+                    head += text
+                    seen = head.lstrip()
+                    if CONTROL_MARK.startswith(seen):
+                        continue  # Might still become the marker
+                    undecided = False
+                    if seen.startswith(CONTROL_MARK):
+                        marked = seen
+                        continue
+                    text, head = head, ""
+                elif marked:
+                    marked += text
+                    if len(marked) > 1500:
+                        marked = ""  # Not a short request: show it as it is
+                        text = ""
+                    else:
+                        continue
                 if strip is not None:
                     text = strip.feed(text)
                 if text:
                     self.parts.append(text)
                     self.delta.emit(text)
+        if undecided and head:  # The answer ended inside the held-back words
+            self.parts.append(head)
+            self.delta.emit(head)
+        if marked:
+            found = re.match(r"\[\[\s*CONTROL\s*:\s*(.+?)\s*\]\]", marked.strip(), re.S)
+            goal = " ".join(found[1].split())[:900] if found else ""
+            if goal:
+                self.marker_goal = goal
+            else:  # Not a usable request: show what the model wrote
+                self.parts.append(marked)
+                self.delta.emit(marked)
         if strip is not None and (rest := strip.flush()):
             self.parts.append(rest)
             self.delta.emit(rest)
@@ -338,6 +391,8 @@ class ChatWorker(RequestWorker):
     async def control_intent(provider, text, recap=""):
         """Ask the model whether a message wants something done on the PC, or is just chat."""
         earlier = f"{recap}\n\n" if recap else ""
+        if len(text) > 500:  # A long command is judged by its beginning and its end, not refused
+            text = text[:350] + " … " + text[-120:]
         question = Message("user", f"{earlier}Message: {text}\nAnswer CONTROL or CHAT.")
         try:
             async with asyncio.timeout(40):

@@ -252,6 +252,10 @@ STRINGS = {
         "If you decline, Fairy answers from the model alone. You can turn this off in Settings > Web research.",
     ),
     "web_ask_yes": ("ค้นเลย", "Search"),
+    "image_auto": (
+        "ส่งภาพที่แนบ ภาพหน้าจอ และภาพจากกล้องให้โมเดลออนไลน์ทันที ไม่ถามทุกครั้ง",
+        "Send attached pictures, screen pictures and camera pictures to an online model without asking each time",
+    ),
     "web_budget": ("เวลาค้นสูงสุด (วินาที)", "Research time limit (seconds)"),
     "web_classify": ("กำลังพิจารณาว่าต้องค้นหรือไม่…", "Checking whether to research…"),
     "web_search": ("กำลังค้นหาข้อมูล…", "Searching the web…"),

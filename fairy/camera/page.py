@@ -21,7 +21,8 @@ from ..widgets import Select, Toggle, button, label
 from .analysis import LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
 from .gestures import gesture_name
-from .models import LICENCE, MODELS, Downloader, total_megabytes
+from .models import MODELS, Downloader, total_megabytes
+from .objects import summary as object_summary
 from .privacy import PERMISSIONS
 from .service import ERRORS
 
@@ -77,6 +78,9 @@ def lines() -> dict:
         except Exception:
             _LINES = {"hand": [], "pose": [], "face": []}
     return _LINES
+
+
+DOWNLOADABLE = ("gestures", "pose", "face", "objects")  # hands come inside the gesture file
 
 
 class Preview(QWidget):
@@ -166,6 +170,24 @@ class Preview(QWidget):
             points = found.face.points
             for start, end in lines()["face"]:
                 painter.drawLine(at(points[start]), at(points[end]))
+        if "objects" in found.layers:
+            held = {item.track_id for item, _ in found.holding}
+            for item in found.objects:
+                corner_a, corner_b = at((item.box[0], item.box[1])), at((item.box[2], item.box[3]))
+                rectangle = QRectF(corner_a, corner_b).normalized()
+                colour = (
+                    QColor(255, 196, 87, 240)
+                    if item.track_id in held
+                    else QColor(120, 255, 170, 220)
+                )
+                painter.setPen(QPen(colour, 2.4))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(rectangle, 6, 6)
+                self.tag(
+                    painter,
+                    QPointF(rectangle.center().x(), rectangle.top() + 22),
+                    f"{item.label_th} {item.score * 100:.0f}%",
+                )
         if "hands" in found.layers:
             for hand in found.hands:
                 painter.setPen(QPen(QColor(98, 230, 255, 235), 2.6))
@@ -476,8 +498,9 @@ class VisionPage(QWidget):
                 continue  # The gesture model contains the hand model; this one is not used
             mark = "✓" if vision.models.has(key) else "○"
             lines_.append(f"{mark} {model.use} — {model.filename} ({model.megabytes:g} MB)")
-        self.models_note.setText("\n".join(lines_) + f"\nสัญญาอนุญาต: {LICENCE}")
-        missing = [k for k in ("gestures", "pose", "face") if not vision.models.has(k)]
+        licences = "\n".join(sorted({f"• {m.licence}" for k, m in MODELS.items() if k != "hands"}))
+        self.models_note.setText("\n".join(lines_) + f"\nสัญญาอนุญาต:\n{licences}")
+        missing = [k for k in DOWNLOADABLE if not vision.models.has(k)]
         self.download_button.setVisible(bool(missing))
         self.download_button.setEnabled(self.downloader is None)
         self.download_button.setText(
@@ -510,9 +533,7 @@ class VisionPage(QWidget):
         """Ask before fetching model files, and say exactly what, from where and how big."""
         vision = self.camera.vision
         keys = [
-            k
-            for k in (LAYER_MODELS[layer] if layer else ("gestures", "pose", "face"))
-            if not vision.models.has(k)
+            k for k in (LAYER_MODELS[layer] if layer else DOWNLOADABLE) if not vision.models.has(k)
         ]
         if not keys or self.downloader is not None:
             return
@@ -521,9 +542,10 @@ class VisionPage(QWidget):
         )
         if not self.main.confirm(
             "ดาวน์โหลดโมเดลตรวจจับ?",
-            f"จะดาวน์โหลดไฟล์โมเดล MediaPipe ทางการ รวม {total_megabytes(keys)} MB\n{files}\n\n"
-            f"จาก storage.googleapis.com/mediapipe-models/ เก็บในโฟลเดอร์ข้อมูลของแอป ไม่ส่งภาพหรือข้อมูลใดออกไป "
-            f"(ใช้อินเทอร์เน็ตเฉพาะตอนดาวน์โหลด) สัญญาอนุญาต: {LICENCE}",
+            f"จะดาวน์โหลดไฟล์โมเดลทางการ รวม {total_megabytes(keys)} MB\n{files}\n\n"
+            f"จาก {' และ '.join(sorted({MODELS[k].origin for k in keys}))} เก็บในโฟลเดอร์ข้อมูลของแอป "
+            f"ไม่ส่งภาพหรือข้อมูลใดออกไป (ใช้อินเทอร์เน็ตเฉพาะตอนดาวน์โหลด)\n"
+            f"สัญญาอนุญาต: {'; '.join(sorted({MODELS[k].licence for k in keys}))}",
             "ดาวน์โหลด",
         ):
             return
@@ -599,6 +621,15 @@ class VisionPage(QWidget):
             else:
                 facing = {True: "หันตรงกล้อง", False: "หันไปทางอื่น", None: ""}[found.face.facing_camera]
                 rows.append(f"เห็นใบหน้า (ตำแหน่งเท่านั้น ไม่ระบุตัวตน) {facing}".strip())
+        if "objects" in found.layers:
+            if found.objects:
+                rows.append("เห็นวัตถุ: " + object_summary(found.objects))
+                for item, side in found.holding:
+                    rows.append(
+                        f"ตำแหน่งของ{HAND_SIDES.get(side, side)}ทับกับ “{item.label_th}” (น่าจะถืออยู่)"
+                    )
+            else:
+                rows.append("ยังไม่เห็นวัตถุที่รู้จัก (รู้จัก 80 ชนิด)")
         if found.latency:
             rows.append(
                 "เวลาประมวลผล: "

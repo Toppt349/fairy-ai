@@ -14,7 +14,7 @@ import httpx
 from .core import LISTEN_WINDOW
 from .local_asr import LocalASR
 from .voice_audio import junk_transcript, mostly_rumble
-from .wake_judge import WakeJudge
+from .wake_judge import WakeJudge, level
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
 
@@ -50,6 +50,7 @@ class Conversation:
         self.used_stt = False
         self.mode = ""
         self.part_at = 0
+        self.checked = 0  # Bytes heard since the last look for the name while Fairy is talking
         self.enter("armed" if self.armed else "listening")
 
     def enter(self, mode):
@@ -71,6 +72,7 @@ class Conversation:
         self.part_at = 2.0
         self.mode = mode
         self.mute_until = 0.0
+        self.checked = 0
         # After the name is heard or a greeting is spoken, wait a short while for the request,
         # then go back to waiting for the name instead of listening to the room.
         self.deadline = monotonic() + (LISTEN_WINDOW if mode == "listening" and self.armed else 30)
@@ -199,11 +201,25 @@ class Conversation:
         duration = len(self.audio) / 32000
         if self.mode in ("armed", "speaking", "calibrating"):
             # Cap memory on continuous background conversation.
-            if (
+            if self.mode == "speaking":
+                # Fairy is talking, so the room is mostly its own voice and a call arrives in the middle of it.
+                # Keep the newest 3.2 s (not the oldest) and look for the name every 0.4 s.
+                if len(self.audio) > 104000:
+                    del self.audio[:-104000]
+                self.checked += len(data or b"")
+                if self.interrupted_by_name():
+                    return
+            elif (
                 len(self.audio) > 104000
             ):  # About 3.2 s: room for "hey Fairy" and a few words after it
                 del self.audio[104000:]
-            if self.audio and not self.endpoint.in_speech:
+            if self.mode == "speaking":
+                if self.audio and not self.endpoint.in_speech:
+                    heard = bytes(self.audio)
+                    self.audio.clear()
+                    if self.name_heard(heard):
+                        self.call_during_speech()
+            elif self.audio and not self.endpoint.in_speech:
                 heard = bytes(self.audio)
                 self.audio.clear()
                 if self.mode == "calibrating":
@@ -229,6 +245,26 @@ class Conversation:
             self.partial_job = self.executor.submit(
                 self.decode, bytes(self.audio), self.generation, True
             )
+
+    def name_heard(self, pcm):
+        """Only a clear call counts while Fairy talks: no hints, no second chances, so its own voice cannot wake it."""
+        return len(pcm) >= 9600 and any(
+            level(detector, pcm) == "yes" for detector in (self.keyword, self.personal) if detector
+        )
+
+    def interrupted_by_name(self):
+        if self.checked < 12800 or len(self.audio) < 9600:
+            return False
+        self.checked = 0
+        if not self.name_heard(bytes(self.audio[-57600:])):  # The newest 1.8 s
+            return False
+        self.call_during_speech()
+        return True
+
+    def call_during_speech(self):
+        """The name was called over Fairy's voice: stop talking at once and listen for what comes next."""
+        self.enter("listening")  # Setting the interrupt token stops the playback
+        self.notify("wake")
 
     def report_level(self, block):
         """Tell the island how loud the room is while Fairy is listening for a request."""

@@ -2,7 +2,7 @@
 
 This is the Vision router: it looks at the words, then at what the camera service can really do right now, and picks the
 tool. Opening and closing go to the camera service; "how many fingers", "which gesture", "is anyone there", "arms up" and
-"do you see my face" go to the hand, body and face analysis (switched on for the question and back off afterwards); "what
+"do you see my face" and "what objects" go to the hand, body, face and object analysis (switched on for the question and back off afterwards); "what
 am I holding" and "describe this" send a fresh picture to the chat model. It never says the camera is open unless the
 service reports a live frame, never answers from guesswork, and says plainly what is missing (no OpenCV, no camera,
 permission refused, a model file not downloaded yet).
@@ -42,6 +42,11 @@ PERSON = re.compile(
     I,
 )
 FACE = re.compile(r"เห็นหน้า|หน้าฉัน|หน้าตรง|มองกล้อง|see my face|face (?:visible|detected)", I)
+OBJECTS = re.compile(
+    r"วัตถุ|ของอะไรบ้าง|เห็นอะไรบ้าง|มีอะไรบ้าง|มีของอะไร|what objects|which objects|objects? (?:do you|can you|are)",
+    I,
+)
+HOLDING = re.compile(r"ถืออะไร|ถือ.{0,6}อะไร|what am i holding|what.{0,10}holding", I)
 DESCRIBE = re.compile(
     r"ถืออะไร|นี่คืออะไร|นี้คืออะไร|เห็นอะไร|มีอะไร(?:อยู่)?(?:บน|ใน|ตรง|ข้าง|ด้าน)|ในภาพ|อธิบายภาพ|ภาพตรงหน้า|อะไรอยู่|"
     r"what(?:'s| is| am i)? (?:this|holding|in front|on the)|describe|what do you see|what am i holding",
@@ -57,8 +62,14 @@ NEEDS = {
     "arms": ("pose",),
     "person": ("pose", "face"),
     "face": ("face",),
+    "objects": ("objects",),
 }
-LAYER_NAMES = {"hands": "มือและท่าทาง", "pose": "โครงร่างตัว", "face": "จุดบนใบหน้า"}
+LAYER_NAMES = {
+    "hands": "มือและท่าทาง",
+    "pose": "โครงร่างตัว",
+    "face": "จุดบนใบหน้า",
+    "objects": "วัตถุรอบตัว",
+}
 SIDES = {"Left": "มือซ้าย", "Right": "มือขวา"}
 # The questions that only make sense about the camera, even when it is not open yet.
 CAMERA_ONLY = {"fingers", "gesture", "arms"}
@@ -69,6 +80,7 @@ class CameraIntent:
     action: str  # open, close, fingers, gesture, arms, person, face or describe
     wants_view: bool = False  # Kept for "open and look": the question is then "describe"
     opens: bool = False  # The words also ask to open the camera
+    holding: bool = False  # "What am I holding": the hand and object detectors are tried before the picture goes out
 
 
 @dataclass(frozen=True)
@@ -92,12 +104,13 @@ def camera_intent(text: str, live: bool = False) -> CameraIntent | None:
         ("arms", ARMS),
         ("person", PERSON),
         ("face", FACE),
+        ("objects", OBJECTS),
         ("describe", DESCRIBE),
     ):
         if pattern.search(text) and (
             action in CAMERA_ONLY or live or mentions or opens or "ถืออะไร" in text
         ):
-            return CameraIntent(action, opens=opens)
+            return CameraIntent(action, opens=opens, holding=bool(HOLDING.search(text)))
     if opens:
         return CameraIntent("describe", opens=True) if LOOK.search(text) else CameraIntent("open")
     return None
@@ -136,6 +149,27 @@ def ensure_live(camera, source: str) -> str:
     if camera.detail == "denied" or (state == "closed" and not camera.active):
         return "ยังไม่ได้เปิดกล้องค่ะ เพราะไม่ได้รับอนุญาต"
     return "เปิดกล้องไม่ได้ค่ะ: " + ERRORS.get(camera.detail, "กล้องมีปัญหา")
+
+
+def analyse_together(camera, layers, source: str, count: int = 8, timeout: float = 10.0):
+    """Like `analyse`, but every one of these layers is switched on at once (None when a model file is missing)."""
+    vision = camera.vision
+    if any(vision.missing_for(layer) for layer in layers):
+        return None
+    started = time.monotonic()
+    turned_on = [layer for layer in layers if layer not in vision.layers()]
+    for layer in turned_on:
+        vision.set_layer(layer, True, source)
+    try:
+        return wait_for(
+            vision.result,
+            count,
+            timeout,
+            lambda a: all(layer in a.layers for layer in layers) and a.stamp >= started,
+        )
+    finally:
+        for layer in turned_on:
+            vision.set_layer(layer, False, source)
 
 
 def analyse(camera, layers, source: str, count: int = 6, timeout: float = 10.0):
@@ -204,6 +238,42 @@ def describe_gesture(results) -> str:
     return f"เห็น{SIDES.get(label, label)}ทำท่า “{gesture_name(gesture)}” ค่ะ"
 
 
+def describe_objects(results) -> str:
+    """The things most recent pictures agree on, by kind and number."""
+    newest = [r for r in results if r.objects][-3:]
+    if not newest:
+        return "ตอนนี้ยังไม่เห็นวัตถุที่รู้จักในภาพค่ะ (ตัวตรวจจับรู้จัก 80 ชนิด เช่น คน แก้ว ขวด โทรศัพท์ แล็ปท็อป)"
+    most: dict[str, int] = {}
+    for result in newest:
+        counts = Counter(item.label_th for item in result.objects)
+        for name, number in counts.items():
+            most[name] = max(most.get(name, 0), number)
+    listed = ", ".join(f"{name} ×{n}" if n > 1 else name for name, n in most.items())
+    return f"เห็น {listed} ค่ะ (ตรวจในเครื่องด้วยโมเดลที่รู้จัก 80 ชนิด ของนอกเหนือจากนี้อาจไม่ถูกบอก)"
+
+
+def describe_holding(results) -> str | None:
+    """What lies over a hand's place in most recent pictures, or None when nothing does (the picture goes to the model)."""
+    votes = Counter()
+    for result in results[-5:]:
+        for item, side in result.holding:
+            votes[(side, item.label_th)] += 1
+    if not votes:
+        return None
+    (side, name), number = votes.most_common(1)[0]
+    if number < 2:
+        return None
+    return (
+        f"ดูจากตัวตรวจจับวัตถุในเครื่อง ตำแหน่งของ{SIDES.get(side, side)}ทับกับ “{name}” น่าจะถืออยู่ค่ะ "
+        "(ตรวจจากตำแหน่งในภาพ และรู้จักของแค่ 80 ชนิด)"
+    )
+
+
+def holding_answer(camera, source: str) -> str | None:
+    found = analyse_together(camera, ("hands", "objects"), source)
+    return describe_holding(found) if found else None
+
+
 def answer_question(intent: CameraIntent, camera, source: str) -> str:
     problem = ensure_live(camera, source)
     if problem:
@@ -215,6 +285,8 @@ def answer_question(intent: CameraIntent, camera, source: str) -> str:
         return describe_fingers(results)
     if intent.action == "gesture":
         return describe_gesture(results)
+    if intent.action == "objects":
+        return describe_objects(results)
     if intent.action == "arms":
         pose = [r.pose.stable_raised for r in results if r.pose is not None]
         if not pose:
@@ -251,7 +323,11 @@ def run(intent: CameraIntent, camera, source: str) -> Answer:
         )
     if intent.action == "describe":
         problem = ensure_live(camera, source)
-        return Answer(problem) if problem else Answer(picture=True)
+        if problem:
+            return Answer(problem)
+        if intent.holding and (local := holding_answer(camera, source)):
+            return Answer(local)  # Answered here, from the detectors; no picture leaves the PC
+        return Answer(picture=True)
     return Answer(answer_question(intent, camera, source))
 
 

@@ -906,6 +906,36 @@ class DesktopTests(unittest.TestCase):
         )
         self.assertIn("web_compare", [step for _, step in window.events])
 
+    def test_pictures_go_to_an_online_model_without_a_question_by_default(self):
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        key = patch.object(self.vault, "read", return_value="test-key")
+        key.start()
+        self.addCleanup(key.stop)
+        window = self.window()
+        pictures, taken = [], []
+
+        async def sighted(provider, messages, *, system=None):
+            pictures.append(len(messages[-1].images))
+            yield "ตอบแล้ว"
+
+        with (
+            patch.object(screen_ask, "grab", self.grab_stub(taken)),
+            patch.object(ChatProvider, "stream", sighted),
+            patch.object(window, "confirm", return_value=True) as confirm,
+        ):
+            window.input.setPlainText("ข้อความนี้หมายความว่าอะไร")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and pictures)
+        self.assertEqual((pictures, len(taken)), ([1], 1))
+        asked = [call.args[0] for call in confirm.call_args_list]
+        # Only the ordinary "send this conversation to the provider" question remains; none about the picture.
+        self.assertNotIn(window.t("look_cloud_title"), asked)
+        self.assertNotIn(window.t("attach_cloud_title"), asked)
+
     def test_a_question_that_needs_the_web_asks_once_instead_of_silently_not_searching(self):
         profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234", "test")
         self.store.save_settings(profile, "th", "dark")
@@ -1881,6 +1911,9 @@ class DesktopTests(unittest.TestCase):
 
         online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
         self.store.save_settings(online, "th", "dark")
+        self.store.set_preference(
+            "image_auto", "0"
+        )  # These check the question that is asked when it is on
         key = patch.object(self.vault, "read", return_value="test-key")
         key.start()
         self.addCleanup(key.stop)
@@ -2066,6 +2099,9 @@ class DesktopTests(unittest.TestCase):
 
         online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
         self.store.save_settings(online, "th", "dark")
+        self.store.set_preference(
+            "image_auto", "0"
+        )  # These check the question that is asked when it is on
         key = patch.object(self.vault, "read", return_value="test-key")
         key.start()
         self.addCleanup(key.stop)

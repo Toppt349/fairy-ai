@@ -164,6 +164,9 @@ class Settings(QDialog):
         self.web_consent = Toggle(t("web_consent"))
         self.web_consent.setChecked(store.preference("web_consent", "0") == "1")
         form.addRow(self.web_consent)
+        self.image_auto = Toggle(t("image_auto"))
+        self.image_auto.setChecked(store.preference("image_auto", "1") == "1")
+        form.addRow(self.image_auto)
         self.show_sources = Toggle(t("show_sources"))
         self.show_sources.setChecked(store.preference("show_sources", "0") == "1")
         form.addRow(self.show_sources)
@@ -624,6 +627,7 @@ class Settings(QDialog):
                 ("music_island", int(self.music_island.isChecked())),
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),
+                ("image_auto", int(self.image_auto.isChecked())),
                 ("show_sources", int(self.show_sources.isChecked())),
                 ("desktop_control", int(self.desktop_control.isChecked())),
                 ("desktop_launch", int(self.desktop_launch.isChecked())),

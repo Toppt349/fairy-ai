@@ -67,6 +67,64 @@ class VoiceTests(unittest.TestCase):
             self.settle(session)
             self.assertEqual(session.mode, "armed")
 
+    class Talking:
+        """A stand-in for the microphone's speech detector while Fairy's own voice fills the room."""
+
+        in_speech = True
+
+        @staticmethod
+        def process(block):
+            return block
+
+    class Name:
+        def __init__(self, answers):
+            self.answers = list(answers)
+            self.heard = []
+
+        def verdict(self, pcm):
+            self.heard.append(len(pcm))
+            return self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+
+    def talking_session(self, answers):
+        session = self.session(True)
+        session.keyword = self.Name(answers)
+        session.personal = None
+        with patch("fairy.voice_audio.speak", side_effect=lambda _, event, *a: event.wait(5)):
+            session.command("speak_reply", "คำตอบยาว ๆ")
+        token = session.interrupt
+        session.endpoint = self.Talking()
+        return session, token
+
+    def hear(self, session, seconds):
+        for _ in range(int(seconds * 16000 * 2 / 960)):
+            session.feed(bytes(960))
+
+    def test_calling_the_name_over_fairys_own_voice_stops_it_and_listens(self):
+        session, token = self.talking_session(["no", "no", "no", "yes"])
+        self.hear(session, 1.5)
+        self.assertEqual(session.mode, "speaking")  # Nothing yet
+        self.assertFalse(token.is_set())
+        self.hear(session, 1.0)
+        self.assertEqual(session.mode, "listening")
+        self.assertTrue(token.is_set())  # The reading is cut off
+        self.assertIn(("wake",), self.events)
+        self.assertIn(("state", "listening"), self.events)
+
+    def test_a_close_call_over_fairys_voice_is_ignored_and_never_hints(self):
+        session, token = self.talking_session(["maybe"])
+        self.hear(session, 3.0)
+        self.assertEqual(session.mode, "speaking")
+        self.assertFalse(token.is_set())
+        self.assertNotIn("notice", [event[0] for event in self.events])
+        self.assertNotIn("wake", [event[0] for event in self.events])
+
+    def test_while_talking_the_newest_three_seconds_are_kept_not_the_oldest(self):
+        session, _ = self.talking_session(["no"])
+        for number in range(120):
+            session.feed(bytes([number % 250 + 1]) * 960)
+        self.assertLessEqual(len(session.audio), 104000)
+        self.assertEqual(session.audio[-1], 120 % 250)  # The last block heard is still there
+
     def test_after_the_name_fairy_waits_only_a_short_while_for_the_request(self):
         from time import monotonic
 
