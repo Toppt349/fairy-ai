@@ -93,6 +93,13 @@ def _path(name):
         s.lineTo(12.8, 8)
         s.moveTo(7.2, 11)
         s.lineTo(11, 11)
+    elif name == "camera":
+        s.addRoundedRect(QRectF(3, 6, 14, 10), 2.6, 2.6)
+        s.moveTo(7, 6)
+        s.lineTo(8.2, 4)
+        s.lineTo(11.8, 4)
+        s.lineTo(13, 6)
+        s.addEllipse(QPointF(10, 11), 2.8, 2.8)
     elif name == "edit":
         s.moveTo(4, 16)
         s.lineTo(4.8, 12.4)

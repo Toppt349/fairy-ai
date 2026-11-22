@@ -18,7 +18,7 @@ class OrderTests(unittest.TestCase):
     def test_the_default_puts_the_important_things_first(self):
         groups = dict(nav_order.arrange())
         self.assertEqual(groups["nav_main"], ["home", "chat", "code", "memory"])
-        self.assertEqual(groups["nav_tools"], ["desktop", "web", "voice"])
+        self.assertEqual(groups["nav_tools"], ["desktop", "web", "vision", "voice"])
         self.assertEqual(groups["nav_system"][0], "models")
         self.assertEqual(set(nav_order.flat(nav_order.arrange())), set(nav_order.ICONS))
 
@@ -28,7 +28,7 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(
             groups["nav_main"], ["memory", "code", "home", "chat"]
         )  # chat was not saved: after the known
-        self.assertEqual(groups["nav_tools"], ["voice", "web", "desktop"])
+        self.assertEqual(groups["nav_tools"], ["voice", "web", "desktop", "vision"])
         self.assertEqual(groups["nav_system"][0], "activity")
         self.assertNotIn("unknown", nav_order.flat(nav_order.arrange(nav_order.GROUPS, saved)))
         self.assertEqual(nav_order.parse(""), [])
@@ -92,7 +92,7 @@ class WindowTests(unittest.TestCase):
             for i in range(box.count())
             if box.itemAt(i).widget() in self.window.nav_sections.values()
         ]
-        self.assertEqual(headings, [0, 5, 9])
+        self.assertEqual(headings, [0, 5, 10])
 
     def test_an_entry_can_be_moved_and_the_order_is_remembered(self):
         self.window.move_nav("memory", -1)
@@ -104,7 +104,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.shown()[0], "home")
         self.window.move_nav("voice", -1)
         self.window.move_nav("voice", -1)
-        self.assertEqual(self.shown()[4:7], ["voice", "desktop", "web"])
+        self.assertEqual(self.shown()[4:7], ["desktop", "voice", "web"])
         again = MainWindow(self.store, Credentials(f"FairyAI-Test-{uuid4()}"))
         self.addCleanup(again.close)
         self.assertEqual([r for r in self.shown()], [r for r in self.shown()])

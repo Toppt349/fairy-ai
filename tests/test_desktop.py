@@ -123,6 +123,7 @@ class DesktopTests(unittest.TestCase):
                 "hardware",
                 "usage",
                 "bench",
+                "vision",
                 "activity",
             },
         )

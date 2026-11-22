@@ -84,6 +84,10 @@ from .appearance import (
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .bench_page import BenchPage
+from .camera import router as vision_router
+from .camera.island_camera import IslandCamera
+from .camera.page import VisionPage
+from .camera.service import CameraService
 from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
@@ -199,6 +203,13 @@ class MainWindow(QWidget):
         self.media.changed.connect(self.track_changed)
         self.load_preferences()
         self.island = FairyIsland(self)
+        self.camera = CameraService(
+            self.store, Path(self.code_data_dir()).parent / "vision", parent=self
+        )
+        self.camera.ask_permission = self.ask_camera_permission
+        self.island_camera = IslandCamera(
+            self.island, self.camera
+        )  # The small camera beside the island
         self.setAcceptDrops(True)
         self.voice = Voice(self)
         self.companion = Companion(self)
@@ -366,7 +377,8 @@ class MainWindow(QWidget):
             for route in routes:
                 item = NavButton(
                     nav_order.ICONS[route],
-                    selectable=route in ("home", "chat", "usage", "memory", "code", "bench"),
+                    selectable=route
+                    in ("home", "chat", "usage", "memory", "code", "bench", "vision"),
                 )
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 item.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -436,6 +448,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.code_page)
         self.bench_page = BenchPage(self)
         self.stack.addWidget(self.bench_page)
+        self.vision_page = VisionPage(self)
+        self.stack.addWidget(self.vision_page)
         self.composer = self.composer_card()
         pane.addWidget(self.composer)
         footer = QHBoxLayout()
@@ -595,6 +609,7 @@ class MainWindow(QWidget):
         self.nav["memory"].setChecked(index == 3)
         self.nav["code"].setChecked(index == 4)
         self.nav["bench"].setChecked(index == 5)
+        self.nav["vision"].setChecked(index == 6)
         # What belongs to talking with Fairy is shown only on the pages where one talks with Fairy.
         talking = index in (0, 1)
         for part in (self.hint, self.history, self.search, self.conversations):
@@ -607,7 +622,7 @@ class MainWindow(QWidget):
         )
         self.nav_layout.invalidate()
         self.composer.setVisible(
-            index not in (2, 3, 4, 5)
+            index not in (2, 3, 4, 5, 6)
         )  # A statistics page has no use for the message box
         page = self.stack.currentWidget()
         if not self.motion_enabled or not self.isVisible():
@@ -694,7 +709,7 @@ class MainWindow(QWidget):
         gutter = max(
             18, int(usable * 0.025)
         )  # The content fills the window instead of staying one width
-        if hasattr(self, "bench_page"):
+        if hasattr(self, "vision_page"):
             self.fit_text(scale_for(self.width()))
         self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
         self.pane.setSpacing(7 if compact else 12 if short else 14)
@@ -718,7 +733,7 @@ class MainWindow(QWidget):
             return
         self.text_scale = factor
         self.setStyleSheet(scaled(stylesheet(self.colors), factor))
-        for page in (self.code_page, self.bench_page):
+        for page in (self.code_page, self.bench_page, self.vision_page):
             page.restyle()
 
     def showEvent(self, event):
@@ -936,6 +951,10 @@ class MainWindow(QWidget):
             self.code_page.refresh_header()
             self.switch_page(4)
             self.heading.setText(self.t("nav_code"))
+        elif route == "vision":
+            self.vision_page.refresh()
+            self.switch_page(6)
+            self.heading.setText(self.t("vision_heading"))
         elif route == "bench":
             self.bench_page.refresh()
             self.switch_page(5)
@@ -1644,6 +1663,7 @@ class MainWindow(QWidget):
             ("code", "nav_code"),
             ("usage", "nav_usage"),
             ("bench", "nav_bench"),
+            ("vision", "nav_vision"),
             ("activity", "nav_activity"),
         ):
             self.nav[route].set_label(self.t(key))
@@ -1667,12 +1687,15 @@ class MainWindow(QWidget):
         self.nav["memory"].setChecked(self.stack.currentIndex() == 3)
         self.nav["code"].setChecked(self.stack.currentIndex() == 4)
         self.nav["bench"].setChecked(self.stack.currentIndex() == 5)
+        self.nav["vision"].setChecked(self.stack.currentIndex() == 6)
         self.usage_page.retranslate()
         self.memory_page.retranslate()
         self.code_page.restyle()
         self.bench_page.restyle()
+        self.vision_page.restyle()
         self.code_page.retranslate()
         self.bench_page.retranslate()
+        self.vision_page.retranslate()
         self.refresh_dashboard()
         if self.stack.currentIndex() == 0:
             self.heading.setText(self.t("home"))
@@ -1684,6 +1707,8 @@ class MainWindow(QWidget):
             self.heading.setText(self.t("nav_code"))
         elif self.stack.currentIndex() == 5:
             self.heading.setText(self.t("nav_bench"))
+        elif self.stack.currentIndex() == 6:
+            self.heading.setText(self.t("vision_heading"))
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()
@@ -1964,6 +1989,26 @@ class MainWindow(QWidget):
     def prompt(self) -> str:
         return self.input.toPlainText().strip()
 
+    def ask_camera_permission(self) -> str:
+        """The camera question: "once", "always" or "no". The default button is No."""
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Question)
+        dialog.setWindowTitle("อนุญาตให้เปิดกล้องไหม?")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(
+            "Fairy ขอเปิดกล้อง\n\nภาพจะอยู่ในเครื่องและไม่ถูกบันทึกหรือส่งออกไปไหน "
+            "จะมีกล้องเล็กข้าง Fairy Island และจุดแดงบอกตลอดที่กล้องเปิด ปิดได้ทันทีด้วยปุ่ม ×"
+        )
+        once = dialog.addButton("อนุญาตครั้งนี้", QMessageBox.ButtonRole.AcceptRole)
+        always = dialog.addButton("อนุญาตเสมอ", QMessageBox.ButtonRole.AcceptRole)
+        deny = dialog.addButton("ไม่อนุญาต", QMessageBox.ButtonRole.RejectRole)
+        dialog.setDefaultButton(deny)
+        dialog.setEscapeButton(deny)
+        style_titlebar(dialog, self.colors)
+        dialog.exec()
+        chosen = dialog.clickedButton()
+        return "once" if chosen is once else "always" if chosen is always else "no"
+
     def confirm(self, title: str, body: str, proceed: str) -> bool:
         dialog = QMessageBox(self)
         dialog.setIcon(QMessageBox.Icon.Question)
@@ -2024,6 +2069,17 @@ class MainWindow(QWidget):
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
         plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        if (
+            forced_plan is None
+            and local_text is None
+            and code_task is None
+            and not self.attachments
+        ):
+            if camera_intent := vision_router.camera_intent(prompt):
+                # Not a Windows-control job and not a question for the model: the camera service answers.
+                plan, looked = None, True
+                source = "คำสั่งเสียง" if self.voice.pending else "คำสั่งแชต"
+                local_text = vision_router.reply(camera_intent, self.camera, source)
         if (
             local_text is None
             and not looked
@@ -2669,6 +2725,7 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        self.camera.shutdown()  # The camera is given back before anything else
         if self.deck_worker is not None:
             self.deck_worker.cancel()
             self.deck_worker.wait(2000)

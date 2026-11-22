@@ -1,0 +1,245 @@
+"""The camera itself: finding cameras, and a worker thread that reads frames with OpenCV.
+
+Capture is kept apart from everything else. The worker keeps only the newest frame (an older one is replaced, never
+queued, so there is no growing delay), hands the preview to the window at a modest rate, and watches for the camera
+going away: it tries to reconnect a few times and then reports that the camera was lost. Nothing is written to disk.
+"""
+
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtGui import QImage
+
+RESOLUTIONS = {"320x240": (320, 240), "640x480": (640, 480), "1280x720": (1280, 720)}
+FRAME_RATES = (10, 15, 30)
+DEFAULT_RESOLUTION = "640x480"
+DEFAULT_FPS = 15
+MAX_READ_FAILURES = 20  # Failed reads in a row before the camera is treated as gone
+RECONNECT_WAITS = (0.5, 1.0, 2.0)  # Seconds before each reconnect attempt
+PREVIEW_FPS = 20
+
+
+@dataclass(frozen=True)
+class CameraInfo:
+    index: int
+    name: str
+
+
+def opencv():
+    """The `cv2` module, or None when it is not installed (the vision features then say so)."""
+    try:
+        import cv2
+    except ImportError:
+        return None
+    return cv2
+
+
+def list_cameras(runner: Callable | None = None) -> list[CameraInfo]:
+    """The names of the cameras Windows knows about. Reading this list does not open any camera."""
+    if sys.platform != "win32" and runner is None:
+        return []
+    command = [
+        "powershell",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "Get-PnpDevice -Class Camera -Status OK -ErrorAction SilentlyContinue | "
+        "ForEach-Object { $_.FriendlyName }",
+    ]
+    try:
+        if runner is not None:
+            text = runner(command)
+        else:
+            done = subprocess.run(
+                command, capture_output=True, text=True, timeout=8, encoding="utf-8", errors="replace",
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )  # fmt: skip
+            text = done.stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    names = []
+    for line in text.splitlines():
+        name = line.strip()
+        if name and name not in names:
+            names.append(name)
+    return [CameraInfo(index, name) for index, name in enumerate(names)]
+
+
+def open_capture(index: int, width: int, height: int, fps: int, factory: Callable | None = None):
+    """An opened capture object, or None. Tries DirectShow, then Media Foundation, then whatever OpenCV picks."""
+    if factory is not None:
+        capture = factory(index, width, height, fps)
+        return capture if capture is not None and capture.isOpened() else None
+    cv2 = opencv()
+    if cv2 is None:
+        return None
+    for backend in (getattr(cv2, "CAP_DSHOW", 0), getattr(cv2, "CAP_MSMF", 0), 0):
+        capture = cv2.VideoCapture(index, backend) if backend else cv2.VideoCapture(index)
+        if not capture.isOpened():
+            capture.release()
+            continue
+        # Every setting costs the driver 1-3 seconds, so only what is needed is set: the size when the camera does
+        # not already give it, and a compressed format for big pictures (USB 2 cannot carry raw 720p quickly).
+        if (
+            int(capture.get(cv2.CAP_PROP_FRAME_WIDTH)),
+            int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+        ) != (width, height):
+            if width >= 1280:
+                capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
+            capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        return capture
+    return None
+
+
+def to_image(frame, mirror: bool) -> QImage:
+    """A BGR frame as a QImage for showing (a mirror view feels natural for a webcam)."""
+    cv2 = opencv()
+    rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if cv2 is not None else frame[:, :, ::-1]
+    if mirror:
+        rgb = rgb[:, ::-1]
+    rgb = rgb.copy()  # Contiguous memory that outlives the numpy array
+    height, width = rgb.shape[:2]
+    return QImage(rgb.data, width, height, 3 * width, QImage.Format.Format_RGB888).copy()
+
+
+class CameraWorker(QThread):
+    opened = Signal(int, int)  # The size the camera really gives
+    frame = Signal(object)  # A QImage for the preview
+    reconnecting = Signal(int)  # Which attempt
+    lost = Signal(str)  # open_failed or camera_lost
+
+    def __init__(
+        self,
+        index,
+        width,
+        height,
+        fps,
+        *,
+        mirror=True,
+        factory=None,
+        preview_fps=PREVIEW_FPS,
+        parent=None,
+    ):
+        super().__init__(parent)
+        self.index, self.width, self.height, self.fps = index, width, height, fps
+        self.mirror, self.factory, self.preview_fps = mirror, factory, preview_fps
+        self.stop_flag = threading.Event()
+        self.lock = threading.Lock()
+        self.newest = None  # (frame, time) of the latest frame: one slot, always replaced
+        self.preview_free = (
+            True  # The window takes one preview at a time; more are dropped, not queued
+        )
+        self.counted = 0
+        self.dropped = 0
+        self.began = 0.0
+        self.recent: list[float] = []
+
+    # -- what others may ask for ------------------------------------------------------------
+
+    def latest(self, max_age: float = 1.0):
+        """(frame copy, age in seconds) of the newest frame, or None when there is none or it is too old."""
+        with self.lock:
+            if self.newest is None:
+                return None
+            frame, stamp = self.newest
+            age = time.monotonic() - stamp
+            if age > max_age:
+                return None
+            return frame.copy(), age
+
+    def stats(self) -> dict:
+        with self.lock:
+            recent = [t for t in self.recent if time.monotonic() - t <= 2.0]
+            newest = self.newest
+        fps = (
+            (len(recent) - 1) / (recent[-1] - recent[0])
+            if len(recent) > 1 and recent[-1] > recent[0]
+            else 0.0
+        )
+        shape = newest[0].shape[:2] if newest is not None else (0, 0)
+        return {
+            "fps": round(fps, 1), "width": shape[1], "height": shape[0], "frames": self.counted,
+            "dropped": self.dropped, "age": round(time.monotonic() - newest[1], 2) if newest else None,
+        }  # fmt: skip
+
+    def preview_taken(self) -> None:
+        self.preview_free = True
+
+    def stop(self, wait_ms: int = 3000) -> None:
+        self.stop_flag.set()
+        if self.isRunning():
+            self.wait(wait_ms)
+
+    # -- the thread -------------------------------------------------------------------------
+
+    def connect_camera(self):
+        return open_capture(self.index, self.width, self.height, self.fps, self.factory)
+
+    def run(self) -> None:
+        capture = self.connect_camera()
+        if capture is None:
+            self.lost.emit("open_failed")
+            return
+        self.began = time.monotonic()
+        announced = False
+        failures = 0
+        last_preview = 0.0
+        interval = 1.0 / max(1, self.fps)
+        try:
+            while not self.stop_flag.is_set():
+                started = time.monotonic()
+                ok, image = capture.read()
+                if not ok or image is None:
+                    failures += 1
+                    if failures >= MAX_READ_FAILURES:
+                        capture.release()
+                        capture = self.reconnect()
+                        if capture is None:
+                            self.lost.emit("camera_lost")
+                            return
+                        failures = 0
+                    else:
+                        self.stop_flag.wait(0.03)
+                    continue
+                failures = 0
+                now = time.monotonic()
+                with self.lock:
+                    self.newest = (image, now)
+                    self.recent.append(now)
+                    if len(self.recent) > 60:
+                        del self.recent[:-60]
+                self.counted += 1
+                if not announced:
+                    announced = True
+                    self.opened.emit(image.shape[1], image.shape[0])
+                if now - last_preview >= 1.0 / self.preview_fps:
+                    if self.preview_free:
+                        self.preview_free = False
+                        last_preview = now
+                        self.frame.emit(to_image(image, self.mirror))
+                    else:
+                        self.dropped += 1  # The window has not drawn the last one yet
+                pause = interval - (time.monotonic() - started)
+                if pause > 0:
+                    self.stop_flag.wait(pause)
+        finally:
+            if capture is not None:
+                capture.release()  # The camera is always given back, however the loop ended
+
+    def reconnect(self):
+        for attempt, wait in enumerate(RECONNECT_WAITS, start=1):
+            if self.stop_flag.is_set():
+                return None
+            self.reconnecting.emit(attempt)
+            if self.stop_flag.wait(wait):
+                return None
+            capture = self.connect_camera()
+            if capture is not None:
+                return capture
+        return None

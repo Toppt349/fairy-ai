@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-22 — Fairy Vision, phase 1: the camera
+
+- A new page "กล้องและการมองเห็น — Fairy Vision" (Tools group): open and close the webcam, see the live picture, pick the camera, the size (320×240, 640×480, 1280×720) and the speed, mirror view, and save a photo only where you choose. Needs `pip install -e .[vision]` (OpenCV).
+- When the camera opens, a small live camera pops out beside the Dynamic Island with a breathing red dot and a × that shuts the camera at once; clicking the picture opens the Vision page. It follows the island when it grows or moves, goes to the other side when there is no room, and shows even if the island is switched off.
+- Privacy: Fairy asks before opening ("อนุญาตครั้งนี้ / อนุญาตเสมอ / ไม่อนุญาต", the default button is No; the mode can be set to always or never on the page); nothing is recorded or saved automatically (the picture only lives in memory); every opening, closing, refusal and failure is in a visible audit trail you can clear; the camera is given back when the app closes.
+- Say "เปิดกล้อง" or "ปิดกล้อง" in the chat or by voice: Fairy answers from what really happened (opened, refused, no camera, no OpenCV). If you also ask what it sees, it opens the camera and says plainly that describing the picture is not available yet, instead of guessing.
+- Not yet: hand and pose tracking, object detection, describing the picture with an AI model, gestures and camera events (the next phases).
+
 ## 2026-11-22 — less clutter, content that grows with the window, nicer drop-downs
 
 - The content no longer stops at one width: when the window is maximised, the pages, cards and message box fill it (the side margins are now 2.5% of the width instead of a fixed 1180 px column). On a big window the text also gets larger in steps (about +12% from 1700 px wide, +25% from 2300 px).

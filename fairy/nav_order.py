@@ -7,7 +7,7 @@ saved list does not know yet (a new feature) stays after the known ones in its d
 # Main things first; tools next; the system pages last. Each entry is (route, icon).
 GROUPS = (
     ("nav_main", ("home", "chat", "code", "memory")),
-    ("nav_tools", ("desktop", "web", "voice")),
+    ("nav_tools", ("desktop", "web", "vision", "voice")),
     ("nav_system", ("models", "bench", "usage", "hardware", "activity")),
 )
 ICONS = {
@@ -18,6 +18,7 @@ ICONS = {
     "desktop": "desktop",
     "web": "web",
     "voice": "voice",
+    "vision": "camera",
     "models": "models",
     "bench": "check",
     "usage": "usage",

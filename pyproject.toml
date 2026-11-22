@@ -27,6 +27,8 @@ deck = ["python-pptx>=1.0,<2"]
 # Showing what music is playing on the island
 music = ["winrt-Windows.Media.Control>=4!10,<5!0"]
 files = ["pypdf>=5,<7"]
+# The camera (Fairy Vision): OpenCV reads the webcam
+vision = ["opencv-python-headless>=4.10,<5"]
 dev = ["ruff>=0.15,<0.16"]
 
 [tool.setuptools.package-data]

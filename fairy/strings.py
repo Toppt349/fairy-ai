@@ -334,6 +334,8 @@ STRINGS = {
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
     "nav_code": ("เขียนโค้ด", "Code"),
     "nav_bench": ("ทดสอบโมเดล", "Model tests"),
+    "nav_vision": ("กล้องและการมองเห็น", "Camera and vision"),
+    "vision_heading": ("กล้องและการมองเห็น — Fairy Vision", "Camera and vision — Fairy Vision"),
     "usage_kind_deck": ("ทำสไลด์", "Presentations"),
     "deck_cloud_title": (
         "ส่งเนื้อหาสไลด์ให้โมเดลออนไลน์",
