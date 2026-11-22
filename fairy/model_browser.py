@@ -21,6 +21,7 @@ class ModelBrowser(QDialog):
     def __init__(self, main):
         super().__init__(main)
         self.main = main
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.worker = None
         self.t = main.t
         self.colors = main.colors

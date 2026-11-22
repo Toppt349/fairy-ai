@@ -50,6 +50,7 @@ from PySide6.QtWidgets import (
     QScrollArea,
     QSizeGrip,
     QSizePolicy,
+    QSpacerItem,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -70,7 +71,16 @@ from . import (
 )
 from . import memory as remembered
 from .ai_cursor import AICursor
-from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
+from .appearance import (
+    DARK,
+    LIGHT,
+    MOTION,
+    SIDEBAR_NARROW,
+    SIDEBAR_WIDE,
+    scale_for,
+    scaled,
+    stylesheet,
+)
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .bench_page import BenchPage
@@ -119,6 +129,7 @@ from .widgets import (
     dialog_header,
     eye_avatar,
     fade_in,
+    guard_wheel,
     label,
     reveal_label,
 )
@@ -127,8 +138,11 @@ from .workspace import Hardware, memory
 
 
 class MainWindow(QWidget):
+    text_scale = 1.0  # Larger text on a large window (see `fit_text`)
+
     def __init__(self, store: Storage, credentials: Credentials) -> None:
         super().__init__()
+        guard_wheel()  # The wheel scrolls pages; it never changes a drop-down, slider or number
         # Read the installed apps in the background so the first "open …" request needs no wait.
         installed_apps.refresh()
         self.store = store
@@ -232,7 +246,7 @@ class MainWindow(QWidget):
         QApplication.setPalette(palette)
         provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
         self.profile = self.store.profile(provider)
-        self.setStyleSheet(stylesheet(self.colors))
+        self.setStyleSheet(scaled(stylesheet(self.colors), getattr(self, "text_scale", 1.0)))
         self.update_media()
         if hasattr(self, "companion"):
             self.companion.configure()
@@ -330,7 +344,7 @@ class MainWindow(QWidget):
         self.nav_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         nav_area = QWidget()
         nav_area.setObjectName("feed")
-        nav_layout = QVBoxLayout(nav_area)
+        nav_layout = self.nav_layout = QVBoxLayout(nav_area)
         nav_layout.setContentsMargins(0, 2, 0, 2)
         nav_layout.setSpacing(2)
         self.nav_scroll.setWidget(nav_area)
@@ -374,6 +388,10 @@ class MainWindow(QWidget):
         self.conversations.setMinimumHeight(40)
         self.conversations.currentItemChanged.connect(self.select_chat)
         nav_layout.addWidget(self.conversations, 1)
+        self.nav_spacer = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        nav_layout.addItem(
+            self.nav_spacer
+        )  # Pushes the entries to the top when the chat list is hidden
         self.history_spacer = QWidget()
         nav_layout.addWidget(self.history_spacer, 1)
         self.remove = button("", flat=True)
@@ -577,6 +595,17 @@ class MainWindow(QWidget):
         self.nav["memory"].setChecked(index == 3)
         self.nav["code"].setChecked(index == 4)
         self.nav["bench"].setChecked(index == 5)
+        # What belongs to talking with Fairy is shown only on the pages where one talks with Fairy.
+        talking = index in (0, 1)
+        for part in (self.hint, self.history, self.search, self.conversations):
+            part.setVisible(talking)
+        self.nav_spacer.changeSize(
+            0,
+            0,
+            QSizePolicy.Policy.Minimum,
+            QSizePolicy.Policy.Fixed if talking else QSizePolicy.Policy.Expanding,
+        )
+        self.nav_layout.invalidate()
         self.composer.setVisible(
             index not in (2, 3, 4, 5)
         )  # A statistics page has no use for the message box
@@ -661,7 +690,12 @@ class MainWindow(QWidget):
         super().resizeEvent(event)
         compact = self.height() < 620
         short = self.height() < 820
-        gutter = max(18, (self.width() - self.sidebar.width() - 1180) // 2)
+        usable = self.width() - self.sidebar.width()
+        gutter = max(
+            18, int(usable * 0.025)
+        )  # The content fills the window instead of staying one width
+        if hasattr(self, "bench_page"):
+            self.fit_text(scale_for(self.width()))
         self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
         self.pane.setSpacing(7 if compact else 12 if short else 14)
         vertical = 10 if compact else 22 if short else 34
@@ -677,6 +711,15 @@ class MainWindow(QWidget):
         for section in self.section_labels:
             section.setVisible(not compact and not self.sidebar_narrow)
         self.input.setFixedHeight(40 if compact else 46 if short else 58)
+
+    def fit_text(self, factor: float) -> None:
+        """Larger text on a large window; the style is rebuilt only when the size step changes."""
+        if factor == getattr(self, "text_scale", 1.0):
+            return
+        self.text_scale = factor
+        self.setStyleSheet(scaled(stylesheet(self.colors), factor))
+        for page in (self.code_page, self.bench_page):
+            page.restyle()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -1939,7 +1982,7 @@ class MainWindow(QWidget):
             return
         try:
             dialog = Settings(self, self.store, self.credentials, self.profile.provider, self.t)
-            dialog.setStyleSheet(stylesheet(self.colors))
+            dialog.setStyleSheet(scaled(stylesheet(self.colors), getattr(self, "text_scale", 1.0)))
             fade_in(dialog, self.motion_enabled)
             if section:
                 dialog.show_section(section)

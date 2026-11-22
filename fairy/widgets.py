@@ -5,6 +5,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QEvent,
     QMimeData,
+    QObject,
     QPointF,
     QPropertyAnimation,
     QRectF,
@@ -28,15 +29,22 @@ from PySide6.QtGui import (
     QTextCharFormat,
     QTextCursor,
     QTextFormat,
+    QWheelEvent,
 )
 from PySide6.QtWidgets import (
+    QAbstractScrollArea,
+    QAbstractSpinBox,
+    QApplication,
     QCheckBox,
     QComboBox,
     QFormLayout,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
+    QSlider,
+    QTabBar,
     QTextBrowser,
     QTextEdit,
     QVBoxLayout,
@@ -48,6 +56,74 @@ from .icons import icon, pixmap
 from .research import public_url
 from .rich_text import show_markdown
 from .thai_text import plain, word_breaks
+
+
+class WheelGuard(QObject):
+    """The mouse wheel only scrolls the page: it never changes a choice, a number, a slider or a tab by accident.
+
+    Without this, rolling the wheel over a drop-down in a long page changes its value instead of scrolling.
+    The control is not allowed to see the wheel; the page that holds it gets it instead.
+    """
+
+    CONTROLS = (QComboBox, QAbstractSpinBox, QSlider, QTabBar)
+
+    @staticmethod
+    def page_of(widget):
+        """The scrolling page (a scroll area) the widget sits in, if any."""
+        parent = widget.parentWidget()
+        while parent is not None:
+            if isinstance(parent, QAbstractScrollArea):
+                return parent
+            parent = parent.parentWidget()
+        return None
+
+    @classmethod
+    def control_of(cls, widget):
+        """The control a widget belongs to: itself, or the control whose text box it is (a spin box's number)."""
+        if isinstance(widget, cls.CONTROLS):
+            return widget
+        parent = widget.parentWidget()
+        if isinstance(widget, QLineEdit) and isinstance(parent, (QAbstractSpinBox, QComboBox)):
+            return parent
+        return None
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt name)
+        if event.type() != QEvent.Type.Wheel or not isinstance(watched, QWidget):
+            return False
+        control = self.control_of(watched)
+        if control is None:
+            return False
+        page = self.page_of(control)
+        if page is not None:
+            viewport = page.viewport()
+            here = event.globalPosition()
+            QApplication.sendEvent(
+                viewport,
+                QWheelEvent(
+                    QPointF(viewport.mapFromGlobal(here.toPoint())),
+                    here,
+                    event.pixelDelta(),
+                    event.angleDelta(),
+                    event.buttons(),
+                    event.modifiers(),
+                    event.phase(),
+                    event.inverted(),
+                ),
+            )
+        event.accept()
+        return True  # The control itself never sees it
+
+
+_guard: WheelGuard | None = None
+
+
+def guard_wheel() -> None:
+    """Turn the protection on for the whole app (once)."""
+    global _guard
+    app = QApplication.instance()
+    if app is not None and _guard is None:
+        _guard = WheelGuard(app)
+        app.installEventFilter(_guard)
 
 
 def enable_source_links(browser):
@@ -552,6 +628,17 @@ class TitleBar(QWidget):
 
 
 class Select(QComboBox):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        # The list floats as a rounded card: no native frame, and the corners are see-through.
+        popup = self.view().window()
+        popup.setWindowFlags(
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.NoDropShadowWindowHint
+        )
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+
     def showPopup(self):
         super().showPopup()
         motion = getattr(self.window(), "motion", None)

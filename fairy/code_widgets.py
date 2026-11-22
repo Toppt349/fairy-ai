@@ -144,9 +144,6 @@ class Welcome(QWidget):
             grid.addWidget(card, index // 2, index % 2)
             self.cards.append(card)
         column.addWidget(self.grid_holder)
-        self.tips = label("", note=True)
-        self.tips.setWordWrap(True)
-        column.addWidget(self.tips)
 
     def set_icon(self, color: str, dpr: float) -> None:
         self.badge.setPixmap(pixmap("edit", color, 28, dpr))
@@ -160,9 +157,6 @@ class Welcome(QWidget):
             f"โปรเจกต์: {folder_name} — เลือกเรื่องที่อยากทำ หรือพิมพ์สิ่งที่ต้องการในช่องด้านล่าง"
             if has_folder
             else "เลือกโฟลเดอร์โปรเจกต์ก่อน Fairy จะอ่านและแก้เฉพาะในโฟลเดอร์นั้น และขอให้คุณอนุญาตก่อนแก้ไฟล์ทุกครั้ง (ตามโหมดที่เลือก)"
-        )
-        self.tips.setText(
-            "พิมพ์ / เพื่อดูคำสั่ง · @ เพื่อแนบไฟล์ · กดปุ่มไมค์เพื่อพูดสั่งงาน · ทุกการแก้ไฟล์มี diff ให้ดูก่อน และ /undo ย้อนกลับได้"
         )
 
     def sizeHint(self) -> QSize:  # noqa: N802 (Qt name)

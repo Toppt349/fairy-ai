@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import evalgen, evals, skills
-from .appearance import rgba
+from .appearance import rgba, scaled
 from .code_examples import ExampleStore
 from .core import FairyError, Profile
 from .providers import ChatProvider
@@ -223,7 +223,8 @@ class BenchPage(QWidget):
     def restyle(self) -> None:
         c = self.main.colors
         self.setStyleSheet(
-            f"""
+            scaled(
+                f"""
             QFrame#benchTop {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 16px; }}
             QTabWidget::pane {{ border: 1px solid {c.line}; border-radius: 14px; background: {rgba(c.surface, 0.55)}; top: -1px; }}
             QTabBar::tab {{ padding: 8px 18px; margin-right: 4px; color: {c.muted}; background: transparent;
@@ -239,7 +240,9 @@ class BenchPage(QWidget):
             QProgressBar::chunk {{ background: {c.accent}; border-radius: 9px; }}
             QListWidget {{ background: {rgba(c.surface, 0.6)}; border: 1px solid {c.line}; border-radius: 12px; padding: 4px; }}
             QPlainTextEdit {{ background: rgba(0, 0, 0, 45); border-radius: 10px; color: {c.text}; padding: 6px; }}
-            """
+            """,
+                getattr(self.main, "text_scale", 1.0),
+            )
         )
 
     # -- paths and the model ---------------------------------------------------------------------

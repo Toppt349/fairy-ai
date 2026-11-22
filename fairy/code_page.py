@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import code_tools, loader25d
-from .appearance import rgba
+from .appearance import rgba, scaled
 from .code_cards import (
     AskCard,
     Card,
@@ -482,7 +482,8 @@ class CodePage(QWidget):
         c = self.main.colors
         amber = "#F5B454"
         self.setStyleSheet(
-            f"""
+            scaled(
+                f"""
             QWidget#feed {{ background: transparent; }}
             QFrame#codeCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; }}
             QFrame#codeCard[state="user"] {{ background: {rgba(c.violet, 0.16)}; border: 1px solid {rgba(c.violet, 0.55)}; }}
@@ -531,7 +532,9 @@ class CodePage(QWidget):
             QLabel#codeIdeaDetail {{ background: transparent; color: {c.muted}; font-size: 12px; }}
             QPushButton#codeIdea:hover {{ border-color: {rgba(c.accent, 0.7)}; background: {rgba(c.accent, 0.08)}; }}
             QPushButton#codeIdea:focus {{ border: 1px solid {c.accent}; }}
-            """
+            """,
+                getattr(self.main, "text_scale", 1.0),
+            )
         )
         self.empty.set_icon(c.accent, self.devicePixelRatioF())
 
@@ -565,7 +568,7 @@ class CodePage(QWidget):
         if mine:
             self.hint.setText(self.main.t("mic_" + voice.state))
         elif not self.notice.isActive():
-            self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์ · ปุ่มไมค์ = พูดเป็นข้อความ")
+            self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์")
 
     # -- header and files ---------------------------------------------------------------------------
 

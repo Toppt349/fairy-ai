@@ -1,3 +1,4 @@
+import re
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -83,6 +84,25 @@ def rgba(color: str, alpha: float) -> str:
     color = color.lstrip("#")
     red, green, blue = (int(color[index : index + 2], 16) for index in (0, 2, 4))
     return f"rgba({red},{green},{blue},{round(alpha * 255)})"
+
+
+SCALE_STEPS = ((2300, 1.25), (1700, 1.12), (0, 1.0))
+
+
+def scale_for(width: int) -> float:
+    """How much larger the text is on a wide window: steps, so the style is not rebuilt on every pixel."""
+    return next(scale for floor, scale in SCALE_STEPS if width >= floor)
+
+
+def scaled(css: str, factor: float) -> str:
+    """The stylesheet with every font-size multiplied by `factor` (sizes only; boxes follow their text)."""
+    if abs(factor - 1.0) < 0.01:
+        return css
+    return re.sub(
+        r"font-size:\s*(\d+(?:\.\d+)?)px",
+        lambda m: f"font-size: {round(float(m.group(1)) * factor)}px",
+        css,
+    )
 
 
 def stylesheet(p: Palette) -> str:
@@ -219,8 +239,17 @@ def stylesheet(p: Palette) -> str:
             padding: 8px 12px; min-height: 20px;
         }}
         QComboBox::drop-down {{ border: 0; width: 24px; }}
+        QComboBoxPrivateContainer {{ background: transparent; border: none; }}
         QComboBox QAbstractItemView {{
-            background: {p.surface}; selection-background-color: {p.hover}; color: {p.text};
+            background: {p.surface}; color: {p.text}; border: 1px solid {rgba(p.accent, 0.45)};
+            border-radius: 14px; padding: 6px; outline: 0; selection-background-color: transparent;
+        }}
+        QComboBox QAbstractItemView::item {{
+            min-height: 30px; padding: 4px 12px; border-radius: 9px; margin: 1px 0;
+        }}
+        QComboBox QAbstractItemView::item:hover {{ background: {rgba(p.hover, 0.95)}; }}
+        QComboBox QAbstractItemView::item:selected {{
+            background: {rgba(p.accent, 0.2)}; color: {p.text}; font-weight: 600;
         }}
         QComboBox QLineEdit {{ background: transparent; border: none; }}
         QPushButton:checked {{ color: {p.violet}; background: {p.hero_start}; border-color: {p.violet}; }}

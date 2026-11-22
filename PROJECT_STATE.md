@@ -2,6 +2,15 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Decluttering and fitting the window (2026-11-22, Claude Code)
+
+- User feedback on the first UI pass: windows felt cluttered, option controls were not pretty, and boxes did not grow when the window was maximised. Cause found by capturing the pages at 1920×1080: `MainWindow.resizeEvent` kept the pane to a 1180 px column, and Settings stacked nine sections in one scroll.
+- Changes: gutter is `max(18, 2.5% of the width left of the sidebar)`; `appearance.scale_for/scaled` multiply every `font-size` by 1.12 (≥1700 px) or 1.25 (≥2300 px), applied to the app style, the Settings dialog and the Code and Model-tests pages (`MainWindow.fit_text`, `text_scale`); `Settings.scroll_to` shows one card at a time; `Select` popups are frameless and see-through with a styled `QAbstractItemView`; the chat list, its search, the bottom hint are hidden off Home/Chat, with a spacer keeping the menu on top; the Code welcome screen no longer repeats the typing hints.
+- Verified: new `tests/test_layout_fit.py` (13): content width grows from about 1000 to 1600+ px, text steps up and back, a theme reload keeps the step, only one settings section is visible and its shortcut still focuses its control, the pop-up flags. Screenshots at 1920×1080 (home, Code) and 1250×800. Every test module passes on its own (about 6 minutes in all); only the old island hover test fails.
+- The mouse wheel only scrolls pages now: `widgets.WheelGuard` (an app-wide event filter, `guard_wheel()`) keeps drop-downs, spin boxes, sliders and tab bars from seeing the wheel and sends it to the scroll area that holds them (the number inside a spin box included). Qt note: an application-level filter that returns True stops the event from moving to the parent widget, so the guard forwards a new wheel event to the page itself. Tests: `tests/test_wheel_guard.py` (7) and one in `test_layout_fit.py`.
+- NOT verified: the real maximise on the user's monitor and at 150% scaling (only simulated sizes), the look of the drop-down on the light theme, the older dialogs (Hardware, Voice options) at large sizes, and chat message lines on a very wide window (they now run longer; a width cap for reading may be wanted).
+- Next exact acceptance task: the user maximises the app and says what still looks wrong (a page name and a picture is enough).
+
 ## UI pass: Code page, sidebar order, Model tests page (2026-11-22, Claude Code)
 
 - Code page (`code_page.py`, new `code_widgets.py`): `Segmented` mode buttons drive the still-present hidden `mode` Select (slash command and tests use it; `mode_changed` keeps the buttons in step); `Welcome` with `IdeaCard`s (fill the box, never send); card tints by state; input focus ring (`ringed` property); `join_style` for joined buttons (`seg`, `segpos`). Qt note: dynamic properties named `pos` and `focus` collide with built-in QWidget properties and silently do nothing, which the tests caught.

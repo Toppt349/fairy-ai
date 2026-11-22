@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from PySide6.QtCore import QEasingCurve, Qt, QTimer, QVariantAnimation
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -425,8 +425,8 @@ class Settings(QDialog):
 
         available = parent.screen().availableGeometry()
         self.resize(min(900, available.width() - 60), min(680, available.height() - 60))
-        scroll.verticalScrollBar().valueChanged.connect(self.follow_scroll)
-        self.index_buttons["provider"].setChecked(True)
+        self.scroll_to("provider")
+        self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.provider.currentIndexChanged.connect(self.load_profile)
         self.discover.clicked.connect(self.fetch)
         self.remove_secret.clicked.connect(self.forget_key)
@@ -442,34 +442,12 @@ class Settings(QDialog):
             item.recolor()
 
     def scroll_to(self, name):
-        bar = self.scroll.verticalScrollBar()
-        target = min(bar.maximum(), max(0, self.cards[name].y() - 12))
+        """Show one section at a time (a long page of everything was too busy to read)."""
+        for key, card in self.cards.items():
+            card.setVisible(key == name)
         for key, item in self.index_buttons.items():
             item.setChecked(key == name)
-        self.pinned = name
-        if not self.motion_enabled:
-            bar.setValue(target)
-            return
-        glide = QVariantAnimation(self, duration=260)
-        glide.setEasingCurve(QEasingCurve.Type.OutCubic)
-        glide.setStartValue(bar.value())
-        glide.setEndValue(target)
-        glide.valueChanged.connect(bar.setValue)
-        glide.finished.connect(lambda: setattr(self, "pinned", None))
-        glide.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
-
-    def follow_scroll(self, value):
-        # Highlight the card at the top of the view unless a click is still gliding there.
-        if getattr(self, "pinned", None):
-            return
-        bar = self.scroll.verticalScrollBar()
-        current = "persona" if value >= bar.maximum() - 2 else "provider"
-        if value < bar.maximum() - 2:
-            for key, _, _ in self.SECTIONS:
-                if self.cards[key].y() - 40 <= value:
-                    current = key
-        for key, item in self.index_buttons.items():
-            item.setChecked(key == current)
+        self.scroll.verticalScrollBar().setValue(0)
 
     def show_section(self, name):
         """Scroll to and focus the control for a sidebar shortcut."""

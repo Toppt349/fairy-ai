@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-22 — less clutter, content that grows with the window, nicer drop-downs
+
+- The content no longer stops at one width: when the window is maximised, the pages, cards and message box fill it (the side margins are now 2.5% of the width instead of a fixed 1180 px column). On a big window the text also gets larger in steps (about +12% from 1700 px wide, +25% from 2300 px).
+- Settings shows one section at a time (pick it on the left) instead of nine sections stacked in one long scroll. Settings and the model list now have a maximise button.
+- Drop-down choices open as a rounded card with an accent border, roomy rows and a highlight for the hovered and the chosen item (no grey native frame).
+- Rolling the mouse wheel over a drop-down, a number box, a slider or a tab no longer changes it; the wheel only scrolls the page (the old behaviour changed settings by accident while scrolling down Settings).
+- Less repeating: the typing hints appear once on the Code page (they were on the welcome screen, in the box and in the bottom bar); the chat list, its search box and the bottom hint only show on the Home and Chat pages, and the menu stays at the top when they are hidden.
+
 ## 2026-11-22 — a clearer Code page, a reorderable sidebar, and a Model tests page
 
 - The Code page was redesigned: the feed is see-through like the other pages; a welcome screen with a project badge and four idea cards (explain the project, fix failing tests, review the code, add tests) that put their text in the box for you to read and send, or a big "choose project folder" button when there is none; the mode is now four joined buttons with a tip each (ถามก่อน, แก้ได้เลย, อัตโนมัติ, อ่านอย่างเดียว) instead of a wide drop-down; Files and History are one joined pair; cards are tinted by state (running blue, waiting for you amber, failed red); the message box glows when you type in it.
