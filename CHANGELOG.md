@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — charts, flow diagrams and call-out boxes
+
+- Ask Fairy for a graph ("ทำกราฟยอดขาย…") and it can draw a bar, line, area, pie or donut chart right in the reply, in the colours of your theme, and a flow diagram for steps. Tips and warnings appear as coloured boxes. Copying the message gives the chart's numbers as text. Everything is drawn on your PC; no new package.
+
 ## 2026-11-22 — chat replies laid out like a finished page
 
 - Replies in the chat are now formatted while Fairy writes them: tables with a tinted header and striped rows, headings, numbered steps, bullets, quotes and code on a card. Fairy is asked to use a table when comparing things and plain sentences for short answers. A table is read aloud as a list, not as "|" signs.

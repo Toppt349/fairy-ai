@@ -47,6 +47,7 @@ CODE_BLOCK = re.compile(r"```.*?```|`[^`\n]*`", re.S)
 MARKDOWN = re.compile(
     r"(?m)^\s{0,3}(?:#{1,6}|[-*+>]|\d+[.)])\s+|[*_~]{1,3}(?=\S)|(?<=\S)[*_~]{1,3}"
 )
+CALLOUT = re.compile(r"\[!(?:NOTE|TIP|WARNING|IMPORTANT|CAUTION)\]", re.I)
 TABLE_RULE = re.compile(r"(?m)^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$")
 TABLE_ROW = re.compile(r"(?m)^[ \t]*\|(.*?)\|?[ \t]*$")
 EMOJI = re.compile("[\U0001f000-\U0001faff☀-➿️‍]")
@@ -120,6 +121,7 @@ def prepare(text: str) -> str:
     """The text as it should be said: Thai letters, English words left for an English voice."""
     text = CODE_BLOCK.sub(" ", text)
     text = LINK.sub(" ", text)
+    text = CALLOUT.sub("", text)  # [!TIP] and the like are marks, not words
     text = TABLE_RULE.sub("", text)  # The line under a table's header, and a horizontal rule
     text = TABLE_ROW.sub(
         lambda row: ", ".join(c.strip() for c in row.group(1).split("|") if c.strip()) + ".", text

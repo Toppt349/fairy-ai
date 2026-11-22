@@ -1,10 +1,15 @@
 """Makes a chat reply look finished: tables with a tinted header and soft lines, code blocks and inline
-code on a card, quotes with a bar, headings with room above, and an easy line height for Thai.
+code on a card, quotes with a bar, headings with room above, and an easy line height for Thai. It also draws
+the charts and flow diagrams a reply asks for (`charts.py`) and turns [!NOTE]-style quotes into boxes.
 
 Qt turns Markdown into a document, but with plain defaults (black table borders, tiny code, no spacing).
 `polish` restyles that document in place with the app's palette, so it works in both themes.
 """
 
+import re
+from dataclasses import astuple
+
+from PySide6.QtCore import QUrl
 from PySide6.QtGui import (
     QBrush,
     QColor,
@@ -12,12 +17,18 @@ from PySide6.QtGui import (
     QTextBlockFormat,
     QTextCharFormat,
     QTextCursor,
+    QTextDocument,
     QTextFormat,
     QTextFrameFormat,
+    QTextImageFormat,
     QTextLength,
     QTextTableCellFormat,
 )
 
+from .charts import ChartError, drawing
+from .thai_text import word_breaks
+
+CALLOUT_KIND = 0x100041  # A property of our own on the block of a call-out box
 CODE_FONTS = ["Cascadia Mono", "Consolas", "Courier New", "Leelawadee UI", "IBM Plex Sans Thai"]
 LINE_HEIGHT = 100.0  # Percent: Thai fonts already carry tall natural line spacing
 HEADING_SIZE = {1: 1.45, 2: 1.28, 3: 1.14}  # Times the body size; deeper levels stay at body size
@@ -124,15 +135,17 @@ def style_blocks(document, colors, pixel) -> None:
             )
             listed = QTextCursor(block).currentList() is not None
             quoted = fmt.hasProperty(QTextFormat.Property.BlockQuoteLevel)
+            boxed = fmt.hasProperty(CALLOUT_KIND)
             fmt.setTopMargin(0 if first else (14 if level else 0))
             fmt.setBottomMargin(6 if level else (3 if listed else 9))
             if quoted:
-                fmt.setBackground(tint(colors.accent, 0.07))
+                if not boxed:
+                    fmt.setBackground(tint(colors.accent, 0.07))
                 fmt.setLeftMargin(18)
                 fmt.setTopMargin(6)
                 fmt.setBottomMargin(10)
             cursor.setBlockFormat(fmt)
-            if level or quoted:
+            if level or (quoted and not boxed):
                 char = QTextCharFormat()
                 if level:
                     char.setFontWeight(QFont.Weight.Bold)
@@ -178,3 +191,127 @@ def polish(document, colors, pixel=15) -> None:
     style_tables(document, colors)
     style_blocks(document, colors, pixel)
     style_inline_code(document, colors, pixel)
+
+
+# -- drawings and call-out boxes ------------------------------------------------------------------
+
+CALLOUT = re.compile(r"^\s*\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\][\s ]*", re.I)
+CALLOUTS = {
+    "NOTE": ("ℹ️", "หมายเหตุ"),
+    "TIP": ("💡", "เคล็ดลับ"),
+    "WARNING": ("⚠️", "ระวัง"),
+    "IMPORTANT": ("❗", "สำคัญ"),
+    "CAUTION": ("⛔", "อันตราย"),
+}
+
+
+def callout_color(kind, colors) -> str:
+    dark = QColor(colors.text).lightness() > 128
+    return {
+        "NOTE": colors.accent,
+        "TIP": "#3FB67A" if dark else "#1F8A5B",
+        "WARNING": "#F5B454" if dark else "#B7791F",
+        "IMPORTANT": colors.violet,
+        "CAUTION": colors.danger,
+    }[kind]
+
+
+FENCE = re.compile(
+    r"(?ms)^[ ]{0,3}(?P<fence>`{3,}|~{3,})[ \t]*(?P<language>chart|flow)[ \t]*\n"
+    r"(?P<body>.*?)(?:^[ ]{0,3}(?P=fence)[ \t]*$|\Z)"
+)
+
+
+def place_drawings(content, colors, width, streaming, ratio):
+    """Swap each ```chart / ```flow block of `content` for a marker line; returns (text, pictures).
+
+    A block that cannot be read stays a code block, so the user sees what the model wrote. While the
+    reply is still arriving, such a block (usually just not finished) becomes a short "drawing..." line.
+    """
+    theme, pictures = astuple(colors), {}
+
+    def swap(found):
+        body = found.group("body")
+        try:
+            image, summary = drawing(found.group("language"), body, theme, width, ratio)
+        except ChartError:
+            if not streaming:
+                return found.group(0)
+            image = summary = None
+        token = f"FAIRYDRAWING{len(pictures)}X"
+        pictures[token] = (image, summary)
+        return f"\n\n{token}\n\n"
+
+    return FENCE.sub(swap, content), pictures
+
+
+def put_drawings(document, colors, pictures) -> list[str]:
+    """Replace each marker line by its picture (or a waiting note); returns each picture in words."""
+    summaries = []
+    for token, (image, summary) in pictures.items():
+        cursor = document.find(token)
+        if cursor.isNull():
+            continue
+        cursor.removeSelectedText()
+        if image is None:
+            wait = QTextCharFormat()
+            wait.setForeground(QColor(colors.muted))
+            wait.setFontItalic(True)
+            cursor.insertText("กำลังวาดภาพ…", wait)
+            continue
+        name = f"fairy-drawing:{token}:{id(image)}"
+        document.addResource(QTextDocument.ResourceType.ImageResource, QUrl(name), image)
+        fmt = QTextImageFormat()
+        fmt.setName(name)
+        fmt.setWidth(image.width() / image.devicePixelRatio())
+        fmt.setHeight(image.height() / image.devicePixelRatio())
+        cursor.insertImage(fmt)
+        summaries.append(summary)
+    return summaries
+
+
+def style_callouts(document, colors) -> None:
+    """A quote that starts with [!NOTE], [!TIP], [!WARNING], [!IMPORTANT] or [!CAUTION] becomes a box."""
+    cursor = QTextCursor(document)
+    block = document.begin()
+    while block.isValid():
+        found = (
+            CALLOUT.match(block.text())
+            if block.blockFormat().hasProperty(QTextFormat.Property.BlockQuoteLevel)
+            else None
+        )
+        if found:
+            kind = found.group(1).upper()
+            icon, name = CALLOUTS[kind]
+            ink = QColor(callout_color(kind, colors))
+            cursor.setPosition(block.position())
+            cursor.setPosition(block.position() + found.end(), QTextCursor.MoveMode.KeepAnchor)
+            cursor.removeSelectedText()
+            label = QTextCharFormat()
+            label.setForeground(ink)
+            label.setFontWeight(QFont.Weight.Bold)
+            cursor.insertText(f"{icon} {name}", label)
+            plain = QTextCharFormat()
+            plain.setForeground(QColor(colors.text))
+            plain.setFontWeight(QFont.Weight.Normal)
+            cursor.insertText(" ", plain)
+            fmt = QTextBlockFormat(block.blockFormat())
+            fmt.setBackground(tint(ink.name(), 0.13))
+            fmt.setProperty(CALLOUT_KIND, kind)
+            cursor.setBlockFormat(fmt)
+        block = block.next()
+
+
+def show_markdown(
+    document, content, colors, width=620, streaming=False, ratio=2.0, pixel=15
+) -> list[str]:
+    """Fill `document` from Markdown with the finished look; returns each drawing in words."""
+    text, pictures = place_drawings(content, colors, width, streaming, ratio)
+    features = QTextDocument.MarkdownFeature
+    document.setMarkdown(
+        word_breaks(text), features.MarkdownDialectGitHub | features.MarkdownNoHTML
+    )
+    summaries = put_drawings(document, colors, pictures)
+    style_callouts(document, colors)
+    polish(document, colors, pixel)
+    return summaries

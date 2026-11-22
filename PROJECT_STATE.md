@@ -2,6 +2,23 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Charts, flow diagrams and call-out boxes in replies (2026-11-22, Claude Code)
+
+The user asked for graphs and "other things" that suit the situation, in the chat that already looks like ChatGPT.
+
+- **What a reply can now contain** (`fairy/charts.py`, `fairy/rich_text.py`): a bar, line, area, pie or donut **chart** (a fenced block ```chart with JSON: type, title, unit, labels, series; pie and donut also take `values`), a **flow diagram** (a block ```flow with lines such as `A -> B -> C`; shared names join paths; long chains go down the page), and **call-out boxes** (a quote that starts with `> [!NOTE]`, `[!TIP]`, `[!WARNING]`, `[!IMPORTANT]` or `[!CAUTION]` gets a coloured box, icon and Thai label). Task lists (`- [ ]`) already show as check boxes. They are drawn with Qt itself in the colours of the current theme, with no new package and no network; nothing in a block is run.
+- **Checking.** A block is read as JSON or plain lines and limited (40 labels, 6 series, 10 pie slices after grouping the rest, 16 flow steps); numbers may be written as "1,200" or "35%"; missing numbers are skipped. A block that cannot be read stays an ordinary code block so the user sees what the model wrote. While a reply is still arriving, a block that is not finished shows "กำลังวาดภาพ…", and a flow is drawn as far as it has come.
+- **In the chat and on the island.** Pictures are drawn at the width of the message and the screen's pixel density, drawn again when the window is resized, cached while a reply is laid out many times, and rebuilt whenever a conversation is reopened (the stored reply keeps the block). Copying a message gives each chart as words ("กราฟแท่ง: ยอดขาย (บาท) — ม.ค. 100, …"). The island's finished reply draws them too.
+- **The model is told how only when it helps.** The instructions for chart, flow and call-out blocks (`persona.DRAWINGS`, about 800 characters) are added only when the message mentions a graph, chart, diagram, flow, comparison, proportion, trend or steps (`wants_drawing`), so ordinary chat does not pay for them in tokens.
+- **Reading aloud** skips a chart block and the `[!TIP]` marks.
+- Fixed on the way: re-laying out a message while it was being resized could replace the document half way; it now waits.
+- **Verified.** `tests/test_charts.py` (21 tests: every chart kind and alias, shortcut forms, number checks, refused blocks, pie grouping, words for a chart, drawing in both themes at several widths and with awkward data such as all zero, negative, huge, 40 long labels and six series, flow parsing and loops, adjacent blocks become separate pictures in order, unreadable blocks stay code, the waiting note, Thai word breaks never reach the data, call-out boxes, redraw on resize and copy as words, guidance only when asked, not read aloud) and three window tests (a chart appears while the reply is still streaming and again after reopening the chat; the guidance is sent only for a message that asks for it; the island reply). Real screenshots of the app window with a bar, line, donut, flow, two call-outs and a task list were checked in dark theme (the rendered table and code were checked in light theme earlier).
+- **Not verified.** No real model has produced these blocks: whether `gemma-3-4b-it` writes valid chart JSON, keeps to real numbers rather than inventing them, or over-uses charts is unknown, and the instruction text may need tuning. Charts were not checked in the light theme or at 150% scaling, only the island's unit test (not its look) covers the island, and a chart is a picture: it cannot be selected, and a screen reader hears only the message text around it (the data is available through copy).
+
+**Not built** (judged less useful now): scatter plots, stacked or horizontal bars, secondary axes, Mermaid, maths formulas, image generation, a "copy code" button, and charts the user can click. Say if one is needed.
+
+**Next acceptance task:** with a real model ask "ทำกราฟเปรียบเทียบ …" with numbers you give, and "อธิบายขั้นตอน … เป็นแผนผัง"; look at the result in both themes and at 150% scaling, and tune `DRAWINGS` if the JSON is wrong or charts appear when not wanted.
+
 ## Chat replies laid out like a finished page (2026-11-22, Claude Code)
 
 The user asked for the big chat window to arrange a reply more beautifully while it speaks, with a real table where a table fits, in the manner of ChatGPT.

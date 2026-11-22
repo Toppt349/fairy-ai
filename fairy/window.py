@@ -84,7 +84,7 @@ from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .memory_page import MemoryPage
 from .model_browser import ModelBrowser
-from .persona import clock_note
+from .persona import DRAWINGS, clock_note, wants_drawing
 from .providers import ChatProvider
 from .reply_sound import play_reply_sound
 from .research import KEY_PROFILES, Research, decide
@@ -1945,7 +1945,8 @@ class MainWindow(QWidget):
                 launch=self.store.preference("desktop_launch") == "1",
             )
             + "\n\n"
-            + clock_note(),
+            + clock_note()
+            + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else ""),  # Only when it could help
             memory_context=self.memory_context(prompt, profile),
         )
         if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
@@ -2009,7 +2010,7 @@ class MainWindow(QWidget):
             chunk = "".join(self.parts)
             self.streamed += chunk
             started = time.perf_counter()
-            self.active_message.display(self.streamed, markdown=True)
+            self.active_message.display(self.streamed, markdown=True, streaming=True)
             # A long reply takes longer to lay out each time: wait longer so typing stays smooth.
             slow = int((time.perf_counter() - started) * 4000)
             self.update_stream.setInterval(min(400, max(45, slow)))

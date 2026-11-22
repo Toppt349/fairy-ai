@@ -51,7 +51,7 @@ from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
 from .icons import icon
-from .rich_text import polish
+from .rich_text import show_markdown
 from .spring import Spring
 from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links, label
@@ -207,13 +207,20 @@ class ReplyBrowser(QTextBrowser):
 
     def finish_markdown(self, colors=None):
         document = self.document()
-        features = QTextDocument.MarkdownFeature
-        document.setMarkdown(
-            word_breaks(plain(self.toPlainText())),
-            features.MarkdownDialectGitHub | features.MarkdownNoHTML,
-        )
+        text = plain(self.toPlainText())
         if colors is not None:
-            polish(document, colors)
+            show_markdown(
+                document,
+                text,
+                colors,
+                max(240, min(520, self.viewport().width())),
+                ratio=self.devicePixelRatioF(),
+            )
+        else:
+            features = QTextDocument.MarkdownFeature
+            document.setMarkdown(
+                word_breaks(text), features.MarkdownDialectGitHub | features.MarkdownNoHTML
+            )
         spacing = QTextBlockFormat()
         spacing.setLineHeight(120, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
         spacing.setNonBreakableLines(False)

@@ -27,7 +27,6 @@ from PySide6.QtGui import (
     QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
-    QTextDocument,
     QTextFormat,
 )
 from PySide6.QtWidgets import (
@@ -47,7 +46,7 @@ from PySide6.QtWidgets import (
 from .eye_motion import AnimatedEye
 from .icons import icon, pixmap
 from .research import public_url
-from .rich_text import polish
+from .rich_text import show_markdown
 from .thai_text import plain, word_breaks
 
 
@@ -754,6 +753,9 @@ class CodeColors(QSyntaxHighlighter):
             self.setFormat(start, length, QColor(ink))
 
 
+PICTURE = "￼"  # What a picture inside text looks like in its plain text
+
+
 class RenderedMessage(QTextBrowser):
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -765,17 +767,36 @@ class RenderedMessage(QTextBrowser):
         self.document().setDocumentMargin(0)
         self.document().documentLayout().documentSizeChanged.connect(self.fit_content)
         self.setMinimumHeight(22)
+        self.drawings: list[str] = []  # Each chart or diagram in the reply, in words
+        self.shown = None  # (content, markdown, streaming, width) as last laid out
+        self.drawing_now = False  # True while the text is being set: a resize then must wait
 
     def loadResource(self, type_, name):
         return None
 
     def createMimeDataFromSelection(self):
         data = QMimeData()
-        data.setText(plain(self.textCursor().selection().toPlainText()))
+        data.setText(plain(self.textCursor().selection().toPlainText()).replace(PICTURE, "[ภาพ]"))
         return data
 
     def copy_text(self) -> str:
-        return plain(self.toPlainText())
+        parts = iter(self.drawings)
+        return re.sub(PICTURE, lambda _: next(parts, "[ภาพ]"), plain(self.toPlainText()))
+
+    def drawing_width(self) -> int:
+        return max(280, min(640, self.viewport().width()))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # A chart is drawn to the width it is shown at, so a new width needs it drawn again.
+        if (
+            not self.drawing_now
+            and self.drawings
+            and self.shown
+            and self.shown[3] != self.drawing_width()
+        ):
+            content, markdown, streaming, _ = self.shown
+            self.display(content, markdown=markdown, streaming=streaming)
 
     def fit_content(self, size) -> None:
         self.setFixedHeight(max(22, int(size.height()) + 2))
@@ -786,7 +807,15 @@ class RenderedMessage(QTextBrowser):
             return False
         return super().event(event)
 
-    def display(self, content: str, *, markdown: bool) -> None:
+    def display(self, content: str, *, markdown: bool, streaming: bool = False) -> None:
+        self.drawing_now = True
+        try:
+            self.show_content(content, markdown, streaming)
+        finally:
+            self.drawing_now = False
+        self.fit_content(self.document().size())
+
+    def show_content(self, content, markdown, streaming) -> None:
         if markdown:
             colors = self.window().colors
             if ("```" in content or "~~~" in content) and getattr(
@@ -794,11 +823,11 @@ class RenderedMessage(QTextBrowser):
             ) is None:
                 self.highlighter = CodeColors(self.document())
                 self.highlighter.colors = colors
-            features = QTextDocument.MarkdownFeature
-            self.document().setMarkdown(
-                word_breaks(content), features.MarkdownDialectGitHub | features.MarkdownNoHTML
+            width = self.drawing_width()
+            self.drawings = show_markdown(
+                self.document(), content, colors, width, streaming, self.devicePixelRatioF()
             )
-            polish(self.document(), colors)
+            self.shown = (content, markdown, streaming, width)
         else:
             self.setPlainText(word_breaks(content))
-        self.fit_content(self.document().size())
+            self.drawings, self.shown = [], None

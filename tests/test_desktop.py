@@ -2258,6 +2258,72 @@ class DesktopTests(unittest.TestCase):
         rendered = window.feed.itemAt(window.feed.count() - 2).widget().findChild(RenderedMessage)
         self.assertEqual(len(tables(rendered.document())), 1)
 
+    def test_a_chart_in_a_reply_is_drawn_while_it_arrives_and_again_when_the_chat_is_reopened(self):
+        import asyncio
+        import json
+        import threading
+
+        from fairy.providers import ChatProvider
+        from fairy.widgets import RenderedMessage
+
+        self.chat_model()
+        window = self.window()
+        release = threading.Event()
+        spec = {
+            "type": "bar",
+            "title": "ยอดขาย",
+            "labels": ["ม.ค.", "ก.พ."],
+            "series": [{"name": "2568", "values": [10, 20]}],
+        }
+        first = "นี่คือกราฟ\n\n```chart\n" + json.dumps(spec, ensure_ascii=False) + "\n```\n"
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(provider.desktop_context)
+            yield first
+            while not release.is_set():
+                await asyncio.sleep(0.02)
+            yield "\nสรุปว่าเดือนที่สองดีกว่าค่ะ"
+
+        def pictures():
+            found = window.active_message.document().find("￼") if window.active_message else None
+            return found is not None and not found.isNull()
+
+        with patch.object(ChatProvider, "stream", stream):
+            window.input.setPlainText("ทำกราฟยอดขายให้หน่อย")
+            self.assertTrue(window.send())
+            until(pictures)  # Drawn before the reply has finished
+            self.assertIsNotNone(window.worker)
+            release.set()
+            until(lambda: window.worker is None)
+            self.assertIn("```chart", seen[0])  # Asked for a chart, so the model was told how
+            window.input.setPlainText("สวัสดีค่ะ")
+            release.set()
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and len(seen) == 2)
+            self.assertNotIn("```chart", seen[1])  # Not sent when it would not help
+        window.render_chat()
+        views = [
+            view for view in window.feed.parent().findChildren(RenderedMessage) if view.drawings
+        ]
+        self.assertTrue(views)
+        self.assertIn("กราฟแท่ง: ยอดขาย", views[0].drawings[0])
+        self.assertIn("สรุปว่าเดือนที่สองดีกว่าค่ะ", views[0].copy_text())
+
+    def test_the_island_reply_also_shows_a_chart_and_a_table(self):
+        self.chat_model()
+        window = self.window()
+        reply = window.island.reply
+        reply.setPlainText(
+            "ดูนี่\n\n```chart\n"
+            '{"type":"pie","labels":["ก","ข"],"values":[3,1]}\n```\n\n'
+            "| ชื่อ | ค่า |\n|---|---|\n| ก | 1 |\n"
+        )
+        reply.finish_markdown(window.colors)
+        self.assertFalse(reply.document().find("￼").isNull())
+        self.assertNotIn('"type"', reply.toPlainText())
+        self.assertIn("ชื่อ", reply.toPlainText().replace("​", ""))
+
     def chat_model(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
