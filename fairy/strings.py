@@ -270,6 +270,68 @@ STRINGS = {
     "voice_style_natural": ("ธรรมชาติ", "Natural"),
     "voice_style_calm": ("Fairy สุขุม ใจเย็น", "Fairy: calm and measured"),
     "voice_style_bright": ("สดใส เร็วขึ้นนิด", "Bright and a little quicker"),
+    "code_settings": ("เขียนโค้ด", "Coding"),
+    "code_folder_label": ("โฟลเดอร์โปรเจกต์", "Project folder"),
+    "code_no_folder_set": (
+        "ยังไม่ได้เลือก (Fairy จะถามตอนสั่งครั้งแรก)",
+        "Not chosen (Fairy asks the first time)",
+    ),
+    "code_pick_folder": ("เลือกโฟลเดอร์โปรเจกต์…", "Choose the project folder…"),
+    "code_how": (
+        "สั่งด้วย “โค้ด: …” เช่น “โค้ด: อธิบายว่าไฟล์ window.py ทำอะไร” หรือ “โค้ด: แก้บั๊กให้เทสต์ผ่าน” Fairy อ่านไฟล์ได้เฉพาะในโฟลเดอร์นี้ "
+        "ไม่แตะไฟล์ลับ (.env, คีย์, รหัสผ่าน) ไม่ลบไฟล์ และถามก่อนแก้ทุกไฟล์ (เห็นส่วนที่เปลี่ยน) และก่อนรันคำสั่งที่ไม่ใช่เทสต์หรือการตรวจ "
+        "ย้อนกลับด้วย “โค้ด: ย้อนกลับ”",
+        "Start with “code: …”, for example “code: explain what window.py does” or “code: fix the bug so the tests pass”. Fairy reads only inside this folder, "
+        "never touches secret files (.env, keys, passwords), never deletes files, and asks before every file change (showing the diff) and before any "
+        "command that is not a test or check. Undo with “code: undo”.",
+    ),
+    "code_no_folder": (
+        "ยังไม่ได้เลือกโฟลเดอร์โปรเจกต์ ลองใหม่และเลือกโฟลเดอร์ หรือเลือกในตั้งค่า > เขียนโค้ด",
+        "No project folder chosen. Try again and pick one, or choose it in Settings > Coding.",
+    ),
+    "code_approve_edit": ("อนุมัติการแก้ไฟล์", "Approve this change"),
+    "code_approve_command": ("อนุญาตให้รันคำสั่งนี้ไหม", "Allow this command?"),
+    "code_command_in": (
+        "คำสั่งที่จะรันในโฟลเดอร์โปรเจกต์ (ไม่ผ่าน shell):",
+        "Command to run in the project folder (no shell):",
+    ),
+    "code_command_warn": (
+        "คำสั่งนี้อาจเปลี่ยนไฟล์หรือเครื่อง ตรวจให้ดีก่อนอนุญาต",
+        "This command may change files or the PC. Check it carefully before you allow it.",
+    ),
+    "code_allow": ("อนุญาต", "Allow"),
+    "code_deny": ("ไม่อนุญาต", "Don't allow"),
+    "code_cloud_title": ("ส่งโค้ดให้โมเดลออนไลน์", "Send code to an online model"),
+    "code_cloud_body": (
+        "โหมดโค้ดจะส่งเนื้อไฟล์จากโฟลเดอร์ “{folder}” ที่ Fairy อ่านไปที่ {host} ไฟล์ลับ (.env, คีย์) ไม่ถูกอ่านหรือส่ง ถามครั้งเดียวต่อโฟลเดอร์ต่อการเปิดโปรแกรม ถ้าไม่ต้องการ ใช้โมเดลในเครื่องได้",
+        "The coding mode sends the contents of the files Fairy reads in “{folder}” to {host}. Secret files (.env, keys) are never read or sent. Asked once per folder per run; a local model keeps everything on this PC.",
+    ),
+    "code_stuck": ("Fairy ทำต่อไม่ได้ค่ะ\n\n{value}", "Fairy could not continue.\n\n{value}"),
+    "code_steps": (
+        "ครบจำนวนขั้นที่กำหนดแล้วแต่ยังไม่เสร็จค่ะ ลองสั่งเป็นงานเล็กลง\n\n{value}",
+        "Reached the step limit before finishing. Try a smaller task.\n\n{value}",
+    ),
+    "code_time": (
+        "หมดเวลาที่กำหนดแล้วแต่ยังไม่เสร็จค่ะ\n\n{value}",
+        "Ran out of time before finishing.\n\n{value}",
+    ),
+    "code_reply": (
+        "โมเดลตอบไม่ตรงรูปแบบหลายครั้ง จึงหยุดค่ะ ลองใช้โมเดลที่ใหญ่ขึ้น\n\n{value}",
+        "The model kept answering in the wrong form, so Fairy stopped. Try a larger model.\n\n{value}",
+    ),
+    "code_folder": ("เปิดโฟลเดอร์โปรเจกต์ไม่ได้ค่ะ: {value}", "Cannot open the project folder: {value}"),
+    "code_undone": ("ย้อนกลับแล้วค่ะ: {path}", "Undone: {path}"),
+    "code_nothing_to_undo": (
+        "ไม่มีการแก้ไขที่ย้อนกลับได้ในครั้งนี้ค่ะ",
+        "There is no change to undo in this run.",
+    ),
+    "desktop_code_look": ("กำลังดูโครงสร้างโปรเจกต์…", "Looking at the project…"),
+    "desktop_code_read": ("กำลังอ่านไฟล์…", "Reading a file…"),
+    "desktop_code_search": ("กำลังค้นในโค้ด…", "Searching the code…"),
+    "desktop_code_edit": ("รอคุณอนุมัติการแก้ไฟล์…", "Waiting for your approval of a change…"),
+    "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
+    "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
+    "usage_kind_code": ("เขียนโค้ด", "Coding"),
     "screen_auto": (
         "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
         "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",

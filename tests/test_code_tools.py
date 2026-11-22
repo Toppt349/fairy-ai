@@ -1,0 +1,254 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from fairy.code_tools import (
+    Change,
+    Workspace,
+    WorkspaceError,
+    is_safe_command,
+    is_secret,
+)
+
+
+class WorkspaceCase(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        base = Path(self.directory.name)
+        self.root, self.data = base / "project", base / "data"
+        self.root.mkdir()
+        files = {
+            "a.py": "def add(a, b):\n    return a - b\n\n\ndef twice(x):\n    return x * 2\n",
+            "sub/b.py": "print('b')\n",
+            "fairy/credentials.py": "NAME = 'code'\n",
+            ".env": "API_KEY=secret\n",
+            "id_rsa": "private",
+            "secrets.json": "{}",
+            ".git/config": "[core]\n",
+            "node_modules/x.js": "x\n",
+            "notes.txt": "hello needle world\n",
+        }
+        for name, text in files.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8", newline="")
+        (self.root / "image.bin").write_bytes(b"\x00\x01\x02" * 100)
+        self.work = Workspace(self.root, self.data)
+
+    def refused(self, code, call, *args, **kwargs):
+        with self.assertRaises(WorkspaceError) as error:
+            call(*args, **kwargs)
+        self.assertEqual(error.exception.code, code)
+
+
+class PathRuleTests(WorkspaceCase):
+    def test_nothing_outside_the_folder_can_be_reached(self):
+        for path in (
+            "..",
+            "../x.py",
+            "sub/../../x",
+            "C:/Windows/win.ini",
+            "C:\\Windows",
+            "/etc/passwd",
+            "~/x",
+            "\\\\server\\share",
+        ):
+            with self.subTest(path):
+                self.refused("outside", self.work.resolve, path)
+        self.assertEqual(
+            self.work.resolve("sub/../a.py").name, "a.py"
+        )  # Going up and down inside is fine
+
+    def test_secret_files_cannot_be_read_written_listed_or_searched_but_code_named_credentials_can(
+        self,
+    ):
+        for path in (".env", "id_rsa", "secrets.json"):
+            with self.subTest(path):
+                self.refused("secret", self.work.read, path)
+                self.refused("secret", self.work.resolve, path, write=True)
+        listing = self.work.listing(".", 3)
+        self.assertNotIn(".env", listing)
+        self.assertNotIn("id_rsa", listing)
+        self.assertNotIn("secrets.json", listing)
+        self.assertNotIn("node_modules", listing)
+        self.assertNotIn(".git", listing)
+        self.assertIn("a.py", listing)
+        self.assertIn("fairy/credentials.py", listing)
+        self.assertIn("NAME", self.work.read("fairy/credentials.py"))
+        self.assertNotIn(
+            "secret", self.work.search("secret")
+        )  # .env and secrets.json are not searched
+        self.assertFalse(is_secret("tokens.py") or is_secret("src/env.py") or is_secret("notes.md"))
+        self.assertTrue(
+            is_secret("passwords.csv") and is_secret("a/b/server.pem") and is_secret(".env.local")
+        )
+
+    def test_the_version_control_folder_and_ignored_folders_cannot_be_written(self):
+        self.refused("git", self.work.resolve, ".git/config")
+        self.refused("git", self.work.resolve, ".git/hooks/pre-commit", write=True)
+        self.refused("ignored", self.work.propose_write, "node_modules/new.js", "x")
+        self.refused("ignored", self.work.propose_write, "__pycache__/x.py", "x")
+
+
+class ReadingTests(WorkspaceCase):
+    def test_listing_reading_and_searching(self):
+        self.assertIn("sub/", self.work.listing("."))
+        self.assertIn("sub/b.py", self.work.listing("sub"))
+        text = self.work.read("a.py")
+        self.assertIn("    1| def add(a, b):", text)
+        self.assertIn("lines 1-6 of 6", text)
+        self.assertEqual(self.work.read("a.py", 5, 6).count("\n"), 2)
+        self.assertEqual(self.work.search("NEEDLE"), "notes.txt:1: hello needle world")  # Any case
+        self.assertEqual(self.work.search("no such text here"), "(no matches)")
+        self.refused("short", self.work.search, "a")
+        self.refused("notfolder", self.work.listing, "a.py")
+
+    def test_binary_missing_and_huge_files_and_long_reads_are_limited(self):
+        self.refused("binary", self.work.read, "image.bin")
+        self.refused("missing", self.work.read, "nope.py")
+        (self.root / "huge.txt").write_text("x" * 450_000)
+        self.refused("big", self.work.read, "huge.txt")
+        (self.root / "long.txt").write_text("\n".join(f"line {n}" for n in range(1, 1000)))
+        part = self.work.read("long.txt")
+        self.assertIn("lines 1-250 of 999", part)
+        self.assertNotIn("line 400", part)
+        many = Workspace(self.root, self.data)
+        for number in range(250):
+            (self.root / f"f{number}.py").write_text("x")
+        self.assertIn("more entries not shown", many.listing(".", 1))
+
+
+class ChangeTests(WorkspaceCase):
+    def test_an_edit_needs_text_that_appears_exactly_once(self):
+        change = self.work.propose_edit("a.py", "return a - b", "return a + b")
+        self.assertEqual(change.counts, (1, 1))
+        self.assertIn("-    return a - b", change.diff)
+        self.assertIn("+    return a + b", change.diff)
+        self.assertIn(
+            "return a - b", (self.root / "a.py").read_text()
+        )  # A proposal changes nothing
+        self.refused("nomatch", self.work.propose_edit, "a.py", "return a * b", "x")
+        self.refused("ambiguous", self.work.propose_edit, "a.py", "return", "yield")
+        self.refused("same", self.work.propose_edit, "a.py", "return a - b", "return a - b")
+        self.refused("empty", self.work.propose_edit, "a.py", "", "x")
+        self.refused("missing", self.work.propose_edit, "nope.py", "a", "b")
+
+    def test_applying_keeps_the_files_line_endings_and_can_be_undone(self):
+        crlf = self.root / "win.py"
+        crlf.write_bytes(b"one\r\ntwo\r\nthree\r\n")
+        change = self.work.propose_edit("win.py", "two", "TWO")
+        self.work.apply(change)
+        self.assertEqual(crlf.read_bytes(), b"one\r\nTWO\r\nthree\r\n")
+        bom = self.root / "bom.py"
+        bom.write_bytes(b"\xef\xbb\xbfx = 1\n")
+        self.work.apply(self.work.propose_edit("bom.py", "x = 1", "x = 2"))
+        self.assertEqual(bom.read_bytes(), b"\xef\xbb\xbfx = 2\n")
+        self.assertEqual(self.work.undo(), "bom.py")
+        self.assertEqual(bom.read_bytes(), b"\xef\xbb\xbfx = 1\n")
+        self.assertEqual(self.work.undo(), "win.py")
+        self.assertEqual(crlf.read_bytes(), b"one\r\ntwo\r\nthree\r\n")
+        self.refused("nothing", self.work.undo)
+
+    def test_new_files_are_created_and_undo_removes_them_and_existing_ones_become_edits(self):
+        change = self.work.propose_write("pkg/new.py", "x = 1\n")
+        self.assertTrue(change.new)
+        self.assertEqual(change.counts, (1, 0))
+        self.work.apply(change)
+        self.assertEqual((self.root / "pkg" / "new.py").read_text(), "x = 1\n")
+        self.assertEqual(self.work.undo(), "pkg/new.py")
+        self.assertFalse((self.root / "pkg" / "new.py").exists())
+        replace = self.work.propose_write("sub/b.py", "print('c')\n")
+        self.assertFalse(replace.new)
+        self.assertEqual(replace.counts, (1, 1))
+        self.refused("same", self.work.propose_write, "sub/b.py", "print('b')\n")
+        self.refused("notfile", self.work.propose_write, "sub", "x")
+        self.refused("big", self.work.propose_write, "big.py", "x" * 200_001)
+        self.assertTrue(
+            list((self.data / "checkpoints").glob("*"))
+        )  # Old copies are kept outside the project
+
+    def test_the_diff_of_a_change_object(self):
+        change = Change("x.py", "a\nb\n", "a\nc\nd\n")
+        self.assertEqual(change.counts, (2, 1))
+        self.assertTrue(change.diff.startswith("--- a/x.py"))
+
+
+class CommandTests(WorkspaceCase):
+    def test_only_plain_tests_and_checks_may_run_without_asking(self):
+        for command in (
+            "python -m unittest discover -s tests",
+            "python -m pytest -q",
+            "pytest",
+            "ruff check .",
+            "git status",
+            "git diff HEAD~1",
+            "npm test",
+            "cargo test",
+            "go test ./...",
+        ):
+            with self.subTest(command):
+                self.assertTrue(is_safe_command(command))
+        for command in (
+            "pip install requests",
+            "git push",
+            "git commit -am x",
+            "python -m unittest && del a.py",
+            "python -m unittest | more",
+            "git diff --output=x",
+            "del a.py",
+            "curl http://x",
+            "powershell -c 1",
+            "python script.py",
+            "npm install",
+        ):
+            with self.subTest(command):
+                self.assertFalse(is_safe_command(command))
+
+    def test_dangerous_commands_are_refused_outright(self):
+        for command in (
+            "format c:",
+            "shutdown /s",
+            "rm -rf /",
+            "rd /s /q C:\\x",
+            "del /s *.py",
+            "reg delete HKCU\\x",
+            "diskpart",
+        ):
+            with self.subTest(command):
+                self.refused("refused", self.work.run, command)
+
+    def test_a_command_runs_in_the_folder_without_a_shell_and_without_secret_variables(self):
+        code, output = self.work.run('python -c "print(40 + 2)"')
+        self.assertEqual((code, output), (0, "42"))
+        code, output = self.work.run('python -c "import os; print(os.path.basename(os.getcwd()))"')
+        self.assertEqual(output, "project")
+        # No shell: an operator is only an argument, nothing after it runs.
+        code, output = self.work.run('python -c "print(1)" && echo second')
+        self.assertNotIn("second", output)
+        os.environ["FAIRY_TEST_API_KEY"] = "leak"
+        self.addCleanup(os.environ.pop, "FAIRY_TEST_API_KEY", None)
+        code, output = self.work.run(
+            "python -c \"import os; print(os.environ.get('FAIRY_TEST_API_KEY', 'absent'))\""
+        )
+        self.assertEqual(output, "absent")
+
+    def test_failures_timeouts_missing_programs_and_long_output_are_reported(self):
+        code, output = self.work.run('python -c "import sys; sys.exit(3)"')
+        self.assertEqual(code, 3)
+        code, output = self.work.run('python -c "import time; time.sleep(5)"', seconds=1)
+        self.assertEqual(code, -1)
+        self.assertIn("stopped after 1 seconds", output)
+        self.refused("notfound", self.work.run, "no-such-program-xyz --version")
+        code, output = self.work.run("python -c \"print('x' * 20000)\"")
+        self.assertLess(len(output), 8200)
+        self.assertIn("middle cut", output)
+        self.assertEqual(
+            self.work.interpreter(), sys.executable
+        )  # No project virtual environment here
+
+
+if __name__ == "__main__":
+    unittest.main()

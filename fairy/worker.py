@@ -10,6 +10,8 @@ from PySide6.QtCore import QThread, Signal
 from . import tolerant
 from .agent import run_agent
 from .attachments import AttachError
+from .code_tools import WorkspaceError
+from .coder import CodeAgent, CodeError
 from .core import Failure, FairyError, Message
 from .desktop_control import Command, DesktopError, execute
 from .documents import DocumentError, image_jpeg
@@ -117,6 +119,7 @@ class ChatWorker(RequestWorker):
     cursor_event = Signal(str, int, int)
     progress = Signal(str, int, int)
     detail = Signal(str)
+    approval = Signal(str, str, str, bool)  # kind, title, detail, warn: the user must decide
 
     def __init__(
         self,
@@ -134,8 +137,11 @@ class ChatWorker(RequestWorker):
         local_reply=None,
         recent=(),
         can_ask=True,
+        code=None,
     ) -> None:
         self.can_ask = can_ask
+        self.code = code  # (workspace, task, strings) for a coding-mode turn
+        self.pending = None
         self.files = files
         self.local_reply = local_reply  # Text to show as is, with no model involved
         self.recap = tolerant.recap(recent)  # The last few turns, for "that one" and "again"
@@ -160,6 +166,9 @@ class ChatWorker(RequestWorker):
         if self.local_reply is not None:
             self.parts.append(self.local_reply)
             self.delta.emit(self.local_reply)
+            return
+        if self.code is not None:
+            await self.run_code(provider)
             return
         if self.desktop and self.desktop[0].action == "maybe":
             plan, strings = self.desktop
@@ -243,6 +252,50 @@ class ChatWorker(RequestWorker):
             self.parts.append(notice)
             self.delta.emit(notice)
             await self.stream_answer(provider, [replace(m, images=()) for m in context])
+
+    async def run_code(self, provider):
+        """Work on the chosen project folder, asking the user before every change and command."""
+        workspace, task, strings = self.code
+        label(provider, "code")
+        agent = CodeAgent(
+            task,
+            provider,
+            workspace,
+            self.ask_user,
+            self.code_step,
+            background=self.recap,
+            can_ask=self.can_ask,
+        )
+        try:
+            text = await agent.run()
+        except CodeError as error:
+            text = strings("code_" + error.code, value=error.detail)
+        except WorkspaceError as error:
+            text = strings("code_folder", value=error.detail)
+        self.parts.append(text)
+        self.delta.emit(text)
+
+    def code_step(self, key, detail):
+        self.research_step.emit("desktop_" + key)
+        self.detail.emit(detail)
+
+    async def ask_user(self, kind, title, detail, warn):
+        """Wait for the user's yes or no, given on the Qt thread by `answer_approval`."""
+        loop = asyncio.get_running_loop()
+        self.pending = loop.create_future()
+        self.approval.emit(kind, title, detail, warn)
+        try:
+            return await self.pending
+        finally:
+            self.pending = None
+
+    def answer_approval(self, allowed: bool) -> None:
+        with self.guard:
+            if self.loop is not None and self.pending is not None:
+                future = self.pending
+                self.loop.call_soon_threadsafe(
+                    lambda: future.done() or future.set_result(bool(allowed))
+                )
 
     async def stream_answer(self, provider, context):
         size = 0

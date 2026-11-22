@@ -1,0 +1,354 @@
+"""What the coding mode may do to a project folder, and the rules that keep it inside that folder.
+
+Every path is resolved against the chosen folder and must stay inside it. Secret files (keys, .env,
+password stores) can be neither read nor written, the version-control folder cannot be written, and
+nothing is deleted. A change is only a proposal until it is applied; applying saves the old file first
+so it can be undone. Commands run without a shell, with a time limit and a trimmed environment.
+"""
+
+import difflib
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+from .attachments import SECRET_NAME
+
+IGNORED = {
+    ".git", ".venv", "venv", "env", "node_modules", "__pycache__", ".mypy_cache", ".ruff_cache",
+    ".pytest_cache", "dist", "build", ".idea", ".vscode", ".tox", "target",
+}  # fmt: skip
+KEY_FILE = re.compile(
+    r"(^|[\/])\.env($|\.)|\.(pem|pfx|p12|key|kdbx|keystore|jks)$|(^|[\/])id_(rsa|dsa|ecdsa|ed25519)",
+    re.I,
+)
+NAMED_FILE = re.compile(r"(^|[\/])(credentials|secrets?)(\.[\w]+)?$", re.I)
+CODE_SUFFIXES = frozenset(
+    ".py .pyi .js .ts .tsx .jsx .java .kt .c .h .cpp .hpp .cs .go .rs .rb .php .swift .sh .bat .cmd .ps1 .md".split()
+)  # Source code is not a secret even when its name says "credentials" or "tokens"
+MAX_READ_BYTES = 400_000
+MAX_READ_LINES = 250
+MAX_READ_CHARS = 12_000
+MAX_LIST = 200
+MAX_SEARCH = 40
+MAX_OUTPUT = 8_000
+COMMAND_SECONDS = 120
+
+SAFE_COMMANDS = [
+    re.compile(pattern, re.I)
+    for pattern in (
+        r"^(?:python(?:\.exe)?|py)(?: -3)? -m (?:unittest|pytest|ruff|compileall|pyflakes|mypy)\b",
+        r"^(?:pytest|ruff|mypy|flake8)\b",
+        r"^git (?:status|diff|log|show|branch|rev-parse|ls-files|blame)\b(?!.*--output)",
+        r"^npm (?:test|run test|run lint|run build)\b",
+        r"^(?:cargo (?:test|check|clippy)|go (?:test|vet|build)|dotnet (?:test|build))\b",
+    )
+]
+# Never run, even if the user would agree: these are for the user to do themselves.
+REFUSED = re.compile(
+    r"\b(?:format|diskpart|shutdown|restart-computer|bcdedit|cipher /w|reg (?:delete|add)|"
+    r"rd /s|rmdir /s|del /s|rm -rf|remove-item .*-recurse|mkfs|dd if=)\b|:\(\)\{",
+    re.I,
+)
+WARNED = re.compile(
+    r"\b(?:del|rm|rmdir|rd|move|mv|pip install|pip uninstall|npm install|npm i|git (?:push|reset|checkout|clean|rebase|"
+    r"merge|commit)|curl|wget|invoke-webrequest|powershell|cmd|setx|taskkill|kill)\b",
+    re.I,
+)
+
+
+def is_secret(relative: str) -> bool:
+    """Keys, .env files and password stores, and data files whose names look like they hold secrets."""
+    relative = relative.replace("\\", "/")
+    name = relative.rsplit("/", 1)[-1]
+    if KEY_FILE.search(relative):
+        return True
+    if Path(name).suffix.lower() in CODE_SUFFIXES:
+        return False  # Source code is not a secret even when it is called credentials.py
+    return bool(NAMED_FILE.search(relative) or SECRET_NAME.search(name))
+
+
+class WorkspaceError(Exception):
+    """A refusal that is explained to the model: outside, secret, git, missing, ambiguous, binary, big."""
+
+    def __init__(self, code, detail=""):
+        super().__init__(f"{code}: {detail}" if detail else code)
+        self.code, self.detail = code, detail
+
+
+@dataclass(frozen=True)
+class Change:
+    """A proposed change to one file. Nothing is written until it is applied."""
+
+    path: str  # Relative to the folder
+    before: str
+    after: str
+    new: bool = False
+
+    @property
+    def diff(self) -> str:
+        lines = difflib.unified_diff(
+            self.before.splitlines(),
+            self.after.splitlines(),
+            "(new file)" if self.new else f"a/{self.path}",
+            f"b/{self.path}",
+            lineterm="",
+            n=3,
+        )
+        return "\n".join(lines)
+
+    @property
+    def counts(self) -> tuple[int, int]:
+        """(lines added, lines removed)."""
+        added = removed = 0
+        for line in self.diff.splitlines():
+            if line.startswith("+") and not line.startswith("+++"):
+                added += 1
+            elif line.startswith("-") and not line.startswith("---"):
+                removed += 1
+        return added, removed
+
+
+def normalize_command(command: str) -> str:
+    return " ".join(command.strip().split())
+
+
+def is_safe_command(command: str) -> bool:
+    """Commands that only read or check the project, so they may run without asking."""
+    text = normalize_command(command)
+    if re.search(r"[|&;<>`$]|\n", text):
+        return False
+    return any(pattern.search(text) for pattern in SAFE_COMMANDS)
+
+
+class Workspace:
+    def __init__(self, root, data_dir):
+        self.root = Path(root).resolve()
+        if not self.root.is_dir():
+            raise WorkspaceError("missing", str(root))
+        self.backups = Path(data_dir) / "checkpoints"
+        self.applied: list[Path] = []  # Checkpoint folders, newest last
+
+    # -- paths ---------------------------------------------------------------------------------
+
+    def resolve(self, relative, *, write=False) -> Path:
+        text = str(relative or ".").strip().replace("\\", "/")
+        if re.match(r"^[A-Za-z]:|^/|^~", text):
+            raise WorkspaceError("outside", "use a path inside the project folder")
+        path = (self.root / text).resolve()
+        if not path.is_relative_to(self.root):
+            raise WorkspaceError("outside", text)
+        rel = path.relative_to(self.root).as_posix()
+        if is_secret(rel):
+            raise WorkspaceError("secret", rel)
+        parts = set(path.relative_to(self.root).parts)
+        if ".git" in parts:
+            raise WorkspaceError("git", rel)
+        if write and (parts & IGNORED):
+            raise WorkspaceError("ignored", rel)
+        return path
+
+    def relative(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix() or "."
+
+    # -- reading -------------------------------------------------------------------------------
+
+    def listing(self, relative=".", depth=2) -> str:
+        base = self.resolve(relative)
+        if not base.is_dir():
+            raise WorkspaceError("notfolder", relative)
+        out = []
+
+        def walk(folder: Path, level: int):
+            try:
+                entries = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            except OSError:
+                return
+            for entry in entries:
+                if len(out) >= MAX_LIST:
+                    return
+                if entry.name in IGNORED or is_secret(entry.name):
+                    continue
+                if entry.is_dir():
+                    out.append(self.relative(entry) + "/")
+                    if level < depth:
+                        walk(entry, level + 1)
+                else:
+                    out.append(f"{self.relative(entry)}  ({entry.stat().st_size} bytes)")
+
+        walk(base, 1)
+        more = "\n(more entries not shown)" if len(out) >= MAX_LIST else ""
+        return "\n".join(out) + more if out else "(empty)"
+
+    def text(self, path: Path) -> str:
+        if not path.is_file():
+            raise WorkspaceError("missing", self.relative(path))
+        if path.stat().st_size > MAX_READ_BYTES:
+            raise WorkspaceError("big", f"{path.stat().st_size} bytes")
+        data = path.read_bytes()
+        if b"\x00" in data[:4096]:
+            raise WorkspaceError("binary", self.relative(path))
+        return data.decode("utf-8-sig", errors="replace")
+
+    def read(self, relative, start=1, end=None) -> str:
+        path = self.resolve(relative)
+        lines = self.text(path).splitlines()
+        start = max(1, int(start or 1))
+        end = min(
+            len(lines), int(end) if end else start + MAX_READ_LINES - 1, start + MAX_READ_LINES - 1
+        )
+        body = "\n".join(f"{number:>5}| {lines[number - 1]}" for number in range(start, end + 1))
+        if len(body) > MAX_READ_CHARS:
+            body = body[:MAX_READ_CHARS] + "\n... (cut: ask for a smaller range)"
+        return f"{self.relative(path)} lines {start}-{end} of {len(lines)}\n{body}"
+
+    def search(self, text, relative=".") -> str:
+        needle = str(text or "").casefold()
+        if len(needle) < 2:
+            raise WorkspaceError("short", "search for at least 2 characters")
+        base = self.resolve(relative)
+        hits = []
+        for folder, names, files in os.walk(base):
+            names[:] = sorted(n for n in names if n not in IGNORED)
+            for name in sorted(files):
+                path = Path(folder) / name
+                if is_secret(self.relative(path)):
+                    continue
+                try:
+                    content = self.text(path)
+                except (WorkspaceError, OSError):
+                    continue
+                for number, line in enumerate(content.splitlines(), 1):
+                    if needle in line.casefold():
+                        hits.append(f"{self.relative(path)}:{number}: {line.strip()[:160]}")
+                        if len(hits) >= MAX_SEARCH:
+                            return "\n".join(hits) + "\n(more matches not shown)"
+        return "\n".join(hits) or "(no matches)"
+
+    # -- proposing and applying changes ----------------------------------------------------------
+
+    def propose_edit(self, relative, old, new) -> Change:
+        path = self.resolve(relative, write=True)
+        before = self.text(path)
+        flat = before.replace("\r\n", "\n")
+        old, new = str(old).replace("\r\n", "\n"), str(new).replace("\r\n", "\n")
+        if not old:
+            raise WorkspaceError("empty", "the text to replace must not be empty")
+        count = flat.count(old)
+        if count == 0:
+            raise WorkspaceError(
+                "nomatch", "the text to replace was not found; read the file again"
+            )
+        if count > 1:
+            raise WorkspaceError(
+                "ambiguous", f"it appears {count} times; include more surrounding lines"
+            )
+        if old == new:
+            raise WorkspaceError("same", "nothing would change")
+        return Change(self.relative(path), flat, flat.replace(old, new, 1))
+
+    def propose_write(self, relative, content) -> Change:
+        path = self.resolve(relative, write=True)
+        if path.is_dir():
+            raise WorkspaceError("notfile", relative)
+        content = str(content).replace("\r\n", "\n")
+        if len(content) > 200_000:
+            raise WorkspaceError("big", "write at most 200,000 characters at a time")
+        if path.exists():
+            before = self.text(path).replace("\r\n", "\n")
+            if before == content:
+                raise WorkspaceError("same", "nothing would change")
+            return Change(self.relative(path), before, content)
+        return Change(self.relative(path), "", content, new=True)
+
+    def apply(self, change: Change) -> str:
+        """Write the change after saving the old file; returns the checkpoint's name."""
+        path = self.resolve(change.path, write=True)
+        stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{len(self.applied) + 1}"
+        folder = self.backups / stamp
+        folder.mkdir(parents=True, exist_ok=True)
+        marker = folder / (change.path.replace("/", "__") + (".new" if change.new else ".orig"))
+        if change.new:
+            marker.write_text(change.path, encoding="utf-8")
+        else:
+            marker.write_bytes(path.read_bytes())
+            (folder / "path.txt").write_text(change.path, encoding="utf-8")
+        original = path.read_bytes() if path.exists() else b""
+        crlf = b"\r\n" in original and b"\n" not in original.replace(b"\r\n", b"")
+        text = change.after.replace("\n", "\r\n") if crlf else change.after
+        bom = original.startswith(b"\xef\xbb\xbf")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+        self.applied.append(folder)
+        return stamp
+
+    def undo(self) -> str:
+        """Put back the file as it was before the latest applied change; returns its path."""
+        if not self.applied:
+            raise WorkspaceError("nothing", "no change to undo")
+        folder = self.applied.pop()
+        new = next(folder.glob("*.new"), None)
+        if new is not None:
+            relative = new.read_text(encoding="utf-8")
+            self.resolve(relative, write=True).unlink(missing_ok=True)
+            return relative
+        relative = (folder / "path.txt").read_text(encoding="utf-8")
+        original = next(folder.glob("*.orig"))
+        self.resolve(relative, write=True).write_bytes(original.read_bytes())
+        return relative
+
+    # -- commands ------------------------------------------------------------------------------
+
+    def interpreter(self) -> str:
+        for candidate in (
+            self.root / ".venv" / "Scripts" / "python.exe",
+            self.root / "venv" / "Scripts" / "python.exe",
+        ):
+            if candidate.is_file():
+                return str(candidate)
+        return sys.executable
+
+    def run(self, command: str, seconds: int = COMMAND_SECONDS) -> tuple[int, str]:
+        """Run one command in the folder with no shell; (exit code, output trimmed to MAX_OUTPUT)."""
+        text = normalize_command(command)
+        if REFUSED.search(text):
+            raise WorkspaceError(
+                "refused", "this kind of command is for the user to run, not Fairy"
+            )
+        args = shlex.split(text, posix=False)
+        args = [a[1:-1] if len(a) > 1 and a[0] == a[-1] and a[0] in "\"'" else a for a in args]
+        if not args:
+            raise WorkspaceError("empty", "no command")
+        if args[0].casefold() in {"python", "python3", "py", "python.exe"}:
+            args[0] = self.interpreter()
+            if args[1:2] == ["-3"]:
+                del args[1]
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if not re.search(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", k, re.I)
+        }
+        env["PYTHONIOENCODING"] = "utf-8"
+        try:
+            done = subprocess.run(
+                args, cwd=self.root, env=env, capture_output=True, stdin=subprocess.DEVNULL,
+                timeout=seconds, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )  # fmt: skip
+            output = (done.stdout + done.stderr).decode("utf-8", errors="replace")
+            code = done.returncode
+        except subprocess.TimeoutExpired as error:
+            output = ((error.stdout or b"") + (error.stderr or b"")).decode(
+                "utf-8", errors="replace"
+            )
+            output += f"\n(stopped after {seconds} seconds)"
+            code = -1
+        except OSError as error:
+            raise WorkspaceError("notfound", f"{args[0]}: {error.strerror or error}") from error
+        output = output.strip()
+        if len(output) > MAX_OUTPUT:
+            output = output[:3000] + "\n... (middle cut) ...\n" + output[-(MAX_OUTPUT - 3000) :]
+        return code, output

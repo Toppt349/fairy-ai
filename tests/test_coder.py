@@ -1,0 +1,228 @@
+import asyncio
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from fairy import coder
+from fairy.code_tools import Workspace
+from fairy.coder import CodeAgent, CodeError
+
+
+class FakeModel:
+    """Replies with canned text, one reply per turn, and records what it was shown."""
+
+    def __init__(self, *replies):
+        self.replies = [r if isinstance(r, str) else json.dumps(r) for r in replies]
+        self.seen = []
+
+    async def stream(self, messages, *, system=None):
+        self.seen.append([(m.role, m.content) for m in messages])
+        yield self.replies.pop(0)
+
+
+class Approvals:
+    """Stands in for the dialog: records every question and answers as told."""
+
+    def __init__(self, *answers, default=True):
+        self.answers, self.default, self.asked = list(answers), default, []
+
+    async def __call__(self, kind, title, detail, warn):
+        self.asked.append((kind, title, detail, warn))
+        return self.answers.pop(0) if self.answers else self.default
+
+
+class CoderCase(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        base = Path(self.directory.name)
+        self.root = base / "project"
+        (self.root / "tests").mkdir(parents=True)
+        (self.root / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+        (self.root / "tests" / "test_calc.py").write_text(
+            "import unittest\nfrom calc import add\n\n\nclass T(unittest.TestCase):\n"
+            "    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n\n\n"
+            "if __name__ == '__main__':\n    unittest.main()\n",
+            encoding="utf-8",
+        )
+        (self.root / "tests" / "__init__.py").write_text("")
+        (self.root / ".env").write_text("API_KEY=abc\n")
+        self.work = Workspace(self.root, base / "data")
+        self.steps = []
+
+    def run_agent(self, model, approve=None, *, can_ask=True, task="fix add"):
+        self.approve = approve or Approvals()
+        agent = CodeAgent(
+            task,
+            model,
+            self.work,
+            self.approve,
+            lambda key, detail: self.steps.append((key, detail)),
+            can_ask=can_ask,
+        )
+        self.agent = agent
+        return asyncio.run(agent.run())
+
+
+class CodeAgentTests(CoderCase):
+    def test_a_question_is_answered_after_reading_without_changing_or_asking_anything(self):
+        model = FakeModel(
+            {"do": "list", "path": "."},
+            {"do": "read", "path": "calc.py"},
+            {"do": "done", "say": "add subtracts"},
+        )
+        text = self.run_agent(model)
+        self.assertEqual(text, "add subtracts")
+        self.assertEqual(self.approve.asked, [])
+        self.assertEqual([key for key, _ in self.steps], ["code_look", "code_read"])
+        self.assertIn("return a - b", model.seen[2][-1][1])  # The model was shown what it read
+        self.assertIn("calc.py", model.seen[0][0][1])  # Even the first message lists the folder
+
+    def test_an_approved_edit_and_test_run_end_in_a_report_made_from_what_happened(self):
+        model = FakeModel(
+            {"do": "read", "path": "calc.py"},
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "run", "command": "python -m unittest discover -s tests -t ."},
+            {"do": "done", "say": "fixed"},
+        )
+        text = self.run_agent(model)
+        self.assertIn("return a + b", (self.root / "calc.py").read_text())
+        self.assertEqual([a[0] for a in self.approve.asked], ["edit"])  # A plain test needs no OK
+        self.assertIn("+    return a + b", self.approve.asked[0][2])
+        self.assertIn("แก้ไขแล้ว: calc.py (+1 −1)", text)
+        self.assertIn("→ ผ่าน", text)
+        self.assertIn("โค้ด: ย้อนกลับ", text)
+        self.assertTrue(text.startswith("fixed"))
+        self.assertEqual(self.agent.commands[0][1], 0)
+
+    def test_the_report_does_not_believe_the_model_when_the_tests_failed(self):
+        model = FakeModel(
+            {"do": "run", "command": 'python -c "import sys; sys.exit(1)"'},
+            {"do": "done", "say": "all tests pass"},
+        )
+        # Not a plain test command, so it is asked about and allowed here.
+        text = self.run_agent(model)
+        self.assertIn("ไม่ผ่าน (exit 1)", text)
+        self.assertEqual([a[0] for a in self.approve.asked], ["command"])
+
+    def test_a_rejected_change_leaves_the_file_alone_and_the_model_is_told_not_to_repeat_it(self):
+        model = FakeModel(
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "done", "say": "left it"},
+        )
+        text = self.run_agent(model, Approvals(False))
+        self.assertIn("return a - b", (self.root / "calc.py").read_text())
+        self.assertIn("rejected", model.seen[1][-1][1])
+        self.assertIn("ผู้ใช้ไม่อนุญาตให้แก้: calc.py", text)
+        self.assertNotIn("โค้ด: ย้อนกลับ", text)
+
+    def test_commands_that_are_not_plain_tests_need_a_yes_and_a_no_stops_them(self):
+        (self.root / "marker.txt").write_text("keep")
+        model = FakeModel(
+            {"do": "run", "command": "python -c \"open('ran.txt','w').write('x')\""},
+            {"do": "done", "say": "ok"},
+        )
+        self.run_agent(model, Approvals(False))
+        self.assertFalse((self.root / "ran.txt").exists())
+        self.assertIn("did not allow", model.seen[1][-1][1])
+        self.assertEqual(self.agent.commands, [])
+
+    def test_dangerous_commands_are_never_even_asked_about(self):
+        model = FakeModel({"do": "run", "command": "rd /s /q ."}, {"do": "done", "say": "no"})
+        self.run_agent(model)
+        self.assertEqual(self.approve.asked, [])
+        self.assertIn("refused", model.seen[1][-1][1])
+        self.assertTrue((self.root / "calc.py").exists())
+
+    def test_secret_files_and_paths_outside_the_folder_are_refused_to_the_model(self):
+        model = FakeModel(
+            {"do": "read", "path": ".env"},
+            {"do": "read", "path": "../x.py"},
+            {"do": "done", "say": "no"},
+        )
+        self.run_agent(model)
+        self.assertIn("Error (secret)", model.seen[1][-1][1])
+        self.assertNotIn("abc", json.dumps(model.seen))
+        self.assertIn("Error (outside)", model.seen[2][-1][1])
+
+    def test_a_reply_that_is_not_an_action_is_corrected_twice_then_the_run_stops(self):
+        model = FakeModel("I will fix it", "sure", "hmm")
+        with self.assertRaises(CodeError) as error:
+            self.run_agent(model)
+        self.assertEqual(error.exception.code, "reply")
+        self.assertIn("exactly one JSON", model.seen[1][-1][1])
+
+    def test_one_bad_reply_between_good_ones_does_not_count_against_the_run(self):
+        model = FakeModel(
+            "oops", {"do": "list"}, "oops", {"do": "list"}, "oops", {"do": "done", "say": "fine"}
+        )
+        self.assertEqual(self.run_agent(model), "fine")
+
+    def test_the_run_stops_at_the_step_limit_and_says_what_was_done(self):
+        saved = coder.MAX_STEPS
+        coder.MAX_STEPS = 3
+        self.addCleanup(setattr, coder, "MAX_STEPS", saved)
+        model = FakeModel(*[{"do": "list"}] * 3)
+        with self.assertRaises(CodeError) as error:
+            self.run_agent(model)
+        self.assertEqual(error.exception.code, "steps")
+
+    def test_stuck_reports_the_models_reason(self):
+        model = FakeModel({"do": "stuck", "say": "no tests here"})
+        with self.assertRaises(CodeError) as error:
+            self.run_agent(model)
+        self.assertEqual(error.exception.code, "stuck")
+        self.assertIn("no tests here", error.exception.detail)
+
+    def test_a_question_goes_to_the_user_as_an_ask_block_and_ends_the_run(self):
+        model = FakeModel({"do": "ask", "question": "Which file?", "options": ["a.py", "b.py"]})
+        text = self.run_agent(model)
+        self.assertTrue(text.startswith("ASK: Which file?\n- a.py\n- b.py"))
+
+    def test_when_asking_is_not_allowed_the_model_must_go_on(self):
+        model = FakeModel({"do": "ask", "question": "Which?"}, {"do": "done", "say": "chose"})
+        self.assertEqual(self.run_agent(model, can_ask=False), "chose")
+        self.assertIn("may not ask", model.seen[1][-1][1])
+
+    def test_the_history_stays_short_and_keeps_the_task_and_alternating_roles(self):
+        model = FakeModel(*([{"do": "list"}] * 20), {"do": "done", "say": "x"})
+        self.run_agent(model)
+        last = model.seen[-1]
+        self.assertLessEqual(len(last), coder.HISTORY + 1)
+        self.assertIn("Task: fix add", last[0][1])
+        self.assertEqual(last[0][0], "user")
+        for (before, _), (after, _) in zip(last, last[1:]):
+            self.assertNotEqual(before, after)
+
+    def test_a_new_file_can_be_written_and_the_change_is_in_the_report(self):
+        model = FakeModel(
+            {"do": "write", "path": "pkg/new.py", "content": "x = 1\n"}, {"do": "done", "say": "ok"}
+        )
+        text = self.run_agent(model)
+        self.assertEqual((self.root / "pkg" / "new.py").read_text(), "x = 1\n")
+        self.assertIn("pkg/new.py (+1 −0)", text)
+
+    def test_the_edit_can_be_undone_afterwards(self):
+        model = FakeModel(
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "done", "say": "ok"},
+        )
+        self.run_agent(model)
+        self.assertEqual(self.work.undo(), "calc.py")
+        self.assertIn("return a - b", (self.root / "calc.py").read_text())
+
+
+class StatusTextTests(unittest.TestCase):
+    def test_every_step_the_agent_reports_has_a_status_text_in_both_languages(self):
+        from fairy.strings import STRINGS
+
+        for key in (
+            "code_look", "code_read", "code_search", "code_edit", "code_ask_command", "code_run",
+        ):  # fmt: skip
+            with self.subTest(key):
+                self.assertIn("desktop_" + key, STRINGS)
+
+
+if __name__ == "__main__":
+    unittest.main()

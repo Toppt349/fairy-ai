@@ -1,7 +1,10 @@
+from pathlib import Path
+
 from PySide6.QtCore import QEasingCurve, Qt, QTimer, QVariantAnimation
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -40,6 +43,7 @@ class Settings(QDialog):
         ("provider", "models", "settings_models"),
         ("web", "web", "web_settings"),
         ("desktop", "desktop", "nav_desktop"),
+        ("code", "edit", "code_settings"),
         ("appearance", "theme", "appearance"),
         ("island", "island", "island_size"),
         ("persona", "persona", "persona"),
@@ -298,6 +302,19 @@ class Settings(QDialog):
         reset.clicked.connect(self.reset_appearance)
         form.addRow(reset)
 
+        # Coding mode.
+        card, form = section("code")
+        self.code_root = store.preference("code_root")
+        self.code_folder = label(self.code_root or t("code_no_folder_set"), note=True)
+        self.code_folder.setWordWrap(True)
+        choose = button(t("code_pick_folder"))
+        choose.clicked.connect(self.pick_code_folder)
+        form.addRow(t("code_folder_label"), self.code_folder)
+        form.addRow(choose)
+        how = label(t("code_how"), note=True)
+        how.setWordWrap(True)
+        form.addRow(how)
+
         # Personality.
         card, form = section("persona")
         persona = store.persona()
@@ -493,6 +510,14 @@ class Settings(QDialog):
         self.island_size.setValue(100)
         self.full.setChecked(False)
 
+    def pick_code_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, self.t("code_pick_folder"), self.code_root or str(Path.home())
+        )
+        if folder:
+            self.code_root = folder
+            self.code_folder.setText(folder)
+
     def save_profile(self) -> None:
         try:
             profile = self.profile()
@@ -525,6 +550,7 @@ class Settings(QDialog):
                 ("desktop_hotkey", self.desktop_hotkey.currentData()),
                 ("screen_hotkey", self.screen_hotkey.currentData()),
                 ("screen_auto", int(self.screen_auto.isChecked())),
+                ("code_root", self.code_root),
                 ("screen_translate", int(self.screen_translate.isChecked())),
                 ("desktop_cursor", int(self.desktop_cursor.isChecked())),
                 (

@@ -2,6 +2,31 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Coding mode, like Claude Code (2026-11-22, Claude Code)
+
+The user asked for a Claude-Code-style coding mode, usable on Fairy's own project and on any other folder, with a local or an online model. Stages 1 to 3 of the roadmap plan are built: read and explain, edits with an approved diff, and tests and commands with approval. Stage 4 (iterating until tests pass) works through the same loop but only as far as the model is able.
+
+**How to use**
+- Type `โค้ด: …` or `code: …` in the chat or on the Island, for example `โค้ด: อธิบายว่า window.py ทำอะไร` or `โค้ด: แก้บั๊กให้เทสต์ผ่าน`. The first time Fairy asks for the project folder; the choice is saved and can be changed in Settings, "เขียนโค้ด". `โค้ด: ย้อนกลับ` (or `code: undo`) restores the last changed file.
+- A question Fairy asks mid-task (with buttons) carries on with the same task when answered.
+
+**What it does** (`fairy/coder.py`, `fairy/code_tools.py`, `fairy/code_ui.py`)
+- One JSON action per model turn: list, read, search, edit, write, run, ask, done, stuck (the same provider-agnostic style as the screen agent, so any chat model can try it). 25 steps and 15 minutes at most; history is trimmed to the task plus the last 14 messages; a model that does not answer in the format three times in a row stops the run.
+- **Sandbox.** Paths are resolved inside the chosen folder only (`..`, drives, UNC and `~` are refused, links are followed before the check, though that is not tested). Secret files (`.env*`, `*.pem`, `id_rsa`, `secrets.*`, `passwords.*`, key files) can be neither read, listed, searched nor written, but code that is merely named `credentials.py` or `tokens.py` is fine. `.git` and dependency/build folders cannot be written. Files over 400 KB and binary files are not read; reads are limited to 250 lines.
+- **Changes.** `edit` replaces text that appears exactly once; `write` creates or replaces a file. Every change shows a coloured diff in an always-on-top dialog whose default button is "ไม่อนุญาต"; nothing is written before "อนุญาต". Old copies go to a checkpoint folder outside the project (`<app data>/code/checkpoints`) and CRLF/BOM are kept. Files cannot be deleted.
+- **Commands.** Run without a shell (so `&&`, pipes and redirects are only arguments), in the project folder, 120 s limit, secret-looking environment variables removed, output trimmed to 8000 characters. Plain tests and checks (unittest, pytest, ruff, read-only git, npm/cargo/go/dotnet test) run without asking; any other command shows the exact command and needs "อนุญาต"; formatting disks, `shutdown`, `rm -rf`, `rd /s`, `del /s`, registry deletes and the like are refused outright and never asked about. The project's own `.venv` is used for Python when there is one.
+- **Cloud.** With an online model Fairy first asks, once per folder per run, before any file content can be sent; no means nothing is read. A local model keeps everything on the PC. Tokens are counted under the usage kind "เขียนโค้ด".
+- **The report is Fairy's, not the model's:** the closing message lists the files really changed (+added −removed), changes the user refused, and each command with pass/fail by exit code, so "all tests pass" from a model is never believed.
+
+**Verified (controlled)** — `tests/test_code_tools.py` (13 tests: sandbox and secret rules, limits, edit uniqueness, CRLF/BOM, checkpoint and undo, safe/refused/asked commands, no shell, environment stripping, timeout, truncation, with real subprocesses) and `tests/test_coder.py` (17 tests with a scripted model: read-only answer, approved edit then a real unittest run, failed command is reported as failed, rejected change, unapproved command not run, refused command never asked, secret and outside paths refused, bad replies, step limit, stuck, ask and no-ask, history shape, new file, undo). Window tests (6) drive the real chat with a scripted model and a stand-in approval dialog: the file is unchanged while the dialog is open, changes after "allow", restored by undo, untouched after "deny", the cloud consent is asked and a "no" reads nothing, no folder chosen stops cleanly, Settings saves the folder, and the real dialog defaults to "don't allow". Found and fixed by these tests: the status text key was doubled and would have raised on the first step.
+
+**Not verified**
+- No real model has driven it. How well a model such as `gemma-3-4b-it` follows the JSON format, picks `old` text that matches exactly, and fixes a failing test is **unknown**; small local models are expected to be weak at multi-file work, so try a larger or online model first.
+- The approval dialog was shown only offscreen with stand-ins for the click; look and wording on the real desktop are unchecked. There is no stop key like the screen agent's yet.
+- Commands run in the user's session with the user's rights; the allow list and the approval are the protection, not an operating-system sandbox. A command the user allows can do whatever the program can.
+
+**Next acceptance task:** with LM Studio open (or with an authorized online key), ask `โค้ด: อธิบายโปรเจกต์นี้` on a small project folder, then `โค้ด: แก้ …` for a failing unit test, and record whether the model finishes, how many steps it needs, and whether the diffs are sensible.
+
 ## Search that answers briefly, and translating the screen over itself (2026-11-22, Claude Code)
 
 The user asked for two things and allowed the use of anything from GitHub: better web search with short answers and no source links shown, and "translate this page" drawn over the original text.

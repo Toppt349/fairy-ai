@@ -1,10 +1,19 @@
+import re
 from collections import deque
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from PySide6.QtCore import QElapsedTimer, QSize, Qt, QTimer, QUrl, QVariantAnimation
+from PySide6.QtCore import (
+    QElapsedTimer,
+    QSize,
+    QStandardPaths,
+    Qt,
+    QTimer,
+    QUrl,
+    QVariantAnimation,
+)
 from PySide6.QtGui import (
     QColor,
     QIcon,
@@ -57,6 +66,8 @@ from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
+from .code_tools import Workspace, WorkspaceError
+from .code_ui import Approval
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import Command, model_capabilities
@@ -120,6 +131,9 @@ class MainWindow(QWidget):
         self.turn_can_ask = True
         self.capturing = False  # A screen picture is being taken for a message about to be sent
         self.translation = None  # The translation drawn over the screen, while it is up
+        self.code_workspace = None  # The project folder of the coding mode, with its undo record
+        self.code_goal = ""  # The coding task Fairy asked a question about, until it is answered
+        self.code_consents: set[tuple[str, str]] = set()
         screen_ask.sweep()
         self.ai_cursor: AICursor | None = None
         QApplication.instance().installNativeEventFilter(self.stop_key)
@@ -1002,6 +1016,65 @@ class MainWindow(QWidget):
             self.status.setText(self.t("screen_failed"))
         self.send(quick_prompt=quick_prompt, looked=True)
 
+    CODE_REQUEST = re.compile(
+        r"^\s*(?:เขียนโค้ด|โค้ด|โคด|coding|code)\s*[:：]\s*(?P<task>.+)$", re.I | re.S
+    )
+    UNDO_REQUEST = re.compile(
+        r"^(?:ย้อนกลับ|ยกเลิกการแก้(?:ล่าสุด)?|undo(?: the last change)?)[.!]?$", re.I
+    )
+
+    def coding_request(self, prompt):
+        """("task", text) or ("undo", "") when the message starts with "โค้ด:" or "code:", else None."""
+        found = self.CODE_REQUEST.match(tolerant.clean(prompt)) if prompt else None
+        if not found:
+            return None
+        task = found.group("task").strip()
+        return ("undo", "") if self.UNDO_REQUEST.match(task) else ("task", task)
+
+    def choose_code_folder(self):
+        """The project folder for coding: the saved one, or ask the user to pick one."""
+        saved = self.store.preference("code_root")
+        if saved and Path(saved).is_dir():
+            return saved
+        folder = QFileDialog.getExistingDirectory(
+            self, self.t("code_pick_folder"), str(Path.home())
+        )
+        if not folder:
+            return ""
+        self.store.set_preference("code_root", folder)
+        return folder
+
+    @staticmethod
+    def code_data_dir():
+        """Where the old copies of files changed in the coding mode are kept, for undo."""
+        base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
+        return Path(base) / "code"
+
+    def workspace_for(self, folder):
+        if self.code_workspace is None or str(self.code_workspace.root) != str(
+            Path(folder).resolve()
+        ):
+            self.code_workspace = Workspace(folder, self.code_data_dir())
+        return self.code_workspace
+
+    def undo_reply(self):
+        folder = self.store.preference("code_root")
+        if self.code_workspace is None or not folder:
+            return self.t("code_nothing_to_undo")
+        try:
+            path = self.code_workspace.undo()
+        except WorkspaceError:
+            return self.t("code_nothing_to_undo")
+        return self.t("code_undone", path=path)
+
+    def show_approval(self, kind, title, detail, warn):
+        """The coding agent wants to change a file or run a command: show it and wait for the answer."""
+        dialog = Approval(self, kind, title, detail, warn)
+        allowed = dialog.exec() == QDialog.DialogCode.Accepted
+        dialog.deleteLater()
+        if self.worker is not None:
+            self.worker.answer_approval(allowed)
+
     def should_translate(self, prompt, forced_plan):
         """The language to translate the screen into, when the words ask for the whole page or screen."""
         if (
@@ -1471,6 +1544,10 @@ class MainWindow(QWidget):
                 bar.setVisible(False)
         self.island.clear_question()
         plan = None
+        if self.code_goal:
+            task = f"{self.code_goal}\nUser's answer to your question: {answer}"
+            self.send(quick_prompt=answer, code_task=task)
+            return
         if self.ask_goal and self.store.preference("desktop_control") == "1":
             # The question came from a screen task: the answer carries on with that same task.
             plan = Command("agent", f"{self.ask_goal}\nUser's answer to your question: {answer}")
@@ -1553,7 +1630,14 @@ class MainWindow(QWidget):
             self.say_error(error)
 
     def send(
-        self, checked=False, *, quick_prompt=None, forced_plan=None, looked=False, local_text=None
+        self,
+        checked=False,
+        *,
+        quick_prompt=None,
+        forced_plan=None,
+        looked=False,
+        local_text=None,
+        code_task=None,
     ):
         if self.worker is not None or self.capturing:
             return
@@ -1561,9 +1645,31 @@ class MainWindow(QWidget):
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
         plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
-        if not looked and (target := self.should_translate(prompt, forced_plan)):
+        code = None
+        if code_task is None and forced_plan is None and not self.attachments:
+            if request := self.coding_request(prompt):
+                if request[0] == "undo":
+                    local_text = self.undo_reply()
+                else:
+                    code_task = request[1]
+            elif self.code_goal and len(prompt) <= 300:
+                # A typed answer to a coding question carries on with that task.
+                code_task = f"{self.code_goal}\nUser's answer to your question: {prompt.strip()}"
+        if code_task is not None:
+            self.code_goal = ""
+            folder = self.choose_code_folder()
+            if not folder:
+                self.status.setText(self.t("code_no_folder"))
+                return
+            try:
+                code = (self.workspace_for(folder), code_task)
+            except WorkspaceError:
+                self.status.setText(self.t("code_no_folder"))
+                return
+            local_text = None
+        if not looked and code is None and (target := self.should_translate(prompt, forced_plan)):
             return self.start_translation(prompt, quick_prompt, target)
-        if not looked and self.should_look(prompt, plan, forced_plan):
+        if not looked and code is None and self.should_look(prompt, plan, forced_plan):
             return self.look_then_send(prompt, quick_prompt)
         if (
             plan is None
@@ -1626,7 +1732,29 @@ class MainWindow(QWidget):
             return
         try:
             mode = self.store.preference("web_mode", "auto")
-            if local is not None:
+            if code is not None:
+                profile = Profile.checked(
+                    self.profile.provider, self.profile.endpoint, self.profile.model
+                )
+                key = (str(code[0].root), profile.endpoint)
+                if not profile.local and key not in self.code_consents:
+                    # The project's files would go to the model, and so off this PC.
+                    if quick_prompt is not None:
+                        self.island.open_chat()
+                    if not self.confirm(
+                        self.t("code_cloud_title"),
+                        self.t(
+                            "code_cloud_body",
+                            folder=code[0].root.name,
+                            host=urlsplit(profile.endpoint).netloc,
+                        ),
+                        self.t("allow"),
+                    ):
+                        return
+                    self.code_consents.add(key)
+                api = ChatProvider(profile, self.credentials.read(profile))
+                context, research = [], None
+            elif local is not None:
                 profile, api, context, research = None, None, [], None
             elif plan is not None and plan.action != "maybe":
                 if plan.action == "unsupported":
@@ -1727,7 +1855,9 @@ class MainWindow(QWidget):
             local_reply=local,
             recent=recent,
             can_ask=self.turn_can_ask,
+            code=(*code, self.t) if code else None,
         )
+        self.worker.approval.connect(self.show_approval)
         self.worker.progress.connect(self.island.set_progress)
         self.worker.detail.connect(self.island.set_detail)
         if self.worker.pointer:
@@ -1920,6 +2050,8 @@ class MainWindow(QWidget):
                 self.show_question(self.active_message, question)
                 if self.worker.desktop and self.worker.desktop[0].action == "agent":
                     self.ask_goal = self.worker.desktop[0].target
+                if self.worker.code:
+                    self.code_goal = self.worker.code[1]
             append_sources(self.active_message, self.visible_sources(sources), self.t)
             if self.worker.desktop_image:
                 self.show_desktop_image(self.active_message, self.worker.desktop_image)

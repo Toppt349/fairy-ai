@@ -158,7 +158,9 @@ class DesktopTests(unittest.TestCase):
         self.store.set_preference("voice_tts", "1")
         with patch.object(window.voice, "write") as write:
             window.voice.handle_event("wake", "")
-            write.assert_called_once_with("speak", "มีอะไรให้ช่วยคะ เจ้านาย?")
+            write.assert_called_once_with(
+                "speak", {"text": "มีอะไรให้ช่วยคะ เจ้านาย?", "style": "natural", "speed": 1.0}
+            )
         with patch("fairy.window.ChatProvider", side_effect=FairyError(Failure.MODEL)) as api:
             window.send(quick_prompt="ช่วยดู API ของ Python")
             self.assertEqual(api.call_args.kwargs["persona"], window.persona)
@@ -441,7 +443,7 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(30)
         self.assertEqual(
             list(dialog.index_buttons),
-            ["provider", "web", "desktop", "appearance", "island", "persona"],
+            ["provider", "web", "desktop", "code", "appearance", "island", "persona"],
         )
         for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
             self.assertIsInstance(toggle, Toggle)
@@ -996,7 +998,9 @@ class DesktopTests(unittest.TestCase):
             self.store.set_preference("voice_tts", "1")
             voice.voice_turn, voice.turn_result = True, "นี่คือคำตอบ"
             voice.finished()
-            write.assert_called_once_with("speak_reply", "นี่คือคำตอบ")
+            write.assert_called_once_with(
+                "speak_reply", {"text": "นี่คือคำตอบ", "style": "natural", "speed": 1.0}
+            )
             # No spoken reply: simply wait for the name; never listen to the room.
             write.reset_mock()
             self.store.set_preference("voice_tts", "0")
@@ -2054,6 +2058,169 @@ class DesktopTests(unittest.TestCase):
         dialog.screen_translate.setChecked(False)
         dialog.save_profile()
         self.assertEqual(self.store.preference("screen_translate"), "0")
+
+    def code_project(self):
+        project = Path(self.folder.name) / "proj"
+        project.mkdir()
+        (project / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
+        self.store.set_preference("code_root", str(project))
+        saved = patch.object(
+            MainWindow, "code_data_dir", staticmethod(lambda: Path(self.folder.name) / "code")
+        )
+        saved.start()
+        self.addCleanup(saved.stop)
+        return project
+
+    def scripted_code_model(self, *actions):
+        import json
+
+        from fairy.providers import ChatProvider
+
+        replies, shown = [json.dumps(a) for a in actions], []
+
+        async def stream(provider, messages, *, system=None):
+            shown.append(messages[-1].content)
+            yield replies.pop(0)
+
+        patcher = patch.object(ChatProvider, "stream", stream)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return shown
+
+    def test_a_coding_request_changes_a_file_only_after_the_approval_and_can_be_undone(self):
+        from PySide6.QtWidgets import QDialog
+
+        self.chat_model()
+        project = self.code_project()
+        shown = self.scripted_code_model(
+            {"do": "read", "path": "calc.py"},
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "done", "say": "แก้แล้ว"},
+        )
+        asked = []
+
+        class Answer:
+            def __init__(self, main, kind, title, detail, warn):
+                asked.append((kind, title, detail, (project / "calc.py").read_text()))
+
+            def exec(self):
+                return QDialog.DialogCode.Accepted
+
+            def deleteLater(self):
+                pass
+
+        window = self.window()
+        with patch("fairy.window.Approval", Answer):
+            window.input.setPlainText("โค้ด: แก้ฟังก์ชัน add ให้บวกเลข")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and window.conversation, timeout=30)
+            until(lambda: self.store.messages(window.conversation)[-1].role == "assistant")
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(asked[0][0], "edit")
+        self.assertIn("+    return a + b", asked[0][2])
+        self.assertIn("a - b", asked[0][3])  # The file was still unchanged when it was asked
+        self.assertIn("a + b", (project / "calc.py").read_text())
+        reply = self.store.messages(window.conversation)[-1].content
+        self.assertIn("แก้ไขแล้ว: calc.py", reply)
+        self.assertIn("โค้ด: ย้อนกลับ", reply)
+        self.assertEqual(len(shown), 3)
+        window.input.setPlainText("โค้ด: ย้อนกลับ")
+        self.assertTrue(window.send())
+        until(lambda: window.worker is None and "a - b" in (project / "calc.py").read_text())
+        until(
+            lambda: (
+                self.store.messages(window.conversation)[-1].content
+                == window.t("code_undone", path="calc.py")
+            )
+        )
+
+    def test_saying_no_to_the_approval_leaves_the_file_unchanged(self):
+        from PySide6.QtWidgets import QDialog
+
+        self.chat_model()
+        project = self.code_project()
+        self.scripted_code_model(
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "done", "say": "ok"},
+        )
+
+        class Refuse:
+            def __init__(self, *args):
+                pass
+
+            def exec(self):
+                return QDialog.DialogCode.Rejected
+
+            def deleteLater(self):
+                pass
+
+        window = self.window()
+        with patch("fairy.window.Approval", Refuse):
+            window.input.setPlainText("code: fix add")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and window.conversation, timeout=30)
+            until(lambda: self.store.messages(window.conversation)[-1].role == "assistant")
+        self.assertIn("a - b", (project / "calc.py").read_text())
+        reply = self.store.messages(window.conversation)[-1].content
+        self.assertIn("ผู้ใช้ไม่อนุญาตให้แก้: calc.py", reply)
+
+    def test_an_online_model_needs_a_yes_before_project_files_leave_the_pc(self):
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        key = patch.object(self.vault, "read", return_value="test-key")
+        key.start()
+        self.addCleanup(key.stop)
+        self.code_project()
+        shown = self.scripted_code_model({"do": "done", "say": "x"})
+        window = self.window()
+        with patch.object(window, "confirm", return_value=False) as confirm:
+            window.input.setPlainText("code: explain this")
+            window.send()
+            QTest.qWait(200)
+        self.assertEqual(confirm.call_args.args[0], window.t("code_cloud_title"))
+        self.assertIn("api.openai.com", confirm.call_args.args[1])
+        self.assertEqual((shown, window.worker), ([], None))
+        with patch.object(window, "confirm", return_value=True):
+            window.input.setPlainText("code: explain this")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and shown, timeout=30)
+        self.assertEqual(len(window.code_consents), 1)
+
+    def test_without_a_chosen_folder_fairy_asks_for_one_and_stops_if_none_is_picked(self):
+        self.chat_model()
+        shown = self.scripted_code_model({"do": "done", "say": "x"})
+        window = self.window()
+        with patch("fairy.window.QFileDialog.getExistingDirectory", return_value="") as pick:
+            window.input.setPlainText("โค้ด: อธิบายโปรเจกต์")
+            window.send()
+        self.assertEqual(pick.call_count, 1)
+        self.assertEqual(window.status.text(), window.t("code_no_folder"))
+        self.assertEqual((shown, window.worker), ([], None))
+        self.assertFalse(self.store.preference("code_root"))
+
+    def test_the_project_folder_is_chosen_in_settings_and_saved(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        folder = Path(self.folder.name)
+        with patch("fairy.settings.QFileDialog.getExistingDirectory", return_value=str(folder)):
+            dialog.pick_code_folder()
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("code_root"), str(folder))
+        self.assertIn(str(folder), dialog.code_folder.text())
+
+    def test_the_approval_dialog_defaults_to_not_allowing(self):
+        from fairy.code_ui import Approval
+
+        window = self.window()
+        dialog = Approval(window, "edit", "a.py", "--- a/a.py\n+++ b/a.py\n-x\n+y", False)
+        self.addCleanup(dialog.deleteLater)
+        self.assertTrue(dialog.deny.isDefault())
+        self.assertFalse(dialog.allow.isDefault())
+        command = Approval(window, "command", "pip install x", "pip install x", True)
+        self.addCleanup(command.deleteLater)
+        self.assertTrue(command.deny.isDefault())
+        self.assertIsNone(command.colorizer)
 
     def chat_model(self):
         self.store.save_settings(

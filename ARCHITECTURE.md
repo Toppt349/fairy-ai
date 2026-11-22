@@ -47,6 +47,8 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 ## Translating the screen
 
+The coding mode (`coder.py`, `code_tools.py`, `code_ui.py`) reuses the screen agent's pattern: `CodeAgent` asks the provider for one JSON action per turn (`agent.parse_action`) and carries it out through `Workspace`, which owns every rule about paths, secret files, edits, checkpoints and commands. Changes and non-test commands go through an approval callback; `ChatWorker.run_code` turns it into a signal to the Qt thread (`MainWindow.show_approval`, the `Approval` dialog) and waits on a future answered by `answer_approval`. The closing report is built from what `CodeAgent` recorded, not from the model's text. `MainWindow.coding_request` recognises "โค้ด:" and "code:", and an online model needs a per-folder consent before any file content is sent.
+
 `translating.py` recognises the request and builds and reads the numbered-line prompts. `screen_ocr.py` reads the screen picture with the Windows OCR engine through PyWinRT. `screen_translate.py` runs OCR, picks the lines, asks the model in batches and retries missing lines, off the Qt thread in a `RequestWorker`. `translate_overlay.py` samples the colours around each line and paints the translations in a window that is transparent to input, plus a small bar. `MainWindow.start_translation` ties it together and records the turn through `send(local_text=…)`.
 
 ## Looking by itself
