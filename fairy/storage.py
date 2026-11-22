@@ -316,6 +316,21 @@ class Storage:
         assert response is not None
         return conversation, response
 
+    def add_remark(self, conversation: int | None, text: str) -> int:
+        """A message Fairy started by itself (no question before it); returns the conversation's id."""
+        with self.transaction() as db:
+            if conversation is None:
+                conversation = db.execute(
+                    "INSERT INTO conversations(title) VALUES (?)",
+                    ("ชวนคุย · " + " ".join(text.split())[:48],),
+                ).lastrowid
+                assert conversation is not None
+            db.execute(
+                "INSERT INTO messages(conversation, role, content, status) VALUES (?, ?, ?, ?)",
+                (conversation, "assistant", text, "complete"),
+            )
+        return conversation
+
     def finish_turn(self, response: int, content: str, status: str, *, sources=()) -> None:
         with self.transaction() as db:
             db.execute(

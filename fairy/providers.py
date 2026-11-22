@@ -215,7 +215,31 @@ class ChatProvider:
                     for data in pictures
                 ]
                 turns.append({"role": item.role, "content": parts})
-        return turns
+        return self._alternating(turns)
+
+    @staticmethod
+    def _alternating(turns: list[dict]) -> list[dict]:
+        """Turns that start with the user and alternate, which every chat template accepts.
+
+        Fairy can speak first (companion mode) or twice in a row, so a chat may start with, or hold,
+        several assistant messages in a row. Plain-text neighbours of the same role are joined, and a
+        chat that starts with Fairy gets a short opening user line.
+        """
+        merged: list[dict] = []
+        for turn in turns:
+            last = merged[-1] if merged else None
+            if (
+                last is not None
+                and last["role"] == turn["role"]
+                and isinstance(last["content"], str)
+                and isinstance(turn["content"], str)
+            ):
+                last["content"] += "\n\n" + turn["content"]
+            else:
+                merged.append(dict(turn))
+        if merged and merged[0]["role"] == "assistant":
+            merged.insert(0, {"role": "user", "content": "(เริ่มบทสนทนา)"})
+        return merged
 
     async def act(
         self, messages: list[Message], *, system: str, schema: dict, description: str

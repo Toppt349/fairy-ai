@@ -332,6 +332,40 @@ STRINGS = {
     "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
     "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
+    "usage_kind_companion": ("ชวนคุย", "Companion"),
+    "companion_settings": ("ชวนคุย", "Companion"),
+    "companion_on": ("ให้ Fairy ชวนคุยเอง", "Let Fairy start a chat by itself"),
+    "companion_every": ("ทุก ๆ", "Every"),
+    "companion_seconds": ("วินาที", "seconds"),
+    "companion_minutes": ("นาที", "minutes"),
+    "companion_screen": (
+        "ดูหน้าจอบางครั้งเพื่อคุยตามสิ่งที่กำลังทำ",
+        "Sometimes look at the screen to talk about what I am doing",
+    ),
+    "companion_voice": (
+        "พูดออกเสียงด้วย (เมื่อเปิดอ่านคำตอบออกเสียงไว้ในตั้งค่าเสียง)",
+        "Also say it aloud (when reading replies aloud is on in the voice settings)",
+    ),
+    "companion_online": (
+        "ใช้โมเดลออนไลน์ได้ และส่งภาพหน้าจอให้โมเดลออนไลน์ได้ในโหมดนี้",
+        "Allow an online model, and sending the screen picture to it, in this mode",
+    ),
+    "companion_quiet": (
+        "เงียบเมื่อมีแอปเต็มจอ (เกม วิดีโอ นำเสนอ) และตอนที่ฉันไม่อยู่หน้าเครื่อง",
+        "Stay quiet when an app is full screen (game, video, slides) and when I am away from the PC",
+    ),
+    "companion_try": ("ลองชวนคุยตอนนี้ (ตามค่าที่บันทึกไว้)", "Try it now (with the saved settings)"),
+    "companion_how": (
+        "Fairy จะพูดสั้น ๆ ตามนิสัยตัวละครที่ตั้งไว้ บางครั้งดูหน้าจอเพื่อคุยตามสิ่งที่คุณทำ บางครั้งชวนคุยเรื่องอื่น ภาพหน้าจอใช้กับคำขอครั้งนั้นแล้วทิ้ง ไม่บันทึก "
+        "ไม่พูดตอนกำลังตอบ กำลังฟัง หรือคุณกำลังพิมพ์ใน Island ปิดไว้เป็นค่าเริ่มต้น",
+        "Fairy says something short in the character you set, sometimes looking at the screen to talk about what you are doing and sometimes chatting about something else. "
+        "The screen picture is used for that one request and thrown away. It stays quiet while it is answering, listening, or you are typing in the island. Off by default.",
+    ),
+    "companion_started": (
+        "ลองแล้วค่ะ รอสักครู่ Fairy กำลังคิดว่าจะชวนคุยเรื่องอะไร",
+        "Trying. Fairy is thinking of something to say.",
+    ),
+    "companion_blocked": ("ตอนนี้ยังพูดไม่ได้ค่ะ: {why}", "Cannot speak now: {why}"),
     "music_island": (
         "แสดงแอนิเมชันและชื่อเพลงบน Island ตอนกำลังเล่นเพลง (อ่านชื่อเพลงจาก Windows เท่านั้น ไม่อัดเสียง)",
         "Show an animation and the song title on the island while music plays (reads the title from Windows only; no audio is recorded)",

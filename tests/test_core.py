@@ -44,6 +44,25 @@ class CoreTests(unittest.TestCase):
             [m.content for m in context], ["คำถามแรก", "คำถามถัดไป", "คำตอบ", "แล้วทำยังไงต่อ"]
         )
 
+    def test_context_keeps_what_fairy_said_first_and_two_remarks_in_a_row(self):
+        messages = [
+            Message("assistant", "ทักทาย"),
+            Message("assistant", "ทักอีกที"),
+            Message("user", "ว่าไง"),
+            Message("assistant", "ค่ะ"),
+        ]
+        context = chat_context(messages, "ต่อ")
+        self.assertEqual([m.content for m in context], ["ทักทาย", "ทักอีกที", "ว่าไง", "ค่ะ", "ต่อ"])
+
+    def test_cutting_a_long_history_never_leaves_a_reply_without_its_question(self):
+        messages = [Message("assistant", "ทัก")] + [
+            Message(role, "ก" * 3000) for _ in range(5) for role in ("user", "assistant")
+        ]
+        context = chat_context(messages, "ถาม")
+        self.assertEqual(context[0].role, "user")
+        self.assertEqual(context[-1].content, "ถาม")
+        self.assertNotIn("ทัก", [m.content for m in context])
+
     def test_storage_reopens_recovers_and_deletes(self):
         with tempfile.TemporaryDirectory() as folder:
             database = Path(folder) / "fairy.sqlite3"

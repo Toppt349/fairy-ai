@@ -15,6 +15,7 @@ from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QListWidget, QPushButton, QTextBrowser, QWidget
 
+from fairy import companion
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
@@ -444,7 +445,7 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(30)
         self.assertEqual(
             list(dialog.index_buttons),
-            ["provider", "web", "desktop", "code", "appearance", "island", "persona"],
+            ["provider", "web", "desktop", "companion", "code", "appearance", "island", "persona"],
         )
         for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
             self.assertIsInstance(toggle, Toggle)
@@ -2380,6 +2381,234 @@ class DesktopTests(unittest.TestCase):
             self.store.set_preference("music_island", "0")
             window.update_media()
             stop.assert_called_once()
+
+    def companion_window(self, **prefs):
+        """A window with companion mode on and a model that answers as scripted."""
+        self.chat_model()
+        for name, value in {"companion": "1", "companion_voice": "0", **prefs}.items():
+            self.store.set_preference(name, value)
+        window = self.window()
+        real = companion.Companion.facts
+        # The PC's real idle time and foreground window must not decide a test.
+        patcher = patch.object(
+            companion.Companion,
+            "facts",
+            lambda this: {**real(this), "away": 0.0, "full_screen": False},
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return window
+
+    def test_a_remark_is_spoken_first_kept_in_the_chat_and_shown_on_the_island(self):
+        from fairy.providers import ChatProvider
+
+        window = self.companion_window(companion_screen="0")
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(
+                (
+                    provider.kind,
+                    messages[-1].content,
+                    messages[-1].images,
+                    provider.persona.instructions(),
+                )
+            )
+            yield "ทำงานมานานแล้วนะคะ พักสายตาหน่อยไหมคะ"
+
+        with patch.object(ChatProvider, "stream", stream):
+            self.assertEqual(window.companion.tick(), "")
+            until(lambda: window.companion.worker is None and window.conversation is not None)
+        kind, text, images, system = seen[0]
+        self.assertEqual((kind, images), ("companion", ()))  # No screen picture was asked for
+        self.assertIn("[โหมดชวนคุย]", text)
+        self.assertIn("ห้ามพูดถึงหน้าจอ", text)
+        self.assertIn("Fairy", system)  # Spoken in the character that was set
+        stored = self.store.messages(window.conversation)
+        self.assertEqual(
+            [(m.role, m.content) for m in stored],
+            [("assistant", "ทำงานมานานแล้วนะคะ พักสายตาหน่อยไหมคะ")],
+        )
+        self.assertEqual(list(window.companion.recent), [stored[0].content])
+        self.assertIn("พักสายตา", window.island.reply.toPlainText().replace("​", ""))
+        self.assertTrue(self.store.conversations()[0].title.startswith("ชวนคุย"))
+
+    def test_with_the_screen_a_picture_goes_with_the_request_once_and_the_windows_come_back(self):
+        from PySide6.QtGui import QColor, QImage
+
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        window = self.companion_window(companion_screen="1")
+        shot = QImage(300, 200, QImage.Format.Format_RGB32)
+        shot.fill(QColor("white"))
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(messages[-1])
+            yield "กำลังเขียนโค้ดอยู่เหรอคะ สู้ ๆ นะคะ"
+
+        with (
+            patch.object(screen_ask, "grab", lambda screen=None: shot),
+            patch.object(ChatProvider, "stream", stream),
+        ):
+            self.assertEqual(window.companion.tick(force=True), "")
+            self.assertTrue(window.capturing)  # Not while the picture is being taken
+            until(
+                lambda: window.companion.worker is None and seen and window.conversation is not None
+            )
+        self.assertEqual(len(seen[0].images), 1)
+        self.assertTrue(seen[0].images[0].startswith(b"\xff\xd8"))  # A JPEG, in memory only
+        self.assertIn("กำลังทำอะไร", seen[0].content)
+        self.assertFalse(window.capturing)
+        self.assertEqual((window.windowOpacity(), window.island.windowOpacity()), (1.0, 1.0))
+
+    def test_saying_skip_or_failing_leaves_the_chat_alone_and_it_tries_again_later(self):
+        from fairy.core import Failure, FairyError
+        from fairy.providers import ChatProvider
+
+        window = self.companion_window(companion_screen="0")
+        answers = iter(["SKIP", FairyError(Failure.PROTOCOL)])
+
+        async def stream(provider, messages, *, system=None):
+            answer = next(answers)
+            if isinstance(answer, Exception):
+                raise answer
+            yield answer
+
+        with patch.object(ChatProvider, "stream", stream):
+            window.companion.tick()
+            until(lambda: window.companion.worker is None)
+            self.assertEqual(window.companion.skipped, "skip")
+            window.companion.tick()
+            until(lambda: window.companion.worker is None)
+            self.assertEqual(window.companion.skipped, "model error")
+        self.assertIsNone(window.conversation)
+        self.assertEqual(self.store.conversations(), [])
+        self.assertTrue(window.companion.timer.isActive())
+
+    def test_it_stays_quiet_while_busy_with_an_online_model_not_allowed_or_when_off(self):
+        from fairy.providers import ChatProvider
+
+        window = self.companion_window(companion_screen="0")
+        asked = []
+
+        async def stream(provider, messages, *, system=None):
+            asked.append(1)
+            yield "x"
+
+        with patch.object(ChatProvider, "stream", stream):
+            window.capturing = True
+            self.assertEqual(window.companion.tick(), "busy")
+            window.capturing = False
+            self.store.set_preference("companion", "0")
+            self.assertEqual(window.companion.tick(), "off")
+            self.assertEqual(
+                window.companion.tick(force=True), ""
+            )  # "Try it now" works even when off
+            until(lambda: window.companion.worker is None)
+            self.store.set_preference("companion", "1")
+            self.store.save_settings(
+                Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m"), "th", "dark"
+            )
+            window.profile = self.store.profile(Provider.OPENAI)
+            self.store.set_preference("companion_online", "0")
+            self.assertEqual(window.companion.tick(), "online not allowed")
+        self.assertEqual(len(asked), 1)
+
+    def test_the_timer_follows_the_settings_and_varies_around_the_interval(self):
+        window = self.companion_window(companion_seconds="120")
+        timer = window.companion.timer
+        self.assertTrue(timer.isActive())
+        self.assertGreaterEqual(timer.interval(), 120 * 850)
+        self.assertLessEqual(timer.interval(), 120 * 1150)
+        self.store.set_preference("companion", "0")
+        window.companion.configure()
+        self.assertFalse(timer.isActive())
+        self.store.set_preference("companion", "1")
+        self.store.set_preference("companion_seconds", "60")
+        window.companion.configure()
+        self.assertTrue(timer.isActive())
+        self.assertLessEqual(timer.interval(), 60 * 1150)
+
+    def test_a_remark_is_read_aloud_only_when_both_switches_allow_it(self):
+        window = self.companion_window(companion_voice="1", voice_tts="1")
+        said = []
+        with patch.object(window.voice, "start", lambda armed, reply=None: said.append(reply)):
+            window.say_remark("สวัสดีค่ะ")
+            self.store.set_preference("voice_tts", "0")
+            window.say_remark("เงียบนะคะ")
+            self.store.set_preference("voice_tts", "1")
+            self.store.set_preference("companion_voice", "0")
+            window.say_remark("ไม่พูดนะคะ")
+        self.assertEqual(len(said), 1)
+        self.assertEqual(said[0]["text"], "สวัสดีค่ะ")
+        self.assertEqual(
+            len(self.store.messages(window.conversation)), 3
+        )  # Always kept in the chat
+
+    def test_an_island_draft_is_not_interrupted_by_a_remark(self):
+        window = self.companion_window()
+        window.island.entry.setText("กำลังพิมพ์อยู่")
+        window.island.expanded = True
+        window.say_remark("ขอแทรกนิดนึงค่ะ")
+        self.assertEqual(window.island.entry.text(), "กำลังพิมพ์อยู่")
+        self.assertNotIn("แทรก", window.island.reply.toPlainText())
+        self.assertEqual(len(self.store.messages(window.conversation)), 1)
+
+    def test_the_reply_to_a_remark_has_the_remark_as_context_and_a_valid_turn_order(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        window.say_remark("วันนี้เหนื่อยไหมคะ")
+        sent = []
+
+        async def stream(provider, messages, *, system=None):
+            sent.append([(t["role"], t["content"]) for t in provider._turns(messages)])
+            yield "ขอบคุณค่ะ"
+
+        with patch.object(ChatProvider, "stream", stream):
+            window.input.setPlainText("เหนื่อยนิดหน่อย")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        roles = [r for r, _ in sent[0]]
+        self.assertEqual(roles[0], "user")
+        self.assertEqual(roles, ["user", "assistant", "user"])
+        self.assertEqual(sent[0][1][1], "วันนี้เหนื่อยไหมคะ")
+
+    def test_the_settings_keep_the_companion_choices_and_convert_between_seconds_and_minutes(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertFalse(dialog.companion_on.isChecked())  # Off until the user asks
+        self.assertEqual(
+            (dialog.companion_number.value(), dialog.companion_unit.currentData()), (5, "minutes")
+        )
+        dialog.companion_unit.setCurrentIndex(dialog.companion_unit.findData("seconds"))
+        self.assertEqual(dialog.companion_number.value(), 300)
+        dialog.companion_number.setValue(45)
+        dialog.companion_on.setChecked(True)
+        dialog.companion_screen.setChecked(False)
+        dialog.companion_online.setChecked(False)
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("companion"), "1")
+        self.assertEqual(self.store.preference("companion_seconds"), "45")
+        self.assertEqual(self.store.preference("companion_screen"), "0")
+        self.assertEqual(self.store.preference("companion_online"), "0")
+        again = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertEqual(
+            (again.companion_number.value(), again.companion_unit.currentData()), (45, "seconds")
+        )
+        again.companion_unit.setCurrentIndex(again.companion_unit.findData("minutes"))
+        self.assertEqual(again.companion_number.value(), 1)  # 45 seconds is nearest to a minute
+        again.companion_number.setValue(2)
+        again.save_profile()
+        self.assertEqual(self.store.preference("companion_seconds"), "120")
+        with patch.object(window.companion, "tick", return_value="busy") as tick:
+            again.try_companion()
+            tick.assert_called_once_with(force=True)
+        self.assertIn("busy", window.status.text())
 
     def chat_model(self):
         self.store.save_settings(

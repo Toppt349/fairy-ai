@@ -47,6 +47,8 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 ## Translating the screen
 
+`companion.py` holds the pure rules (`blocked`, `directive`, `clean_remark`, interval helpers) and the `Companion` runner: a single-shot `QTimer`, the same hide-windows-and-grab sequence as the screen look, one `RequestWorker` that streams a short remark from a `ChatProvider` labelled "companion", and `MainWindow.say_remark`, which stores it with `Storage.add_remark`, shows it on the island and speaks it. `ChatProvider._alternating` and `chat_context` keep chats that Fairy started valid for every chat template.
+
 `loader25d.py` draws the island's small 2.5D pictures (thinking, working, music) as isometric blocks from the time alone; `ActivityDots` picks one by `mode`. `media_session.MediaWatcher` polls Windows' media session in a thread and `MainWindow.track_changed` hands the track to the island, which shows the music only when nothing of Fairy's own is going on.
 
 `charts.py` reads a ```chart (JSON) or ```flow (lines) block into a small checked structure and draws it with QPainter into a QImage (cached by block, theme, width and pixel density). `rich_text.show_markdown` swaps each such block for a marker line before `setMarkdown`, then replaces the marker by the picture, turns `[!TIP]`-style quotes into boxes, and polishes; `RenderedMessage` keeps what the pictures say (`drawings`) for copying and redraws them when its width changes. `persona.DRAWINGS` is added to the model's context by `MainWindow.prepare_chat` only when `wants_drawing(prompt)`.

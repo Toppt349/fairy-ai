@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import displays, hotkey
+from . import companion, displays, hotkey
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -43,6 +43,7 @@ class Settings(QDialog):
         ("provider", "models", "settings_models"),
         ("web", "web", "web_settings"),
         ("desktop", "desktop", "nav_desktop"),
+        ("companion", "chat", "companion_settings"),
         ("code", "edit", "code_settings"),
         ("appearance", "theme", "appearance"),
         ("island", "island", "island_size"),
@@ -305,6 +306,51 @@ class Settings(QDialog):
         reset.clicked.connect(self.reset_appearance)
         form.addRow(reset)
 
+        # Companion mode: Fairy speaks first now and then.
+        card, form = section("companion")
+        self.companion_on = Toggle(t("companion_on"))
+        self.companion_on.setChecked(store.preference("companion", "0") == "1")
+        form.addRow(self.companion_on)
+        number, unit = companion.split_interval(
+            store.preference("companion_seconds", str(companion.DEFAULT_SECONDS))
+        )
+        self.companion_number = QSpinBox()
+        self.companion_unit = Select()
+        self.companion_unit.addItem(t("companion_seconds"), "seconds")
+        self.companion_unit.addItem(t("companion_minutes"), "minutes")
+        self.companion_unit.setCurrentIndex(self.companion_unit.findData(unit))
+        self.companion_number.setAccessibleName(t("companion_every"))
+        self.companion_unit.setAccessibleName(
+            f"{t('companion_every')} ({t('companion_seconds')} / {t('companion_minutes')})"
+        )
+        self.companion_range(number)
+        self.companion_unit.currentIndexChanged.connect(self.companion_unit_changed)
+        every = QWidget()
+        every_row = QHBoxLayout(every)
+        every_row.setContentsMargins(0, 0, 0, 0)
+        every_row.addWidget(self.companion_number)
+        every_row.addWidget(self.companion_unit)
+        every_row.addStretch()
+        form.addRow(t("companion_every"), every)
+        self.companion_screen = Toggle(t("companion_screen"))
+        self.companion_screen.setChecked(store.preference("companion_screen", "1") == "1")
+        form.addRow(self.companion_screen)
+        self.companion_voice = Toggle(t("companion_voice"))
+        self.companion_voice.setChecked(store.preference("companion_voice", "1") == "1")
+        form.addRow(self.companion_voice)
+        self.companion_online = Toggle(t("companion_online"))
+        self.companion_online.setChecked(store.preference("companion_online", "1") == "1")
+        form.addRow(self.companion_online)
+        self.companion_quiet = Toggle(t("companion_quiet"))
+        self.companion_quiet.setChecked(store.preference("companion_quiet", "1") == "1")
+        form.addRow(self.companion_quiet)
+        self.companion_try = button(t("companion_try"))
+        self.companion_try.clicked.connect(self.try_companion)
+        form.addRow(self.companion_try)
+        about = label(t("companion_how"), note=True)
+        about.setWordWrap(True)
+        form.addRow(about)
+
         # Coding mode.
         card, form = section("code")
         self.code_root = store.preference("code_root")
@@ -513,6 +559,36 @@ class Settings(QDialog):
         self.island_size.setValue(100)
         self.full.setChecked(False)
 
+    def companion_range(self, number):
+        """The spin box counts seconds (at least the shortest allowed) or minutes."""
+        if self.companion_unit.currentData() == "minutes":
+            self.companion_number.setRange(1, companion.MAX_SECONDS // 60)
+        else:
+            self.companion_number.setRange(companion.MIN_SECONDS, 3600)
+        self.companion_number.setValue(number)
+
+    def companion_unit_changed(self):
+        """Changing the unit keeps the same length of time where it can."""
+        seconds = self.companion_number.value() * (
+            1 if self.companion_unit.currentData() == "minutes" else 60
+        )  # The old unit is the other one: the data already changed
+        if self.companion_unit.currentData() == "minutes":
+            self.companion_range(max(1, round(seconds / 60)))
+        else:
+            self.companion_range(max(companion.MIN_SECONDS, seconds))
+
+    def try_companion(self):
+        """Ask the companion to speak now, with the saved settings, so the user can see how it sounds."""
+        host = self.parent()
+        reason = host.companion.tick(force=True) if hasattr(host, "companion") else "?"
+        self.companion_try.setToolTip(
+            self.t("companion_blocked", why=reason) if reason else self.t("companion_started")
+        )
+        if hasattr(host, "status"):
+            host.status.setText(
+                self.t("companion_blocked", why=reason) if reason else self.t("companion_started")
+            )
+
     def pick_code_folder(self):
         folder = QFileDialog.getExistingDirectory(
             self, self.t("code_pick_folder"), self.code_root or str(Path.home())
@@ -555,6 +631,17 @@ class Settings(QDialog):
                 ("screen_hotkey", self.screen_hotkey.currentData()),
                 ("screen_auto", int(self.screen_auto.isChecked())),
                 ("code_root", self.code_root),
+                ("companion", int(self.companion_on.isChecked())),
+                (
+                    "companion_seconds",
+                    companion.join_interval(
+                        self.companion_number.value(), self.companion_unit.currentData()
+                    ),
+                ),
+                ("companion_screen", int(self.companion_screen.isChecked())),
+                ("companion_voice", int(self.companion_voice.isChecked())),
+                ("companion_online", int(self.companion_online.isChecked())),
+                ("companion_quiet", int(self.companion_quiet.isChecked())),
                 ("screen_translate", int(self.screen_translate.isChecked())),
                 ("desktop_cursor", int(self.desktop_cursor.isChecked())),
                 (

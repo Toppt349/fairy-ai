@@ -69,6 +69,7 @@ from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
+from .companion import Companion
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .desktop_control import Command, model_capabilities
@@ -170,6 +171,7 @@ class MainWindow(QWidget):
         self.island = FairyIsland(self)
         self.setAcceptDrops(True)
         self.voice = Voice(self)
+        self.companion = Companion(self)
         self.build()
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
         apply_backdrop(self)
@@ -184,6 +186,7 @@ class MainWindow(QWidget):
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
         self.apply_tab_order()
+        self.companion.configure()
 
     def load_preferences(self) -> None:
         self.reply_sound = self.store.preference("reply_sound", "1") == "1"
@@ -215,6 +218,8 @@ class MainWindow(QWidget):
         self.profile = self.store.profile(provider)
         self.setStyleSheet(stylesheet(self.colors))
         self.update_media()
+        if hasattr(self, "companion"):
+            self.companion.configure()
 
     def update_media(self) -> None:
         """Start or stop reading what is playing, following the setting (read once, not on every paint)."""
@@ -229,6 +234,35 @@ class MainWindow(QWidget):
         """The track to show on the island: only while the setting is on and it is really playing."""
         track = self.track
         return track if self.music_on and track is not None and track.playing else None
+
+    def say_remark(self, text: str) -> None:
+        """Fairy started a chat by itself (companion mode): keep it in the chat, show it, maybe say it."""
+        try:
+            self.conversation = self.store.add_remark(self.conversation, text)
+        except FairyError as error:
+            self.say_error(error)
+            return
+        self.refresh_history()
+        if self.stack.currentIndex() == 1 and self.worker is None:
+            self.render_chat()
+        typing = self.island.expanded and bool(self.island.entry.text().strip())
+        if self.island.isVisible() and not typing and self.worker is None:
+            self.island.begin_reply()
+            self.island.append_reply(text)
+            self.island.finish_reply("complete", tail="")
+            self.island.set_state("complete")
+        speaking = (
+            self.store.preference("companion_voice", "1") == "1"
+            and self.store.preference("voice_tts") == "1"
+        )
+        if speaking:
+            if self.voice.process and self.voice.armed:
+                self.voice.write("speak_reply", self.voice.speech(text))
+            elif self.voice.state in ("off", "paused", "armed"):
+                self.voice.start(False, reply=self.voice.speech(text))
+        elif self.reply_sound:
+            play_reply_sound()
+        self.events.append((datetime.now().strftime("%H:%M:%S"), "companion"))
 
     def track_changed(self, track) -> None:
         self.track = track
@@ -2191,6 +2225,7 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self.media.stop()
+        self.companion.stop()
         self.stop_key.unregister()
         self.screen_key.unregister()
         self.close_translation()

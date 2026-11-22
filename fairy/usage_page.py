@@ -28,6 +28,7 @@ KIND_COLORS = {
     "search": "#2FBF8A",
     "translate": "#5AA9F5",
     "code": "#E0709B",
+    "companion": "#F5B454",
     "other": "muted",
 }
 

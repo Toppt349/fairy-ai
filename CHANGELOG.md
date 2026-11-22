@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — Fairy starts a chat by itself
+
+- A new Settings page "ชวนคุย": choose how often (from 20 seconds to 2 hours) Fairy speaks first. Now and then it looks at your screen and talks about what you are doing, in the character you set; other times it just chats. It shows the text on the island, saves it in the chat and can read it aloud. It stays quiet while it is busy, when you are away, or when an app is full screen. Off until you turn it on.
+
 ## 2026-11-22 — 2.5D loading animations and music on the island
 
 - Thinking and working now show small 2.5D isometric blocks on the Dynamic Island instead of dots. When Spotify, YouTube in a browser or another player is playing, the island shows dancing pillars and the song title; it goes still when the music pauses. A switch in Settings turns the music part off. Only the title is read from Windows; no sound is recorded.

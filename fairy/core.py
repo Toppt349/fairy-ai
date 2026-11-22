@@ -121,20 +121,23 @@ class Conversation:
 
 
 def chat_context(messages: list[Message], prompt: str) -> list[Message]:
-    """Bound history without dropping the current question or splitting a prior turn."""
-    history: list[Message] = []
+    """Bound history without dropping the current question or leaving a reply without its question.
+
+    Answers that did not finish are left out. A chat may begin with something Fairy said by itself
+    (companion mode); that stays, unless the history had to be cut, and then a reply whose question was
+    cut away goes too.
+    """
+    keep = [m for m in messages[-30:] if m.role == "user" or m.status == "complete"]
     budget = 12_000 - len(prompt)
-    turn: list[Message] = []
-    for message in reversed(messages[-30:]):
-        if message.role == "assistant":
-            if message.status == "complete":
-                turn = [message]
-            continue
-        turn.insert(0, message)
-        size = sum(len(item.content) for item in turn)
-        if size > budget:
+    history: list[Message] = []
+    trimmed = False
+    for message in reversed(keep):
+        if len(message.content) > budget:
+            trimmed = True
             break
-        history[0:0] = turn
-        budget -= size
-        turn = []
+        history.insert(0, message)
+        budget -= len(message.content)
+    if trimmed or len(messages) > 30:
+        while history and history[0].role == "assistant":
+            history.pop(0)
     return [*history, Message("user", prompt)]
