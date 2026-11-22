@@ -256,6 +256,20 @@ STRINGS = {
     "web_sources": ("แหล่งข้อมูลที่อ่าน", "Retrieved sources"),
     "nav_usage": ("การใช้งาน", "Usage"),
     "nav_memory": ("ความจำ", "Memory"),
+    "screen_auto": (
+        "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
+        "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",
+    ),
+    "look_taking": ("กำลังดูหน้าจอของคุณ…", "Looking at your screen…"),
+    "look_done": (
+        "ดูหน้าจอแล้วค่ะ ภาพจะถูกลบหลังตอบ",
+        "Looked at your screen. The picture is deleted after the answer.",
+    ),
+    "look_cloud_title": ("ส่งภาพหน้าจอให้โมเดลออนไลน์", "Send a screen picture to an online model"),
+    "look_cloud_body": (
+        "คำถามนี้หมายถึงสิ่งบนหน้าจอ ให้ Fairy ถ่ายภาพจอแล้วส่งไปที่ {host} พร้อมคำถามไหมคะ? ภาพอาจมีข้อมูลส่วนตัวที่เห็นอยู่บนจอ Fairy จะถามครั้งเดียวต่อการเปิดโปรแกรม ถ้าไม่ต้องการ Fairy จะตอบโดยไม่ดูจอ",
+        "This question seems to be about what is on your screen. Take a picture and send it to {host} with the question? It may show private things on the screen. Fairy asks once per run; if you decline, it answers without looking.",
+    ),
     "screen_name": ("หน้าจอ {time}", "Screen {time}"),
     "screen_ready": (
         "ถ่ายภาพหน้าจอแล้วค่ะ พิมพ์คำถามได้เลย (ถ้าไม่พิมพ์ จะให้ช่วยอธิบายสิ่งที่เห็น)",

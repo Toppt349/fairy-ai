@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — Fairy looks at the screen by itself
+
+- Say "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง" or "ดูหน้าจอหน่อย" and Fairy takes a picture of your screen and answers about it, with no key to press. A switch in Settings turns it off; an online model is asked about before the picture is sent; the picture is deleted after the answer.
+
 ## 2026-11-22 — a more compact Dynamic Island
 
 - The expanded island is about 25 to 35 percent shorter: the quick switches moved into the header as icons, attached files became a paperclip with a count, and the answers to a question sit inside the reply card, where long answers are no longer cut off.

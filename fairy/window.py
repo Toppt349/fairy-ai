@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import asking, desktop_control, screen_ask, tolerant
+from . import asking, desktop_control, looking, screen_ask, tolerant
 from . import memory as remembered
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
@@ -109,6 +109,7 @@ class MainWindow(QWidget):
         self.temp_paths: set[str] = set()
         self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
         self.turn_can_ask = True
+        self.capturing = False  # A screen picture is being taken for a message about to be sent
         screen_ask.sweep()
         self.ai_cursor: AICursor | None = None
         QApplication.instance().installNativeEventFilter(self.stop_key)
@@ -927,7 +928,8 @@ class MainWindow(QWidget):
             window.setWindowOpacity(0.0)
         QTimer.singleShot(220, lambda: self.finish_screen(hidden))
 
-    def finish_screen(self, hidden):
+    def capture_item(self, hidden):
+        """Take the picture, bring Fairy's windows back, and return it as an attachment (or None)."""
         image = screen_ask.grab()
         for window in hidden:
             window.setWindowOpacity(1.0)
@@ -939,10 +941,62 @@ class MainWindow(QWidget):
         if item is None:
             if path:
                 screen_ask.discard(path)
+            return None
+        self.temp_paths.add(str(path))
+        return replace(item, name=self.t("screen_name", time=datetime.now().strftime("%H:%M:%S")))
+
+    def should_look(self, prompt, plan, forced_plan) -> bool:
+        """Whether the words clearly mean something on the screen, so Fairy should look by itself."""
+        return bool(
+            self.store.preference("screen_auto", "1") == "1"
+            and self.profile.model
+            and forced_plan is None
+            and not self.attachments
+            and not self.ask_goal
+            and (plan is None or plan.action in {"screen", "maybe"})
+            and looking.wants_screen(prompt)
+            and not remembered.command(prompt)
+            and not tolerant.teach_command(prompt)
+        )
+
+    def look_then_send(self, prompt, quick_prompt) -> bool:
+        """Take a picture of the screen, then send the message with it, so Fairy can see what is meant."""
+        profile = self.profile
+        if not profile.local and profile.endpoint not in self.screen_consents:
+            # The picture would leave this PC: ask once per run, and send without it if refused.
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if not self.confirm(
+                self.t("look_cloud_title"),
+                self.t("look_cloud_body", host=urlsplit(profile.endpoint).netloc),
+                self.t("allow"),
+            ):
+                return self.send(quick_prompt=quick_prompt, looked=True)
+            self.screen_consents.add(profile.endpoint)
+        self.capturing = True
+        self.status.setText(self.t("look_taking"))
+        hidden = [w for w in (self, self.island) if w.isVisible() and w.windowOpacity() > 0.0]
+        for window in hidden:
+            window.setWindowOpacity(0.0)
+        QTimer.singleShot(220, lambda: self.after_look(hidden, quick_prompt))
+        return True
+
+    def after_look(self, hidden, quick_prompt) -> None:
+        item = self.capture_item(hidden)
+        self.capturing = False
+        if item is not None:
+            self.attachments.append(item)
+            self.refresh_attachments()
+            self.status.setText(self.t("look_done"))
+        else:
+            self.status.setText(self.t("screen_failed"))
+        self.send(quick_prompt=quick_prompt, looked=True)
+
+    def finish_screen(self, hidden):
+        item = self.capture_item(hidden)
+        if item is None:
             self.status.setText(self.t("screen_failed"))
             return
-        item = replace(item, name=self.t("screen_name", time=datetime.now().strftime("%H:%M:%S")))
-        self.temp_paths.add(str(path))
         self.attachments.append(item)
         self.refresh_attachments()
         self.status.setText(self.t("screen_ready"))
@@ -1378,13 +1432,15 @@ class MainWindow(QWidget):
         except FairyError as error:
             self.say_error(error)
 
-    def send(self, checked=False, *, quick_prompt=None, forced_plan=None):
-        if self.worker is not None:
+    def send(self, checked=False, *, quick_prompt=None, forced_plan=None, looked=False):
+        if self.worker is not None or self.capturing:
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
         plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        if not looked and self.should_look(prompt, plan, forced_plan):
+            return self.look_then_send(prompt, quick_prompt)
         if (
             plan is None
             and self.ask_goal
@@ -1502,7 +1558,10 @@ class MainWindow(QWidget):
                 if prepared is None:
                     return
                 profile, api, context, research = prepared
-                if attached and not profile.local:
+                only_screen = profile.endpoint in self.screen_consents and all(
+                    item.temp for item in self.attachments
+                )  # Its owner already agreed to send the screen
+                if attached and not profile.local and not only_screen:
                     names = ", ".join(item.name for item in self.attachments)
                     if not self.confirm(
                         self.t("attach_cloud_title"),

@@ -1741,6 +1741,146 @@ class DesktopTests(unittest.TestCase):
                 start = rules.index(f"QPushButton#islandHeader:{state}")
                 self.assertIn("border-color: transparent", rules[start : rules.index("}", start)])
 
+    def grab_stub(self, seen=None):
+        """A stand-in for the real screen grab that notes whether Fairy's windows were hidden."""
+        from PySide6.QtGui import QColor, QImage
+
+        def grab(screen=None):
+            if seen is not None:
+                seen.append(True)
+            image = QImage(1200, 700, QImage.Format.Format_RGB32)
+            image.fill(QColor("#336699"))
+            return image
+
+        return grab
+
+    def test_words_that_point_at_the_screen_make_fairy_look_by_itself_with_a_local_model(self):
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        pictures, taken = [], []
+
+        async def sighted(provider, messages, *, system=None):
+            pictures.append((messages[-1].content, len(messages[-1].images)))
+            yield "เห็นหน้าจอสีน้ำเงิน"
+
+        with (
+            patch.object(screen_ask, "grab", self.grab_stub(taken)),
+            patch.object(ChatProvider, "stream", sighted),
+        ):
+            window.input.setPlainText("ตรงนี้แปลว่าอะไร")
+            self.assertTrue(window.send())  # No key pressed, nothing attached
+            self.assertTrue(window.capturing)
+            until(lambda: window.worker is None and not window.capturing and pictures)
+            until(lambda: window.worker is None)
+            # An everyday message is never sent with a picture.
+            window.input.setPlainText("วันนี้อากาศดีมาก")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and len(pictures) == 2)
+        self.assertEqual(taken, [True])
+        self.assertTrue(pictures[0][0].startswith("ตรงนี้แปลว่าอะไร\n[หน้าจอ "))
+        self.assertEqual(pictures[0][1], 1)
+        self.assertEqual(pictures[1], ("วันนี้อากาศดีมาก", 0))
+        self.assertEqual(
+            [m.content for m in self.store.messages(window.conversation)][1], "เห็นหน้าจอสีน้ำเงิน"
+        )
+        self.assertEqual(window.attachments, [])
+        self.assertEqual(window.temp_paths, set())  # The picture is deleted once answered
+
+    def test_an_online_model_is_asked_once_before_the_screen_is_sent_and_no_means_no_picture(self):
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        key = patch.object(self.vault, "read", return_value="test-key")
+        key.start()
+        self.addCleanup(key.stop)
+        window = self.window()
+        pictures, taken = [], []
+
+        async def sighted(provider, messages, *, system=None):
+            pictures.append(len(messages[-1].images))
+            yield "ตอบแล้ว"
+
+        with (
+            patch.object(screen_ask, "grab", self.grab_stub(taken)),
+            patch.object(ChatProvider, "stream", sighted),
+            patch.object(window, "confirm", side_effect=[False, True, True]) as confirm,
+        ):
+            window.input.setPlainText("ข้อความนี้หมายความว่าอะไร")
+            self.assertTrue(window.send())  # The screen question is refused: answered without it
+            until(lambda: window.worker is None and pictures)
+            self.assertEqual((pictures, taken), ([0], []))
+            until(lambda: window.worker is None)
+            window.input.setPlainText("ข้อความนี้หมายความว่าอะไร")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and len(pictures) == 2)
+            # The consent for the screen covers the picture; Fairy does not ask a second time.
+            self.assertEqual(pictures, [0, 1])
+            self.assertEqual(len(taken), 1)
+            window.input.setPlainText("ปุ่มนี้ใช้ทำอะไร")
+            before = confirm.call_count
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and len(pictures) == 3)
+            self.assertEqual(pictures[2], 1)
+        titles = [call.args[0] for call in confirm.call_args_list]
+        self.assertEqual(titles[0], window.t("look_cloud_title"))
+        self.assertNotIn(window.t("attach_cloud_title"), titles[1:2])
+        self.assertEqual(confirm.call_count, before)  # No new question
+
+    def test_the_switch_turns_automatic_looking_off_and_attachments_are_never_overridden(self):
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        self.store.set_preference("screen_auto", "0")
+        window = self.window()
+        taken, pictures = [], []
+
+        async def stream(provider, messages, *, system=None):
+            pictures.append(len(messages[-1].images))
+            yield "ok"
+
+        with (
+            patch.object(screen_ask, "grab", self.grab_stub(taken)),
+            patch.object(ChatProvider, "stream", stream),
+        ):
+            window.input.setPlainText("ตรงนี้แปลว่าอะไร")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and pictures)
+            self.assertEqual((pictures, taken), ([0], []))
+            until(lambda: window.worker is None)
+            self.store.set_preference("screen_auto", "1")
+            note = Path(self.files(note__txt="x")[0])
+            note.write_text("เนื้อหา", encoding="utf-8")
+            window.add_attachments([str(note)])
+            window.input.setPlainText("ตรงนี้แปลว่าอะไร")
+            self.assertTrue(window.send())  # A file is attached: the user chose what to show
+            until(lambda: window.worker is None and len(pictures) == 2)
+            self.assertEqual(taken, [])
+
+    def test_the_model_is_told_it_can_see_the_screen_and_to_ask_before_guessing(self):
+        from fairy.persona import Persona
+
+        text = Persona().instructions()
+        self.assertIn("ดูหน้าจอของผู้ใช้ได้เมื่อผู้ใช้อนุญาต", text)
+        self.assertIn("อย่าเดา ให้ถามด้วย ASK ว่าให้ดูหน้าจอไหม", text)
+
+    def test_the_settings_switch_for_looking_by_itself_is_saved(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertTrue(dialog.screen_auto.isChecked())  # On by default
+        dialog.screen_auto.setChecked(False)
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("screen_auto"), "0")
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertFalse(dialog.screen_auto.isChecked())
+        self.assertEqual(dialog.screen_auto.text().replace("\u200b", ""), window.t("screen_auto"))
+
     def chat_model(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

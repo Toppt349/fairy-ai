@@ -202,6 +202,9 @@ class Settings(QDialog):
             )
         )
         form.addRow(t("screen_hotkey"), self.screen_hotkey)
+        self.screen_auto = Toggle(t("screen_auto"))
+        self.screen_auto.setChecked(store.preference("screen_auto", "1") == "1")
+        form.addRow(self.screen_auto)
         self.desktop_cursor = Toggle(t("desktop_cursor"))
         self.desktop_cursor.setChecked(store.preference("desktop_cursor", "1") == "1")
         form.addRow(self.desktop_cursor)
@@ -514,6 +517,7 @@ class Settings(QDialog):
                 ("desktop_prompt", int(self.desktop_prompt.isChecked())),
                 ("desktop_hotkey", self.desktop_hotkey.currentData()),
                 ("screen_hotkey", self.screen_hotkey.currentData()),
+                ("screen_auto", int(self.screen_auto.isChecked())),
                 ("desktop_cursor", int(self.desktop_cursor.isChecked())),
                 (
                     "desktop_displays",

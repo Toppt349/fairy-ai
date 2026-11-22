@@ -45,6 +45,10 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
+## Looking by itself
+
+`looking.wants_screen()` decides from the words alone (tone marks ignored). `MainWindow.send()` then calls `look_then_send()`, which asks consent for an online model, hides Fairy's windows for 220 ms, takes the picture with `screen_ask`, attaches it as a temporary image and sends the message again with `looked=True`. The persona prompt covers the cases the rules leave out by teaching the model to ask with `ASK:` whether to look.
+
 ## Questions to the user
 
 `asking.py` defines the `ASK:` reply format, its parser and the rule against asking twice in a row. The persona prompt teaches models the format; the screen agent has an `ask` action whose `DesktopError("desktop_agent_ask")` carries the same format. `MainWindow.finalize` parses the finished reply, shows buttons under the chat message and on the island (`FairyIsland.show_question`), and remembers the screen goal so an answer continues it. The stored message keeps the ASK lines.
