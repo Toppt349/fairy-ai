@@ -34,6 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import code_tools, loader25d
+from .appearance import rgba
 from .code_cards import (
     AskCard,
     Card,
@@ -49,6 +50,7 @@ from .code_cards import (
 from .code_examples import ExampleStore, build
 from .code_history import HistoryPanel, delete_session, update_session
 from .code_tools import Workspace, WorkspaceError
+from .code_widgets import Segmented, Welcome, join_style
 from .coder import CodeAgent, CodeError
 from .core import FairyError, Profile
 from .providers import ChatProvider
@@ -61,6 +63,13 @@ MODES = (
     ("auto", "ทำเลยไม่ต้องถาม (คำสั่งเสี่ยงยังถาม)"),
     ("read", "อ่านอย่างเดียว"),
 )
+SHORT_MODES = {"ask": "ถามก่อน", "edits": "แก้ได้เลย", "auto": "อัตโนมัติ", "read": "อ่านอย่างเดียว"}
+MODE_TIPS = {
+    "ask": "ถามทุกครั้งก่อนแก้ไฟล์หรือรันคำสั่ง (ปลอดภัยที่สุด)",
+    "edits": "แก้ไฟล์ได้เลยโดยไม่ถาม แต่คำสั่งที่ไม่ใช่เทสต์ยังถาม",
+    "auto": "แก้ไฟล์และรันคำสั่งทั่วไปเองโดยไม่ถาม (คำสั่งเสี่ยงยังถาม)",
+    "read": "อ่านและอธิบายเท่านั้น ไม่แก้อะไร",
+}
 COMMANDS = (
     ("/help", "แสดงคำสั่งที่ใช้ได้"),
     ("/plan ", "วางแผนอย่างเดียว ไม่แก้อะไร เช่น /plan เพิ่มระบบล็อกอิน"),
@@ -258,6 +267,14 @@ class CodeInput(ChatInput):
         super().__init__()
         self.page = page
 
+    def focusInEvent(self, event):
+        super().focusInEvent(event)
+        self.page.ring(True)
+
+    def focusOutEvent(self, event):
+        super().focusOutEvent(event)
+        self.page.ring(False)
+
     def keyPressEvent(self, event):
         menu = self.page.suggest
         if menu.isVisible():
@@ -321,14 +338,22 @@ class CodePage(QWidget):
         self.folder_button.clicked.connect(self.choose_folder)
         self.branch = label("", chipLabel=True)
         self.branch.hide()
-        self.mode = Select()
+        self.mode = (
+            Select()
+        )  # The value behind the mode buttons, and what the slash command and the tests drive
         for key, name in MODES:
             self.mode.addItem(name, key)
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.session["mode"])))
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.mode.setAccessibleName("โหมดการทำงาน")
+        self.mode.hide()
+        self.mode_seg = Segmented(
+            [(key, SHORT_MODES[key]) for key, _ in MODES], tips=MODE_TIPS, accessible="โหมดการทำงาน"
+        )
+        self.mode_seg.set(self.session["mode"])
+        self.mode_seg.chosen.connect(lambda key: self.mode.setCurrentIndex(self.mode.findData(key)))
         self.usage = label("", muted=True)
-        self.fresh = button("เซสชันใหม่", quick=True)
+        self.fresh = button("＋ เซสชันใหม่", quick=True)
         self.fresh.clicked.connect(self.start_over)
         self.undo_button = button("ย้อนกลับ", quick=True)
         self.undo_button.clicked.connect(self.undo)
@@ -339,18 +364,19 @@ class CodePage(QWidget):
         self.history_button = button("ประวัติ", quick=True)
         self.history_button.setCheckable(True)
         self.history_button.toggled.connect(lambda on: self.show_side("history", on))
+        join_style([self.files_button, self.history_button])
+        sides = QWidget()
+        side_row = QHBoxLayout(sides)
+        side_row.setContentsMargins(0, 0, 0, 0)
+        side_row.setSpacing(0)
+        side_row.addWidget(self.files_button)
+        side_row.addWidget(self.history_button)
         for widget in (self.folder_button, self.branch):
             header.addWidget(widget)
         header.addStretch(1)
-        for widget in (
-            self.usage,
-            self.mode,
-            self.files_button,
-            self.history_button,
-            self.undo_button,
-            self.fresh,
-        ):
+        for widget in (self.usage, self.mode, self.mode_seg, sides, self.undo_button, self.fresh):
             header.addWidget(widget)
+        header.setSpacing(10)
         column.addLayout(header)
 
         # Body: the file tree and the transcript.
@@ -384,13 +410,13 @@ class CodePage(QWidget):
             lambda value: setattr(self, "following", bar.maximum() - value < 60)
         )
         holder = QWidget()
-        holder.setObjectName("codeFeed")
+        holder.setObjectName("feed")  # The same see-through look as the other pages
         self.feed = QVBoxLayout(holder)
         self.feed.setContentsMargins(2, 2, 10, 2)
         self.feed.setSpacing(10)
-        self.empty = label("", note=True)
-        self.empty.setWordWrap(True)
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty = Welcome()
+        self.empty.idea.connect(self.use_idea)
+        self.empty.choose.connect(self.choose_folder)
         self.feed.addWidget(self.empty)
         self.feed.addStretch(1)
         self.scroll.setWidget(holder)
@@ -409,14 +435,14 @@ class CodePage(QWidget):
         self.changes.hide()
         right_column.addWidget(self.changes)
         # The box.
-        box = QFrame()
+        box = self.box = QFrame()
         box.setObjectName("codeBox")
         box_layout = QVBoxLayout(box)
         box_layout.setContentsMargins(10, 8, 10, 8)
         box_layout.setSpacing(6)
         self.input = CodeInput(self)
         self.input.setAcceptRichText(False)
-        self.input.setFixedHeight(74)
+        self.input.setFixedHeight(66)
         self.input.setPlaceholderText("")
         self.input.submitted.connect(self.submit)
         self.input.textChanged.connect(self.update_suggestions)
@@ -454,40 +480,75 @@ class CodePage(QWidget):
 
     def restyle(self) -> None:
         c = self.main.colors
+        amber = "#F5B454"
         self.setStyleSheet(
             f"""
-            QFrame#codeCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 12px; }}
-            QFrame#codeCard[state="user"] {{ background: {c.hover}; border-color: {c.violet}; }}
-            QFrame#codeCard[state="running"] {{ border-color: {c.accent}; }}
-            QFrame#codeCard[state="asking"] {{ border: 1px solid #F5B454; }}
-            QFrame#codeCard[state="fail"] {{ border-color: {c.danger}; }}
-            QFrame#codeCard[state="plan"] {{ border-color: {c.violet}; }}
-            QFrame#codeCard[state="ask"] {{ border-color: {c.accent}; }}
-            QLabel#codeThought {{ color: {c.muted}; font-style: italic; padding: 0 4px; }}
-            QLabel#codeNote {{ color: {c.muted}; padding: 2px 4px; }}
+            QWidget#feed {{ background: transparent; }}
+            QFrame#codeCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; }}
+            QFrame#codeCard[state="user"] {{ background: {rgba(c.violet, 0.16)}; border: 1px solid {rgba(c.violet, 0.55)}; }}
+            QFrame#codeCard[state="running"] {{ background: {rgba(c.accent, 0.07)}; border: 1px solid {rgba(c.accent, 0.6)}; }}
+            QFrame#codeCard[state="asking"] {{ background: {rgba(amber, 0.10)}; border: 1px solid {rgba(amber, 0.85)}; }}
+            QFrame#codeCard[state="fail"] {{ background: {rgba(c.danger, 0.08)}; border: 1px solid {rgba(c.danger, 0.7)}; }}
+            QFrame#codeCard[state="plan"] {{ border: 1px solid {rgba(c.violet, 0.5)}; }}
+            QFrame#codeCard[state="ask"] {{ border: 1px solid {rgba(c.accent, 0.6)}; }}
+            QLabel#codeThought {{ color: {c.muted}; font-style: italic; padding: 0 6px; }}
+            QLabel#codeNote {{ color: {c.muted}; padding: 2px 6px; }}
             QLabel#codeGlyph {{ color: {c.accent}; font-size: 16px; font-weight: 700; min-width: 18px; }}
             QLabel#codePlanStep {{ color: {c.text}; }}
             QLabel#codePlanDone {{ color: {c.muted}; text-decoration: line-through; }}
-            QFrame#codeBox {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; }}
-            QFrame#codeBox QTextEdit {{ background: transparent; border: none; }}
-            QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 8px; }}
-            QFrame#codeChanges {{ background: {c.hover}; border-radius: 10px; }}
-            QPlainTextEdit {{ background: rgba(0, 0, 0, 40); border-radius: 8px; color: {c.text}; }}
-            QTreeWidget {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 10px; padding: 4px; }}
-            QListWidget#codeSuggest {{ background: {c.surface}; border: 1px solid {c.accent}; border-radius: 10px; padding: 3px; }}
-            QListWidget#codeSuggest::item {{ padding: 4px 8px; border-radius: 6px; }}
-            QListWidget#codeHistory {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 10px; padding: 4px; }}
-            QListWidget#codeHistory::item {{ padding: 6px 8px; border-radius: 8px; }}
-            QListWidget#codeHistory::item:selected {{ background: {c.hover}; color: {c.text}; }}
+            QFrame#codeBox {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 18px; }}
+            QFrame#codeBox[ringed="true"] {{ border: 1px solid {rgba(c.accent, 0.8)}; }}
+            QFrame#codeBox QTextEdit {{ background: transparent; border: none; font-size: 14px; }}
+            QPushButton#codeMic {{ border-radius: 10px; }}
+            QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 10px; }}
+            QFrame#codeChanges {{ background: {rgba(c.accent, 0.10)}; border: 1px solid {rgba(c.accent, 0.3)}; border-radius: 12px; }}
+            QPlainTextEdit {{ background: rgba(0, 0, 0, 45); border-radius: 10px; color: {c.text}; }}
+            QTreeWidget {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; padding: 6px; outline: 0; }}
+            QTreeWidget::item {{ padding: 4px 4px; border-radius: 6px; }}
+            QTreeWidget::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
+            QTreeWidget::item:selected {{ background: {c.hover}; color: {c.text}; }}
+            QListWidget#codeSuggest {{ background: {c.surface}; border: 1px solid {c.accent}; border-radius: 12px; padding: 4px; }}
+            QListWidget#codeSuggest::item {{ padding: 5px 9px; border-radius: 7px; }}
             QListWidget#codeSuggest::item:selected {{ background: {c.hover}; color: {c.text}; }}
+            QListWidget#codeHistory {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; padding: 6px; outline: 0; }}
+            QListWidget#codeHistory::item {{ padding: 7px 9px; border-radius: 9px; }}
+            QListWidget#codeHistory::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
+            QListWidget#codeHistory::item:selected {{ background: {c.hover}; color: {c.text}; }}
+            QSplitter::handle {{ background: transparent; width: 10px; }}
+            QPushButton[seg="true"] {{ background: {c.surface}; color: {c.muted}; border: 1px solid {c.line};
+                border-radius: 0px; padding: 5px 12px; font-size: 12px; min-height: 0px; }}
+            QPushButton[seg="true"]:hover {{ color: {c.text}; background: {c.hover}; }}
+            QPushButton[seg="true"]:checked {{ color: {c.text}; background: {rgba(c.accent, 0.20)}; border-color: {rgba(c.accent, 0.75)}; font-weight: 700; }}
+            QPushButton[seg="true"]:disabled {{ color: {rgba(c.muted, 0.5)}; }}
+            QPushButton[seg="true"][segpos="first"] {{ border-top-left-radius: 11px; border-bottom-left-radius: 11px; }}
+            QPushButton[seg="true"][segpos="last"] {{ border-top-right-radius: 11px; border-bottom-right-radius: 11px; border-left-width: 0px; }}
+            QPushButton[seg="true"][segpos="mid"] {{ border-left-width: 0px; }}
+            QPushButton[seg="true"][segpos="only"] {{ border-radius: 11px; }}
+            QLabel#codeBadge {{ background: {rgba(c.accent, 0.16)}; border: 1px solid {rgba(c.accent, 0.45)}; border-radius: 18px; }}
+            QLabel#codeWelcomeTitle {{ font-size: 24px; font-weight: 700; color: {c.text}; }}
+            QPushButton#codeIdea {{ border-radius: 14px; background: {c.surface}; border: 1px solid {c.line}; padding: 0px; min-height: 72px; max-height: 120px; }}
+            QLabel#codeIdeaTitle {{ background: transparent; color: {c.text}; font-size: 14px; font-weight: 700; }}
+            QLabel#codeIdeaDetail {{ background: transparent; color: {c.muted}; font-size: 12px; }}
+            QPushButton#codeIdea:hover {{ border-color: {rgba(c.accent, 0.7)}; background: {rgba(c.accent, 0.08)}; }}
+            QPushButton#codeIdea:focus {{ border: 1px solid {c.accent}; }}
             """
         )
+        self.empty.set_icon(c.accent, self.devicePixelRatioF())
+
+    def ring(self, on: bool) -> None:
+        """The message box gets an accent border while it is being typed in."""
+        self.box.setProperty("ringed", on)
+        self.box.style().unpolish(self.box)
+        self.box.style().polish(self.box)
+
+    def use_idea(self, text: str) -> None:
+        """A suggestion card was clicked: put its text in the box for the user to read and send."""
+        self.input.setPlainText(text)
+        self.input.setFocus()
+        self.input.moveCursor(QTextCursor.MoveOperation.End)
 
     def retranslate(self) -> None:
-        self.empty.setText(
-            "เลือกโฟลเดอร์โปรเจกต์ แล้วบอก Fairy ว่าต้องการอะไร เช่น “อธิบายว่าโปรเจกต์นี้ทำงานยังไง” หรือ “แก้บั๊กให้เทสต์ผ่าน”\n"
-            "พิมพ์ / เพื่อดูคำสั่ง และ @ เพื่อแนบไฟล์ · ทุกการแก้ไฟล์จะแสดง diff ให้คุณอนุญาตก่อน (ตามโหมดที่เลือก)"
-        )
+        self.empty.show_for(Path(self.folder()).name if self.folder() else "")
         self.input.setPlaceholderText("บอกสิ่งที่อยากให้ทำ…  (/ คำสั่ง · @ ไฟล์ · Shift+Enter ขึ้นบรรทัดใหม่)")
         self.mic.setToolTip(self.main.t("voice_hold"))
         self.mic.setAccessibleName(self.main.t("voice_talk") + " · " + self.main.t("voice_hold"))
@@ -504,7 +565,7 @@ class CodePage(QWidget):
         if mine:
             self.hint.setText(self.main.t("mic_" + voice.state))
         elif not self.notice.isActive():
-            self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์ · 🎤 พูดเป็นข้อความ")
+            self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์ · ปุ่มไมค์ = พูดเป็นข้อความ")
 
     # -- header and files ---------------------------------------------------------------------------
 
@@ -535,6 +596,7 @@ class CodePage(QWidget):
         if git:
             self.branch.setText(f"⎇ {git[0]}" + (f" · แก้ {git[1]}" if git[1] else " · สะอาด"))
         self.usage.setText(f"โทเค็น {self.tokens:,}" if self.tokens else "")
+        self.empty.show_for(Path(folder).name if folder else "")
         self.fill_tree(folder)
         self.refresh_history()
         self.undo_button.setEnabled(self.runner is None and self.has_undo())
@@ -728,6 +790,7 @@ class CodePage(QWidget):
 
     def mode_changed(self) -> None:
         key = self.mode.currentData()
+        self.mode_seg.set(key)
         self.session["mode"] = key
         self.main.store.set_preference("code_mode", key)
         if key == "auto":
@@ -881,7 +944,7 @@ class CodePage(QWidget):
             if running
             else "บอกสิ่งที่อยากให้ทำ…  (/ คำสั่ง · @ ไฟล์ · Shift+Enter ขึ้นบรรทัดใหม่)"
         )
-        for widget in (self.mode, self.fresh, self.history_panel, self.folder_button):
+        for widget in (self.mode_seg, self.fresh, self.history_panel, self.folder_button):
             widget.setEnabled(not running)
         if running:
             self.thinking.begin()

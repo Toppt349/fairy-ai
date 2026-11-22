@@ -17,6 +17,8 @@ terms allow training another model on its answers is for the user to check befor
 
 import argparse
 import asyncio
+import hashlib
+import json
 import random
 from dataclasses import dataclass
 from pathlib import Path
@@ -281,6 +283,40 @@ def generate(count: int, seed: int = 0) -> list[Case]:
     return cases
 
 
+def fingerprint(case: Case) -> str:
+    """The same for the same task and files, so a task that is already in the training set is not asked twice."""
+    text = json.dumps([case.task, sorted(case.files.items())], ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+
+
+def done_fingerprints(store: ExampleStore) -> set[str]:
+    """Fingerprints of the tasks already saved, also for examples saved before fingerprints existed."""
+    found = set()
+    for example in store.all():
+        if example.get("fingerprint"):
+            found.add(example["fingerprint"])
+            continue
+        parts = str(example.get("case", "")).split("-")  # gen-<seed>-<number>-<kind>-<name>
+        if len(parts) >= 3 and parts[0] == "gen" and parts[1].isdigit() and parts[2].isdigit():
+            seed, number = int(parts[1]), int(parts[2])
+            cases = generate(number, seed)
+            if len(cases) == number and cases[-1].id == example["case"]:
+                found.add(fingerprint(cases[-1]))
+    return found
+
+
+def fresh(count: int, seed: int, store: ExampleStore) -> list[Case]:
+    """`count` tasks of this seed that are not in the store yet."""
+    done = done_fingerprints(store)
+    chosen = []
+    for case in generate(count * 3 + 50, seed):
+        if fingerprint(case) not in done:
+            chosen.append(case)
+        if len(chosen) == count:
+            break
+    return chosen
+
+
 def trainset_folder() -> Path:
     return results_folder().parent / "trainset"
 
@@ -312,6 +348,7 @@ async def collect(
         example = build(turn, home=str(Path.home()), model=label)
         example.update(
             label="good" if result["passed"] else "bad", marked=True, verified=True, case=case.id,
+            fingerprint=fingerprint(case),
             problems=result["problems"], seconds=result["seconds"], source="generated",
         )  # fmt: skip
         store.add(example)
@@ -364,7 +401,7 @@ def main(argv=None) -> int:
     profile = Profile.checked(kind, args.endpoint or DEFAULT_ENDPOINTS.get(kind, ""), args.model)
     api = ChatProvider(profile, Credentials().read(profile))
     api.kind = "code"
-    cases = generate(args.count, args.seed)
+    cases = fresh(args.count, args.seed, store)
 
     def show(result):
         mark = "PASS" if result["passed"] else "FAIL"

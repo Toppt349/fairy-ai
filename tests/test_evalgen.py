@@ -150,6 +150,39 @@ class CollectTests(unittest.TestCase):
             )
 
 
+class DedupeTests(unittest.TestCase):
+    def test_tasks_already_saved_are_not_made_again_even_when_saved_before_fingerprints(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = ExampleStore(Path(folder))
+            first = evalgen.generate(10, seed=1)
+            for case in first[:6]:
+                store.add(
+                    {"id": f"x-{case.id}", "task": case.task, "label": "good", "case": case.id}
+                )
+            store.add(
+                {"id": "y-1", "task": first[6].task, "label": "good", "case": first[6].id,
+                 "fingerprint": evalgen.fingerprint(first[6])}
+            )  # fmt: skip
+            more = evalgen.fresh(10, 1, store)
+            self.assertEqual(len(more), 10)
+            used = {evalgen.fingerprint(c) for c in first[:7]}
+            self.assertFalse(used & {evalgen.fingerprint(c) for c in more})
+            self.assertEqual(len({evalgen.fingerprint(c) for c in more}), 10)
+            self.assertEqual(
+                evalgen.fingerprint(first[0]), evalgen.fingerprint(evalgen.generate(1, 1)[0])
+            )
+
+    def test_a_different_seed_can_still_repeat_so_it_is_filtered_by_content(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = ExampleStore(Path(folder))
+            for case in evalgen.generate(60, seed=1):
+                store.add({"id": case.id, "task": case.task, "label": "good", "case": case.id})
+            overlap = {evalgen.fingerprint(c) for c in evalgen.generate(60, 1)}
+            more = evalgen.fresh(40, 2, store)
+            self.assertEqual(len(more), 40)
+            self.assertFalse(overlap & {evalgen.fingerprint(c) for c in more})
+
+
 class ServiceFailureTests(unittest.TestCase):
     def test_a_provider_failure_is_skipped_and_not_saved_as_a_bad_example(self):
         from fairy.core import Failure, FairyError

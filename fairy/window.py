@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QMessageBox,
     QScrollArea,
     QSizeGrip,
@@ -60,6 +61,7 @@ from . import (
     deck_store,
     desktop_control,
     looking,
+    nav_order,
     screen_ask,
     screen_translate,
     tolerant,
@@ -71,6 +73,7 @@ from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
+from .bench_page import BenchPage
 from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
@@ -334,37 +337,30 @@ class MainWindow(QWidget):
         self.nav_scroll.viewport().setAutoFillBackground(False)
         side.addWidget(self.nav_scroll, 1)
         self.workspace = label("", section=True)
-        nav_layout.addWidget(self.workspace)
+        self.nav_box = QVBoxLayout()  # The entries live here so that they can be put in a new order
+        self.nav_box.setContentsMargins(0, 0, 0, 0)
+        self.nav_box.setSpacing(2)
+        nav_layout.addLayout(self.nav_box)
         self.nav = {}
-        self.section_labels = [self.workspace]
-        for group, items in (
-            ("nav_main", (("home", "home"), ("chat", "chat"), ("memory", "memory"))),
-            (
-                "nav_tools",
-                (("code", "edit"), ("desktop", "desktop"), ("web", "web"), ("voice", "voice")),
-            ),
-            (
-                "nav_system",
-                (
-                    ("models", "models"),
-                    ("hardware", "hardware"),
-                    ("usage", "usage"),
-                    ("activity", "activity"),
-                ),
-            ),
-        ):
-            if group != "nav_main":
-                section = label("", section=True)
-                section.setProperty("key", group)
-                self.section_labels.append(section)
-                nav_layout.addWidget(section)
-            for route, glyph in items:
+        self.nav_sections = {}
+        self.section_labels = []
+        for group, routes in nav_order.GROUPS:
+            section = self.workspace if group == "nav_main" else label("", section=True)
+            section.setProperty("key", group)
+            self.nav_sections[group] = section
+            self.section_labels.append(section)
+            for route in routes:
                 item = NavButton(
-                    glyph, selectable=route in ("home", "chat", "usage", "memory", "code")
+                    nav_order.ICONS[route],
+                    selectable=route in ("home", "chat", "usage", "memory", "code", "bench"),
                 )
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
+                item.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+                item.customContextMenuRequested.connect(
+                    lambda position, target=route: self.nav_menu(target, position)
+                )
                 self.nav[route] = item
-                nav_layout.addWidget(item)
+        self.arrange_nav()
         self.workspace.setProperty("key", "nav_main")
         nav_layout.addSpacing(6)
         self.history = label("", section=True)
@@ -420,6 +416,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.memory_page)
         self.code_page = CodePage(self)
         self.stack.addWidget(self.code_page)
+        self.bench_page = BenchPage(self)
+        self.stack.addWidget(self.bench_page)
         self.composer = self.composer_card()
         pane.addWidget(self.composer)
         footer = QHBoxLayout()
@@ -528,6 +526,47 @@ class MainWindow(QWidget):
         self.collapse.setToolTip(f"{tip} (Ctrl+B)")
         self.collapse.setAccessibleName(tip)
 
+    def nav_groups(self):
+        """The sidebar groups with their entries in the order the user chose (or the default one)."""
+        return nav_order.arrange(
+            nav_order.GROUPS, nav_order.parse(self.store.preference("nav_order", ""))
+        )
+
+    def arrange_nav(self) -> None:
+        while self.nav_box.count():
+            self.nav_box.takeAt(0)  # The widgets stay; they are put back in the new order
+        for key, routes in self.nav_groups():
+            self.nav_box.addWidget(self.nav_sections[key])
+            for route in routes:
+                self.nav_box.addWidget(self.nav[route])
+
+    def move_nav(self, route: str, delta: int) -> None:
+        groups = self.nav_groups()
+        if nav_order.can_move(groups, route, delta):
+            self.store.set_preference("nav_order", ",".join(nav_order.move(groups, route, delta)))
+            self.arrange_nav()
+
+    def reset_nav(self) -> None:
+        self.store.set_preference("nav_order", "")
+        self.arrange_nav()
+
+    def nav_menu(self, route: str, position) -> None:
+        groups = self.nav_groups()
+        menu = QMenu(self)
+        up = menu.addAction("ย้ายขึ้น")
+        down = menu.addAction("ย้ายลง")
+        up.setEnabled(nav_order.can_move(groups, route, -1))
+        down.setEnabled(nav_order.can_move(groups, route, 1))
+        menu.addSeparator()
+        reset = menu.addAction("คืนลำดับเมนูเดิม")
+        chosen = menu.exec(self.nav[route].mapToGlobal(position))
+        if chosen is up:
+            self.move_nav(route, -1)
+        elif chosen is down:
+            self.move_nav(route, 1)
+        elif chosen is reset:
+            self.reset_nav()
+
     def switch_page(self, index):
         if self.stack.currentIndex() == index:
             return
@@ -537,8 +576,9 @@ class MainWindow(QWidget):
         self.nav["usage"].setChecked(index == 2)
         self.nav["memory"].setChecked(index == 3)
         self.nav["code"].setChecked(index == 4)
+        self.nav["bench"].setChecked(index == 5)
         self.composer.setVisible(
-            index not in (2, 3, 4)
+            index not in (2, 3, 4, 5)
         )  # A statistics page has no use for the message box
         page = self.stack.currentWidget()
         if not self.motion_enabled or not self.isVisible():
@@ -853,6 +893,10 @@ class MainWindow(QWidget):
             self.code_page.refresh_header()
             self.switch_page(4)
             self.heading.setText(self.t("nav_code"))
+        elif route == "bench":
+            self.bench_page.refresh()
+            self.switch_page(5)
+            self.heading.setText(self.t("nav_bench"))
         elif route == "usage":
             self.usage_page.refresh()
             self.switch_page(2)
@@ -1556,6 +1600,7 @@ class MainWindow(QWidget):
             ("memory", "nav_memory"),
             ("code", "nav_code"),
             ("usage", "nav_usage"),
+            ("bench", "nav_bench"),
             ("activity", "nav_activity"),
         ):
             self.nav[route].set_label(self.t(key))
@@ -1578,10 +1623,13 @@ class MainWindow(QWidget):
         self.nav["usage"].setChecked(self.stack.currentIndex() == 2)
         self.nav["memory"].setChecked(self.stack.currentIndex() == 3)
         self.nav["code"].setChecked(self.stack.currentIndex() == 4)
+        self.nav["bench"].setChecked(self.stack.currentIndex() == 5)
         self.usage_page.retranslate()
         self.memory_page.retranslate()
         self.code_page.restyle()
+        self.bench_page.restyle()
         self.code_page.retranslate()
+        self.bench_page.retranslate()
         self.refresh_dashboard()
         if self.stack.currentIndex() == 0:
             self.heading.setText(self.t("home"))
@@ -1591,6 +1639,8 @@ class MainWindow(QWidget):
             self.heading.setText(self.t("nav_memory"))
         elif self.stack.currentIndex() == 4:
             self.heading.setText(self.t("nav_code"))
+        elif self.stack.currentIndex() == 5:
+            self.heading.setText(self.t("nav_bench"))
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()

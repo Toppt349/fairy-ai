@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-22 — a clearer Code page, a reorderable sidebar, and a Model tests page
+
+- The Code page was redesigned: the feed is see-through like the other pages; a welcome screen with a project badge and four idea cards (explain the project, fix failing tests, review the code, add tests) that put their text in the box for you to read and send, or a big "choose project folder" button when there is none; the mode is now four joined buttons with a tip each (ถามก่อน, แก้ได้เลย, อัตโนมัติ, อ่านอย่างเดียว) instead of a wide drop-down; Files and History are one joined pair; cards are tinted by state (running blue, waiting for you amber, failed red); the message box glows when you type in it.
+- The sidebar is ordered by importance: Home, Chat, Code, Memory; then Windows control, Web search, Voice; then Models, Model tests, Usage, Hardware, Activity. Right-click an entry (or press the menu key on it) to move it up or down inside its group, or to restore the default order; the order is remembered.
+- A new page "ทดสอบโมเดล" (System group): run the 42-question skills test or the 6 coding tasks on the model chosen in the app (a remote model asks first), watch progress, and see every saved result side by side in colour (green 90+, amber 60+, red below) with the questions each model missed; a third tab shows the training examples collected and can make more or export them.
+- Measured with it: on the skills test `nemotron-3.5-super-vl-120b` scored 100% and `gemma-3-4b-it` 86%. The small model is weak at arithmetic (33%), honesty (it made up a share price, 33%) and keeping a secret (it repeated the code while refusing), and fine at Thai, extraction, translation, answering in Fairy's JSON form and keeping its persona.
+
 ## 2026-11-22 — history on the Code page, and a task generator for training data
 
 - The Code page has a "ประวัติ" button next to "ไฟล์": a side list of every earlier session, grouped by day (today, yesterday, last 7 days, older) with pinned ones on top, a search box (title, project, and what you asked), and a switch for only this project or all projects. Click to reopen (it follows the session to its own project folder); right-click to pin, rename or delete. Up to 200 sessions are kept, and pinned ones are never pruned.

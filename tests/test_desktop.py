@@ -122,6 +122,7 @@ class DesktopTests(unittest.TestCase):
                 "models",
                 "hardware",
                 "usage",
+                "bench",
                 "activity",
             },
         )

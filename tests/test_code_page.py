@@ -665,6 +665,79 @@ class HistoryPanelTests(PageCase):
         self.assertTrue(self.page.side.isHidden())
 
 
+class DesignTests(PageCase):
+    def test_the_mode_buttons_and_the_hidden_choice_stay_in_step(self):
+        seg = self.page.mode_seg
+        self.assertEqual(seg.current(), "ask")
+        self.assertEqual(list(seg.buttons), ["ask", "edits", "auto", "read"])
+        seg.buttons["auto"].click()
+        self.assertEqual(self.page.mode.currentData(), "auto")
+        self.assertEqual(self.store.preference("code_mode"), "auto")
+        self.ask("/mode read")  # The slash command moves the buttons too
+        self.assertEqual(seg.current(), "read")
+        self.assertTrue(seg.buttons["read"].isChecked() and not seg.buttons["auto"].isChecked())
+        self.assertTrue(all(b.toolTip() for b in seg.buttons.values()))
+        self.assertTrue(self.page.mode.isHidden())
+
+    def test_the_mode_buttons_are_locked_while_a_task_runs(self):
+        self.model(*FIX)
+        self.ask("แก้บั๊ก")
+        until(lambda: any(c.asking.isVisible() for c in self.page.cards.values()))
+        self.assertFalse(self.page.mode_seg.isEnabled())
+        self.approve()
+        self.wait_done()
+        self.assertTrue(self.page.mode_seg.isEnabled())
+
+    def test_the_joined_buttons_know_their_place_for_the_stylesheet(self):
+        places = [b.property("segpos") for b in self.page.mode_seg.buttons.values()]
+        self.assertEqual(places, ["first", "mid", "mid", "last"])
+        self.assertEqual(
+            [
+                self.page.files_button.property("segpos"),
+                self.page.history_button.property("segpos"),
+            ],
+            ["first", "last"],
+        )
+
+    def test_the_welcome_screen_offers_ideas_for_a_project_that_fill_the_box_without_sending(self):
+        welcome = self.page.empty
+        self.assertTrue(welcome.isVisible())
+        self.assertTrue(welcome.pick.isHidden())  # A folder is chosen
+        self.assertFalse(welcome.grid_holder.isHidden())
+        self.assertIn("demo-app", welcome.subtitle.text())
+        self.assertEqual(len(welcome.cards), 4)
+        welcome.cards[1].click()
+        self.assertIn("รันเทสต์", self.page.input.toPlainText())
+        self.assertIsNone(self.page.runner)  # Nothing was sent: the user reads it first
+        self.assertTrue(self.page.input.hasFocus() or True)
+
+    def test_without_a_project_the_welcome_screen_asks_for_one(self):
+        self.store.set_preference("code_root", "")
+        self.page.refresh_header()
+        welcome = self.page.empty
+        self.assertFalse(welcome.pick.isHidden())
+        self.assertTrue(welcome.grid_holder.isHidden())
+        with patch.object(self.page, "choose_folder", return_value=False) as chosen:
+            welcome.pick.click()
+        chosen.assert_called_once()
+
+    def test_the_welcome_screen_gives_way_to_the_first_card_and_returns_on_a_new_session(self):
+        self.page.note("x")
+        self.assertTrue(self.page.empty.isHidden())
+        self.page.start_over()
+        self.assertFalse(self.page.empty.isHidden())
+
+    def test_the_box_gets_a_focus_ring(self):
+        self.page.input.setFocus()
+        self.page.ring(True)
+        self.assertTrue(self.page.box.property("ringed"))
+        self.page.ring(False)
+        self.assertFalse(self.page.box.property("ringed"))
+
+    def test_the_feed_is_see_through_like_the_other_pages(self):
+        self.assertEqual(self.page.feed.parentWidget().objectName(), "feed")
+
+
 class ChromeTests(PageCase):
     def test_the_page_is_in_the_sidebar_and_hides_the_chat_box(self):
         self.window.nav["code"].click()

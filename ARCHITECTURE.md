@@ -51,6 +51,8 @@ The Code page (`code_page.py`, `code_cards.py`) is a second front end for the sa
 
 `code_history.py` draws the Code page's session list from plain summaries of the saved session files (search and grouping never reread them) and leaves every change to `CodePage`. `evalgen.py` builds cases from `Template`s and feeds them to `evals.run_case(keep_events=True)`; `collect` stores each run through `ExampleStore` with the judge's label.
 
+`nav_order.py` holds the sidebar groups and the pure ordering logic (default by importance, a saved flat list of routes applied inside each group); `MainWindow.arrange_nav` puts the existing `NavButton`s into `nav_box` in that order. `bench_page.py` runs the model tests from the UI through a `RequestWorker` subclass and reads the same JSON results as the command line. `code_widgets.py` has the Code page's joined `Segmented` control and `Welcome` screen.
+
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
 ## Translating the screen
