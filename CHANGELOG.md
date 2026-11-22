@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — a Code page like Claude Code or Codex
+
+- A new page "เขียนโค้ด" in the menu. Pick a project folder (git branch shown), tell Fairy what to do, and watch it work step by step: what it thinks (in Thai), a checklist plan that fills in, each file it reads or searches, each change as a green/red diff with Allow / Deny buttons inside the card, and each command with its output behind a click. Choose how careful it is (ask before every change, auto-allow edits, or read only), see the project's files in a tree (click to mention a file with `@`), type `/` for commands (`/plan`, `/diff`, `/undo`, `/mode`, `/folder`, `/clear`, `/help`), and reopen earlier sessions. A strip shows the files changed so far; `/undo` puts the last change back.
+- Safer for small models: Fairy warns when a change is to a test file, says what is close when an edit does not match, and now stops itself when it repeats the same step with the same result (it is told so after the first repeat and stopped after four). With this, `gemma-3-4b-it` fixed a real planted bug end to end.
+
 ## 2026-11-22 — presentations tried with a real model
 
 - A full 8-slide deck on Thai population took about 1.5 minutes with the local model and came out with a real chart from World Bank data, numbers matching the statistics office page, and a sources slide. The outline is now tidied, thin slides are asked for again, and sections are numbered properly.

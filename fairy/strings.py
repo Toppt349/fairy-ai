@@ -332,6 +332,7 @@ STRINGS = {
     "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
     "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
+    "nav_code": ("เขียนโค้ด", "Code"),
     "usage_kind_deck": ("ทำสไลด์", "Presentations"),
     "deck_cloud_title": (
         "ส่งเนื้อหาสไลด์ให้โมเดลออนไลน์",

@@ -186,7 +186,9 @@ class CodeAgentTests(CoderCase):
         self.assertIn("may not ask", model.seen[1][-1][1])
 
     def test_the_history_stays_short_and_keeps_the_task_and_alternating_roles(self):
-        model = FakeModel(*([{"do": "list"}] * 20), {"do": "done", "say": "x"})
+        model = FakeModel(
+            *([{"do": "search", "text": f"w{i}"} for i in range(20)]), {"do": "done", "say": "x"}
+        )
         self.run_agent(model)
         last = model.seen[-1]
         self.assertLessEqual(len(last), coder.HISTORY + 1)
@@ -211,6 +213,197 @@ class CodeAgentTests(CoderCase):
         self.run_agent(model)
         self.assertEqual(self.work.undo(), "calc.py")
         self.assertIn("return a - b", (self.root / "calc.py").read_text())
+
+
+class EventTests(CoderCase):
+    def run_with(self, model, *, mode="ask", approve=None):
+        self.events = []
+        self.approve = approve or Approvals()
+        agent = CodeAgent(
+            "fix add", model, self.work, self.approve, lambda *_: None, emit=self.events.append, mode=mode,
+            undo_hint="พิมพ์ /undo",
+        )  # fmt: skip
+        self.agent = agent
+        return asyncio.run(agent.run())
+
+    def kinds(self):
+        return [e["type"] for e in self.events]
+
+    def test_each_step_is_reported_as_plain_data_with_thoughts_a_plan_and_numbered_tools(self):
+        model = FakeModel(
+            {"do": "plan", "thought": "ดูก่อน", "steps": ["a", "b", 5, "c"], "done": [0, 9, "x"]},
+            {"do": "read", "thought": "อ่านไฟล์", "path": "calc.py"},
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "run", "command": "python -m unittest discover -s tests -t ."},
+            {"do": "done", "thought": "จบ", "say": "เสร็จ"},
+        )
+        text = self.run_with(model)
+        self.assertEqual(
+            self.kinds(),
+            [
+                "thought",
+                "plan",
+                "thought",
+                "tool",
+                "result",
+                "tool",
+                "decision",
+                "decision",
+                "result",
+                "tool",
+                "decision",
+                "result",
+                "thought",
+                "done",
+            ],
+        )
+        plan = next(e for e in self.events if e["type"] == "plan")
+        self.assertEqual((plan["steps"], plan["done"]), (["a", "b", "5", "c"], [0]))
+        tools = [e for e in self.events if e["type"] == "tool"]
+        self.assertEqual(
+            [(t["id"], t["tool"]) for t in tools], [(1, "read"), (2, "edit"), (3, "run")]
+        )
+        self.assertIn("-    return a - b", tools[1]["diff"])
+        self.assertEqual((tools[1]["added"], tools[1]["removed"]), (1, 1))
+        states = [e["state"] for e in self.events if e["type"] == "decision"]
+        self.assertEqual(states, ["asking", "applied", "running"])
+        run_result = [e for e in self.events if e["type"] == "result"][-1]
+        self.assertEqual(
+            (run_result["ok"], run_result["code"]), (True, 0)
+        )  # The fix was applied, so the real run passed
+        self.assertTrue(text.endswith("พิมพ์ /undo"))
+        json.dumps(self.events)  # Everything can be saved
+
+    def test_read_only_mode_refuses_changes_and_unsafe_commands_without_asking(self):
+        model = FakeModel(
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "write", "path": "n.py", "content": "x"},
+            {"do": "run", "command": 'python -c "print(1)"'},
+            {"do": "run", "command": "python -m unittest discover -s tests -t ."},
+            {"do": "done", "say": "x"},
+        )
+        self.run_with(model, mode="read")
+        self.assertEqual(self.approve.asked, [])
+        self.assertIn("a - b", (self.root / "calc.py").read_text())
+        self.assertFalse((self.root / "n.py").exists())
+        states = [e["state"] for e in self.events if e["type"] == "decision"]
+        self.assertEqual(
+            states, ["refused", "refused", "refused", "running"]
+        )  # A plain test may still run
+        self.assertIn("READ-ONLY", model.seen[0][0][1])
+
+    def test_edit_mode_applies_without_asking_but_commands_still_ask(self):
+        model = FakeModel(
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "run", "command": 'python -c "print(1)"'},
+            {"do": "done", "say": "x"},
+        )
+        self.run_with(model, mode="edits")
+        self.assertEqual([a[0] for a in self.approve.asked], ["command"])
+        self.assertIn("a + b", (self.root / "calc.py").read_text())
+        self.assertEqual([e["state"] for e in self.events if e["type"] == "decision"][0], "auto")
+        self.assertIn("applied without asking", model.seen[0][0][1])
+
+    def test_an_error_is_a_failed_result_and_an_unknown_mode_means_ask(self):
+        model = FakeModel(
+            {"do": "read", "path": ".env"},
+            {"do": "read", "path": "../x"},
+            {"do": "done", "say": "x"},
+        )
+        self.run_with(model, mode="whatever")
+        self.assertEqual(self.agent.mode, "ask")
+        results = [e for e in self.events if e["type"] == "result"]
+        self.assertEqual([r["ok"] for r in results], [False, False])
+        self.assertTrue(results[0]["output"].startswith("Error (secret)"))
+
+    def test_a_longer_run_can_be_allowed(self):
+        model = FakeModel(
+            *([{"do": "search", "text": f"w{i}"} for i in range(30)]), {"do": "done", "say": "x"}
+        )
+        events = []
+        agent = CodeAgent(
+            "t", model, self.work, Approvals(), lambda *_: None, emit=events.append, max_steps=40
+        )
+        self.assertEqual(asyncio.run(agent.run()), "x")
+        self.assertEqual(agent.steps, 30)
+
+
+class SmallModelHelpTests(CoderCase):
+    def test_a_missed_edit_says_what_is_close_and_a_repeat_is_called_out(self):
+        bad = {"do": "edit", "path": "calc.py", "old": "return a - c", "new": "return a + b"}
+        model = FakeModel(bad, bad, bad, {"do": "done", "say": "x"})
+        self.run_agent(model)
+        first, second, third = (m[-1][1] for m in model.seen[1:4])
+        self.assertIn("closest lines", first)
+        self.assertIn("return a - b", first)
+        self.assertIn("without the line numbers", first)
+        self.assertNotIn("exactly this before", first)
+        self.assertIn("exactly this before", second)
+        self.assertIn("exactly this before", third)
+
+    def test_the_same_test_run_with_the_same_result_is_called_out_and_then_stopped(self):
+        run = {"do": "run", "command": 'python -c "import sys; sys.exit(1)"'}
+        model = FakeModel(*([run] * 8), {"do": "done", "say": "x"})
+        with self.assertRaises(CodeError) as error:
+            self.run_agent(model)
+        self.assertEqual(error.exception.code, "stuck")
+        self.assertIn("ซ้ำ", error.exception.detail)
+        self.assertEqual(len(self.agent.commands), 1 + coder.LOOP_STOP)
+        self.assertIn("exactly this before", model.seen[2][-1][1])
+
+    def test_a_different_action_or_a_different_result_resets_the_count(self):
+        bad = {"do": "edit", "path": "calc.py", "old": "return a - c", "new": "x"}
+        model = FakeModel(bad, {"do": "list"}, bad, bad, {"do": "done", "say": "x"})
+        self.run_agent(model)
+        self.assertNotIn("exactly this before", model.seen[3][-1][1])
+        self.assertIn("exactly this before", model.seen[4][-1][1])
+
+    def test_tests_are_recognised_and_changing_one_is_flagged_in_the_event_and_the_report(self):
+        from fairy.coder import is_test_file
+
+        for yes in (
+            "tests/test_calc.py",
+            "test_x.py",
+            "src/foo.test.ts",
+            "a/b_test.go",
+            "__tests__/a.js",
+            "spec/x.rb",
+            "src" + chr(92) + "tests" + chr(92) + "a.py",
+        ):
+            self.assertTrue(is_test_file(yes), yes)
+        for no in ("calc.py", "src/contest.py", "latest.py", "docs/testing_guide.md"):
+            self.assertFalse(is_test_file(no), no)
+        model = FakeModel(
+            {
+                "do": "edit",
+                "path": "tests/test_calc.py",
+                "old": "add(2, 3), 5",
+                "new": "add(2, 3), -1",
+            },
+            {"do": "done", "say": "x"},
+        )
+        events = []
+        agent = CodeAgent("fix", model, self.work, Approvals(), lambda *_: None, emit=events.append)
+        text = asyncio.run(agent.run())
+        self.assertTrue(next(e for e in events if e["type"] == "tool")["test_file"])
+        self.assertIn("มีการแก้ไฟล์เทสต์", text)
+
+    def test_a_report_does_not_let_a_failed_last_run_pass_as_success(self):
+        model = FakeModel(
+            {"do": "run", "command": 'python -c "import sys; sys.exit(2)"'},
+            {"do": "done", "say": "เสร็จแล้ว ทุกอย่างผ่าน"},
+        )
+        text = self.run_agent(model)
+        self.assertIn("ยังไม่ผ่าน", text)
+
+    def test_a_thai_task_asks_for_thai_thoughts_and_the_rules_forbid_weakening_tests(self):
+        model = FakeModel({"do": "done", "say": "x"})
+        self.run_agent(model, task="แก้บั๊ก")
+        self.assertIn("in Thai", model.seen[0][0][1])
+        self.assertIn("Never change a test", coder.SYSTEM)
+        english = FakeModel({"do": "done", "say": "x"})
+        self.run_agent(english, task="fix the bug")
+        self.assertNotIn("in Thai", english.seen[0][0][1])
 
 
 class StatusTextTests(unittest.TestCase):

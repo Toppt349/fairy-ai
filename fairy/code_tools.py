@@ -240,8 +240,18 @@ class Workspace:
             raise WorkspaceError("empty", "the text to replace must not be empty")
         count = flat.count(old)
         if count == 0:
+            lines = [line.strip() for line in flat.splitlines() if line.strip()]
+            wanted = old.strip().splitlines()[0].strip() if old.strip() else ""
+            close = difflib.get_close_matches(wanted, lines, n=2, cutoff=0.45)
+            hint = (
+                " The closest lines in this file are: " + " | ".join(close) + "."
+                if close
+                else " Nothing like it is in this file, so check the path."
+            )
             raise WorkspaceError(
-                "nomatch", "the text to replace was not found; read the file again"
+                "nomatch",
+                "the text to replace was not found in this file. Copy it exactly from the file, "
+                "without the line numbers and the | mark." + hint,
             )
         if count > 1:
             raise WorkspaceError(
@@ -352,3 +362,50 @@ class Workspace:
         if len(output) > MAX_OUTPUT:
             output = output[:3000] + "\n... (middle cut) ...\n" + output[-(MAX_OUTPUT - 3000) :]
         return code, output
+
+
+def git_summary(root) -> tuple[str, int] | None:
+    """(branch, number of changed files) of the project's git repository, or None when it has none.
+
+    Only two read-only git commands run, without a shell, each with a short time limit.
+    """
+    root = Path(root)
+    if not (root / ".git").exists():
+        return None
+
+    def git(*args):
+        try:
+            done = subprocess.run(
+                ["git", "-C", str(root), *args],
+                capture_output=True,
+                text=True,
+                timeout=5,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return done.stdout if done.returncode == 0 else None
+
+    branch = git("rev-parse", "--abbrev-ref", "HEAD") or git(
+        "symbolic-ref", "--short", "HEAD"
+    )  # The second also works before the first commit
+    if branch is None:
+        return None
+    status = git("status", "--porcelain") or ""
+    return branch.strip() or "HEAD", len([line for line in status.splitlines() if line.strip()])
+
+
+def tree_entries(root, relative="."):
+    """(name, is_folder) of what is directly inside a folder, folders first, without anything the rules hide."""
+    base = Path(root) / relative
+    found = []
+    try:
+        with os.scandir(base) as entries:
+            for entry in entries:
+                name = entry.name
+                if name in IGNORED or name.startswith(".git") or is_secret(name):
+                    continue
+                found.append((name, entry.is_dir(follow_symlinks=False)))
+    except OSError:
+        return []
+    return sorted(found, key=lambda row: (not row[1], row[0].casefold()))[:300]

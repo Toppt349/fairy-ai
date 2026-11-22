@@ -1,0 +1,1016 @@
+"""The Code page: a chat made for working on a project, in the manner of Claude Code and Codex.
+
+Pick a project folder, say what you want, and watch Fairy think (a short thought for each step, a plan
+that ticks off as it goes), read and search the code, propose changes as diffs you accept or refuse right in
+the transcript, and run tests. Slash commands (/undo, /diff, /mode, /plan, /clear, /folder, /help) and
+@file mentions work in the box. Every session is saved and can be reopened.
+"""
+
+import asyncio
+import json
+import os
+import re
+import time
+import uuid
+from contextlib import suppress
+from pathlib import Path
+
+from PySide6.QtCore import QElapsedTimer, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QTextCursor
+from PySide6.QtWidgets import (
+    QDialog,
+    QFileDialog,
+    QFrame,
+    QHBoxLayout,
+    QListWidget,
+    QListWidgetItem,
+    QScrollArea,
+    QSplitter,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
+
+from . import code_tools, loader25d
+from .code_cards import (
+    AskCard,
+    Card,
+    CommandCard,
+    EditCard,
+    Note,
+    PlanCard,
+    Thought,
+    ToolCard,
+    UserCard,
+    viewer,
+)
+from .code_tools import Workspace, WorkspaceError
+from .coder import CodeAgent, CodeError
+from .core import FairyError, Profile
+from .providers import ChatProvider
+from .widgets import ChatInput, RenderedMessage, Select, button, label
+from .worker import RequestWorker
+
+MODES = (
+    ("ask", "ถามก่อนแก้ทุกครั้ง"),
+    ("edits", "แก้ไฟล์ได้เลย (ถามเฉพาะคำสั่ง)"),
+    ("read", "อ่านอย่างเดียว"),
+)
+COMMANDS = (
+    ("/help", "แสดงคำสั่งที่ใช้ได้"),
+    ("/plan ", "วางแผนอย่างเดียว ไม่แก้อะไร เช่น /plan เพิ่มระบบล็อกอิน"),
+    ("/undo", "ย้อนกลับการแก้ไฟล์ล่าสุด"),
+    ("/diff", "ดูการเปลี่ยนแปลงทั้งหมดในเซสชันนี้"),
+    ("/mode ", "เปลี่ยนโหมด: ask, edits หรือ read"),
+    ("/folder", "เลือกโฟลเดอร์โปรเจกต์"),
+    ("/clear", "เริ่มเซสชันใหม่"),
+)
+MENTION = re.compile(r"(?<!\S)@([^\s@]+)")
+SUGGEST = re.compile(r"(?:^|\s)([/@][^\s]*)$")
+KEEP_SESSIONS = 40
+MAX_MENTIONS = 3
+INDEX_LIMIT = 2500
+TURNS_REMEMBERED = 4
+
+
+def sessions_folder(main) -> Path:
+    folder = Path(main.code_data_dir()) / "sessions"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def new_session(folder: str, mode: str) -> dict:
+    return {
+        "id": time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:4],
+        "folder": folder,
+        "title": "",
+        "created": int(time.time()),
+        "mode": mode,
+        "turns": [],
+    }
+
+
+def save_session(main, session: dict) -> None:
+    if not session["turns"]:
+        return
+    path = sessions_folder(main) / f"{session['id']}.json"
+    path.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
+    files = sorted(path.parent.glob("*.json"))
+    for old in files[:-KEEP_SESSIONS]:
+        old.unlink(missing_ok=True)
+
+
+def list_sessions(main, folder: str = "") -> list[dict]:
+    found = []
+    for path in sorted(sessions_folder(main).glob("*.json"), reverse=True):
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if (
+            isinstance(data, dict)
+            and data.get("id")
+            and data.get("turns")
+            and (not folder or data.get("folder") == folder)
+        ):
+            found.append(data)
+    return found
+
+
+def read_session(main, session_id: str) -> dict | None:
+    if not session_id or not all(c.isalnum() or c == "-" for c in session_id):
+        return None
+    try:
+        data = json.loads(
+            (sessions_folder(main) / f"{session_id}.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) and isinstance(data.get("turns"), list) else None
+
+
+class CodeRunner(RequestWorker):
+    """Runs the agent off the Qt thread; `event` carries what it does, and `answer` carries the user's yes or no."""
+
+    event = Signal(object)
+
+    def __init__(self, factory, parent=None):
+        super().__init__(factory(self.announce, self.approve), parent)
+
+    def announce(self, event):
+        self.event.emit(event)
+
+    async def approve(self, kind, title, detail, warn):
+        loop = asyncio.get_running_loop()
+        self.pending = loop.create_future()
+        try:
+            return await self.pending
+        finally:
+            self.pending = None
+
+    def answer(self, allowed: bool) -> None:
+        with self.guard:
+            future = getattr(self, "pending", None)
+            if self.loop is not None and future is not None:
+                self.loop.call_soon_threadsafe(
+                    lambda: future.done() or future.set_result(bool(allowed))
+                )
+
+
+class Thinking(QWidget):
+    """The 2.5D "thinking" picture, the step Fairy is on, and how long it has been working."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+        self.setFixedHeight(40)
+        self.clock = QElapsedTimer()
+        self.timer = QTimer(self, interval=40)
+        self.timer.timeout.connect(self.update)
+        self.text = "กำลังคิด…"
+        self.hide()
+
+    def begin(self) -> None:
+        self.clock.start()
+        self.text = "กำลังคิด…"
+        self.show()
+        if self.page.main.motion_enabled:
+            self.timer.start()
+
+    def end(self) -> None:
+        self.timer.stop()
+        self.hide()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        colors = self.page.main.colors
+        loader25d.paint_thinking(
+            painter,
+            QRectF(0, 5, 44, 30),
+            self.clock.elapsed() / 1000 if self.timer.isActive() else 0.4,
+            colors,
+        )
+        painter.setPen(QColor(colors.muted))
+        seconds = self.clock.elapsed() // 1000 if self.clock.isValid() else 0
+        painter.drawText(
+            QRectF(54, 0, self.width() - 60, 40),
+            int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+            f"{self.text}  ({seconds} วินาที)",
+        )
+
+
+class Suggest(QListWidget):
+    """The pop-up that lists slash commands or project files as the user types / or @."""
+
+    picked = Signal(str)
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("codeSuggest")
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.itemClicked.connect(lambda item: self.picked.emit(item.data(Qt.ItemDataRole.UserRole)))
+        self.hide()
+
+    def show_items(self, rows) -> None:
+        self.clear()
+        for value, hint in rows[:8]:
+            item = QListWidgetItem(f"{value.strip()}    {hint}" if hint else value)
+            item.setData(Qt.ItemDataRole.UserRole, value)
+            self.addItem(item)
+        if not self.count():
+            self.hide()
+            return
+        self.setCurrentRow(0)
+        self.setFixedHeight(min(8, self.count()) * 28 + 6)
+        self.show()
+        self.raise_()
+
+    def step(self, amount: int) -> None:
+        self.setCurrentRow(max(0, min(self.count() - 1, self.currentRow() + amount)))
+
+    def accept(self) -> bool:
+        item = self.currentItem()
+        if item is None or not self.isVisible():
+            return False
+        self.picked.emit(item.data(Qt.ItemDataRole.UserRole))
+        return True
+
+
+class CodeInput(ChatInput):
+    """The box: Enter sends, and the suggestion list takes the arrow keys, Tab and Enter while it is open."""
+
+    def __init__(self, page):
+        super().__init__()
+        self.page = page
+
+    def keyPressEvent(self, event):
+        menu = self.page.suggest
+        if menu.isVisible():
+            key = event.key()
+            if key == Qt.Key.Key_Down:
+                menu.step(1)
+                return
+            if key == Qt.Key.Key_Up:
+                menu.step(-1)
+                return
+            if key in {Qt.Key.Key_Tab, Qt.Key.Key_Return, Qt.Key.Key_Enter} and menu.accept():
+                return
+            if key == Qt.Key.Key_Escape:
+                menu.hide()
+                return
+        super().keyPressEvent(event)
+
+
+class CodePage(QWidget):
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self.session = new_session("", main.store.preference("code_mode", "ask"))
+        self.runner: CodeRunner | None = None
+        self.cards: dict[int, ToolCard] = {}
+        self.plan: PlanCard | None = None
+        self.turn: dict | None = None
+        self.tokens = 0
+        self.index: list[str] = []
+        self.history_ids: list[str] = []
+        self.setObjectName("codePage")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 8, 8)
+        column.setSpacing(10)
+
+        # Header: the project, its git branch, the mode, tokens and the session controls.
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        self.folder_button = button("", pill=True)
+        self.folder_button.clicked.connect(self.choose_folder)
+        self.branch = label("", chipLabel=True)
+        self.branch.hide()
+        self.mode = Select()
+        for key, name in MODES:
+            self.mode.addItem(name, key)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(self.session["mode"])))
+        self.mode.currentIndexChanged.connect(self.mode_changed)
+        self.mode.setAccessibleName("โหมดการทำงาน")
+        self.usage = label("", muted=True)
+        self.history = Select()
+        self.history.setAccessibleName("เซสชันก่อนหน้า")
+        self.history.activated.connect(self.history_picked)
+        self.fresh = button("เซสชันใหม่", quick=True)
+        self.fresh.clicked.connect(self.start_over)
+        self.undo_button = button("ย้อนกลับ", quick=True)
+        self.undo_button.clicked.connect(self.undo)
+        self.files_button = button("ไฟล์", quick=True)
+        self.files_button.setCheckable(True)
+        self.files_button.setChecked(True)
+        self.files_button.toggled.connect(lambda on: self.tree.setVisible(on))
+        for widget in (self.folder_button, self.branch):
+            header.addWidget(widget)
+        header.addStretch(1)
+        for widget in (
+            self.usage,
+            self.mode,
+            self.history,
+            self.files_button,
+            self.undo_button,
+            self.fresh,
+        ):
+            header.addWidget(widget)
+        column.addLayout(header)
+
+        # Body: the file tree and the transcript.
+        self.split = QSplitter(Qt.Orientation.Horizontal)
+        self.split.setChildrenCollapsible(False)
+        self.tree = QTreeWidget()
+        self.tree.setHeaderHidden(True)
+        self.tree.setMinimumWidth(170)
+        self.tree.setAccessibleName("ไฟล์ในโปรเจกต์")
+        self.tree.itemExpanded.connect(self.expand_folder)
+        self.tree.itemClicked.connect(self.tree_clicked)
+        self.split.addWidget(self.tree)
+        right = QWidget()
+        right_column = QVBoxLayout(right)
+        right_column.setContentsMargins(0, 0, 0, 0)
+        right_column.setSpacing(8)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.scroll.viewport().setAutoFillBackground(False)
+        self.following = True  # Whether the feed keeps scrolling to the newest card
+        bar = self.scroll.verticalScrollBar()
+        bar.rangeChanged.connect(lambda _a, high: bar.setValue(high) if self.following else None)
+        bar.valueChanged.connect(
+            lambda value: setattr(self, "following", bar.maximum() - value < 60)
+        )
+        holder = QWidget()
+        holder.setObjectName("codeFeed")
+        self.feed = QVBoxLayout(holder)
+        self.feed.setContentsMargins(2, 2, 10, 2)
+        self.feed.setSpacing(10)
+        self.empty = label("", note=True)
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.feed.addWidget(self.empty)
+        self.feed.addStretch(1)
+        self.scroll.setWidget(holder)
+        right_column.addWidget(self.scroll, 1)
+        self.thinking = Thinking(self)
+        right_column.addWidget(self.thinking)
+        self.changes = QFrame()
+        self.changes.setObjectName("codeChanges")
+        strip = QHBoxLayout(self.changes)
+        strip.setContentsMargins(12, 6, 12, 6)
+        self.changes_text = label("", muted=True)
+        self.diff_button = button("ดู diff ทั้งหมด", quick=True)
+        self.diff_button.clicked.connect(self.show_diff)
+        strip.addWidget(self.changes_text, 1)
+        strip.addWidget(self.diff_button)
+        self.changes.hide()
+        right_column.addWidget(self.changes)
+        # The box.
+        box = QFrame()
+        box.setObjectName("codeBox")
+        box_layout = QVBoxLayout(box)
+        box_layout.setContentsMargins(10, 8, 10, 8)
+        box_layout.setSpacing(6)
+        self.input = CodeInput(self)
+        self.input.setAcceptRichText(False)
+        self.input.setFixedHeight(74)
+        self.input.setPlaceholderText("")
+        self.input.submitted.connect(self.submit)
+        self.input.textChanged.connect(self.update_suggestions)
+        box_layout.addWidget(self.input)
+        row = QHBoxLayout()
+        self.hint = label("", note=True)
+        self.send_button = button("ส่ง", primary=True)
+        self.send_button.clicked.connect(self.submit)
+        self.stop_button = button("หยุด", quick=True)
+        self.stop_button.clicked.connect(self.stop)
+        self.stop_button.hide()
+        row.addWidget(self.hint, 1)
+        row.addWidget(self.stop_button)
+        row.addWidget(self.send_button)
+        box_layout.addLayout(row)
+        right_column.addWidget(box)
+        self.suggest = Suggest(self)
+        self.suggest.picked.connect(self.accept_suggestion)
+        self.split.addWidget(right)
+        self.split.setStretchFactor(1, 1)
+        self.split.setSizes([210, 800])
+        column.addWidget(self.split, 1)
+        self.restyle()
+        self.retranslate()
+        self.refresh_header()
+
+    # -- look ------------------------------------------------------------------------------------
+
+    def restyle(self) -> None:
+        c = self.main.colors
+        self.setStyleSheet(
+            f"""
+            QFrame#codeCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 12px; }}
+            QFrame#codeCard[state="user"] {{ background: {c.hover}; border-color: {c.violet}; }}
+            QFrame#codeCard[state="running"] {{ border-color: {c.accent}; }}
+            QFrame#codeCard[state="asking"] {{ border: 1px solid #F5B454; }}
+            QFrame#codeCard[state="fail"] {{ border-color: {c.danger}; }}
+            QFrame#codeCard[state="plan"] {{ border-color: {c.violet}; }}
+            QFrame#codeCard[state="ask"] {{ border-color: {c.accent}; }}
+            QLabel#codeThought {{ color: {c.muted}; font-style: italic; padding: 0 4px; }}
+            QLabel#codeNote {{ color: {c.muted}; padding: 2px 4px; }}
+            QLabel#codeGlyph {{ color: {c.accent}; font-size: 16px; font-weight: 700; min-width: 18px; }}
+            QLabel#codePlanStep {{ color: {c.text}; }}
+            QLabel#codePlanDone {{ color: {c.muted}; text-decoration: line-through; }}
+            QFrame#codeBox {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; }}
+            QFrame#codeBox QTextEdit {{ background: transparent; border: none; }}
+            QFrame#codeChanges {{ background: {c.hover}; border-radius: 10px; }}
+            QPlainTextEdit {{ background: rgba(0, 0, 0, 40); border-radius: 8px; color: {c.text}; }}
+            QTreeWidget {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 10px; padding: 4px; }}
+            QListWidget#codeSuggest {{ background: {c.surface}; border: 1px solid {c.accent}; border-radius: 10px; padding: 3px; }}
+            QListWidget#codeSuggest::item {{ padding: 4px 8px; border-radius: 6px; }}
+            QListWidget#codeSuggest::item:selected {{ background: {c.hover}; color: {c.text}; }}
+            """
+        )
+
+    def retranslate(self) -> None:
+        self.empty.setText(
+            "เลือกโฟลเดอร์โปรเจกต์ แล้วบอก Fairy ว่าต้องการอะไร เช่น “อธิบายว่าโปรเจกต์นี้ทำงานยังไง” หรือ “แก้บั๊กให้เทสต์ผ่าน”\n"
+            "พิมพ์ / เพื่อดูคำสั่ง และ @ เพื่อแนบไฟล์ · ทุกการแก้ไฟล์จะแสดง diff ให้คุณอนุญาตก่อน (ตามโหมดที่เลือก)"
+        )
+        self.input.setPlaceholderText("บอกสิ่งที่อยากให้ทำ…  (/ คำสั่ง · @ ไฟล์ · Shift+Enter ขึ้นบรรทัดใหม่)")
+        self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์")
+        self.refresh_header()
+
+    # -- header and files ---------------------------------------------------------------------------
+
+    def folder(self) -> str:
+        saved = self.main.store.preference("code_root")
+        return saved if saved and Path(saved).is_dir() else ""
+
+    def choose_folder(self) -> bool:
+        start = self.folder() or str(Path.home())
+        picked = QFileDialog.getExistingDirectory(self, self.main.t("code_pick_folder"), start)
+        if not picked:
+            return False
+        self.main.store.set_preference("code_root", picked)
+        self.session = new_session(picked, self.session["mode"])
+        self.clear_feed()
+        self.refresh_header()
+        return True
+
+    def refresh_header(self) -> None:
+        folder = self.folder()
+        self.folder_button.setText(
+            "📁  " + (Path(folder).name if folder else "เลือกโฟลเดอร์โปรเจกต์…")
+        )
+        self.folder_button.setToolTip(folder)
+        self.folder_button.setAccessibleName("โฟลเดอร์โปรเจกต์: " + (folder or "ยังไม่ได้เลือก"))
+        git = code_tools.git_summary(folder) if folder else None
+        self.branch.setVisible(git is not None)
+        if git:
+            self.branch.setText(f"⎇ {git[0]}" + (f" · แก้ {git[1]}" if git[1] else " · สะอาด"))
+        self.usage.setText(f"โทเค็น {self.tokens:,}" if self.tokens else "")
+        self.fill_tree(folder)
+        self.refresh_history()
+        self.undo_button.setEnabled(self.runner is None and self.has_undo())
+
+    def has_undo(self) -> bool:
+        workspace = self.main.code_workspace
+        return bool(workspace is not None and workspace.applied)
+
+    def fill_tree(self, folder: str) -> None:
+        if getattr(self, "tree_root", None) == folder and self.tree.topLevelItemCount():
+            return
+        self.tree_root = folder
+        self.tree.clear()
+        self.index = []
+        if not folder:
+            return
+        self.add_entries(self.tree.invisibleRootItem(), ".")
+        self.build_index(folder)
+
+    def add_entries(self, parent, relative: str) -> None:
+        for name, is_folder in code_tools.tree_entries(self.tree_root, relative):
+            item = QTreeWidgetItem([("📁 " if is_folder else "   ") + name])
+            path = name if relative == "." else f"{relative}/{name}"
+            item.setData(0, Qt.ItemDataRole.UserRole, (path, is_folder))
+            if is_folder:
+                item.addChild(QTreeWidgetItem(["…"]))
+            parent.addChild(item)
+
+    def expand_folder(self, item) -> None:
+        path, is_folder = item.data(0, Qt.ItemDataRole.UserRole) or ("", False)
+        if (
+            is_folder
+            and item.childCount() == 1
+            and item.child(0).data(0, Qt.ItemDataRole.UserRole) is None
+        ):
+            item.takeChildren()
+            self.add_entries(item, path)
+
+    def tree_clicked(self, item, _column=0) -> None:
+        path, is_folder = item.data(0, Qt.ItemDataRole.UserRole) or ("", True)
+        if path and not is_folder:
+            self.insert_mention(path)
+
+    def build_index(self, folder: str) -> None:
+        """The files a "@" can name (up to a limit), listed once when the folder is chosen."""
+        found = []
+        for current, folders, names in os.walk(folder):
+            folders[:] = [
+                f for f in folders if f not in code_tools.IGNORED and not f.startswith(".git")
+            ]
+            for name in names:
+                if not code_tools.is_secret(name):
+                    found.append(
+                        os.path.relpath(os.path.join(current, name), folder).replace("\\", "/")
+                    )
+            if len(found) >= INDEX_LIMIT:
+                break
+        self.index = sorted(found)[:INDEX_LIMIT]
+
+    def insert_mention(self, path: str) -> None:
+        cursor = self.input.textCursor()
+        cursor.insertText(
+            ("" if not self.input.toPlainText() or self.input.toPlainText().endswith(" ") else " ")
+            + f"@{path} "
+        )
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+
+    # -- the box -----------------------------------------------------------------------------------
+
+    def update_suggestions(self) -> None:
+        cursor = self.input.textCursor()
+        before = self.input.toPlainText()[: cursor.position()]
+        found = SUGGEST.search(before)
+        if not found:
+            self.suggest.hide()
+            return
+        word = found.group(1)
+        if word.startswith("/") and "\n" not in before and before.strip() == word:
+            rows = [(c, h) for c, h in COMMANDS if c.startswith(word.lower())]
+        elif word.startswith("@"):
+            wanted = word[1:].casefold()
+            rows = [(f"@{p}", "") for p in self.index if wanted in p.casefold()]
+        else:
+            rows = []
+        if not rows:
+            self.suggest.hide()
+            return
+        self.suggest.show_items(rows)
+        box = self.input.mapTo(self, self.input.rect().topLeft())
+        width = min(self.input.width(), 560)
+        self.suggest.setFixedWidth(width)
+        self.suggest.move(box.x(), max(0, box.y() - self.suggest.height() - 6))
+
+    def accept_suggestion(self, value: str) -> None:
+        cursor = self.input.textCursor()
+        text = self.input.toPlainText()
+        start = SUGGEST.search(text[: cursor.position()]).start(1)
+        cursor.setPosition(start)
+        cursor.setPosition(self.input.textCursor().position(), QTextCursor.MoveMode.KeepAnchor)
+        cursor.insertText(value if value.endswith(" ") else value + " ")
+        self.input.setTextCursor(cursor)
+        self.suggest.hide()
+
+    def submit(self) -> None:
+        text = self.input.toPlainText().strip()
+        if not text or self.runner is not None:
+            return
+        self.suggest.hide()
+        self.input.clear()
+        if text.startswith("/"):
+            self.command(text)
+        else:
+            self.run_task(text)
+
+    # -- slash commands ----------------------------------------------------------------------------------
+
+    def command(self, text: str) -> None:
+        name, _, rest = text.partition(" ")
+        name, rest = name.lower(), rest.strip()
+        if name == "/help":
+            self.note("\n".join(f"{c.strip():8} {h}" for c, h in COMMANDS))
+        elif name == "/undo":
+            self.undo()
+        elif name == "/diff":
+            self.show_diff()
+        elif name == "/clear":
+            self.start_over()
+        elif name == "/folder":
+            self.choose_folder()
+        elif name == "/mode":
+            key = next((k for k, _ in MODES if k == rest.lower()), None)
+            if key is None:
+                self.note("ใช้ /mode ask, /mode edits หรือ /mode read")
+            else:
+                self.mode.setCurrentIndex(self.mode.findData(key))
+        elif name == "/plan":
+            if rest:
+                self.run_task(rest, plan_only=True)
+            else:
+                self.note("ใช้ /plan ตามด้วยงานที่ต้องการให้วางแผน เช่น /plan เพิ่มระบบล็อกอิน")
+        else:
+            self.note(f"ไม่รู้จักคำสั่ง {name} พิมพ์ /help เพื่อดูคำสั่งทั้งหมด")
+
+    def note(self, text: str) -> None:
+        self.add(Note(text))
+
+    def mode_changed(self) -> None:
+        key = self.mode.currentData()
+        self.session["mode"] = key
+        self.main.store.set_preference("code_mode", key)
+        if key == "edits":
+            self.note(
+                "โหมด “แก้ไฟล์ได้เลย”: Fairy จะแก้ไฟล์โดยไม่ถามก่อน (ยังมี diff ให้ดู และ /undo ย้อนกลับได้) คำสั่งที่ไม่ใช่เทสต์ยังต้องรอคุณอนุญาต"
+            )
+
+    # -- the feed -----------------------------------------------------------------------------------------
+
+    def add(self, widget) -> None:
+        self.empty.hide()
+        self.feed.insertWidget(self.feed.count() - 1, widget)
+
+    def clear_feed(self) -> None:
+        while self.feed.count() > 2:
+            widget = self.feed.takeAt(1).widget()
+            if widget is not None:
+                widget.hide()
+                widget.deleteLater()
+        self.cards.clear()
+        self.plan = None
+        self.empty.show()
+        self.changes.hide()
+
+    def start_over(self) -> None:
+        if self.runner is not None:
+            return
+        self.session = new_session(self.folder(), self.session["mode"])
+        self.clear_feed()
+        self.refresh_header()
+
+    # -- running a task -----------------------------------------------------------------------------------
+
+    def ready(self) -> Workspace | None:
+        """The workspace for the chosen folder, after the folder, model and cloud questions; None to stop."""
+        main = self.main
+        if not self.folder() and not self.choose_folder():
+            self.note(main.t("code_no_folder"))
+            return None
+        if not main.profile.model:
+            self.note(main.t("unconfigured"))
+            return None
+        try:
+            workspace = main.workspace_for(self.folder())
+        except WorkspaceError:
+            self.note(main.t("code_no_folder"))
+            return None
+        profile = Profile.checked(main.profile.provider, main.profile.endpoint, main.profile.model)
+        key = (str(workspace.root), profile.endpoint)
+        if not profile.local and key not in main.code_consents:
+            host = profile.endpoint.split("//")[-1].split("/")[0]
+            if not main.confirm(
+                main.t("code_cloud_title"),
+                main.t("code_cloud_body", folder=workspace.root.name, host=host),
+                main.t("allow"),
+            ):
+                return None
+            main.code_consents.add(key)
+        return workspace
+
+    def mentioned(self, workspace: Workspace, text: str):
+        """(background text, paths) for the files named with @ in the message."""
+        parts, paths = [], []
+        for name in MENTION.findall(text)[:MAX_MENTIONS]:
+            name = name.rstrip(".,;:)")
+            try:
+                parts.append(f"[Attached file @{name}]\n{workspace.read(name)}")
+                paths.append(name)
+            except WorkspaceError:
+                self.note(f"แนบ @{name} ไม่ได้ (ไม่พบ หรือเป็นไฟล์ที่ไม่อนุญาต)")
+        return "\n\n".join(parts), paths
+
+    def recap(self) -> str:
+        lines = []
+        for turn in self.session["turns"][-TURNS_REMEMBERED:]:
+            changed = ", ".join(
+                sorted(
+                    {
+                        e["path"]
+                        for e in turn["events"]
+                        if e.get("type") == "tool" and e.get("tool") == "edit" and e.get("applied")
+                    }
+                )
+            )
+            lines.append(
+                f"- User asked: {turn['task'][:200]} | Result: {turn.get('answer', '')[:300]}"
+                + (f" | Changed: {changed}" if changed else "")
+            )
+        return ("Earlier in this session:\n" + "\n".join(lines)) if lines else ""
+
+    def run_task(self, text: str, *, plan_only=False) -> None:
+        workspace = self.ready()
+        if workspace is None:
+            return
+        main = self.main
+        mode = "read" if plan_only else self.session["mode"]
+        background, _ = self.mentioned(workspace, text)
+        recap = self.recap()
+        task = (
+            text
+            if not plan_only
+            else f"{text}\n\n(Do not change anything. Study the code and finish with a clear step-by-step plan in your answer.)"
+        )
+        self.session["folder"] = str(workspace.root)
+        if not self.session["title"]:
+            self.session["title"] = text[:60]
+        self.turn = {"task": text, "events": [], "answer": "", "state": "running", "mode": mode}
+        self.session["turns"].append(self.turn)
+        self.add(UserCard(text))
+        profile = Profile.checked(main.profile.provider, main.profile.endpoint, main.profile.model)
+        api = ChatProvider(profile, main.credentials.read(profile), persona=main.persona)
+        api.kind = "code"
+        self.api = api
+
+        async def work(announce, approve):
+            def emit(event):
+                self.turn["events"].append(event)
+                announce(event)
+
+            agent = CodeAgent(
+                task, api, workspace, approve, lambda *_: None,
+                background="\n\n".join(x for x in (recap, background) if x),
+                emit=emit, mode=mode, max_steps=40, undo_hint="พิมพ์ /undo เพื่อย้อนกลับการแก้ล่าสุด",
+            )  # fmt: skip
+            try:
+                return await agent.run()
+            except CodeError as error:
+                self.turn["state"] = "error"
+                return main.t("code_" + error.code, value=error.detail)
+            except WorkspaceError as error:
+                self.turn["state"] = "error"
+                return main.t("code_folder", value=error.detail)
+
+        self.runner = CodeRunner(work, self)
+        self.runner.event.connect(self.handle)
+        self.runner.outcome.connect(self.finished)
+        self.runner.finished.connect(self.runner.deleteLater)
+        self.set_running(True)
+        self.runner.start()
+
+    def set_running(self, running: bool) -> None:
+        self.send_button.setVisible(not running)
+        self.stop_button.setVisible(running)
+        self.input.setPlaceholderText(
+            "Fairy กำลังทำงาน… (กดหยุดได้)"
+            if running
+            else "บอกสิ่งที่อยากให้ทำ…  (/ คำสั่ง · @ ไฟล์ · Shift+Enter ขึ้นบรรทัดใหม่)"
+        )
+        for widget in (self.mode, self.fresh, self.history, self.folder_button):
+            widget.setEnabled(not running)
+        if running:
+            self.thinking.begin()
+        else:
+            self.thinking.end()
+        self.undo_button.setEnabled(not running and self.has_undo())
+
+    def stop(self) -> None:
+        if self.runner is not None:
+            self.runner.cancel()
+
+    # -- events --------------------------------------------------------------------------------------------
+
+    def handle(self, event: dict, *, live=True) -> None:
+        kind = event.get("type")
+        if kind == "thought":
+            self.add(Thought(event["text"]))
+        elif kind == "plan":
+            if self.plan is None:
+                self.plan = PlanCard(event["steps"], event["done"])
+                self.add(self.plan)
+            else:
+                self.plan.update_plan(event["steps"], event["done"])
+        elif kind == "tool":
+            self.tool_card(event, live)
+        elif kind == "decision" and (card := self.cards.get(event["id"])):
+            card.decision(event["state"], bool(event.get("warn")))
+            if event["state"] in {"applied", "auto"}:
+                self.mark_applied(event["id"])
+                self.refresh_changes()
+        elif kind == "result" and (card := self.cards.get(event["id"])):
+            card.result(bool(event.get("ok")), event.get("summary", ""), event.get("output", ""))
+        elif kind == "note":
+            self.note(event["text"])
+        elif kind == "ask":
+            ask = AskCard(event["question"], event.get("options", []))
+            ask.chosen.connect(self.answer_question)
+            self.add(ask)
+        if live and kind == "tool":
+            self.thinking.text = self.step_label(event)
+
+    @staticmethod
+    def step_label(event: dict) -> str:
+        tool = event.get("tool")
+        if tool == "read":
+            return f"กำลังอ่าน {event.get('path', '')}"
+        if tool == "search":
+            return f"กำลังค้น “{event.get('text', '')}”"
+        if tool == "edit":
+            return f"กำลังแก้ {event.get('path', '')}"
+        if tool == "run":
+            return "กำลังรันคำสั่ง"
+        return "กำลังดูโครงสร้างโปรเจกต์"
+
+    def tool_card(self, event: dict, live: bool) -> None:
+        step, tool = event["id"], event["tool"]
+        if tool == "edit":
+            card = EditCard(
+                step,
+                event["path"],
+                event.get("diff", ""),
+                event.get("added", 0),
+                event.get("removed", 0),
+                bool(event.get("new")),
+                bool(event.get("test_file")),
+            )
+        elif tool == "run":
+            card = CommandCard(step, event["command"])
+        else:
+            title = {
+                "list": f"ดูโครงสร้าง {event.get('path', '.')}",
+                "read": f"อ่าน {event.get('path', '')}"
+                + (f" (บรรทัด {event.get('start', 1)}–{event['end']})" if event.get("end") else ""),
+                "search": f"ค้น “{event.get('text', '')}”",
+            }.get(tool, tool)
+            card = ToolCard(step, tool, title)
+        card.answered.connect(
+            lambda allowed: self.runner.answer(allowed) if self.runner is not None else None
+        )
+        self.cards[step] = card
+        self.add(card)
+
+    def mark_applied(self, step: int) -> None:
+        if self.turn is not None:
+            for event in self.turn["events"]:
+                if event.get("type") == "tool" and event.get("id") == step:
+                    event["applied"] = True
+
+    def applied_diffs(self) -> list[tuple[str, str, int, int]]:
+        found = []
+        for turn in self.session["turns"]:
+            for event in turn["events"]:
+                if (
+                    event.get("type") == "tool"
+                    and event.get("tool") == "edit"
+                    and event.get("applied")
+                ):
+                    found.append(
+                        (
+                            event["path"],
+                            event.get("diff", ""),
+                            event.get("added", 0),
+                            event.get("removed", 0),
+                        )
+                    )
+        return found
+
+    def refresh_changes(self) -> None:
+        applied = self.applied_diffs()
+        files = {path for path, *_ in applied}
+        self.changes.setVisible(bool(applied))
+        if applied:
+            self.changes_text.setText(
+                f"เปลี่ยนแล้ว {len(files)} ไฟล์  (+{sum(a for *_, a, _ in applied)} −{sum(r for *_, r in applied)})"
+            )
+
+    def show_diff(self) -> None:
+        applied = self.applied_diffs()
+        if not applied:
+            self.note("ยังไม่มีการแก้ไฟล์ในเซสชันนี้")
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("การเปลี่ยนแปลงทั้งหมดในเซสชันนี้")
+        layout = QVBoxLayout(dialog)
+        text = "\n\n".join(diff for _, diff, _, _ in applied)
+        layout.addWidget(viewer(text, 560, diff=True))
+        close = button("ปิด", primary=True)
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        dialog.resize(820, 560)
+        dialog.exec()
+        dialog.deleteLater()
+
+    def answer_question(self, answer: str) -> None:
+        if self.runner is None:
+            self.run_task(answer)
+
+    # -- the end of a turn ---------------------------------------------------------------------------------
+
+    def finished(self, state: str, result) -> None:
+        main = self.main
+        self.runner = None
+        text = ""
+        if state == "complete":
+            text = str(result)
+            self.turn["state"] = self.turn["state"] if self.turn["state"] == "error" else "ok"
+        elif state == "cancelled":
+            self.turn["state"] = "stopped"
+            text = "หยุดแล้วค่ะ"
+        else:
+            self.turn["state"] = "error"
+            text = main.t.error(result)
+        for card in self.cards.values():  # A question nobody answered is a no
+            if not card.asking.isHidden():
+                card.decision("rejected")
+        self.turn["answer"] = text
+        if text:
+            view = RenderedMessage()
+            view.setAccessibleName("คำตอบของ Fairy")
+            card = Card("ok")
+            card.column.addWidget(view)
+            self.add(card)
+            view.display(self.breaks(text), markdown=True)
+        self.cards.clear()
+        self.plan = None
+        calls = list(getattr(self.api, "calls", ()))
+        self.tokens += sum(call.total for call in calls)
+        with suppress(FairyError):
+            main.store.record_usage(calls)
+        save_session(main, self.session)
+        self.set_running(False)
+        self.refresh_header()
+        self.input.setFocus()
+
+    @staticmethod
+    def breaks(text: str) -> str:
+        """Markdown joins lines; the report lists one fact per line, so keep its line breaks."""
+        return re.sub(r"(?<!\n)\n(?!\n)", "  \n", text)
+
+    # -- undo, history -------------------------------------------------------------------------------------
+
+    def undo(self) -> None:
+        workspace = self.main.code_workspace
+        if self.runner is not None:
+            return
+        if workspace is None:
+            self.note(self.main.t("code_nothing_to_undo"))
+            return
+        try:
+            path = workspace.undo()
+        except WorkspaceError:
+            self.note(self.main.t("code_nothing_to_undo"))
+            return
+        self.note(self.main.t("code_undone", path=path))
+        for turn in reversed(self.session["turns"]):  # Take the change out of the list of changes
+            for event in reversed(turn["events"]):
+                if (
+                    event.get("type") == "tool"
+                    and event.get("tool") == "edit"
+                    and event.get("applied")
+                    and event.get("path") == path
+                ):
+                    event["applied"] = False
+                    self.refresh_changes()
+                    self.refresh_header()
+                    return
+        self.refresh_header()
+
+    def refresh_history(self) -> None:
+        self.history.blockSignals(True)
+        self.history.clear()
+        self.history.addItem("เซสชันก่อนหน้า…", "")
+        self.history_ids = []
+        for data in list_sessions(self.main, self.folder())[:15]:
+            stamp = time.strftime("%d/%m %H:%M", time.localtime(data.get("created", 0)))
+            self.history.addItem(f"{stamp}  {data.get('title', '')[:40]}", data["id"])
+        self.history.blockSignals(False)
+
+    def history_picked(self, index: int) -> None:
+        data = read_session(self.main, self.history.itemData(index) or "")
+        if data is None or self.runner is not None:
+            return
+        self.session = data
+        self.clear_feed()
+        self.mode.blockSignals(True)
+        self.mode.setCurrentIndex(max(0, self.mode.findData(data.get("mode", "ask"))))
+        self.mode.blockSignals(False)
+        for turn in data["turns"]:
+            self.add(UserCard(turn["task"]))
+            self.plan = None
+            for event in turn["events"]:
+                self.handle(event, live=False)
+            for card in self.cards.values():
+                if not card.asking.isHidden():
+                    card.decision("rejected")
+            if turn.get("answer"):
+                view = RenderedMessage()
+                card = Card("ok")
+                card.column.addWidget(view)
+                self.add(card)
+                view.display(self.breaks(turn["answer"]), markdown=True)
+            self.cards.clear()
+        self.plan = None
+        self.refresh_changes()
+        self.refresh_header()

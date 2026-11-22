@@ -1,0 +1,521 @@
+import json
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
+
+from fairy import code_page, code_tools
+from fairy.code_cards import AskCard, EditCard, PlanCard, Thought, ToolCard, UserCard
+from fairy.core import Profile, Provider
+from fairy.credentials import Credentials
+from fairy.providers import ChatProvider
+from fairy.storage import Storage
+from fairy.window import MainWindow
+
+CALC = "def add(a, b):\n    return a - b\n\n\ndef twice(x):\n    return x * 2\n"
+TEST = "import unittest\nfrom calc import add\n\n\nclass T(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n\n\nif __name__ == '__main__':\n    unittest.main()\n"
+FIX = [
+    {"do": "plan", "thought": "ต้องหาบั๊กก่อน", "steps": ["อ่านโค้ด", "แก้ add", "รันเทสต์"]},
+    {"do": "read", "thought": "อ่านไฟล์ที่มี add", "path": "calc.py"},
+    {
+        "do": "edit",
+        "thought": "ต้องเป็นบวก",
+        "path": "calc.py",
+        "old": "return a - b",
+        "new": "return a + b",
+    },
+    {"do": "plan", "steps": ["อ่านโค้ด", "แก้ add", "รันเทสต์"], "done": [0, 1, 9]},
+    {"do": "run", "command": "python -m unittest discover -s tests -t ."},
+    {"do": "done", "say": "แก้เสร็จแล้วค่ะ"},
+]
+
+
+def until(condition, timeout=30):
+    end = time.time() + timeout
+    while time.time() < end:
+        QTest.qWait(30)
+        if condition():
+            return
+    raise AssertionError("Code page condition timed out")
+
+
+class PageCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        cls.app.setStyle("Fusion")
+
+    def setUp(self):
+        self.base = tempfile.TemporaryDirectory()
+        self.addCleanup(self.base.cleanup)
+        base = Path(self.base.name)
+        self.project = base / "demo-app"
+        (self.project / "tests").mkdir(parents=True)
+        (self.project / "tests" / "__init__.py").write_text("")
+        (self.project / "calc.py").write_text(CALC, encoding="utf-8")
+        (self.project / "tests" / "test_calc.py").write_text(TEST, encoding="utf-8")
+        (self.project / ".env").write_text("API_KEY=secret\n")
+        self.store = Storage(base / "f.sqlite3")
+        self.addCleanup(self.store.close)
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        for name, value in {
+            "reply_sound": "0",
+            "music_island": "0",
+            "code_root": str(self.project),
+        }.items():
+            self.store.set_preference(name, value)
+        folder = patch.object(MainWindow, "code_data_dir", staticmethod(lambda: base / "data"))
+        folder.start()
+        self.addCleanup(folder.stop)
+        self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
+        self.window = MainWindow(self.store, self.vault)
+        self.window.show()
+        self.addCleanup(self.window.close)
+        QTest.qWait(30)
+        self.window.nav[
+            "code"
+        ].click()  # The page must be the one on show for its widgets to count as visible
+        QTest.qWait(30)
+        self.page = self.window.code_page
+        self.seen = []
+
+    def model(self, *actions, delay=0.0):
+        """A model that answers with these actions in turn, and keeps each message it was shown first."""
+        replies = [a if isinstance(a, str) else json.dumps(a, ensure_ascii=False) for a in actions]
+
+        async def stream(provider, messages, *, system=None):
+            self.seen.append([m.content for m in messages])
+            if delay:
+                import asyncio
+
+                await asyncio.sleep(delay)
+            yield replies.pop(0)
+
+        patcher = patch.object(ChatProvider, "stream", stream)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def ask(self, text):
+        self.page.input.setPlainText(text)
+        self.page.submit()
+
+    def wait_done(self):
+        until(lambda: self.page.runner is None)
+
+    def approve(self, allowed=True):
+        until(
+            lambda: (
+                self.page.runner is None
+                or any(c.asking.isVisible() for c in self.page.cards.values())
+            )
+        )
+        for card in list(self.page.cards.values()):
+            if card.asking.isVisible():
+                (card.allow if allowed else card.deny).click()
+
+    def cards(self, kind):
+        return [
+            self.page.feed.itemAt(i).widget()
+            for i in range(self.page.feed.count())
+            if isinstance(self.page.feed.itemAt(i).widget(), kind)
+        ]
+
+    def source(self):
+        return (self.project / "calc.py").read_text(encoding="utf-8")
+
+
+class RunTests(PageCase):
+    def test_a_task_shows_the_thoughts_the_plan_the_steps_and_a_diff_that_waits_for_a_yes(self):
+        self.model(*FIX)
+        self.ask("แก้บั๊กใน add ให้เทสต์ผ่าน")
+        until(lambda: any(c.asking.isVisible() for c in self.page.cards.values()))
+        self.assertEqual(self.source(), CALC)  # Nothing is written while the card waits
+        self.assertTrue(self.page.stop_button.isVisible())
+        self.assertTrue(self.page.thinking.isVisible())
+        edit = self.cards(EditCard)[0]
+        self.assertIn("-    return a - b", edit.diff.toPlainText())
+        self.assertEqual(edit.property("state"), "asking")
+        self.assertTrue(edit.allow.isVisible() and edit.deny.isDefault())
+        self.assertEqual(len(self.cards(UserCard)), 1)
+        self.assertEqual(
+            [t.text() for t in self.cards(Thought)][:2], ["✦ ต้องหาบั๊กก่อน", "✦ อ่านไฟล์ที่มี add"]
+        )
+        plan = self.cards(PlanCard)[0]
+        self.assertEqual(len(plan.rows), 3)
+        edit.allow.click()
+        self.wait_done()
+        self.assertIn("return a + b", self.source())
+        self.assertEqual(edit.property("state"), "ok")
+        self.assertEqual(
+            plan.heading.text(), "แผนงาน  2/3"
+        )  # A step number that does not exist was ignored
+        self.assertFalse(self.page.stop_button.isVisible())
+        self.assertFalse(self.page.thinking.isVisible())
+        self.assertIn(
+            "แก้เสร็จแล้วค่ะ",
+            " ".join(w.copy_text() for w in self.page.findChildren(code_page.RenderedMessage)),
+        )
+        self.assertTrue(self.page.changes.isVisible())
+        self.assertIn("1 ไฟล์", self.page.changes_text.text())
+        self.assertEqual(len(self.cards(PlanCard)), 1)  # The second plan updated the first
+
+    def test_a_no_leaves_the_file_alone_and_the_model_is_told(self):
+        self.model(*FIX[:3], {"do": "done", "say": "ไม่ได้แก้"})
+        self.ask("แก้บั๊ก")
+        self.approve(False)
+        self.wait_done()
+        self.assertEqual(self.source(), CALC)
+        self.assertEqual(self.cards(EditCard)[0].property("state"), "fail")
+        self.assertIn("rejected", self.seen[-1][-1])
+        self.assertFalse(self.page.changes.isVisible())
+
+    def test_a_command_that_is_not_a_test_waits_for_a_yes_and_a_dangerous_one_is_refused_at_once(
+        self,
+    ):
+        self.model(
+            {"do": "run", "command": "python -c \"open('made.txt','w').write('x')\""},
+            {"do": "run", "command": "rd /s /q ."},
+            {"do": "done", "say": "จบ"},
+        )
+        self.ask("ลองรัน")
+        until(lambda: any(c.asking.isVisible() for c in self.page.cards.values()))
+        self.assertFalse((self.project / "made.txt").exists())
+        self.approve(True)
+        self.wait_done()
+        self.assertTrue((self.project / "made.txt").exists())
+        cards = [c for c in self.cards(ToolCard)]
+        self.assertEqual([c.property("state") for c in cards], ["ok", "fail"])
+        self.assertIn("ปฏิเสธ", cards[1].status.text())
+        self.assertTrue((self.project / "calc.py").exists())
+
+    def test_read_only_mode_cannot_change_anything_and_does_not_ask(self):
+        self.page.mode.setCurrentIndex(self.page.mode.findData("read"))
+        self.model(*FIX[:3], {"do": "done", "say": "เสนอแก้เป็นข้อความ"})
+        self.ask("แก้บั๊ก")
+        self.wait_done()
+        self.assertEqual(self.source(), CALC)
+        self.assertIn("readonly", self.seen[-1][-1])
+        self.assertIn("READ-ONLY", self.seen[0][0])
+        self.assertEqual(self.cards(EditCard)[0].property("state"), "fail")
+
+    def test_edit_mode_applies_changes_without_asking_but_still_shows_the_diff(self):
+        self.page.mode.setCurrentIndex(self.page.mode.findData("edits"))
+        self.model(*FIX)
+        self.ask("แก้บั๊ก")
+        self.wait_done()
+        self.assertIn("return a + b", self.source())
+        card = self.cards(EditCard)[0]
+        self.assertIn("อัตโนมัติ", card.status.text())
+        self.assertIn("return a + b", card.diff.toPlainText())
+        self.assertEqual(self.store.preference("code_mode"), "edits")
+        self.assertTrue(self.page.changes.isVisible())
+
+    def test_stopping_ends_the_run_and_a_card_that_was_waiting_does_not_stay_open(self):
+        self.model(*FIX)
+        self.ask("แก้บั๊ก")
+        until(lambda: any(c.asking.isVisible() for c in self.page.cards.values()))
+        self.page.stop()
+        self.wait_done()
+        self.assertEqual(self.source(), CALC)
+        self.assertFalse(self.page.stop_button.isVisible())
+        self.assertEqual(self.cards(EditCard)[0].property("state"), "fail")
+        self.assertEqual(self.page.session["turns"][-1]["state"], "stopped")
+
+    def test_a_model_that_cannot_keep_to_the_form_ends_with_the_reason(self):
+        self.model("ก", "ข", "ค")
+        self.ask("ทำอะไรสักอย่าง")
+        self.wait_done()
+        text = " ".join(w.copy_text() for w in self.page.findChildren(code_page.RenderedMessage))
+        self.assertIn("ตอบไม่ตรงรูปแบบ", text.replace("​", ""))
+        self.assertEqual(self.page.session["turns"][-1]["state"], "error")
+
+    def test_a_question_from_fairy_shows_buttons_and_an_answer_starts_the_next_turn(self):
+        self.model(
+            {"do": "ask", "question": "จะแก้ไฟล์ไหน", "options": ["calc.py", "tests/test_calc.py"]},
+            {"do": "done", "say": "รับทราบ"},
+        )
+        self.ask("แก้ไฟล์")
+        self.wait_done()
+        ask = self.cards(AskCard)[0]
+        chips = [
+            b.text()
+            for b in ask.findChildren(code_page.button("").__class__)
+            if b.text() in {"calc.py", "tests/test_calc.py"}
+        ]
+        self.assertEqual(chips, ["calc.py", "tests/test_calc.py"])
+        ask.chosen.emit("calc.py")
+        self.wait_done()
+        self.assertEqual(len(self.page.session["turns"]), 2)
+        self.assertEqual(self.page.session["turns"][1]["task"], "calc.py")
+        self.assertIn("แก้ไฟล์", self.seen[-1][0])  # What was asked before is remembered
+
+    def test_the_second_task_knows_what_the_first_one_did(self):
+        self.model(*FIX, {"do": "done", "say": "ครับ"})
+        self.ask("แก้บั๊ก")
+        self.approve(True)
+        self.wait_done()
+        self.ask("ช่วยอธิบายสิ่งที่แก้")
+        self.wait_done()
+        first = self.seen[-1][0]
+        self.assertIn("Earlier in this session", first)
+        self.assertIn("User asked: แก้บั๊ก", first)
+        self.assertIn("Changed: calc.py", first)
+
+
+class BoxTests(PageCase):
+    def test_slash_commands(self):
+        notes = lambda: [n.text() for n in self.cards(code_page.Note)]  # noqa: E731
+        self.ask("/help")
+        self.assertTrue(any("/undo" in n and "/plan" in n for n in notes()))
+        self.ask("/nonsense")
+        self.assertTrue(any("ไม่รู้จักคำสั่ง /nonsense" in n for n in notes()))
+        self.ask("/mode edits")
+        self.assertEqual(self.page.mode.currentData(), "edits")
+        self.ask("/mode wrong")
+        self.assertTrue(any("/mode ask" in n for n in notes()))
+        self.ask("/undo")
+        self.assertTrue(any(self.window.t("code_nothing_to_undo") == n for n in notes()))
+        self.ask("/plan")
+        self.assertTrue(any("/plan ตามด้วย" in n for n in notes()))
+        self.ask("/diff")
+        self.assertTrue(any("ยังไม่มีการแก้ไฟล์" in n for n in notes()))
+
+    def test_undo_diff_and_clear_after_a_change(self):
+        self.model(*FIX)
+        self.ask("แก้บั๊ก")
+        self.approve(True)
+        self.wait_done()
+        self.assertTrue(self.page.undo_button.isEnabled())
+        opened = []
+        with patch.object(
+            QDialog,
+            "exec",
+            lambda dialog: (
+                opened.append(
+                    dialog.findChildren(code_page.viewer("", 1).__class__)[0].toPlainText()
+                )
+                or 0
+            ),
+        ):
+            self.ask("/diff")
+        self.assertIn("+    return a + b", opened[0])
+        self.ask("/undo")
+        self.assertEqual(self.source(), CALC)
+        self.assertFalse(self.page.changes.isVisible())
+        self.assertFalse(self.page.undo_button.isEnabled())
+        self.ask("/clear")
+        self.assertEqual(self.page.session["turns"], [])
+        self.assertFalse(self.cards(UserCard))
+        self.assertTrue(self.page.empty.isVisible())
+
+    def test_plan_command_studies_the_code_without_changing_it(self):
+        self.model(*FIX[:3], {"do": "done", "say": "แผน: 1. แก้ add"})
+        self.ask("/plan แก้บั๊ก add")
+        self.wait_done()
+        self.assertEqual(self.source(), CALC)
+        self.assertIn("Do not change anything", self.seen[0][0])
+        self.assertEqual(self.page.session["turns"][0]["mode"], "read")
+
+    def test_files_named_with_at_are_attached_and_secret_or_missing_ones_are_not(self):
+        self.model({"do": "done", "say": "อ่านแล้ว"})
+        self.ask("อธิบาย @calc.py และ @.env และ @nope.py")
+        self.wait_done()
+        first = self.seen[0][0]
+        self.assertIn("[Attached file @calc.py]", first)
+        self.assertIn("return a - b", first)
+        self.assertNotIn("secret", first)
+        notes = [n.text() for n in self.cards(code_page.Note)]
+        self.assertEqual(sum("แนบ @" in n for n in notes), 2)
+
+    def test_typing_a_slash_or_an_at_offers_commands_and_files(self):
+        self.page.input.setPlainText("/u")
+        cursor = self.page.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.page.input.setTextCursor(cursor)
+        self.page.update_suggestions()
+        self.assertTrue(self.page.suggest.isVisible())
+        self.assertEqual(
+            self.page.suggest.item(0).data(code_page.Qt.ItemDataRole.UserRole), "/undo"
+        )
+        self.page.suggest.accept()
+        self.assertEqual(self.page.input.toPlainText(), "/undo ")
+        self.page.input.setPlainText("ดู @ca")
+        cursor = self.page.input.textCursor()
+        cursor.movePosition(cursor.MoveOperation.End)
+        self.page.input.setTextCursor(cursor)
+        self.page.update_suggestions()
+        values = [
+            self.page.suggest.item(i).data(code_page.Qt.ItemDataRole.UserRole)
+            for i in range(self.page.suggest.count())
+        ]
+        self.assertEqual(values[0], "@calc.py")
+        self.assertNotIn("@.env", values)
+        self.page.suggest.accept()
+        self.assertEqual(self.page.input.toPlainText(), "ดู @calc.py ")
+        self.assertFalse(self.page.suggest.isVisible())
+        self.assertNotIn(".env", self.page.index)
+
+    def test_nothing_runs_without_a_folder_or_when_an_online_model_is_refused(self):
+        self.model({"do": "done", "say": "x"})
+        self.store.set_preference("code_root", "")
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=""):
+            self.ask("ทำอะไรบางอย่าง")
+        self.assertIsNone(self.page.runner)
+        self.assertEqual(self.seen, [])
+        self.assertTrue(
+            any(self.window.t("code_no_folder") == n.text() for n in self.cards(code_page.Note))
+        )
+        self.store.set_preference("code_root", str(self.project))
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        self.window.profile = self.store.profile(Provider.OPENAI)
+        with (
+            patch.object(self.vault, "read", return_value="test-key"),
+            patch.object(self.window, "confirm", return_value=False) as confirm,
+        ):
+            self.ask("อธิบายโค้ด")
+        self.assertEqual(confirm.call_args.args[0], self.window.t("code_cloud_title"))
+        self.assertEqual((self.seen, self.page.runner), ([], None))
+
+
+class SessionTests(PageCase):
+    def test_a_session_is_saved_and_can_be_reopened_with_its_cards(self):
+        self.model(*FIX)
+        self.ask("แก้บั๊กใน add")
+        self.approve(True)
+        self.wait_done()
+        saved = list((Path(self.base.name) / "data" / "sessions").glob("*.json"))
+        self.assertEqual(len(saved), 1)
+        self.page.start_over()
+        self.assertFalse(self.cards(UserCard))
+        self.assertEqual(self.page.history.count(), 2)  # The prompt and the saved session
+        self.page.history.setCurrentIndex(1)
+        self.page.history_picked(1)
+        self.assertEqual(len(self.cards(UserCard)), 1)
+        self.assertEqual(len(self.cards(EditCard)), 1)
+        self.assertEqual(self.cards(EditCard)[0].property("state"), "ok")
+        self.assertEqual(len(self.cards(PlanCard)), 1)
+        self.assertTrue(self.page.changes.isVisible())
+        self.assertIn(
+            "แก้เสร็จแล้วค่ะ",
+            " ".join(w.copy_text() for w in self.page.findChildren(code_page.RenderedMessage)),
+        )
+
+    def test_a_question_that_was_never_answered_is_shown_as_not_allowed_when_reopened(self):
+        session = code_page.new_session(str(self.project), "ask")
+        session["title"] = "ค้าง"
+        session["turns"] = [
+            {
+                "task": "แก้",
+                "events": [
+                    {
+                        "type": "tool",
+                        "id": 1,
+                        "tool": "edit",
+                        "path": "calc.py",
+                        "diff": "-a\n+b",
+                        "added": 1,
+                        "removed": 1,
+                        "new": False,
+                    },
+                    {"type": "decision", "id": 1, "state": "asking"},
+                ],
+                "answer": "",
+                "state": "running",
+                "mode": "ask",
+            }
+        ]
+        code_page.save_session(self.window, session)
+        self.page.refresh_header()
+        self.page.history_picked(1)
+        self.assertFalse(self.cards(EditCard)[0].asking.isVisible())
+        self.assertEqual(self.cards(EditCard)[0].property("state"), "fail")
+
+    def test_session_ids_are_never_used_as_paths_and_old_sessions_are_pruned(self):
+        for bad in ("../x", "a/b", "", "..", "C:\\x"):
+            self.assertIsNone(code_page.read_session(self.window, bad))
+        base = code_page.new_session(str(self.project), "ask")
+        base["turns"] = [{"task": "t", "events": [], "answer": "", "state": "ok", "mode": "ask"}]
+        with patch.object(code_page, "KEEP_SESSIONS", 3):
+            for number in range(6):
+                code_page.save_session(self.window, {**base, "id": f"2026010{number}-000000-aaaa"})
+        self.assertEqual(len(list(code_page.sessions_folder(self.window).glob("*.json"))), 3)
+        self.assertEqual(len(code_page.list_sessions(self.window, str(self.project))), 3)
+        self.assertEqual(code_page.list_sessions(self.window, "C:\\other"), [])
+
+
+class ChromeTests(PageCase):
+    def test_the_page_is_in_the_sidebar_and_hides_the_chat_box(self):
+        self.window.nav["code"].click()
+        QTest.qWait(30)
+        self.assertEqual(self.window.stack.currentIndex(), 4)
+        self.assertTrue(self.window.nav["code"].isChecked())
+        self.assertFalse(self.window.composer.isVisible())
+        self.assertEqual(self.window.heading.text(), self.window.t("nav_code"))
+        self.window.nav["chat"].click()
+        self.assertNotEqual(self.window.stack.currentIndex(), 4)
+
+    def test_the_header_shows_the_folder_the_branch_and_the_file_tree_opens_folders_on_demand(self):
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        self.page.refresh_header()
+        self.assertEqual(self.page.folder_button.text(), "📁  demo-app")
+        self.assertTrue(self.page.branch.isVisibleTo(self.page))
+        self.assertIn("แก้", self.page.branch.text())
+        names = [
+            self.page.tree.topLevelItem(i).text(0).strip()
+            for i in range(self.page.tree.topLevelItemCount())
+        ]
+        self.assertEqual(
+            names, ["📁 tests".strip(), "calc.py"]
+        )  # Folders first; .env is not listed
+        folder = self.page.tree.topLevelItem(0)
+        self.assertEqual(folder.child(0).text(0), "…")
+        self.page.tree.expandItem(folder)
+        self.assertEqual(
+            [folder.child(i).text(0).strip() for i in range(folder.childCount())],
+            ["__init__.py", "test_calc.py"],
+        )
+        self.page.tree_clicked(self.page.tree.topLevelItem(1))
+        self.assertEqual(self.page.input.toPlainText(), "@calc.py ")
+
+    def test_the_helpers_for_git_and_the_tree_follow_the_same_rules_as_the_sandbox(self):
+        self.assertIsNone(code_tools.git_summary(self.project))  # Not a repository yet
+        subprocess.run(["git", "init", "-q", str(self.project)], check=True)
+        branch, changed = code_tools.git_summary(self.project)
+        self.assertTrue(branch)
+        self.assertGreaterEqual(changed, 2)
+        (self.project / "node_modules").mkdir()
+        (self.project / "id_rsa").write_text("x")
+        (self.project / ".git").mkdir(exist_ok=True)
+        names = [n for n, _ in code_tools.tree_entries(self.project)]
+        for hidden in ("node_modules", "id_rsa", ".env", ".git"):
+            self.assertNotIn(hidden, names)
+        self.assertEqual(names[0], "tests")
+        self.assertEqual(code_tools.tree_entries(self.project, "missing"), [])
+
+    def test_the_tokens_of_a_turn_are_added_up_and_filed_under_coding(self):
+        from fairy.usage import Call
+
+        async def stream(provider, messages, *, system=None):
+            provider.calls.append(Call(120, 30, True, 0.5, provider.kind, "tiny", True))
+            yield json.dumps({"do": "done", "say": "จบ"})
+
+        with patch.object(ChatProvider, "stream", stream):
+            self.ask("ทักทาย")
+            self.wait_done()
+        self.assertEqual(self.page.tokens, 150)
+        self.assertIn("150", self.page.usage.text())
+        totals = {kind: n for kind, n, *_ in self.store.usage_kinds("2000-01-01", "2100-01-01")}
+        self.assertTrue(any(kind == "code" for kind in totals))
+
+
+if __name__ == "__main__":
+    unittest.main()

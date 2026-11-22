@@ -7,6 +7,7 @@ closing report is written by Fairy from what was actually done, never from the m
 """
 
 import json
+import re
 import time
 from contextlib import aclosing
 
@@ -16,31 +17,43 @@ from .code_tools import REFUSED, WARNED, Change, WorkspaceError, is_safe_command
 from .core import Message
 
 MAX_STEPS = 25
+MODES = (
+    "ask",
+    "edits",
+    "read",
+)  # Every change asked; edits allowed without asking; nothing may change
+PREVIEW = 1800  # Characters of a tool's output kept for the page to show
 TOTAL_SECONDS = 900
 HISTORY = 14  # Messages kept besides the first
 OBSERVATION = 6000
+LOOP_STOP = 4  # The same action with the same result this many times after the first: give up
 
 SYSTEM = """You are a careful software engineer working on the user's project folder through a small set of tools. You reply with ONE JSON object per turn and nothing else.
 
 Actions:
-{"do":"list","path":"."}                                  list files (2 levels)
-{"do":"read","path":"src/a.py","start":1,"end":120}       read lines of a file
+{"do":"list","thought":"why","path":"."}                    list files (2 levels)
+{"do":"read","thought":"why","path":"src/a.py","start":1,"end":120}   read lines of a file
 {"do":"search","text":"def foo","path":"."}               find text in files
-{"do":"edit","path":"src/a.py","old":"exact old text","new":"new text"}   replace text that appears exactly once
+{"do":"edit","thought":"why","path":"src/a.py","old":"exact old text","new":"new text"}   replace text that appears exactly once
 {"do":"write","path":"src/new.py","content":"whole file"} create a file, or replace one completely
-{"do":"run","command":"python -m unittest discover -s tests"}   run one command in the project folder
+{"do":"run","thought":"why","command":"python -m unittest discover -s tests"}   run one command in the project folder
+{"do":"plan","steps":["step 1","step 2"],"done":[0]}      show your plan as a checklist; "done" lists finished step numbers (counting from 0)
 {"do":"ask","question":"Which one?","options":["A","B"]}   ask the user ONE short question when you truly cannot tell
 {"do":"done","say":"what you did, briefly"}               finish
 {"do":"stuck","say":"why you cannot continue"}            give up honestly
 
+Every action may also carry a short "thought": one plain sentence saying why you do this (shown to the user).
+
 Rules:
+- For any task that needs more than two steps, begin with a "plan" of 3 to 6 short steps, and send "plan" again with "done" updated as you finish steps.
 - Look before you change: list or search, then read the file. Make small edits. "old" must be copied exactly from what you read and must appear once; add surrounding lines if it does not.
 - The user approves every change and most commands. If a change is rejected, do not repeat it: adjust or ask.
 - After changing code, run the project's tests or checks if there are any, read the result, and fix what is wrong. Never say tests pass unless you saw them pass.
 - You cannot delete files, use the network, or read secret files (keys, .env, passwords). Paths are relative to the project folder.
 - Do not rewrite whole files when an edit will do. Keep the existing style. Do not add features that were not asked for.
 - For a question about the code, read what you need and answer in "done" with no changes.
-- Write "say" in the same language as the user's request, short and plain.
+- A failing test means the CODE is wrong. Fix the code under test. Never change a test, its expected values or its checks just to make it pass, unless the user asked you to change the tests.
+- Write "thought" and "say" in the same language as the user's request, short and plain.
 """
 
 
@@ -57,14 +70,69 @@ def short(text, limit=300):
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+TEST_FILE = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)test_[^/]*$|_test\.[a-z]+$|\.(?:test|spec)\.[a-z]+$",
+    re.I,
+)
+
+
+def is_test_file(path: str) -> bool:
+    """Whether a path looks like a test, since changing a test to make it pass is a classic way to cheat."""
+    return bool(TEST_FILE.search(path.replace("\\", "/")))
+
+
 class CodeAgent:
-    def __init__(self, task, provider, workspace, approve, notify, *, background="", can_ask=True):
+    def __init__(
+        self,
+        task,
+        provider,
+        workspace,
+        approve,
+        notify,
+        *,
+        background="",
+        can_ask=True,
+        emit=None,
+        mode="ask",
+        max_steps=None,
+        undo_hint="ย้อนกลับการแก้ล่าสุดได้ด้วยคำสั่ง “โค้ด: ย้อนกลับ”",
+    ):
         self.task, self.provider, self.workspace = task, provider, workspace
+        self.emit, self.mode, self.max_steps = (
+            emit,
+            mode if mode in MODES else "ask",
+            max_steps or MAX_STEPS,
+        )
+        self.undo_hint = undo_hint
+        self.last_outcome: tuple[str, str] | None = None
+        self.repeats = 0  # How many times in a row each failing action was sent
+        self.steps = 0  # Tool calls so far; each gets a number the page can refer to
         self.approve, self.notify = approve, notify  # approve(kind, title, detail, warn) -> bool
         self.background, self.can_ask = background, can_ask
         self.changes: list[tuple[str, int, int]] = []  # (path, added, removed) for what was applied
         self.rejected: list[str] = []
         self.commands: list[tuple[str, int]] = []  # (command, exit code)
+
+    def send(self, **event) -> None:
+        """Tell whoever is showing the work (the Code page) what is happening, as plain data."""
+        if self.emit is not None:
+            self.emit(event)
+
+    def begin(self, tool: str, **args) -> int:
+        self.steps += 1
+        self.send(type="tool", id=self.steps, tool=tool, **args)
+        return self.steps
+
+    def finish(self, step: int, observation: str, ok: bool = True, summary: str = "") -> str:
+        text = observation if isinstance(observation, str) else str(observation)
+        self.send(
+            type="result",
+            id=step,
+            ok=ok and not text.startswith("Error"),
+            summary=summary or short(text.splitlines()[0] if text else "", 120),
+            output=text[:PREVIEW],
+        )
+        return observation
 
     # -- one step --------------------------------------------------------------------------------
 
@@ -80,18 +148,38 @@ class CodeAgent:
     async def act(self, action) -> tuple[str, str | None]:
         """Do one action. Returns (what the model is told, a final result or None)."""
         kind, tools = action["do"], self.workspace
+        if thought := short(action.get("thought", ""), 300):
+            self.send(type="thought", text=thought)
+        if kind == "plan":
+            steps = [short(x, 120) for x in action.get("steps", []) if isinstance(x, str | int)][:8]
+            done = [n for n in action.get("done", []) if isinstance(n, int) and 0 <= n < len(steps)]
+            self.send(type="plan", steps=steps, done=done)
+            return "Plan shown to the user. Carry on with the next step.", None
+        step = 0
         try:
             if kind == "list":
                 self.notify("code_look", str(action.get("path") or "."))
-                return tools.listing(action.get("path") or "."), None
+                step = self.begin("list", path=str(action.get("path") or "."))
+                found = tools.listing(action.get("path") or ".")
+                return self.finish(step, found, summary=f"{len(found.splitlines())} รายการ"), None
             if kind == "read":
                 self.notify("code_read", str(action.get("path", "")))
-                return tools.read(
-                    action.get("path"), action.get("start") or 1, action.get("end")
-                ), None
+                step = self.begin(
+                    "read",
+                    path=str(action.get("path", "")),
+                    start=action.get("start") or 1,
+                    end=action.get("end"),
+                )
+                text = tools.read(action.get("path"), action.get("start") or 1, action.get("end"))
+                return self.finish(step, text, summary=text.splitlines()[0] if text else ""), None
             if kind == "search":
                 self.notify("code_search", str(action.get("text", "")))
-                return tools.search(action.get("text"), action.get("path") or "."), None
+                step = self.begin(
+                    "search", text=str(action.get("text", "")), path=str(action.get("path") or ".")
+                )
+                found = tools.search(action.get("text"), action.get("path") or ".")
+                count = 0 if found == "(no matches)" else len(found.splitlines())
+                return self.finish(step, found, summary=f"{count} ที่ตรง"), None
             if kind in {"edit", "write"}:
                 change = (
                     tools.propose_edit(
@@ -104,7 +192,12 @@ class CodeAgent:
             if kind == "run":
                 return await self.command(str(action.get("command", ""))), None
         except WorkspaceError as error:
-            return f"Error ({error.code}): {error.detail or 'not allowed'}", None
+            message = f"Error ({error.code}): {error.detail or 'not allowed'}"
+            if step:
+                self.finish(step, message, ok=False)
+            else:
+                self.send(type="note", text=message)
+            return message, None
         if kind == "ask":
             question = short(action.get("question", ""), 240)
             options = action.get("options")
@@ -114,6 +207,7 @@ class CodeAgent:
                 else []
             )
             if question and self.can_ask:
+                self.send(type="ask", question=question, options=options)
                 return "", asking.compose(question, options, self.report())
             return (
                 "You may not ask again right now. Choose the most likely meaning and go on, or reply stuck.",
@@ -124,27 +218,88 @@ class CodeAgent:
     async def change(self, change: Change) -> str:
         added, removed = change.counts
         self.notify("code_edit", change.path)
-        if not await self.approve("edit", change.path, change.diff, False):
+        step = self.begin(
+            "edit",
+            path=change.path,
+            diff=change.diff,
+            added=added,
+            removed=removed,
+            new=change.new,
+            test_file=is_test_file(change.path),
+        )
+        if self.mode == "read":
+            self.send(type="decision", id=step, state="refused")
+            return self.finish(
+                step,
+                "Error (readonly): this session is read-only, so nothing can be changed. Describe the change in your answer instead.",
+                ok=False,
+            )
+        auto = self.mode == "edits"
+        if not auto:
+            self.send(type="decision", id=step, state="asking")
+            allowed = await self.approve("edit", change.path, change.diff, False)
+        else:
+            allowed = True
+        if not allowed:
             self.rejected.append(change.path)
-            return f"The user rejected the change to {change.path}. Do not repeat it; adjust it or ask."
+            self.send(type="decision", id=step, state="rejected")
+            return self.finish(
+                step,
+                f"The user rejected the change to {change.path}. Do not repeat it; adjust it or ask.",
+                ok=False,
+                summary="ไม่ได้รับอนุญาต",
+            )
         self.workspace.apply(change)
         self.changes.append((change.path, added, removed))
-        return f"Applied to {change.path} (+{added} -{removed})."
+        self.send(type="decision", id=step, state="auto" if auto else "applied")
+        return self.finish(
+            step, f"Applied to {change.path} (+{added} -{removed}).", summary=f"+{added} −{removed}"
+        )
 
     async def command(self, command: str) -> str:
         command = " ".join(command.split())
         if not command:
             return "Error: no command."
+        step = self.begin("run", command=command)
         if REFUSED.search(command):
-            return "Error (refused): this kind of command is for the user to run, not Fairy."
+            self.send(type="decision", id=step, state="refused")
+            return self.finish(
+                step,
+                "Error (refused): this kind of command is for the user to run, not Fairy.",
+                ok=False,
+            )
         if not is_safe_command(command):
+            if self.mode == "read":
+                self.send(type="decision", id=step, state="refused")
+                return self.finish(
+                    step,
+                    "Error (readonly): this session is read-only, so only plain tests and checks can run.",
+                    ok=False,
+                )
             self.notify("code_ask_command", command)
+            self.send(type="decision", id=step, state="asking", warn=bool(WARNED.search(command)))
             if not await self.approve("command", command, command, bool(WARNED.search(command))):
-                return "The user did not allow this command. Do not run it again; choose another way or ask."
+                self.send(type="decision", id=step, state="rejected")
+                return self.finish(
+                    step,
+                    "The user did not allow this command. Do not run it again; choose another way or ask.",
+                    ok=False,
+                    summary="ไม่ได้รับอนุญาต",
+                )
+        self.send(type="decision", id=step, state="running")
         self.notify("code_run", command)
         code, output = self.workspace.run(command)
         self.commands.append((command, code))
-        return f"exit code {code}\n{output}" if output else f"exit code {code}\n(no output)"
+        text = f"exit code {code}\n{output}" if output else f"exit code {code}\n(no output)"
+        self.send(
+            type="result",
+            id=step,
+            ok=code == 0,
+            summary="ผ่าน" if code == 0 else f"ไม่ผ่าน (exit {code})",
+            output=text[:PREVIEW],
+            code=code,
+        )
+        return text
 
     # -- the loop --------------------------------------------------------------------------------
 
@@ -156,9 +311,37 @@ class CodeAgent:
             else ""
         )
         return (
-            f"Project folder: {self.workspace.root.name}\nTop level:\n{top}\n\n{extra}"
-            f"Task: {self.task}\n\nReply with one JSON action."
+            f"Project folder: {self.workspace.root.name}\nTop level:\n{top}\n\n{extra}{self.mode_note()}"
+            f"Task: {self.task}\n\n{self.language_note()}Reply with one JSON action."
         )
+
+    def language_note(self) -> str:
+        thai = re.search(r"[\u0e00-\u0e7f]", self.task) is not None
+        return 'Write every "thought" and "say" in Thai.\n\n' if thai else ""
+
+    def stuck_in_a_loop(self, action, observation: str) -> str:
+        """The same action with the same result again and again: nudge a small model, and stop it in the end."""
+        key = json.dumps(action, sort_keys=True, ensure_ascii=False)
+        outcome = (key, observation)
+        self.repeats = self.repeats + 1 if outcome == self.last_outcome else 0
+        self.last_outcome = outcome
+        if self.repeats >= LOOP_STOP:
+            raise CodeError(
+                "stuck", "Fairy ทำขั้นเดิมซ้ำ ๆ แล้วได้ผลเหมือนเดิม จึงหยุดเพื่อไม่ให้เสียเวลา\n\n" + self.report()
+            )
+        if self.repeats >= 1:
+            return (
+                observation
+                + "\n\nYou did exactly this before and got exactly this result. Do something different: read the file, make an edit, or reply stuck."
+            )
+        return observation
+
+    def mode_note(self) -> str:
+        if self.mode == "read":
+            return "This session is READ-ONLY: you cannot edit, write or run anything except plain tests. Explain, review or plan in your answer.\n\n"
+        if self.mode == "edits":
+            return "File edits are applied without asking, so be careful and make small, correct edits.\n\n"
+        return ""
 
     def report(self) -> str:
         """What was really done, in Thai, from the record and not from the model's words."""
@@ -168,20 +351,24 @@ class CodeAgent:
             lines.append(
                 f"รัน: {short(command, 80)} → {'ผ่าน' if code == 0 else f'ไม่ผ่าน (exit {code})'}"
             )
+        if self.commands and self.commands[-1][1] != 0:
+            lines.append("⚠ คำสั่งหรือเทสต์ที่รันล่าสุดยังไม่ผ่าน ถ้าข้อความข้างบนบอกว่าเสร็จแล้ว อย่าเพิ่งเชื่อ")
+        if any(is_test_file(path) for path, _, _ in self.changes):
+            lines.append("⚠ มีการแก้ไฟล์เทสต์ ตรวจให้ดีว่าไม่ได้แก้เพื่อให้เทสต์ผ่านเฉย ๆ")
         if self.changes:
-            lines.append("ย้อนกลับการแก้ล่าสุดได้ด้วยคำสั่ง “โค้ด: ย้อนกลับ”")
+            lines.append(self.undo_hint)
         return "\n".join(lines)
 
     async def run(self) -> str:
         history = [Message("user", self.start())]
         started, bad = time.monotonic(), 0
-        for _ in range(MAX_STEPS):
+        for _ in range(self.max_steps):
             if time.monotonic() - started > TOTAL_SECONDS:
                 raise CodeError("time", self.report())
             reply = await self.reply(history)
             action = parse_action(reply)
             if action is None or action["do"] not in {
-                "list", "read", "search", "edit", "write", "run", "ask", "done", "stuck",
+                "list", "read", "search", "edit", "write", "run", "ask", "plan", "done", "stuck",
             }:  # fmt: skip
                 bad += 1
                 if bad >= 3:
@@ -196,13 +383,20 @@ class CodeAgent:
                 continue
             bad = 0
             say = short(action.get("say", ""), 900)
+            if action["do"] in {"done", "stuck"} and (
+                thought := short(action.get("thought", ""), 300)
+            ):
+                self.send(type="thought", text=thought)
             if action["do"] == "done":
+                self.send(type="done", say=say)
                 return "\n\n".join(part for part in (say, self.report()) if part)
             if action["do"] == "stuck":
+                self.send(type="stuck", say=say)
                 raise CodeError("stuck", "\n\n".join(part for part in (say, self.report()) if part))
             observation, final = await self.act(action)
             if final is not None:
                 return final
+            observation = self.stuck_in_a_loop(action, observation)
             history.append(
                 Message("assistant", short(json.dumps(action, ensure_ascii=False), 1500))
             )

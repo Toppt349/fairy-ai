@@ -115,6 +115,7 @@ class DesktopTests(unittest.TestCase):
                 "home",
                 "chat",
                 "memory",
+                "code",
                 "desktop",
                 "web",
                 "voice",

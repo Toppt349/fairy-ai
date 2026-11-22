@@ -71,6 +71,7 @@ from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
+from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
 from .companion import Companion
@@ -338,7 +339,10 @@ class MainWindow(QWidget):
         self.section_labels = [self.workspace]
         for group, items in (
             ("nav_main", (("home", "home"), ("chat", "chat"), ("memory", "memory"))),
-            ("nav_tools", (("desktop", "desktop"), ("web", "web"), ("voice", "voice"))),
+            (
+                "nav_tools",
+                (("code", "edit"), ("desktop", "desktop"), ("web", "web"), ("voice", "voice")),
+            ),
             (
                 "nav_system",
                 (
@@ -355,7 +359,9 @@ class MainWindow(QWidget):
                 self.section_labels.append(section)
                 nav_layout.addWidget(section)
             for route, glyph in items:
-                item = NavButton(glyph, selectable=route in ("home", "chat", "usage", "memory"))
+                item = NavButton(
+                    glyph, selectable=route in ("home", "chat", "usage", "memory", "code")
+                )
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 self.nav[route] = item
                 nav_layout.addWidget(item)
@@ -412,6 +418,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.usage_page)
         self.memory_page = MemoryPage(self)
         self.stack.addWidget(self.memory_page)
+        self.code_page = CodePage(self)
+        self.stack.addWidget(self.code_page)
         self.composer = self.composer_card()
         pane.addWidget(self.composer)
         footer = QHBoxLayout()
@@ -528,8 +536,9 @@ class MainWindow(QWidget):
         self.nav["chat"].setChecked(index == 1)
         self.nav["usage"].setChecked(index == 2)
         self.nav["memory"].setChecked(index == 3)
+        self.nav["code"].setChecked(index == 4)
         self.composer.setVisible(
-            index not in (2, 3)
+            index not in (2, 3, 4)
         )  # A statistics page has no use for the message box
         page = self.stack.currentWidget()
         if not self.motion_enabled or not self.isVisible():
@@ -840,6 +849,10 @@ class MainWindow(QWidget):
             self.memory_page.refresh()
             self.switch_page(3)
             self.heading.setText(self.t("nav_memory"))
+        elif route == "code":
+            self.code_page.refresh_header()
+            self.switch_page(4)
+            self.heading.setText(self.t("nav_code"))
         elif route == "usage":
             self.usage_page.refresh()
             self.switch_page(2)
@@ -1541,6 +1554,7 @@ class MainWindow(QWidget):
             ("models", "nav_models"),
             ("hardware", "hardware"),
             ("memory", "nav_memory"),
+            ("code", "nav_code"),
             ("usage", "nav_usage"),
             ("activity", "nav_activity"),
         ):
@@ -1563,8 +1577,11 @@ class MainWindow(QWidget):
         self.nav["chat"].setChecked(self.stack.currentIndex() == 1)
         self.nav["usage"].setChecked(self.stack.currentIndex() == 2)
         self.nav["memory"].setChecked(self.stack.currentIndex() == 3)
+        self.nav["code"].setChecked(self.stack.currentIndex() == 4)
         self.usage_page.retranslate()
         self.memory_page.retranslate()
+        self.code_page.restyle()
+        self.code_page.retranslate()
         self.refresh_dashboard()
         if self.stack.currentIndex() == 0:
             self.heading.setText(self.t("home"))
@@ -1572,6 +1589,8 @@ class MainWindow(QWidget):
             self.heading.setText(self.t("nav_usage"))
         elif self.stack.currentIndex() == 3:
             self.heading.setText(self.t("nav_memory"))
+        elif self.stack.currentIndex() == 4:
+            self.heading.setText(self.t("nav_code"))
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()

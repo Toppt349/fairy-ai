@@ -43,6 +43,8 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 ## Attached files
 
+The Code page (`code_page.py`, `code_cards.py`) is a second front end for the same `CodeAgent`. `CodeRunner` (a `RequestWorker`) runs the agent on a thread and forwards each event by signal; `CodePage.handle` turns events into cards and approvals come back through an asyncio future, so the agent waits on the user's click inside the card. Sessions are plain event lists saved as JSON and rebuilt into the same cards. `stuck_in_a_loop` in `coder.py` compares each (action, observation) pair with the last one to nudge and then stop a model that repeats itself.
+
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
 ## Translating the screen

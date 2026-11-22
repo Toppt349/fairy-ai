@@ -2,6 +2,14 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Code page like Claude Code (2026-11-22, Claude Code)
+
+- New nav page "เขียนโค้ด" (`fairy/code_page.py`, `fairy/code_cards.py`). It reuses `CodeAgent`, now emitting events (`thought`, `plan`, `tool`, `decision`, `result`, `note`, `ask`, `done`, `stuck`) that become cards: thoughts, plan checklist, tool cards, diff cards with inline Allow/Deny, command cards, ask cards with option buttons. Header: folder, git branch chip, mode (ask / edits / read), token use, session history, file tree toggle, undo, new session. Slash commands, `@file` mentions with a suggestion popup, changes strip and `/diff`. Sessions are saved as JSON under the app data `code/sessions` (40 kept) and rebuilt from events; unanswered asks reopen as rejected. Cloud models still need the per-folder consent.
+- Agent changes: `plan` action, Thai thoughts for Thai tasks, rule against editing a test just to pass it plus a card/report warning, edit-miss hint with closest lines, `stuck_in_a_loop` (same action + same result: nudge after the first repeat, `CodeError("stuck")` after `LOOP_STOP`=4 more), numbered tools with output previews.
+- Verified: `tests/test_code_page.py` (22) and `tests/test_coder.py` (31) pass with scripted models; screenshots at 1250×950 look right. Real model (`gemma-3-4b-it` through LM Studio, my run of `code_live.py`): it first ran the tests three times, was nudged, read `calc.py`, proposed the right edit, the approval was clicked by the script (a simulated click, not a human), and the tests passed. Earlier runs without the loop stop failed (edited the test file; looped). Full suite: only the old island hover test fails; `test_deck` layout test failed once in a full run and passes alone (order-dependent, not investigated).
+- Not verified: a human clicking the real buttons, 150% scaling, a larger model on a multi-file task, the final report repeats identical run lines (cosmetic). Commands run with the user's rights; there is no OS sandbox and no stop key beyond the stop button.
+- Next exact acceptance task: the user opens the Code page on a real small project, asks for a fix, approves/denies in the cards, and checks `/undo`; then try a larger model (`prism-ml/bonsai-27b` is listed in LM Studio).
+
 ## First real-model presentation, and what it changed (2026-11-22, Claude Code)
 
 LM Studio was off; the local server was started with `lms server start` (still running; nothing was loaded, `gemma-3-4b-it` loaded on the first request). "ทำสไลด์เรื่องประชากรของประเทศไทย 8 หน้า สไตล์ทางการ" went through the real pipeline (real Wikipedia, real web research, real World Bank data, real model) three times.
