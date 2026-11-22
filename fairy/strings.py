@@ -253,6 +253,10 @@ STRINGS = {
         "ฉันยังยืนยันคำตอบจากแหล่งข้อมูลออนไลน์ไม่ได้ค่ะ ลองระบุชื่อเรื่องหรือส่งลิงก์แหล่งข้อมูลทางการมาให้ตรวจได้",
         "I couldn't verify this with online sources. Try naming the subject more precisely or providing an official link.",
     ),
+    "show_sources": (
+        "แสดงลิงก์แหล่งข้อมูลใต้คำตอบ (ปิดไว้: คำตอบสั้นไม่มีลิงก์ แต่ยังบันทึกแหล่งไว้กับคำตอบ)",
+        "Show source links under answers (off: short answers with no links, sources are still saved with the answer)",
+    ),
     "web_sources": ("แหล่งข้อมูลที่อ่าน", "Retrieved sources"),
     "nav_usage": ("การใช้งาน", "Usage"),
     "nav_memory": ("ความจำ", "Memory"),
@@ -270,6 +274,50 @@ STRINGS = {
         "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
         "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",
     ),
+    "screen_translate": (
+        "ให้ Fairy แปลข้อความบนหน้าจอทับของเดิมเมื่อฉันสั่ง (เช่น “แปลหน้านี้เป็นไทย”)",
+        "Let Fairy translate the text on the screen over the original when I ask (for example “translate this page to Thai”)",
+    ),
+    "translate_reading": (
+        "กำลังอ่านและแปลข้อความบนหน้าจอ…",
+        "Reading and translating the text on the screen…",
+    ),
+    "translate_done": (
+        "แปลหน้าจอเป็น{language}แล้ว {n} บรรทัด ใช้แถบด้านบนจอเพื่อดูต้นฉบับหรือปิดคำแปลได้ค่ะ ถ้าหน้าเลื่อนหรือเปลี่ยน ให้ปิดแล้วสั่งใหม่",
+        "Translated the screen into {language}: {n} lines. Use the bar at the top of the screen to see the original or close the translation. If the page scrolls or changes, close it and ask again.",
+    ),
+    "translate_partial": ("(แปลได้ {n} จาก {m} บรรทัด)", "({n} of {m} lines translated)"),
+    "translate_nothing": (
+        "ไม่พบข้อความที่ต้องแปลบนหน้าจอค่ะ (อาจเป็นภาษาไทยอยู่แล้ว เป็นรูปภาพ หรืออ่านไม่ออก)",
+        "I found no text to translate on the screen (it may already be in that language, be an image, or be unreadable).",
+    ),
+    "translate_ocr_language": (
+        "ตัวอ่านข้อความของ Windows ยังไม่มีภาษาต้นทางที่ต้องใช้ค่ะ เพิ่มได้ที่ Settings > Time & language > Language & region (เลือกภาษา แล้วติดตั้ง Optical character recognition)",
+        "Windows has no text recogniser for the language to read. Add it in Settings > Time & language > Language & region (choose the language and install Optical character recognition).",
+    ),
+    "translate_ocr_parts": (
+        "ยังไม่ได้ติดตั้งตัวช่วยอ่านข้อความบนจอค่ะ ติดตั้งด้วย pip install -e .[translate]",
+        "The screen-text reader is not installed. Install it with pip install -e .[translate]",
+    ),
+    "translate_model": (
+        "แปลไม่สำเร็จค่ะ โมเดลไม่ตอบหรือตอบไม่ตรงรูปแบบ ลองใหม่หรือใช้โมเดลที่ใหญ่ขึ้น",
+        "The translation did not work: the model did not answer in the right form. Try again or use a larger model.",
+    ),
+    "translate_refused": (
+        "ไม่ได้แปลหน้าจอ เพราะไม่อนุญาตให้ส่งข้อความบนจอไปยังโมเดลออนไลน์ค่ะ",
+        "Not translated: you did not allow the screen text to go to the online model.",
+    ),
+    "translate_cloud_title": (
+        "ส่งข้อความบนหน้าจอให้โมเดลออนไลน์",
+        "Send the screen text to an online model",
+    ),
+    "translate_cloud_body": (
+        "การแปลจะอ่านข้อความบนหน้าจอแล้วส่งไปที่ {host} เพื่อแปล ข้อความอาจมีข้อมูลส่วนตัว Fairy จะถามครั้งเดียวต่อการเปิดโปรแกรม ถ้าไม่ต้องการ ใช้โมเดลในเครื่องได้",
+        "To translate, the text on the screen is read and sent to {host}. It may contain private things. Fairy asks once per run; a local model keeps it on this PC.",
+    ),
+    "translate_original": ("ต้นฉบับ", "Original"),
+    "translate_close": ("ปิดคำแปล ✕", "Close translation ✕"),
+    "usage_kind_translate": ("แปลหน้าจอ", "Screen translation"),
     "look_taking": ("กำลังดูหน้าจอของคุณ…", "Looking at your screen…"),
     "look_done": (
         "ดูหน้าจอแล้วค่ะ ภาพจะถูกลบหลังตอบ",

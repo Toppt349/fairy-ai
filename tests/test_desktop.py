@@ -857,13 +857,18 @@ class DesktopTests(unittest.TestCase):
             until(lambda: window.worker is None)
         self.assertEqual(len(received), 2)
         self.assertIn("Version 3", received[-1][-1].content)
-        self.assertIn("Identify disagreements", received[-1][-1].content)
+        self.assertIn("do not write citation numbers", received[-1][-1].content)
+        self.assertIn("about 80 words", received[-1][-1].content)
         answer = self.store.messages(window.conversation)[-1]
+        # The sources are kept with the answer, but neither listed nor written into the words.
         self.assertEqual([source[1] for source in answer.sources], [item.url for item in evidence])
-        self.assertEqual(
-            {url.toString() for url in window.island.reply.source_urls},
-            {item.url for item in evidence},
-        )
+        self.assertEqual(answer.content, "รายงานต่างกัน untrusted")
+        self.assertEqual(window.island.reply.source_urls, set())
+        window.render_chat()
+        shown = window.feed.itemAt(1).widget().findChild(QTextBrowser).toPlainText()
+        self.assertNotIn("Official documentation", shown)
+        self.assertNotIn("[1]", shown)
+        self.store.set_preference("show_sources", "1")  # The user can ask to see them
         window.render_chat()
         self.assertIn(
             "Official documentation",
@@ -1918,6 +1923,137 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(sent, [("speak", {"text": "สวัสดี", "style": "calm", "speed": 1.2})])
         self.store.set_preference("voice_speed", "not a number")
         self.assertEqual(window.voice.speech("x")["speed"], 1.0)  # A damaged setting falls back
+
+    def translating_stream(self, asked):
+        """A model that translates numbered lines, noting what it was asked."""
+        from fairy.usage import Call
+
+        async def stream(provider, messages, *, system=None):
+            asked.append((provider.kind, system, messages[-1].content))
+            provider.calls.append(Call(10, 5, True, 0.1, provider.kind, "m", True))
+            rows = []
+            for row in messages[-1].content.splitlines():
+                number, _, words = row.partition("\t")
+                if number.isdigit():
+                    rows.append(f"{number}\tแปล:{words}")
+            yield "\n".join(rows)
+
+        return stream
+
+    def test_asking_to_translate_the_page_draws_the_translation_over_the_screen(self):
+        from fairy import screen_ask, screen_ocr
+        from fairy.providers import ChatProvider
+        from tests.test_translating import page
+
+        if "en-US" not in screen_ocr.available_languages():
+            self.skipTest("Windows OCR for English is not available here")
+        self.chat_model()
+        window = self.window()
+        picture = page()
+        asked = []
+        with (
+            patch.object(screen_ask, "grab", lambda screen=None: picture),
+            patch.object(ChatProvider, "stream", self.translating_stream(asked)),
+        ):
+            window.input.setPlainText("ช่วยแปลภาษาหน้านี้หน่อย")
+            self.assertTrue(window.send())
+            self.assertTrue(window.capturing)
+            until(lambda: window.translation is not None and not window.capturing, timeout=30)
+            until(lambda: window.worker is None)
+        shown = window.translation
+        self.assertEqual(len(shown.overlay.boxes), 5)
+        self.assertEqual(shown.overlay.boxes[0].text, "แปล:Welcome to the new dashboard")
+        self.assertTrue(shown.overlay.isVisible() and shown.bar.isVisible())
+        self.assertEqual(asked[0][0], "translate")
+        self.assertIn("numbered", asked[0][1])
+        self.assertTrue(asked[0][2].startswith("Translate these lines into Thai."))
+        # The request and what Fairy did are in the chat like any other turn, with no model answer.
+        messages = self.store.messages(window.conversation)
+        self.assertEqual(messages[0].content, "ช่วยแปลภาษาหน้านี้หน่อย")
+        self.assertEqual(messages[-1].content, window.t("translate_done", n=5, language="ภาษาไทย"))
+        usage = self.store.usage_kinds("2000-01-01", "2999-01-01")
+        self.assertIn("translate", [kind for kind, *_ in usage])
+        shown.close()
+        self.assertIsNone(window.translation)
+        self.assertEqual(window.windowOpacity(), 1.0)
+
+    def test_translating_the_screen_for_an_online_model_asks_first_and_the_switch_turns_it_off(
+        self,
+    ):
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        online = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "m")
+        self.store.save_settings(online, "th", "dark")
+        key = patch.object(self.vault, "read", return_value="test-key")
+        key.start()
+        self.addCleanup(key.stop)
+        window = self.window()
+        asked, grabbed = [], []
+
+        async def chat(provider, messages, *, system=None):
+            asked.append(messages[-1].content)
+            yield "ตอบ"
+
+        with (
+            patch.object(screen_ask, "grab", lambda screen=None: grabbed.append(1)),
+            patch.object(ChatProvider, "stream", chat),
+            patch.object(window, "confirm", return_value=False) as confirm,
+        ):
+            window.input.setPlainText("แปลหน้านี้เป็นไทย")
+            self.assertTrue(window.send())  # Refused: nothing is read or sent
+            until(lambda: window.worker is None and not window.capturing)
+            self.assertEqual((asked, grabbed), ([], []))
+            self.assertEqual(
+                self.store.messages(window.conversation)[-1].content, window.t("translate_refused")
+            )
+            self.assertEqual(confirm.call_args.args[0], window.t("translate_cloud_title"))
+            # With the switch off, nothing is drawn over the screen: the sentence goes to the chat
+            # (where looking at the screen, if allowed, lets the model translate it in words).
+            self.store.set_preference("screen_translate", "0")
+            confirm.reset_mock()
+            confirm.return_value = True
+            window.input.setPlainText("แปลหน้านี้เป็นไทย")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None and len(asked) == 1 and not window.capturing)
+        self.assertIsNone(window.translation)
+        self.assertEqual(confirm.call_args_list[0].args[0], window.t("look_cloud_title"))
+
+    def test_when_windows_cannot_read_the_screen_or_the_page_is_empty_fairy_says_why(self):
+        from PySide6.QtGui import QColor, QImage
+
+        from fairy import screen_ask
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        blank = QImage(600, 300, QImage.Format.Format_RGB32)
+        blank.fill(QColor("white"))
+        asked = []
+        with (
+            patch.object(screen_ask, "grab", lambda screen=None: blank),
+            patch.object(ChatProvider, "stream", self.translating_stream(asked)),
+        ):
+            window.input.setPlainText("translate this page")
+            self.assertTrue(window.send())
+            until(
+                lambda: window.capturing is False and window.worker is None and window.conversation
+            )
+            until(lambda: self.store.messages(window.conversation)[-1].role == "assistant")
+        self.assertEqual(
+            self.store.messages(window.conversation)[-1].content, window.t("translate_nothing")
+        )
+        self.assertEqual(asked, [])  # No text, so the model was not asked
+        self.assertIsNone(window.translation)
+
+    def test_the_settings_switch_for_translating_the_screen_is_saved(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.assertTrue(dialog.screen_translate.isChecked())
+        dialog.screen_translate.setChecked(False)
+        dialog.save_profile()
+        self.assertEqual(self.store.preference("screen_translate"), "0")
 
     def chat_model(self):
         self.store.save_settings(

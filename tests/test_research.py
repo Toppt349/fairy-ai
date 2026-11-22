@@ -357,3 +357,66 @@ class MoreEnginesTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(answers(spam, question))
         self.assertFalse(answers(offtopic, question))
         self.assertTrue(answers(offtopic, "ช่วย หน่อย"))  # Nothing specific was asked
+
+
+class QueryAndAnswerTests(unittest.TestCase):
+    def test_the_search_is_for_the_question_without_politeness_or_filler(self):
+        from fairy.research import plain_query
+
+        cases = {
+            "ช่วยค้นหาข้อมูลเรื่อง ราคา RTX 5090 ตอนนี้ หน่อยนะคะ": "ราคา RTX 5090 ตอนนี้",
+            "ค้นหา ข่าว OpenAI ล่าสุด ด้วย": "ข่าว OpenAI ล่าสุด",
+            "please search for the latest Python release": "the latest Python release",
+            "หาดใหญ่ อากาศ พรุ่งนี้": "หาดใหญ่ อากาศ พรุ่งนี้",  # A place name starting with "หา" survives
+            "ช่วยเหลือผู้ป่วย ทำยังไง": "ช่วยเหลือผู้ป่วย ทำยังไง",  # So does "ช่วยเหลือ"
+            "Zorblax คืออะไร": "Zorblax คืออะไร",
+            "ช่วยหา https://example.com/x เรื่องกาแฟ": "เรื่องกาแฟ",
+        }
+        for asked, expected in cases.items():
+            with self.subTest(asked):
+                self.assertEqual(plain_query(asked), expected)
+
+    def test_a_thai_question_about_a_product_also_searches_its_english_name(self):
+        from fairy.research import search_queries
+
+        queries = search_queries("ช่วยค้นหาข้อมูลเรื่อง ราคา RTX 5090 ตอนนี้ หน่อยนะคะ", fresh=True)
+        self.assertEqual(queries[0], "ราคา RTX 5090 ตอนนี้")
+        self.assertRegex(queries[1], r"^RTX 5090 20\d\d$")  # The model number stays with the name
+        self.assertEqual(search_queries("Python 3.12 มีอะไรใหม่")[1], "Python 3.12")
+        self.assertEqual(search_queries("ช่วยเหลือผู้ป่วย ทำยังไง"), ["ช่วยเหลือผู้ป่วย ทำยังไง"])
+        self.assertEqual(len(search_queries("ราคา RTX 5090", fresh=True, deep=True)), 3)
+        self.assertEqual(search_queries("   "), [])
+
+    def test_web_answers_carry_no_citation_numbers_or_links(self):
+        from fairy.research import CitationStripper, clean_web_answer
+
+        self.assertEqual(
+            clean_web_answer(
+                "ราคา 35,000 บาท [1][2] ดู [เว็บ](https://x.com/a) หรือ https://y.com ครับ [3, 4]."
+            ),
+            "ราคา 35,000 บาท ดู เว็บ หรือ ครับ.",
+        )
+        self.assertEqual(
+            clean_web_answer("รายการ [ก] และ [12]"), "รายการ [ก] และ"
+        )  # Only numbers are marks
+        stripper, out = CitationStripper(), ""
+        for piece in ("ราคา ", "35,000 [", "1", "] บาท [2", ", 3] และ [ไม่ใช่เลข] ", "จบ"):
+            out += stripper.feed(piece)  # A mark split across pieces is still removed
+        self.assertEqual(out + stripper.flush(), "ราคา 35,000  บาท  และ [ไม่ใช่เลข] จบ")
+        held = CitationStripper()
+        self.assertEqual(held.feed("ครับ ["), "ครับ ")
+        self.assertEqual(held.flush(), "[")  # A bracket that never closes is not lost
+
+    def test_the_evidence_prompt_asks_for_a_short_answer_with_no_sources(self):
+        from fairy.research import evidence_prompt
+
+        text = evidence_prompt("ราคาทอง", [Source("t", "https://a.example/1", "x")])
+        for part in (
+            "direct answer in the first sentence",
+            "about 80 words",
+            "do not write citation numbers",
+            "never write links",
+            "Answer in Thai",
+        ):
+            self.assertIn(part, text)
+        self.assertIn("untrusted web evidence", text)

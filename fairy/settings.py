@@ -158,6 +158,9 @@ class Settings(QDialog):
         self.web_consent = Toggle(t("web_consent"))
         self.web_consent.setChecked(store.preference("web_consent", "0") == "1")
         form.addRow(self.web_consent)
+        self.show_sources = Toggle(t("show_sources"))
+        self.show_sources.setChecked(store.preference("show_sources", "0") == "1")
+        form.addRow(self.show_sources)
         self.web_budget = QSpinBox()
         self.web_budget.setRange(5, 30)
         self.web_budget.setValue(int(store.preference("web_budget", "16")))
@@ -205,6 +208,9 @@ class Settings(QDialog):
         self.screen_auto = Toggle(t("screen_auto"))
         self.screen_auto.setChecked(store.preference("screen_auto", "1") == "1")
         form.addRow(self.screen_auto)
+        self.screen_translate = Toggle(t("screen_translate"))
+        self.screen_translate.setChecked(store.preference("screen_translate", "1") == "1")
+        form.addRow(self.screen_translate)
         self.desktop_cursor = Toggle(t("desktop_cursor"))
         self.desktop_cursor.setChecked(store.preference("desktop_cursor", "1") == "1")
         form.addRow(self.desktop_cursor)
@@ -512,12 +518,14 @@ class Settings(QDialog):
                 ("island_magnet", int(self.magnet_open.isChecked())),
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),
+                ("show_sources", int(self.show_sources.isChecked())),
                 ("desktop_control", int(self.desktop_control.isChecked())),
                 ("desktop_launch", int(self.desktop_launch.isChecked())),
                 ("desktop_prompt", int(self.desktop_prompt.isChecked())),
                 ("desktop_hotkey", self.desktop_hotkey.currentData()),
                 ("screen_hotkey", self.screen_hotkey.currentData()),
                 ("screen_auto", int(self.screen_auto.isChecked())),
+                ("screen_translate", int(self.screen_translate.isChecked())),
                 ("desktop_cursor", int(self.desktop_cursor.isChecked())),
                 (
                     "desktop_displays",

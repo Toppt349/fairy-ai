@@ -14,7 +14,7 @@ from .core import Failure, FairyError, Message
 from .desktop_control import Command, DesktopError, execute
 from .documents import DocumentError, image_jpeg
 from .providers import ChatProvider
-from .research import evidence_prompt
+from .research import CitationStripper, clean_web_answer, evidence_prompt
 from .summarize import final_prompt, summarize_files
 
 
@@ -246,6 +246,8 @@ class ChatWorker(RequestWorker):
 
     async def stream_answer(self, provider, context):
         size = 0
+        # Web answers carry no citation numbers: the sources are kept apart from the words.
+        strip = CitationStripper() if self.sources else None
         async with aclosing(provider.stream(context)) as stream:
             async for text in stream:
                 if not isinstance(text, str):
@@ -253,8 +255,14 @@ class ChatWorker(RequestWorker):
                 size += len(text)
                 if size > 100_000:
                     raise FairyError(Failure.INCOMPLETE)
-                self.parts.append(text)
-                self.delta.emit(text)
+                if strip is not None:
+                    text = strip.feed(text)
+                if text:
+                    self.parts.append(text)
+                    self.delta.emit(text)
+        if strip is not None and (rest := strip.flush()):
+            self.parts.append(rest)
+            self.delta.emit(rest)
 
     async def attach_context(self, provider, context):
         """Read the attached files: notes for documents, reduced pictures for images."""
@@ -339,7 +347,8 @@ class ChatWorker(RequestWorker):
         return text.strip().upper().rstrip(".") == "WEB"
 
     def answer(self) -> str:
-        return "".join(self.parts)
+        text = "".join(self.parts)
+        return clean_web_answer(text) if self.sources else text
 
     def toggle_desktop_pause(self):
         self.desktop_paused = not self.desktop_paused

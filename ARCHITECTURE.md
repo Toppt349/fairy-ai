@@ -45,6 +45,10 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
+## Translating the screen
+
+`translating.py` recognises the request and builds and reads the numbered-line prompts. `screen_ocr.py` reads the screen picture with the Windows OCR engine through PyWinRT. `screen_translate.py` runs OCR, picks the lines, asks the model in batches and retries missing lines, off the Qt thread in a `RequestWorker`. `translate_overlay.py` samples the colours around each line and paints the translations in a window that is transparent to input, plus a small bar. `MainWindow.start_translation` ties it together and records the turn through `send(local_text=…)`.
+
 ## Looking by itself
 
 `looking.wants_screen()` decides from the words alone (tone marks ignored). `MainWindow.send()` then calls `look_then_send()`, which asks consent for an online model, hides Fairy's windows for 220 ms, takes the picture with `screen_ask`, attaches it as a temporary image and sends the message again with `looked=True`. The persona prompt covers the cases the rules leave out by teaching the model to ask with `ASK:` whether to look.

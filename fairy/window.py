@@ -42,7 +42,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import asking, desktop_control, looking, screen_ask, tolerant
+from . import (
+    asking,
+    desktop_control,
+    looking,
+    screen_ask,
+    screen_translate,
+    tolerant,
+    translate_overlay,
+    translating,
+)
 from . import memory as remembered
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
@@ -90,7 +99,7 @@ from .widgets import (
     label,
     reveal_label,
 )
-from .worker import ChatWorker, Files
+from .worker import ChatWorker, Files, RequestWorker
 from .workspace import Hardware, memory
 
 
@@ -110,6 +119,7 @@ class MainWindow(QWidget):
         self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
         self.turn_can_ask = True
         self.capturing = False  # A screen picture is being taken for a message about to be sent
+        self.translation = None  # The translation drawn over the screen, while it is up
         screen_ask.sweep()
         self.ai_cursor: AICursor | None = None
         QApplication.instance().installNativeEventFilter(self.stop_key)
@@ -992,6 +1002,109 @@ class MainWindow(QWidget):
             self.status.setText(self.t("screen_failed"))
         self.send(quick_prompt=quick_prompt, looked=True)
 
+    def should_translate(self, prompt, forced_plan):
+        """The language to translate the screen into, when the words ask for the whole page or screen."""
+        if (
+            self.store.preference("screen_translate", "1") != "1"
+            or not self.profile.model
+            or forced_plan is not None
+            or self.attachments
+            or self.ask_goal
+        ):
+            return None
+        return translating.wants_translation(prompt)
+
+    def start_translation(self, prompt, quick_prompt, target) -> bool:
+        """Take a picture of the screen, read and translate its text, and draw the result over it."""
+        profile = self.profile
+        if not profile.local and profile.endpoint not in self.screen_consents:
+            # The text on the screen would go to the model, and so off this PC: ask once per run.
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if not self.confirm(
+                self.t("translate_cloud_title"),
+                self.t("translate_cloud_body", host=urlsplit(profile.endpoint).netloc),
+                self.t("allow"),
+            ):
+                return self.send(
+                    quick_prompt=quick_prompt, looked=True, local_text=self.t("translate_refused")
+                )
+            self.screen_consents.add(profile.endpoint)
+        self.capturing = True
+        self.close_translation()
+        self.status.setText(self.t("translate_reading"))
+        hidden = [w for w in (self, self.island) if w.isVisible() and w.windowOpacity() > 0.0]
+        for window in hidden:
+            window.setWindowOpacity(0.0)
+        QTimer.singleShot(
+            220, lambda: self.after_translate_capture(hidden, prompt, quick_prompt, target)
+        )
+        return True
+
+    def after_translate_capture(self, hidden, prompt, quick_prompt, target) -> None:
+        screen = screen_ask.screen_under_cursor()
+        image = screen_ask.grab(screen)
+        for window in hidden:
+            window.setWindowOpacity(1.0)
+        if image is None:
+            self.finish_translation(prompt, quick_prompt, self.t("screen_failed"))
+            return
+        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+        api = ChatProvider(profile, self.credentials.read(profile))
+        api.kind = "translate"
+
+        async def work():
+            try:
+                return "ok", await screen_translate.run(api, image, target)
+            except screen_translate.TranslateError as error:
+                return "fail", error.code
+
+        worker = RequestWorker(work(), self)
+        worker.outcome.connect(
+            lambda state, result: self.translation_done(
+                state, result, api, image, screen, prompt, quick_prompt, target
+            )
+        )
+        worker.finished.connect(worker.deleteLater)
+        self.translate_worker = worker
+        worker.start()
+
+    def translation_done(self, state, result, api, image, screen, prompt, quick_prompt, target):
+        try:
+            self.store.record_usage(list(api.calls))
+        except FairyError:
+            pass
+        if state != "complete":
+            text = self.t("translate_model")
+        elif result[0] == "fail":
+            text = self.t("translate_" + result[1])
+        else:
+            lines, translated = result[1]
+            pairs = [(line, said) for line, said in zip(lines, translated, strict=True) if said]
+            if not pairs:
+                text = self.t("translate_model")
+            else:
+                scale = image.width() / max(1, screen.geometry().width())
+                boxes = translate_overlay.boxes_for(image, pairs, scale)
+                self.translation = translate_overlay.Translation(
+                    screen.geometry(), boxes, self.colors, self.t
+                )
+                self.translation.finished = lambda: setattr(self, "translation", None)
+                self.translation.show()
+                text = translating.done_text(self.t, len(pairs), target)
+                if len(pairs) < len(lines):
+                    text += " " + self.t("translate_partial", n=len(pairs), m=len(lines))
+        self.finish_translation(prompt, quick_prompt, text)
+
+    def finish_translation(self, prompt, quick_prompt, text) -> None:
+        """Put the request and what Fairy did in the chat, like any other turn."""
+        self.capturing = False
+        self.send(quick_prompt=quick_prompt, looked=True, local_text=text)
+
+    def close_translation(self) -> None:
+        if self.translation is not None:
+            self.translation.close()
+
     def finish_screen(self, hidden):
         item = self.capture_item(hidden)
         if item is None:
@@ -1306,7 +1419,7 @@ class MainWindow(QWidget):
         if assistant and message.status == "complete" and (found := asking.parse(content)):
             content = asking.as_text(found) if question is None else self.question_text(found)
         text.display(content, markdown=assistant and message.status == "complete")
-        append_sources(text, message.sources, self.t)
+        append_sources(text, self.visible_sources(message.sources), self.t)
         text.ask_bar = ask_bar = QWidget()
         ask_bar.setProperty("askBar", True)
         QHBoxLayout(ask_bar).setContentsMargins(0, 4, 0, 0)
@@ -1362,6 +1475,13 @@ class MainWindow(QWidget):
             # The question came from a screen task: the answer carries on with that same task.
             plan = Command("agent", f"{self.ask_goal}\nUser's answer to your question: {answer}")
         self.send(quick_prompt=answer, forced_plan=plan)
+
+    def visible_sources(self, sources):
+        """The sources to list under an answer: none unless the user asked to see them.
+
+        They are always kept with the saved answer; only listing them is a setting.
+        """
+        return sources if self.store.preference("show_sources", "0") == "1" else ()
 
     def show_usage_line(self, text, usage) -> None:
         """The small "in 1,240 · out 310 · 4.2 s" line under a counted reply."""
@@ -1432,13 +1552,17 @@ class MainWindow(QWidget):
         except FairyError as error:
             self.say_error(error)
 
-    def send(self, checked=False, *, quick_prompt=None, forced_plan=None, looked=False):
+    def send(
+        self, checked=False, *, quick_prompt=None, forced_plan=None, looked=False, local_text=None
+    ):
         if self.worker is not None or self.capturing:
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
         plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        if not looked and (target := self.should_translate(prompt, forced_plan)):
+            return self.start_translation(prompt, quick_prompt, target)
         if not looked and self.should_look(prompt, plan, forced_plan):
             return self.look_then_send(prompt, quick_prompt)
         if (
@@ -1463,8 +1587,8 @@ class MainWindow(QWidget):
         )
         self.turn_can_ask = not asking.answered(last_reply)
         # "จำไว้ว่า …", "ลืมเรื่อง …" and teaching a word are answered here, with no model involved.
-        local = None
-        if plan is None and not self.attachments:
+        local = local_text
+        if local is None and plan is None and not self.attachments:
             if lesson := tolerant.teach_command(prompt):
                 local = self.teach_reply(*lesson)
             elif found := remembered.command(prompt):
@@ -1796,13 +1920,16 @@ class MainWindow(QWidget):
                 self.show_question(self.active_message, question)
                 if self.worker.desktop and self.worker.desktop[0].action == "agent":
                     self.ask_goal = self.worker.desktop[0].target
-            append_sources(self.active_message, sources, self.t)
+            append_sources(self.active_message, self.visible_sources(sources), self.t)
             if self.worker.desktop_image:
                 self.show_desktop_image(self.active_message, self.worker.desktop_image)
             self.active_message = None
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
         self.island.finish_reply(
-            state, tail="".join(self.parts), sources=sources, question=question
+            state,
+            tail="".join(self.parts),
+            sources=self.visible_sources(sources),
+            question=question,
         )
         self.island.set_state(state)
         self.voice.turn_result = content if state == "complete" else None
@@ -1902,6 +2029,7 @@ class MainWindow(QWidget):
     def closeEvent(self, event) -> None:
         self.stop_key.unregister()
         self.screen_key.unregister()
+        self.close_translation()
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()

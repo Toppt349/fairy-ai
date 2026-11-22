@@ -32,6 +32,6 @@ The voice extra and downloaded models are installed separately. This checkout co
 | python-sounddevice and PortAudio | Native capture and playback. [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) · [PortAudio license](https://www.portaudio.com/license.html) |
 | faster-whisper, CTranslate2 and Whisper | Offline multilingual STT. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [CTranslate2](https://github.com/OpenNMT/CTranslate2) · [Whisper](https://github.com/openai/whisper) · [Converted turbo weights](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) |
 | Silero VAD and ONNX Runtime | Local speech filtering and optional speech synthesis. [Silero VAD](https://github.com/snakers4/silero-vad) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) |
-| PyWinRT | Access to installed Windows speech voices. [PyWinRT](https://github.com/pywinrt/pywinrt) |
+| PyWinRT | Access to installed Windows speech voices and, with the optional `translate` extra, to Windows' own text recognition (OCR) for screen translation. MIT. [PyWinRT](https://github.com/pywinrt/pywinrt) |
 | Optional Thai female voice | VIZINTZOR Thai fine-tune of Meta MMS, converted by tranhuyluyen. CC BY-NC 4.0. The optional download is for noncommercial use. [Voice card and attribution](https://huggingface.co/tranhuyluyen/piper-voices-thai) |
 | FLEURS | Three Thai test recordings used locally for evaluation. CC BY 4.0. [Google FLEURS dataset](https://huggingface.co/datasets/google/fleurs) |

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-22 — shorter web answers, and translating the screen
+
+- Web answers are short, with no citation numbers or links; the sources are still saved and can be listed with a setting. Searches are built from the question without filler and also use the English names.
+- Say "แปลหน้านี้เป็นไทย" and Fairy reads the text on your screen and draws the translation over it, in the same colours, with a bar to see the original or close it.
+
 ## 2026-11-22 — a better Thai reading voice
 
 - Voice options also lets you set the speaking speed (70% to 150%).

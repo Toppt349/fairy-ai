@@ -16,6 +16,12 @@ voice = [
     "winrt-Windows.Media.SpeechSynthesis>=4!10,<5!0",
 ]
 # Reading PDF files; the other file types need nothing extra.
+# Translating what is on the screen: the OCR built into Windows
+translate = [
+    "winrt-Windows.Media.Ocr>=4!10,<5!0",
+    "winrt-Windows.Graphics.Imaging>=4!10,<5!0",
+    "winrt-Windows.Globalization>=4!10,<5!0",
+]
 files = ["pypdf>=5,<7"]
 dev = ["ruff>=0.15,<0.16"]
 
