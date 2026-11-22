@@ -443,7 +443,45 @@ def plain_text(text):
     return " ".join(kept.split())
 
 
+# Sounds people make that are not a request; heard alone they are never typed.
+FILLERS = {
+    "ครับ", "ค่ะ", "คะ", "นะ", "อืม", "อือ", "เอ่อ", "เอ้อ", "อ่า", "อา", "อะ", "เออ", "หือ", "ฮะ", "ฮึ", "โอ้", "เฮ้อ",
+    "yeah", "yes", "uh", "um", "hmm", "mm", "oh", "ah", "huh", "okay", "ok",
+}  # fmt: skip
+
+
 def junk_transcript(text):
-    """A transcript that is only punctuation, one character, or a known noise hallucination."""
+    """A transcript that is only punctuation, one character, a filler sound, one word said over and over,
+    or a known noise hallucination."""
     plain = plain_text(text)
-    return len(plain.replace(" ", "")) < 2 or plain in {plain_text(j) for j in JUNK_TRANSCRIPTS}
+    words = plain.split()
+    return (
+        len(plain.replace(" ", "")) < 2
+        or plain in {plain_text(j) for j in JUNK_TRANSCRIPTS}
+        or plain in FILLERS
+        or (len(words) >= 3 and len(set(words)) == 1)
+    )
+
+
+MIN_SPEECH = 0.35  # Seconds of real speech sound a request must have
+LOUD_FLOOR = 350  # Lowest frame loudness (16-bit RMS) that can be speech
+LOUD_PEAK = 600  # A request's loudest part must reach at least this
+OVER_ROOM = 2.5  # ... and be this many times the room's usual level
+
+
+def plausible_speech(pcm, ambient=0.0):
+    """False for sounds that are too short, too quiet or too close to the room's own noise to be a request:
+    a click, a cough, a chair, a fan, something said in another room."""
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    frame = RATE // 50  # 20 ms
+    count = len(samples) // frame
+    if count < 10:
+        return False
+    loudness = np.sqrt((samples[: count * frame].reshape(count, frame) ** 2).mean(1))
+    bar = max(LOUD_FLOOR, OVER_ROOM * ambient)
+    voiced = int((loudness >= bar).sum())
+    return voiced * 0.02 >= MIN_SPEECH and float(loudness.max()) >= max(
+        LOUD_PEAK, 1.2 * OVER_ROOM * ambient
+    )

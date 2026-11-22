@@ -23,6 +23,9 @@ DEFAULT_ENDPOINTS = {
     Provider.COMPATIBLE: "",
 }
 LISTEN_WINDOW = 12  # Seconds Fairy waits for a request after hearing its name
+CONVERSATION_WINDOW = (
+    60  # With continuing on: seconds of quiet after which it waits for the name again
+)
 CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GEMINI, Provider.CLAUDE})
 LOOPBACK = {"127.0.0.1", "::1"}
 

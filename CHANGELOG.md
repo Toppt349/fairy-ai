@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-23 (later) — Talking on without the name, and a noise gate
+
+- Continuous talk (setting “คุยต่อเนื่อง”, on by default): the name is said once, then Fairy listens for a request for 60 seconds of quiet. Each time something is really said, and each time Fairy answers (spoken or not, for a spoken request), the minute starts again; unclear noise does not restart it. After a minute of quiet it goes back to waiting for the name. The island shows the countdown from 60. Typed questions never open the microphone. Turn the setting off to get the old 12-second wait back.
+- Noise gate while it waits for a request: a sound counts only if it holds at least 0.35 s of speech-level sound, reaches a loudness floor, and stands out from the room's own level (learned between sounds); the voice detector is stricter; the tail of Fairy's own voice is not heard for 0.7 s after it stops; fillers (“อืม”, “ครับ”, “เอ่อ”, “um”…) and one word repeated are never typed; and unclear sounds no longer print “ฟังไม่ชัด” while it waits.
+
 ## 2026-11-23 — Fairy Vision phase 3 (objects), calling the name over Fairy's voice, pictures without a question, Fairy that knows its tools
 
 - Objects: a new switch “วัตถุรอบตัว” on the Vision page. It runs YOLOX-Tiny (Megvii, Apache-2.0 per the repository; the Ultralytics YOLO models were not used because they are AGPL-3.0) through the onnxruntime the app already has, on the CPU, 80 kinds of thing (COCO) with Thai names. A small tracker gives each thing a number, counts it only after 3 pictures, and says when it appears or leaves. The page shows the boxes over the picture and a list; when a hand's points lie over an object it says so (“ตำแหน่งของมือขวาทับกับ ถ้วย/แก้ว (น่าจะถืออยู่)”: a position match, not proof). The 19.3 MB file comes from the YOLOX GitHub release only after the user says yes in the usual dialog (file, size, source, licence), is checked against a pinned SHA-256, and redirects may only land on GitHub's own hosts.

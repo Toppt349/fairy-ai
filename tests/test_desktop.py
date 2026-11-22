@@ -1093,7 +1093,54 @@ class DesktopTests(unittest.TestCase):
         answer = self.store.messages(window.conversation)[-1].content
         self.assertIn("คุมจอ: อยากฟังเพลงเศร้า ๆ หน่อย", answer)
 
+    def test_continuing_keeps_a_minute_of_quiet_and_each_real_phrase_starts_it_again(self):
+        window = self.window()
+        voice = window.voice
+        voice.process, voice.armed = object(), True
+        self.assertEqual(voice.window(), 60)
+        with patch.object(voice, "write") as write:
+            voice.after_phrase(True)  # Something was said: the minute starts again
+            write.assert_called_once_with("listen", {})
+            write.reset_mock()
+            voice.after_phrase(False)  # Unclear noise: the old minute carries on
+            write.assert_called_once_with("listen", {"resume": True})
+        self.store.set_preference("voice_follow", "0")
+        self.assertEqual(voice.window(), 12)
+        with patch.object(voice, "write") as write:
+            voice.after_phrase(True)
+            write.assert_called_once_with("arm")
+        voice.process = None
+
+    def test_after_a_spoken_request_fairy_keeps_listening_without_the_name_by_default(self):
+        window = self.window()
+        voice = window.voice
+        voice.process, voice.armed = object(), True
+        with patch.object(voice, "write") as write:
+            self.store.set_preference("voice_tts", "1")
+            voice.voice_turn, voice.turn_result = True, "นี่คือคำตอบ"
+            voice.finished()
+            write.assert_called_once_with(
+                "speak_reply",
+                {"text": "นี่คือคำตอบ", "style": "natural", "speed": 1.0, "then": "listen"},
+            )
+            write.reset_mock()
+            self.store.set_preference(
+                "voice_tts", "0"
+            )  # Not read aloud: listen right after the answer
+            voice.voice_turn, voice.turn_result = True, "คำตอบ"
+            voice.finished()
+            write.assert_called_once_with("listen")
+            write.reset_mock()
+            voice.voice_turn, voice.turn_result = (
+                False,
+                "คำตอบที่พิมพ์",
+            )  # A typed question never opens the microphone
+            voice.finished()
+            write.assert_called_once_with("arm")
+        voice.process = None
+
     def test_the_microphone_goes_back_to_waiting_for_the_name_after_each_request(self):
+        self.store.set_preference("voice_follow", "0")  # The user turned continuing off
         window = self.window()
         voice = window.voice
         voice.process, voice.armed = object(), True
@@ -1177,17 +1224,17 @@ class DesktopTests(unittest.TestCase):
         voice = window.voice
         voice.armed = True
         voice.set_state("listening")
-        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=12))
+        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=60))
         voice.listening_since -= 5
         island.sync()
-        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=7))
+        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=55))
         voice.handle_event("level", "0.8")
         self.assertAlmostEqual(island.activity_dots.level, 0.8)
         island.activity_dots.grab()  # Paints the level bars without error
         with patch.object(island.eye, "react") as react:
             voice.handle_event("wake", "")
             react.assert_called_with("wake")
-        voice.listening_since -= 20
+        voice.listening_since -= 70
         self.assertEqual(voice.seconds_left(), 0)
 
     def test_the_latest_reply_can_be_copied_from_the_island(self):

@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from .core import LISTEN_WINDOW
+from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
 from .desktop_control import command as desktop_command
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
@@ -46,6 +46,7 @@ class Voice(QObject):
         self.start_queue = []
         self.calibration_listener = None
         self.listening_since = 0.0
+        self.restart_count = False  # A new request restarts the quiet countdown (listening again)
         self.pressed_at = 0
         self.original = self.preview = None
         self.island_draft = False
@@ -71,15 +72,21 @@ class Voice(QObject):
         if code_page is not None:
             code_page.sync_mic()
 
+    def window(self):
+        """Seconds of quiet allowed while listening: a minute when continuing is on, else a short wait."""
+        on = self.main.store.preference("voice_follow", "1") == "1"
+        return CONVERSATION_WINDOW if on else LISTEN_WINDOW
+
     def seconds_left(self):
         """Seconds of the short window left for the request after the name, or None."""
         if self.state != "listening" or not self.armed:
             return None
-        return max(0, LISTEN_WINDOW - int(monotonic() - self.listening_since))
+        return max(0, self.window() - int(monotonic() - self.listening_since))
 
     def set_state(self, state):
-        if state == "listening" and self.state != "listening":
+        if state == "listening" and (self.state != "listening" or self.restart_count):
             self.listening_since = monotonic()
+            self.restart_count = False
         self.state = state
         self.sync()
         if state in ("listening", "speaking"):
@@ -114,6 +121,7 @@ class Voice(QObject):
             "armed": armed,
             "device": self.main.store.preference("voice_device", ""),
             "sensitivity": self.main.store.preference("voice_sensitivity", "normal"),
+            "window": self.window(),
         }
 
         def opened():
@@ -270,7 +278,10 @@ class Voice(QObject):
                 )
                 self.original = self.preview = None
                 if not value:
-                    self.say(self.main.t("voice_unclear"))
+                    if (
+                        not self.armed
+                    ):  # While it waits for a request, noise is passed over without a word
+                        self.say(self.main.t("voice_unclear"))
                 elif self.pending:
                     self.say(self.main.t("voice_review"))
                 if (
@@ -284,7 +295,7 @@ class Voice(QObject):
                     else:
                         self.main.send()
                 if self.main.worker is None:
-                    self.after_phrase()
+                    self.after_phrase(bool(value))
         elif event == "calibration":
             text = self.calibration_text(value)
             self.main.status.setText(text)
@@ -324,10 +335,15 @@ class Voice(QObject):
         title = self.main.persona.title(t.language)
         return t("voice_greeting_address", title=title) if title else t("voice_greeting")
 
-    def after_phrase(self):
+    def after_phrase(self, spoke=True):
         if self.armed:
-            # The request is in. Go back to waiting for the name, not to listening to the room.
-            self.write("arm")
+            if self.main.store.preference("voice_follow", "1") == "1":
+                # Keep the conversation going: something said starts the minute of quiet again, noise does not
+                self.restart_count = spoke
+                self.write("listen", {} if spoke else {"resume": True})
+            else:
+                # The request is in. Go back to waiting for the name, not to listening to the room.
+                self.write("arm")
         else:
             pending = self.pending
             self.stop()
@@ -344,14 +360,25 @@ class Voice(QObject):
         elif self.process:
             self.write("pause")
 
+    def follow_up(self):
+        """After a spoken request and its answer, keep listening for a short while without the name."""
+        return self.voice_turn and self.main.store.preference("voice_follow", "1") == "1"
+
     def finished(self):
         if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
             if self.process and self.armed:
-                self.write("speak_reply", self.speech(self.turn_result))
+                spoken = self.speech(self.turn_result)
+                if self.follow_up():
+                    self.restart_count = True
+                    spoken["then"] = (
+                        "listen"  # Back to listening after the answer, not to waiting for the name
+                    )
+                self.write("speak_reply", spoken)
             else:
                 self.start(False, reply=self.speech(self.turn_result))
         elif self.process and self.armed:
-            self.write("arm")
+            self.restart_count = True
+            self.write("listen" if self.follow_up() else "arm")
         self.turn_result = None
         self.voice_turn = False
 
@@ -455,12 +482,15 @@ class VoiceOptions(QDialog):
         auto = Toggle(t("voice_auto"))
         speak = Toggle(t("voice_read"))
         greet = Toggle(t("voice_greet"))
+        follow = Toggle(t("voice_follow"))
         auto.setChecked(store.preference("voice_auto") == "1")
         speak.setChecked(store.preference("voice_tts") == "1")
         greet.setChecked(store.preference("voice_greet") == "1")
+        follow.setChecked(store.preference("voice_follow", "1") == "1")
         layout.addWidget(auto)
         layout.addWidget(speak)
         layout.addWidget(greet)
+        layout.addWidget(follow)
         layout.addLayout(style_form)
         learn = QHBoxLayout()
         teach = button(t("voice_calibrate"))
@@ -498,6 +528,7 @@ class VoiceOptions(QDialog):
                 ("auto", str(int(auto.isChecked()))),
                 ("tts", str(int(speak.isChecked()))),
                 ("greet", str(int(greet.isChecked()))),
+                ("follow", str(int(follow.isChecked()))),
                 ("style", style.currentData()),
                 ("speed", str(pace.currentData())),
             ):

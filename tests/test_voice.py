@@ -125,6 +125,52 @@ class VoiceTests(unittest.TestCase):
         self.assertLessEqual(len(session.audio), 104000)
         self.assertEqual(session.audio[-1], 120 % 250)  # The last block heard is still there
 
+    def test_a_reply_that_asks_to_go_on_listening_does_so_and_then_gives_up_quietly(self):
+        from time import monotonic
+
+        session = self.session(True)
+        with patch("fairy.voice_audio.speak", side_effect=lambda *_: None):
+            session.command("speak_reply", {"text": "นี่คือคำตอบ", "then": "listen"})
+            self.settle(session)
+        self.assertEqual(session.mode, "listening")  # No need to say the name again
+        self.assertLessEqual(session.deadline - monotonic(), 12.5)
+        session.deadline = monotonic() - 1
+        session.tick()
+        self.assertEqual(
+            session.mode, "armed"
+        )  # Silence: back to waiting for the name, with no notice
+        self.assertNotIn("notice", [event[0] for event in self.events])
+
+    def test_with_continuing_on_a_minute_of_quiet_is_allowed_and_no_more(self):
+        from time import monotonic
+
+        for asked, expected in ((60, 60), (500, 60), (12, 12), (1, 5)):
+            session = Conversation(
+                {"armed": True, "sensitivity": "normal", "window": asked}, lambda *event: None
+            )
+            self.addCleanup(session.close)
+            session.command("listen")
+            self.assertAlmostEqual(session.deadline - monotonic(), expected, delta=1)
+
+    def test_something_said_starts_the_minute_again_but_noise_only_resumes_the_old_one(self):
+        from time import monotonic
+
+        session = Conversation(
+            {"armed": True, "sensitivity": "normal", "window": 60}, lambda *event: None
+        )
+        self.addCleanup(session.close)
+        session.command("listen")
+        session.deadline = session.session_deadline = (
+            monotonic() + 20
+        )  # 40 s of the minute are used up
+        session.command("listen", {"resume": True})  # An unclear sound was heard
+        self.assertAlmostEqual(session.deadline - monotonic(), 20, delta=1)
+        session.command("listen", {})  # Something was really said
+        self.assertAlmostEqual(session.deadline - monotonic(), 60, delta=1)
+        session.deadline = session.session_deadline = monotonic() - 1  # The minute passed in quiet
+        session.command("listen", {"resume": True})
+        self.assertAlmostEqual(session.deadline - monotonic(), 60, delta=1)
+
     def test_after_the_name_fairy_waits_only_a_short_while_for_the_request(self):
         from time import monotonic
 
@@ -152,6 +198,81 @@ class VoiceTests(unittest.TestCase):
         pushed.audio.extend(wind)
         pushed.finish()
         self.assertIn(("final", ""), self.events)
+
+    @staticmethod
+    def sound(seconds, loudness, seed=1, rate=16000):
+        """Noise with a speech-like wobble, at about this 16-bit RMS."""
+        import numpy as np
+
+        count = int(rate * seconds)
+        generator = np.random.default_rng(seed)
+        wobble = 0.6 + 0.4 * np.sin(np.arange(count) / rate * 2 * np.pi * 4)
+        signal = generator.normal(0, 1, count) * wobble
+        signal = signal / (signal.std() + 1e-9) * loudness
+        return signal.clip(-32000, 32000).astype("<i2").tobytes()
+
+    def test_only_real_speech_sounds_pass_the_noise_gate(self):
+        from fairy.voice_audio import plausible_speech
+
+        self.assertTrue(plausible_speech(self.sound(1.0, 2500)))
+        self.assertFalse(plausible_speech(self.sound(0.12, 4000)))  # A click or a cough
+        self.assertFalse(plausible_speech(self.sound(1.5, 150)))  # Far away or very quiet
+        self.assertFalse(
+            plausible_speech(self.sound(1.0, 3000), ambient=2000)
+        )  # Hardly above a noisy room
+        self.assertTrue(plausible_speech(self.sound(1.0, 3000), ambient=300))
+        self.assertFalse(plausible_speech(bytes(32000)))  # Silence
+
+    def test_while_waiting_for_a_request_noise_is_passed_over_without_a_word_or_a_transcript(self):
+        session = self.session(True)
+        session.command("listen")
+        for noise in (self.sound(0.12, 4000), self.sound(1.5, 150), self.wind()):
+            session.audio.extend(noise)
+            session.finish()
+            self.assertEqual(session.mode, "listening")
+            self.assertFalse(session.audio)
+        self.assertFalse([e for e in self.events if e[0] in ("final", "partial", "notice")])
+
+    def test_a_real_request_still_gets_through_the_gate(self):
+        session = self.session(True)
+        session.command("listen")
+        with patch.object(
+            session, "decode", side_effect=lambda pcm, gen, partial: (gen, "เปิดเพลง")
+        ):
+            session.audio.extend(self.sound(1.2, 2500))
+            session.finish()
+            for _ in range(200):
+                session.tick()
+                if ("final", "เปิดเพลง") in self.events:
+                    break
+                __import__("time").sleep(0.01)
+        self.assertIn(("final", "เปิดเพลง"), self.events)
+
+    def test_the_room_level_is_learned_between_sounds_and_the_tail_of_fairys_voice_is_not_heard(
+        self,
+    ):
+        session = self.session(True)
+        quiet = self.sound(0.06, 400)
+        for _ in range(30):
+            session.endpoint = type(
+                "E", (), {"process": staticmethod(lambda block: b""), "in_speech": False}
+            )()
+            session.feed(quiet[:960])
+        self.assertGreater(session.ambient, 100)
+        with patch("fairy.voice_audio.speak", side_effect=lambda *_: None):
+            session.command("speak_reply", "ตอบ")
+            self.settle(session)
+        from time import monotonic
+
+        self.assertGreater(session.mute_until - monotonic(), 0.5)
+
+    def test_fillers_and_one_word_said_over_and_over_are_not_typed(self):
+        from fairy.voice_audio import junk_transcript
+
+        for junk in ("อืม", "ครับ", "ค่ะ ค่ะ ค่ะ", "เอ่อ", "um", "yeah", "นะ นะ นะ นะ"):
+            self.assertTrue(junk_transcript(junk), junk)
+        for real in ("ครับผม เปิดเพลง", "ค่ะ ขอบคุณ", "เปิดไฟ", "ok go"):
+            self.assertFalse(junk_transcript(real), real)
 
     def test_noise_hallucinations_are_not_typed(self):
         from fairy.voice_audio import junk_transcript

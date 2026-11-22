@@ -11,9 +11,9 @@ from time import monotonic
 
 import httpx
 
-from .core import LISTEN_WINDOW
+from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
 from .local_asr import LocalASR
-from .voice_audio import junk_transcript, mostly_rumble
+from .voice_audio import junk_transcript, mostly_rumble, plausible_speech
 from .wake_judge import WakeJudge, level
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
@@ -51,6 +51,12 @@ class Conversation:
         self.mode = ""
         self.part_at = 0
         self.checked = 0  # Bytes heard since the last look for the name while Fairy is talking
+        # How long the quiet may last while listening for a request before it waits for the name again.
+        self.window = min(CONVERSATION_WINDOW, max(5, int(options.get("window", LISTEN_WINDOW))))
+        self.session_deadline = 0.0
+        self.ambient = (
+            0.0  # The room's usual loudness between sounds (16-bit RMS), learned as it listens
+        )
         self.enter("armed" if self.armed else "listening")
 
     def enter(self, mode):
@@ -65,7 +71,7 @@ class Conversation:
         self.endpoint = (
             Endpointer(window=0.24, ratio=0.625, vad_mode=0)
             if mode in ("armed", "speaking", "calibrating")
-            else Endpointer(window=0.36, ratio=0.75, vad_mode=1)
+            else Endpointer(window=0.36, ratio=0.75, vad_mode=2 if self.armed else 1)
         )
         self.audio.clear()
         self.quiet_frames = 0
@@ -75,12 +81,18 @@ class Conversation:
         self.checked = 0
         # After the name is heard or a greeting is spoken, wait a short while for the request,
         # then go back to waiting for the name instead of listening to the room.
-        self.deadline = monotonic() + (LISTEN_WINDOW if mode == "listening" and self.armed else 30)
+        self.deadline = monotonic() + (self.window if mode == "listening" and self.armed else 30)
+        if mode == "listening" and self.armed:
+            self.session_deadline = self.deadline
         self.notify("state", mode)
 
     def command(self, action, value=None):
         if action == "listen":
+            earlier = self.session_deadline
             self.enter("listening")
+            if isinstance(value, dict) and value.get("resume") and earlier > monotonic():
+                # Nothing real was said: the quiet already spent still counts
+                self.deadline = self.session_deadline = earlier
         elif action == "arm":
             self.enter("armed")
         elif action == "calibrate" and self.armed:
@@ -103,7 +115,14 @@ class Conversation:
         elif action in ("speak", "speak_reply"):
             from .voice_audio import speak
 
-            self.after_speech = "armed" if action == "speak_reply" and self.armed else "listening"
+            then = value.get("then") if isinstance(value, dict) else None
+            self.after_speech = (
+                "listening"
+                if then == "listen"
+                else "armed"
+                if action == "speak_reply" and self.armed
+                else "listening"
+            )
             self.enter("speaking")
             self.interrupt = token = Event()
             words, style, speed = (
@@ -141,7 +160,7 @@ class Conversation:
         else:
             if token is self.interrupt and not token.is_set():
                 self.enter(self.after_speech)
-                self.mute_until = monotonic() + 0.25
+                self.mute_until = monotonic() + 0.7  # The tail of Fairy's own voice in the room
                 if status != "done":
                     self.notify("notice", status)
         if self.mode == "calibrating" and monotonic() > self.deadline:
@@ -193,6 +212,8 @@ class Conversation:
             return
         self.report_level(block)
         data = self.endpoint.process(block)
+        if not data and not self.endpoint.in_speech and self.mode in ("armed", "listening"):
+            self.learn_room(block)
         if data:
             self.quiet_frames = 0
             if not self.audio and self.mode == "listening":
@@ -266,6 +287,13 @@ class Conversation:
         self.enter("listening")  # Setting the interrupt token stops the playback
         self.notify("wake")
 
+    def learn_room(self, block):
+        """Between sounds, follow how loud the room is, so a request has to stand out from it."""
+        samples = array("h", block)
+        if samples:
+            rms = (sum(s * s for s in samples) / len(samples)) ** 0.5
+            self.ambient = rms if not self.ambient else 0.97 * self.ambient + 0.03 * min(rms, 3000)
+
     def report_level(self, block):
         """Tell the island how loud the room is while Fairy is listening for a request."""
         if self.mode != "listening" or monotonic() < self.next_level:
@@ -297,9 +325,14 @@ class Conversation:
 
     def finish(self):
         pcm = bytes(self.audio)
-        if mostly_rumble(pcm) and self.armed and self.mode == "listening" and len(pcm) >= 3840:
-            # Wind or a breath on the microphone while waiting for a request: ignore it and keep
-            # waiting until the short window closes, instead of typing it or giving up.
+        if (
+            self.armed
+            and self.mode == "listening"
+            and len(pcm) >= 3840
+            and (mostly_rumble(pcm) or not plausible_speech(pcm, self.ambient))
+        ):
+            # Wind, a breath, a click, a chair or a quiet sound far away while waiting for a request: ignore it
+            # and keep waiting until the window closes, instead of typing it or giving up.
             self.audio.clear()
             self.quiet_frames = 0
             return
