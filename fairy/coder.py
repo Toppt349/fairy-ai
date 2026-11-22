@@ -27,6 +27,9 @@ PREVIEW = 1800  # Characters of a tool's output kept for the page to show
 TOTAL_SECONDS = 900
 HISTORY = 14  # Messages kept besides the first
 OBSERVATION = 6000
+EARLY_STEPS = (
+    6  # Giving up before this many steps, with nothing changed, is answered once with "try again"
+)
 LOOP_STOP = 4  # The same action with the same result this many times after the first: give up
 
 SYSTEM = """You are a careful software engineer working on the user's project folder through a small set of tools. You reply with ONE JSON object per turn and nothing else.
@@ -107,6 +110,7 @@ class CodeAgent:
         self.undo_hint = undo_hint
         self.last_outcome: tuple[str, str] | None = None
         self.repeats = 0  # How many times in a row each failing action was sent
+        self.pushed = False  # A model that gives up early is sent back to work once
         self.steps = 0  # Tool calls so far; each gets a number the page can refer to
         self.approve, self.notify = approve, notify  # approve(kind, title, detail, warn) -> bool
         self.background, self.can_ask = background, can_ask
@@ -397,6 +401,24 @@ class CodeAgent:
             if action["do"] == "done":
                 self.send(type="done", say=say)
                 return "\n\n".join(part for part in (say, self.report()) if part)
+            if (
+                action["do"] == "stuck"
+                and not self.pushed
+                and not self.changes
+                and self.steps < EARLY_STEPS
+            ):
+                # Small models often give up at the first error. Tell it once that the task can be done.
+                self.pushed = True
+                history += [
+                    Message("assistant", short(json.dumps(action, ensure_ascii=False), 600)),
+                    Message(
+                        "user",
+                        "Do not give up yet. The task can be done. Try once more in a different way: read the "
+                        "file that has the problem, then edit the code (never the tests), then run the tests. "
+                        "Reply stuck only if you really cannot. Next action as JSON.",
+                    ),
+                ]
+                continue
             if action["do"] == "stuck":
                 self.send(type="stuck", say=say)
                 raise CodeError("stuck", "\n\n".join(part for part in (say, self.report()) if part))

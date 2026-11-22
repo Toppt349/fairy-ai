@@ -273,6 +273,40 @@ class RunTests(PageCase):
         self.assertEqual(self.window.input.toPlainText(), "สวัสดี")
         self.assertEqual(self.page.input.toPlainText(), "")
 
+    def test_examples_are_collected_only_when_asked_and_can_be_marked_and_exported(self):
+        self.assertFalse(self.page.collecting())
+        self.model(*FIX)
+        self.ask("/collect")
+        self.assertIn("ปิด", self.page.feed.itemAt(self.page.feed.count() - 2).widget().text())
+        self.ask("/collect on")
+        self.assertEqual(self.store.preference("code_collect"), "1")
+        self.ask("/mark good")  # Nothing collected yet
+        self.ask("แก้บั๊กใน add ให้เทสต์ผ่าน")
+        self.approve()
+        self.wait_done()
+        saved = self.page.examples().all()
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0]["label"], "good")
+        self.assertEqual(saved[0]["task"], "แก้บั๊กใน add ให้เทสต์ผ่าน")
+        self.assertIn("edit", [step.get("tool") for step in saved[0]["steps"]])
+        self.assertNotIn(str(self.project), json.dumps(saved[0], ensure_ascii=False))
+        self.ask("/mark bad")
+        self.assertEqual(self.page.examples().all()[0]["label"], "bad")
+        self.ask("/mark good")
+        self.ask("/collect export")
+        exports = list(self.page.examples().folder.glob("export-*.jsonl"))
+        self.assertEqual(len(exports), 1)
+        self.assertEqual(len(exports[0].read_text(encoding="utf-8").splitlines()), 1)
+        self.ask("/collect off")
+        self.assertEqual(self.store.preference("code_collect"), "0")
+
+    def test_nothing_is_collected_while_the_switch_is_off(self):
+        self.model(*FIX)
+        self.ask("แก้บั๊กใน add ให้เทสต์ผ่าน")
+        self.approve()
+        self.wait_done()
+        self.assertEqual(self.page.examples().all(), [])
+
     def test_stopping_ends_the_run_and_a_card_that_was_waiting_does_not_stay_open(self):
         self.model(*FIX)
         self.ask("แก้บั๊ก")
@@ -451,9 +485,9 @@ class SessionTests(PageCase):
         self.assertEqual(len(saved), 1)
         self.page.start_over()
         self.assertFalse(self.cards(UserCard))
-        self.assertEqual(self.page.history.count(), 2)  # The prompt and the saved session
-        self.page.history.setCurrentIndex(1)
-        self.page.history_picked(1)
+        self.page.history_button.click()
+        self.assertEqual(len(self.page.history_panel.ids()), 1)
+        self.assertTrue(self.page.open_session(self.page.history_panel.ids()[0]))
         self.assertEqual(len(self.cards(UserCard)), 1)
         self.assertEqual(len(self.cards(EditCard)), 1)
         self.assertEqual(self.cards(EditCard)[0].property("state"), "ok")
@@ -490,7 +524,7 @@ class SessionTests(PageCase):
         ]
         code_page.save_session(self.window, session)
         self.page.refresh_header()
-        self.page.history_picked(1)
+        self.assertTrue(self.page.open_session(session["id"]))
         self.assertFalse(self.cards(EditCard)[0].asking.isVisible())
         self.assertEqual(self.cards(EditCard)[0].property("state"), "fail")
 
@@ -505,6 +539,130 @@ class SessionTests(PageCase):
         self.assertEqual(len(list(code_page.sessions_folder(self.window).glob("*.json"))), 3)
         self.assertEqual(len(code_page.list_sessions(self.window, str(self.project))), 3)
         self.assertEqual(code_page.list_sessions(self.window, "C:\\other"), [])
+
+
+def sample(project, title, created, **more):
+    session = code_page.new_session(str(project), "ask")
+    session.update(title=title, created=created, **more)
+    session["turns"] = [
+        {
+            "task": title + " งาน",
+            "events": [
+                {"type": "tool", "id": 1, "tool": "edit", "path": "calc.py", "diff": "-a\n+b"}
+            ],
+            "answer": "ok",
+            "state": "ok",
+            "mode": "ask",
+        }
+    ]
+    return session
+
+
+class HistoryPanelTests(PageCase):
+    def setUp(self):
+        super().setUp()
+        now = time.time()
+        self.other = Path(self.base.name) / "other-app"
+        self.other.mkdir()
+        self.old = sample(self.project, "แก้บั๊กบวกเลข", now - 3 * 86400, id="20260101-000001-aaaa")
+        self.new = sample(self.project, "เพิ่มฟังก์ชันลบ", now - 60, id="20260101-000002-bbbb")
+        self.away = sample(self.other, "ปรับหน้าล็อกอิน", now - 120, id="20260101-000003-cccc")
+        for data in (self.old, self.new, self.away):
+            code_page.save_session(self.window, data)
+        self.page.history_button.click()
+        QTest.qWait(30)
+
+    def titles(self):
+        panel = self.page.history_panel
+        return [
+            panel.list.item(r).text().split("\n")[0]
+            for r in range(panel.list.count())
+            if panel.list.item(r).data(code_page.Qt.ItemDataRole.UserRole)
+        ]
+
+    def test_it_lists_this_projects_sessions_newest_first_under_day_headings(self):
+        self.assertEqual(self.titles(), ["เพิ่มฟังก์ชันลบ", "แก้บั๊กบวกเลข"])
+        panel = self.page.history_panel
+        headings = [
+            panel.list.item(r).text()
+            for r in range(panel.list.count())
+            if not panel.list.item(r).data(code_page.Qt.ItemDataRole.UserRole)
+        ]
+        self.assertEqual(headings, ["วันนี้", "7 วันที่ผ่านมา"])
+        self.assertNotIn("demo-app", panel.list.item(1).text())  # This project: no need to name it
+        self.assertIn("แก้ 1 ไฟล์", panel.list.item(1).text())
+        self.assertFalse(self.page.files_button.isChecked())  # One pane at a time
+
+    def test_all_projects_can_be_shown_and_opening_one_follows_it_to_its_folder(self):
+        panel = self.page.history_panel
+        panel.here.setChecked(False)
+        self.assertEqual(self.titles(), ["เพิ่มฟังก์ชันลบ", "ปรับหน้าล็อกอิน", "แก้บั๊กบวกเลข"])
+        panel.opened.emit(self.away["id"])
+        self.assertEqual(self.store.preference("code_root"), str(self.other))
+        self.assertEqual(self.page.session["id"], self.away["id"])
+        self.assertEqual(len(self.cards(UserCard)), 1)
+
+    def test_search_finds_words_in_the_title_the_project_or_what_was_asked(self):
+        panel = self.page.history_panel
+        panel.here.setChecked(False)
+        for query, expected in (
+            ("ล็อกอิน", ["ปรับหน้าล็อกอิน"]),
+            ("other-app", ["ปรับหน้าล็อกอิน"]),
+            ("บั๊ก งาน", ["แก้บั๊กบวกเลข"]),
+            ("ไม่มีแน่นอน", []),
+        ):
+            panel.search.setText(query)
+            panel.show_entries()
+            self.assertEqual(self.titles(), expected, query)
+        self.assertIn("ไม่พบ", panel.empty.text())
+
+    def test_pin_rename_and_delete(self):
+        self.page.pin_session(self.old["id"], True)
+        self.assertEqual(self.titles(), ["แก้บั๊กบวกเลข", "เพิ่มฟังก์ชันลบ"])
+        self.assertEqual(self.page.history_panel.list.item(0).text(), "📌 ปักหมุด")
+        self.page.rename_session(self.new["id"], "  ชื่อ   ใหม่  ")
+        self.assertEqual(self.titles()[1], "ชื่อ ใหม่")
+        self.assertEqual(code_page.read_session(self.window, self.new["id"])["title"], "ชื่อ ใหม่")
+        self.page.rename_session(self.new["id"], "   ")  # An empty name changes nothing
+        self.assertEqual(self.titles()[1], "ชื่อ ใหม่")
+        self.page.delete_session_by_id(self.old["id"])
+        self.assertEqual(self.titles(), ["ชื่อ ใหม่"])
+        self.assertIsNone(code_page.read_session(self.window, self.old["id"]))
+        self.assertFalse(code_page.delete_session(code_page.sessions_folder(self.window), "../x"))
+
+    def test_the_open_session_is_renamed_and_deleting_it_starts_a_new_one(self):
+        self.page.open_session(self.new["id"])
+        self.page.rename_session(self.new["id"], "เปลี่ยนแล้ว")
+        self.assertEqual(self.page.session["title"], "เปลี่ยนแล้ว")
+        self.page.delete_session_by_id(self.new["id"])
+        self.assertNotEqual(self.page.session["id"], self.new["id"])
+        self.assertFalse(self.cards(UserCard))
+
+    def test_a_pinned_session_survives_pruning_and_a_running_one_cannot_be_deleted(self):
+        self.page.pin_session(self.old["id"], True)
+        base = sample(self.project, "x", time.time())
+        with patch.object(code_page, "KEEP_SESSIONS", 2):
+            for number in range(4):
+                code_page.save_session(self.window, {**base, "id": f"2026020{number}-000000-dddd"})
+        kept = {s["id"] for s in code_page.list_sessions(self.window)}
+        self.assertIn(self.old["id"], kept)
+        self.assertEqual(len(kept), 3)  # Two newest and the pinned one
+        code_page.save_session(
+            self.window, self.new
+        )  # Pruning took it: it is only the oldest by name
+        self.page.session = self.new
+        self.page.runner = object()
+        self.page.delete_session_by_id(self.new["id"])
+        self.page.runner = None
+        self.assertIsNotNone(code_page.read_session(self.window, self.new["id"]))
+
+    def test_the_two_side_panes_swap_and_hide(self):
+        self.assertTrue(self.page.history_panel.isVisible())
+        self.page.files_button.click()
+        self.assertTrue(self.page.tree.isVisible())
+        self.assertFalse(self.page.history_button.isChecked())
+        self.page.files_button.click()
+        self.assertTrue(self.page.side.isHidden())
 
 
 class ChromeTests(PageCase):

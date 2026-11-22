@@ -169,7 +169,9 @@ class CodeAgentTests(CoderCase):
         self.assertEqual(error.exception.code, "steps")
 
     def test_stuck_reports_the_models_reason(self):
-        model = FakeModel({"do": "stuck", "say": "no tests here"})
+        model = FakeModel(
+            {"do": "stuck", "say": "no tests here"}, {"do": "stuck", "say": "no tests here"}
+        )
         with self.assertRaises(CodeError) as error:
             self.run_agent(model)
         self.assertEqual(error.exception.code, "stuck")
@@ -362,6 +364,23 @@ class SmallModelHelpTests(CoderCase):
         self.assertNotIn("exactly this before", first)
         self.assertIn("exactly this before", second)
         self.assertIn("exactly this before", third)
+
+    def test_a_model_that_gives_up_early_is_sent_back_to_work_once(self):
+        model = FakeModel(
+            {"do": "stuck", "say": "ไม่แน่ใจ"},
+            {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "done", "say": "x"},
+        )
+        self.run_agent(model)
+        self.assertIn("Do not give up yet", model.seen[1][-1][1])
+        self.assertIn("a + b", (self.root / "calc.py").read_text())
+
+    def test_a_second_giving_up_is_accepted(self):
+        model = FakeModel({"do": "stuck", "say": "a"}, {"do": "stuck", "say": "b"})
+        with self.assertRaises(CodeError) as error:
+            self.run_agent(model)
+        self.assertEqual(error.exception.code, "stuck")
+        self.assertIn("b", error.exception.detail)
 
     def test_the_same_test_run_with_the_same_result_is_called_out_and_then_stopped(self):
         run = {"do": "run", "command": 'python -c "import sys; sys.exit(1)"'}

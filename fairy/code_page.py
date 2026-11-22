@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QScrollArea,
     QSplitter,
+    QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -45,6 +46,8 @@ from .code_cards import (
     UserCard,
     viewer,
 )
+from .code_examples import ExampleStore, build
+from .code_history import HistoryPanel, delete_session, update_session
 from .code_tools import Workspace, WorkspaceError
 from .coder import CodeAgent, CodeError
 from .core import FairyError, Profile
@@ -66,10 +69,12 @@ COMMANDS = (
     ("/mode ", "เปลี่ยนโหมด: ask, edits, auto หรือ read"),
     ("/folder", "เลือกโฟลเดอร์โปรเจกต์"),
     ("/clear", "เริ่มเซสชันใหม่"),
+    ("/collect", "เก็บตัวอย่างงานไว้ฝึกโมเดลในเครื่อง: /collect on, off, export"),
+    ("/mark ", "ติดป้ายงานล่าสุด: /mark good หรือ /mark bad"),
 )
 MENTION = re.compile(r"(?<!\S)@([^\s@]+)")
 SUGGEST = re.compile(r"(?:^|\s)([/@][^\s]*)$")
-KEEP_SESSIONS = 40
+KEEP_SESSIONS = 200
 MAX_MENTIONS = 3
 INDEX_LIMIT = 2500
 TURNS_REMEMBERED = 4
@@ -99,7 +104,14 @@ def save_session(main, session: dict) -> None:
     path.write_text(json.dumps(session, ensure_ascii=False), encoding="utf-8")
     files = sorted(path.parent.glob("*.json"))
     for old in files[:-KEEP_SESSIONS]:
-        old.unlink(missing_ok=True)
+        if old == path:
+            continue
+        try:
+            pinned = bool(json.loads(old.read_text(encoding="utf-8")).get("pinned"))
+        except (OSError, ValueError, AttributeError):
+            pinned = False
+        if not pinned:  # A pinned session is kept however old it is
+            old.unlink(missing_ok=True)
 
 
 def list_sessions(main, folder: str = "") -> list[dict]:
@@ -293,7 +305,6 @@ class CodePage(QWidget):
         self.turn: dict | None = None
         self.tokens = 0
         self.index: list[str] = []
-        self.history_ids: list[str] = []
         self.dictation = Dictation(self)
         self.notice = QTimer(self)  # While it runs, a message from the voice stays in the hint line
         self.notice.setSingleShot(True)
@@ -317,9 +328,6 @@ class CodePage(QWidget):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.mode.setAccessibleName("โหมดการทำงาน")
         self.usage = label("", muted=True)
-        self.history = Select()
-        self.history.setAccessibleName("เซสชันก่อนหน้า")
-        self.history.activated.connect(self.history_picked)
         self.fresh = button("เซสชันใหม่", quick=True)
         self.fresh.clicked.connect(self.start_over)
         self.undo_button = button("ย้อนกลับ", quick=True)
@@ -327,15 +335,18 @@ class CodePage(QWidget):
         self.files_button = button("ไฟล์", quick=True)
         self.files_button.setCheckable(True)
         self.files_button.setChecked(True)
-        self.files_button.toggled.connect(lambda on: self.tree.setVisible(on))
+        self.files_button.toggled.connect(lambda on: self.show_side("files", on))
+        self.history_button = button("ประวัติ", quick=True)
+        self.history_button.setCheckable(True)
+        self.history_button.toggled.connect(lambda on: self.show_side("history", on))
         for widget in (self.folder_button, self.branch):
             header.addWidget(widget)
         header.addStretch(1)
         for widget in (
             self.usage,
             self.mode,
-            self.history,
             self.files_button,
+            self.history_button,
             self.undo_button,
             self.fresh,
         ):
@@ -351,7 +362,12 @@ class CodePage(QWidget):
         self.tree.setAccessibleName("ไฟล์ในโปรเจกต์")
         self.tree.itemExpanded.connect(self.expand_folder)
         self.tree.itemClicked.connect(self.tree_clicked)
-        self.split.addWidget(self.tree)
+        self.history_panel = HistoryPanel(self)
+        self.history_panel.opened.connect(self.open_session)
+        self.side = QStackedWidget()  # The files of the project, or the history of the sessions
+        self.side.addWidget(self.tree)
+        self.side.addWidget(self.history_panel)
+        self.split.addWidget(self.side)
         right = QWidget()
         right_column = QVBoxLayout(right)
         right_column.setContentsMargins(0, 0, 0, 0)
@@ -460,6 +476,9 @@ class CodePage(QWidget):
             QTreeWidget {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 10px; padding: 4px; }}
             QListWidget#codeSuggest {{ background: {c.surface}; border: 1px solid {c.accent}; border-radius: 10px; padding: 3px; }}
             QListWidget#codeSuggest::item {{ padding: 4px 8px; border-radius: 6px; }}
+            QListWidget#codeHistory {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 10px; padding: 4px; }}
+            QListWidget#codeHistory::item {{ padding: 6px 8px; border-radius: 8px; }}
+            QListWidget#codeHistory::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QListWidget#codeSuggest::item:selected {{ background: {c.hover}; color: {c.text}; }}
             """
         )
@@ -652,6 +671,10 @@ class CodePage(QWidget):
                 self.note("ใช้ /mode ask, /mode edits, /mode auto หรือ /mode read")
             else:
                 self.mode.setCurrentIndex(self.mode.findData(key))
+        elif name == "/collect":
+            self.collect_command(rest.lower())
+        elif name == "/mark":
+            self.mark_command(rest.lower())
         elif name == "/plan":
             if rest:
                 self.run_task(rest, plan_only=True)
@@ -659,6 +682,46 @@ class CodePage(QWidget):
                 self.note("ใช้ /plan ตามด้วยงานที่ต้องการให้วางแผน เช่น /plan เพิ่มระบบล็อกอิน")
         else:
             self.note(f"ไม่รู้จักคำสั่ง {name} พิมพ์ /help เพื่อดูคำสั่งทั้งหมด")
+
+    def examples(self) -> ExampleStore:
+        return ExampleStore(Path(self.main.code_data_dir()) / "examples")
+
+    def collecting(self) -> bool:
+        return self.main.store.preference("code_collect", "0") == "1"
+
+    def collect_command(self, rest: str) -> None:
+        store = self.examples()
+        if rest in {"on", "off"}:
+            self.main.store.set_preference("code_collect", "1" if rest == "on" else "0")
+            self.note(
+                "เริ่มเก็บตัวอย่างงานแล้ว: เก็บเฉพาะในเครื่องนี้ ตัดคีย์ อีเมล ชื่อผู้ใช้ในพาธ และพาธโปรเจกต์ออก ไม่ส่งไปไหน "
+                "ติดป้ายอัตโนมัติ (ดี/ไม่ดี/ไม่แน่ใจ) แก้ได้ด้วย /mark good หรือ /mark bad"
+                if rest == "on"
+                else "หยุดเก็บตัวอย่างงานแล้ว (ตัวอย่างที่เก็บไว้ยังอยู่)"
+            )
+        elif rest == "export":
+            target = store.folder / f"export-{time.strftime('%Y%m%d-%H%M%S')}.jsonl"
+            count = store.export(target)
+            self.note(
+                f"ส่งออกตัวอย่างที่ “ดี” {count} งานไปที่ {target}"
+                if count
+                else "ยังไม่มีตัวอย่างที่ติดป้าย “ดี” ให้ส่งออก"
+            )
+        else:
+            counts = store.counts()
+            self.note(
+                f"การเก็บตัวอย่าง: {'เปิด' if self.collecting() else 'ปิด'} · ดี {counts['good']} · ไม่ดี {counts['bad']} · "
+                f"ไม่แน่ใจ {counts['unsure']} · เก็บไว้ที่ {store.folder}\nใช้ /collect on, /collect off หรือ /collect export"
+            )
+
+    def mark_command(self, rest: str) -> None:
+        last = getattr(self, "last_example", "")
+        if rest not in {"good", "bad"}:
+            self.note("ใช้ /mark good หรือ /mark bad เพื่อติดป้ายงานล่าสุดที่เก็บไว้")
+        elif not last or not self.examples().mark(last, rest):
+            self.note("ยังไม่มีงานที่เก็บไว้ให้ติดป้าย (เปิดด้วย /collect on แล้วสั่งงานก่อน)")
+        else:
+            self.note("ติดป้ายงานล่าสุดว่า “" + ("ดี" if rest == "good" else "ไม่ดี") + "” แล้ว")
 
     def note(self, text: str) -> None:
         self.add(Note(text))
@@ -818,7 +881,7 @@ class CodePage(QWidget):
             if running
             else "บอกสิ่งที่อยากให้ทำ…  (/ คำสั่ง · @ ไฟล์ · Shift+Enter ขึ้นบรรทัดใหม่)"
         )
-        for widget in (self.mode, self.fresh, self.history, self.folder_button):
+        for widget in (self.mode, self.fresh, self.history_panel, self.folder_button):
             widget.setEnabled(not running)
         if running:
             self.thinking.begin()
@@ -984,6 +1047,16 @@ class CodePage(QWidget):
             view.display(self.breaks(text), markdown=True)
         self.cards.clear()
         self.plan = None
+        if self.collecting() and self.turn is not None:
+            with suppress(OSError, ValueError):
+                example = build(
+                    self.turn,
+                    project=str(self.session.get("folder", "")),
+                    home=str(Path.home()),
+                    model=main.profile.model,
+                )
+                self.examples().add(example)
+                self.last_example = example["id"]
         calls = list(getattr(self.api, "calls", ()))
         self.tokens += sum(call.total for call in calls)
         with suppress(FairyError):
@@ -1027,20 +1100,57 @@ class CodePage(QWidget):
                     return
         self.refresh_header()
 
-    def refresh_history(self) -> None:
-        self.history.blockSignals(True)
-        self.history.clear()
-        self.history.addItem("เซสชันก่อนหน้า…", "")
-        self.history_ids = []
-        for data in list_sessions(self.main, self.folder())[:15]:
-            stamp = time.strftime("%d/%m %H:%M", time.localtime(data.get("created", 0)))
-            self.history.addItem(f"{stamp}  {data.get('title', '')[:40]}", data["id"])
-        self.history.blockSignals(False)
+    def show_side(self, which: str, on: bool) -> None:
+        """The left pane shows the files or the history, never both; turning the shown one off hides the pane."""
+        other = self.history_button if which == "files" else self.files_button
+        if on:
+            other.blockSignals(True)
+            other.setChecked(False)
+            other.blockSignals(False)
+            self.side.setCurrentWidget(self.tree if which == "files" else self.history_panel)
+            self.side.show()
+            if which == "history":
+                self.history_panel.refresh()
+        elif not other.isChecked():
+            self.side.hide()
 
-    def history_picked(self, index: int) -> None:
-        data = read_session(self.main, self.history.itemData(index) or "")
-        if data is None or self.runner is not None:
+    def refresh_history(self) -> None:
+        self.history_panel.refresh()
+
+    def sessions_dir(self) -> Path:
+        return sessions_folder(self.main)
+
+    def pin_session(self, session_id: str, pinned: bool) -> None:
+        if self.session.get("id") == session_id:
+            self.session["pinned"] = pinned
+        update_session(self.sessions_dir(), session_id, pinned=pinned)
+        self.history_panel.refresh()
+
+    def rename_session(self, session_id: str, title: str) -> None:
+        title = " ".join(title.split())[:120]
+        if not title:
             return
+        if self.session.get("id") == session_id:
+            self.session["title"] = title
+        update_session(self.sessions_dir(), session_id, title=title)
+        self.history_panel.refresh()
+
+    def delete_session_by_id(self, session_id: str) -> None:
+        if self.runner is not None and self.session.get("id") == session_id:
+            return
+        delete_session(self.sessions_dir(), session_id)
+        if self.session.get("id") == session_id:
+            self.start_over()
+        self.history_panel.refresh()
+
+    def open_session(self, session_id: str) -> bool:
+        """Show a saved session again, and follow it to its project folder."""
+        data = read_session(self.main, session_id)
+        if data is None or self.runner is not None:
+            return False
+        folder = str(data.get("folder", ""))
+        if folder and Path(folder).is_dir() and folder != self.folder():
+            self.main.store.set_preference("code_root", folder)
         self.session = data
         self.clear_feed()
         self.mode.blockSignals(True)
@@ -1064,3 +1174,4 @@ class CodePage(QWidget):
         self.plan = None
         self.refresh_changes()
         self.refresh_header()
+        return True

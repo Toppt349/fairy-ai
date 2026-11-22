@@ -1,288 +1,299 @@
-# Changelog
-
-## 2026-11-22 — speak to the Code page, and a no-questions mode
-
-- The Code page has a microphone button next to Send: tap it to dictate one phrase, or hold it while you speak and release when done. The words appear in the message box (added after what you already typed), where you can fix them before pressing Enter. It uses the same local voice as the chat (Qwen3-ASR with Whisper as fallback). Even with "send voice by itself" on, a request to change code is never sent without you reading it first.
-- A new mode "ทำเลยไม่ต้องถาม" (`/mode auto`): Fairy edits files and runs ordinary commands without asking. Risky commands (delete, install packages, network, git changes, PowerShell, kill) still wait for your Allow; secret files, destructive system commands and deleting folders are still refused, and every change still shows its diff and can be undone with `/undo` (a command that already ran cannot be undone).
-
-## 2026-11-22 — a Code page like Claude Code or Codex
-
-- A new page "เขียนโค้ด" in the menu. Pick a project folder (git branch shown), tell Fairy what to do, and watch it work step by step: what it thinks (in Thai), a checklist plan that fills in, each file it reads or searches, each change as a green/red diff with Allow / Deny buttons inside the card, and each command with its output behind a click. Choose how careful it is (ask before every change, auto-allow edits, or read only), see the project's files in a tree (click to mention a file with `@`), type `/` for commands (`/plan`, `/diff`, `/undo`, `/mode`, `/folder`, `/clear`, `/help`), and reopen earlier sessions. A strip shows the files changed so far; `/undo` puts the last change back.
-- Safer for small models: Fairy warns when a change is to a test file, says what is close when an edit does not match, and now stops itself when it repeats the same step with the same result (it is told so after the first repeat and stopped after four). With this, `gemma-3-4b-it` fixed a real planted bug end to end.
-
-## 2026-11-22 — presentations tried with a real model
-
-- A full 8-slide deck on Thai population took about 1.5 minutes with the local model and came out with a real chart from World Bank data, numbers matching the statistics office page, and a sources slide. The outline is now tidied, thin slides are asked for again, and sections are numbered properly.
-
-## 2026-11-22 — PowerPoint presentations
-
-- Say "ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ" and Fairy researches the topic (if web search is on) from sources that allow it (Wikipedia, free-licensed Wikimedia pictures, World Bank data, OpenAlex, public pages), plans the story, writes each slide, designs it in one of 7 themes and 12 layouts, and gives you a real .pptx with editable text, charts and tables, speaker notes and a sources slide. A picture of all the slides appears in the chat. Ask for changes afterwards ("เปลี่ยนธีมเป็นมืด", "เพิ่มสไลด์สรุป"). Numbers that the research does not contain are removed, not guessed. Needs `pip install -e .[deck]`.
-
-## 2026-11-22 — tried with a real model, and what that fixed
-
-- Charts and diagrams now appear far more reliably with a small local model (about half before, nine of nine after a short reminder added to what the model sees), and the reader accepts the shapes the model actually writes.
-- Fairy no longer learns anything from a message that mentions secrets, health, money, legal matters, religion, politics or intimate life, even when the model rewords them.
-
-## 2026-11-22 — memory in categories, careful learning, and a 3D brain
-
-- Memories now have 12 categories, an importance and a use count, and up to 600 can be kept. Fairy brings forward the ones that fit what you are talking about.
-- Fairy can learn from your chats by itself: only facts about you that are worth keeping, never passwords, health, money or ID numbers, at most 3 per message, and it tells you each time, with a button to delete. A switch on the Memory page turns it off.
-- The Memory page has a 3D model brain: each memory is a point in the part of the brain for its category, lines show how memories relate. Drag to turn, scroll to zoom, click a point to see its links; the category chips filter the brain and the list.
-
-## 2026-11-22 — Fairy starts a chat by itself
-
-- A new Settings page "ชวนคุย": choose how often (from 20 seconds to 2 hours) Fairy speaks first. Now and then it looks at your screen and talks about what you are doing, in the character you set; other times it just chats. It shows the text on the island, saves it in the chat and can read it aloud. It stays quiet while it is busy, when you are away, or when an app is full screen. Off until you turn it on.
-
-## 2026-11-22 — 2.5D loading animations and music on the island
-
-- Thinking and working now show small 2.5D isometric blocks on the Dynamic Island instead of dots. When Spotify, YouTube in a browser or another player is playing, the island shows dancing pillars and the song title; it goes still when the music pauses. A switch in Settings turns the music part off. Only the title is read from Windows; no sound is recorded.
-
-## 2026-11-22 — charts, flow diagrams and call-out boxes
-
-- Ask Fairy for a graph ("ทำกราฟยอดขาย…") and it can draw a bar, line, area, pie or donut chart right in the reply, in the colours of your theme, and a flow diagram for steps. Tips and warnings appear as coloured boxes. Copying the message gives the chart's numbers as text. Everything is drawn on your PC; no new package.
-
-## 2026-11-22 — chat replies laid out like a finished page
-
-- Replies in the chat are now formatted while Fairy writes them: tables with a tinted header and striped rows, headings, numbered steps, bullets, quotes and code on a card. Fairy is asked to use a table when comparing things and plain sentences for short answers. A table is read aloud as a list, not as "|" signs.
-
-## 2026-11-22 — a coding mode
-
-- Type "โค้ด: …" (or "code: …") and Fairy works on a project folder you choose, with a local or an online model: it reads and searches the code, proposes changes that you see as a coloured diff and approve one by one, runs tests, and tells you what really changed and whether the tests passed. It never touches secret files, never deletes files, asks before any command that is not a plain test or check, and "โค้ด: ย้อนกลับ" restores the last changed file. Online models are asked about first.
-
-## 2026-11-22 — shorter web answers, and translating the screen
-
-- Web answers are short, with no citation numbers or links; the sources are still saved and can be listed with a setting. Searches are built from the question without filler and also use the English names.
-- Say "แปลหน้านี้เป็นไทย" and Fairy reads the text on your screen and draws the translation over it, in the same colours, with a bar to see the original or close it.
-
-## 2026-11-22 — a better Thai reading voice
-
-- Voice options also lets you set the speaking speed (70% to 150%).
-- Fairy now says numbers, dates, times and common English and tech words in Thai when it reads a reply aloud, instead of skipping them, pauses at sentence ends, and keeps the Thai voice loaded while it talks. A new "reading voice style" in Voice options has natural, Fairy (calm and measured) and bright. The Thai voice is also found in the older project's folder, `D:\FAIRY\assets\tts-th-female`.
-
-## 2026-11-22 — Fairy looks at the screen by itself
-
-- Say "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง" or "ดูหน้าจอหน่อย" and Fairy takes a picture of your screen and answers about it, with no key to press. A switch in Settings turns it off; an online model is asked about before the picture is sent; the picture is deleted after the answer.
-
-## 2026-11-22 — a more compact Dynamic Island
-
-- The expanded island is about 25 to 35 percent shorter: the quick switches moved into the header as icons, attached files became a paperclip with a count, and the answers to a question sit inside the reply card, where long answers are no longer cut off.
-
-## 2026-11-22 — Fairy asks questions with answer buttons
-
-- When Fairy truly does not know something, in a chat or while controlling the screen, it asks one question with likely answers. It pops out on the Dynamic Island and shows in the chat with buttons; press one, or type your own answer. It does not ask twice in a row.
-
-## 2026-11-22 — understanding typos and mis-heard words, and teaching words
-
-- Fairy understands commands with typing or hearing slips: missing tone marks, stretched letters, a misspelled "open", and Thai typed with the English keyboard layout. "เปดโน้ตแพดหนอยค้าบ" now opens Notepad.
-- Tell Fairy "เวลาฉันพูดว่า โครม หมายถึง Google Chrome" and it will read the word that way from then on. The Memory page lists the taught words.
-- The model that decides whether you want something done on the PC now sees the last few turns, so "that one" and "again" make sense.
-
-## 2026-11-22 — memory and asking about the screen
-
-- Tell Fairy "จำไว้ว่า …" and it remembers; "ลืมเรื่อง …" and it forgets. A new Memory page lists, edits and deletes what it keeps. Memories go to local models by default and to online models only if you allow it. Passwords and secrets are refused.
-- Press Ctrl+Alt+S (or the button by the message box) to take a picture of the screen you are on, then ask about it. The picture is deleted once answered.
-
-## 2026-11-22 — token counts and the Usage page
-
-- Fairy counts the tokens of every model request and shows them under each answer. A new Usage page adds up today's tokens across all models, with a chart over hours or days and breakdowns by model and by kind of work. Only numbers are kept.
-
-## 2026-11-22 — big files, Office, PDF and pictures; louder blip
-
-- Attach files up to 1 GB: documents (Word, Excel, PowerPoint, OpenDocument, RTF), PDF (needs the optional `pypdf`), pictures and text. Fairy reads them in pieces, shows progress on the island and summarises, saying how much it covered.
-- The wake blip is much louder, and the island's “Fairy” text is centred.
-
-## 2026-11-22 — drop files on the island
-
-- Drag text or code files onto the island or the chat window. The island stretches into a drop zone with a smooth animation, confirms the drop, and shows each file as a chip you can remove before you ask your question.
-- The island can open early when a file is dragged close to it (switch in Settings).
-- The attach button takes several files; files for an online model ask for your confirmation first.
-
-## 2026-11-22 — wake blip and the name as Fairy
-
-- A soft pixel blip plays when Fairy hears its name, so you know it is listening. It can be turned off in Settings.
-- The island and the voice text now write the name as “Fairy” in English.
-
-## 2026-11-22 — no more searches during ordinary talk
-
-- Everyday chat ("วันนี้เหนื่อยจัง", "ช่วยแนะนำเพลง…") no longer starts a web search. Fairy searches for prices, news, versions, comparisons, checkable facts, or when you ask it to look something up.
-- New web mode in Settings: "เมื่อฉันสั่งเท่านั้น" searches only when you say so.
-
-## 2026-11-22 — island upgrades and more search engines
-
-- The island shows each step while Fairy controls the PC with a progress line and the stop key, says when the microphone is waiting or listening (with a countdown and a level meter), and shows web search progress.
-- It has quick buttons for the microphone, screen control, web search and models, can copy the latest reply, and stays open when Fairy needs you to do a step.
-- Web search uses Bing and Bing News as well as DuckDuckGo, and skips spam and off-topic pages.
-
-## 2026-11-21 — web search with no keys
-
-- Fairy can now search the web without any account or key (DuckDuckGo), and searches when you ask it to look something up. Keys or a SearXNG address in Settings are still used first.
-- Fairy knows today's date and time from your PC.
-
-## 2026-11-21 — the microphone goes back to waiting
-
-- After you say the name and Fairy answers, the microphone goes back to waiting for the name instead of staying open.
-- Wind or a breath on the microphone, and words a speech model invents for noise, are no longer typed into the chat. After the name Fairy waits 12 seconds for your request.
-
-## 2026-11-21 — wake word that learns your voice
-
-- If saying "แฟรี่" does not wake Fairy, open Settings → Voice and press "ฝึกเสียงเรียกชื่อ", then say the name four times. Fairy learns how you say it and keeps only small feature templates, not audio.
-- The built-in wake word also tries more pronunciations of the name.
-
-## 2026-11-21 — aiming grid and zoom
-
-- Screenshots carry a labelled grid so the model can point at a cell, and can zoom into one to aim precisely.
-
-## 2026-11-21 — natural requests, free mouse
-
-- You no longer have to say "คุมจอ". If a message sounds like a request but matches no known pattern, the chat model decides from context whether to act on the screen or just answer. An online model asks you to confirm first.
-- Your mouse is no longer frozen while the AI is working. Moving it far enough still takes control back.
-
-## 2026-11-21 — screens, AI pointer and stop key
-
-- Settings lets you choose which displays the AI may control, or all of them.
-- The AI gets its own pointer with a glow, an "AI" tag and a ripple on every click. It can be turned off.
-- A short global key (default Ctrl + Alt + X) stops screen control. Moving the mouse still hands control back, as before.
-
-## 2026-11-21 — smaller control banner
-
-- The "AI is controlling this computer" banner at the top of the screen is half its former size. Set `FAIRY_MCP_NOTICE_SCALE` to change it.
-
-## 2026-11-21 — screen agent typing fix
-
-- Typing in screen-control mode no longer fails with "เครื่องมือ Windows รายงานข้อผิดพลาด" when the model forgot which box to use. Fairy asks the model to pick a box, passes tool errors back so it can retry, and shows the real error if it still fails.
-
-## 2026-11-21 — no extra takeover prompt
-
-- Windows-MCP's "AI is about to take control" countdown no longer appears before each command. A Settings switch brings it back.
-
-## 2026-11-21 — screen control for any model
-
-- Free-form screen requests ("กดเปิดช่อง … ใน YouTube", "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "คุมจอ: …") now run through a step-by-step agent that works with local and online models.
-- Fairy checks the screen after every step, stops before risky steps (delete, pay, send, passwords), and reports only the steps it really ran.
-- An online model asks for its own consent before screen text leaves the PC.
-- The agent can click a screen point, drag and hover, for apps and videos that expose no buttons.
-- It uses each provider's native tool calling when available and falls back to plain JSON, and it can send a screenshot to models that accept images.
-
-## 2026-11-21 — direct website shortcuts
-
-- Open named sites, explicit HTTPS links and YouTube searches in the Windows default browser directly from chat or dictation.
-- Use the existing launch permission and Offline guard. Voice auto-send accepts recognized commands without a configured chat model.
-
-## 2026-11-21 — desktop tool awareness
-
-- Give chat models the current Windows permissions and Windows-MCP installation status. Route natural capability questions to the actual service.
-- Wait briefly for idle before the first input, distinguish takeover from tool interruption, and recheck ownership and the Notepad window before retrying a zero-input shortcut once.
-
-## 2026-11-21 — open any installed app
-
-- "เปิด" or "open" followed by an app name opens any app in the Start menu, not only five fixed ones. Thai names and speech slips such as "เปิดโน้ตแพท" or "กูเกิลโคลม" work.
-- "เปิด Chrome ค้นหา …" opens the browser on Google results for the query.
-- Fairy only reports success once the app's window appears. When no app matches, it says so; when several match, it asks which one.
-- Opening an app no longer waits for Windows-MCP to start.
-
-## 2026-11-21 — accessibility
-
-- Tab moves through the window in reading order, and focus is visible on every control, including the main buttons, sliders and the message box.
-- Screen readers get clear names: switches without hidden marks, "Copy Fairy's message", "Model: …", the conversation list, and labelled settings fields. Page and section entries are announced as buttons, with "Current" on the one in view.
-- Ctrl+B collapses or expands the sidebar.
-
-## 2026-11-21 — Settings and dialogs, redesign round 3
-
-- Settings now has a section index and grouped cards, and uses switches instead of checkboxes. Messages show in a footer that is always visible.
-- The model, hardware, activity and voice windows share the new header and card style. The model list marks the model in use. Native title bars match the theme on Windows 11.
-- Light theme: links in replies are readable and switches show their "off" state clearly.
-
-## 2026-11-21 — new look for the main window, redesign round 2
-
-- Thai text in chat and the Island now wraps between words, using Windows' own Thai dictionary. Copied text stays clean.
-- New title bar, and a sidebar with icons that collapses to a narrow rail and remembers your choice. The menu shows only features that work today.
-- The dashboard greets you and shows live cards for the model, RAM, recent chat, Windows control, web research and the microphone.
-- Chat bubbles show Fairy's eye beside replies and your messages on the right. The composer uses icon buttons.
-- The dashboard eye uses less CPU while it moves.
-
-## 2026-11-21 — Fairy Island and eye, redesign round 1
-
-- Bundled IBM Plex Sans Thai (SIL OFL 1.1) for Thai and Latin UI text.
-- Fairy Island compresses when pressed, bounces back on release and lights its rim on hover.
-- While Fairy works, a stop bubble buds from the collapsed Island with a gooey neck. The space beside it stays click-through. The expanded Island shows the task's real elapsed time, plus pause for Windows control.
-- The eye bounces on success, shakes with a red ring on errors, dilates while listening, orbits its glint while thinking and scans while working. It slows during local inference and stays still with reduced motion or Eco.
-
-## 2026-11-21 — faster consecutive Windows commands
-
-- Keep one Windows-MCP process for two minutes after a desktop command. The next command skips the 5–7 second startup, and an app launch drops from about 10 to about 4 seconds. Fairy still releases desktop control after every command. Cancelled or failed commands close the process, as do closing Fairy and revoking Windows permissions.
-
-## 2026-11-21 — verified Windows-MCP launching and Notepad typing
-
-- Launch only apps whose exact name is in the Windows Start menu. A missing app no longer fuzzy-matches another one, such as Microsoft Edge opening Microsoft Store.
-- Confirm Notepad typing through UI Automation by window handle: a new empty tab before typing, and editor text exactly equal to the request afterwards. Text visible in other windows, including Fairy's own chat, no longer counts. Removed slow full-tree waits, so the typing turn finishes within its time limit.
-- Keep Fairy Island on the main window's monitor when Windows opens the window on a secondary display.
-- Let Fairy answer with requested exact text and stop opening every reply with a greeting.
-
-## 2026-11-21 — Windows app launch reliability
-
-- Ask for app-launch permission in chat on the first supported request. Keep keyboard and mouse permission separate.
-- Use the Windows-MCP launch policy and its verified launch result. Accept conversational Thai requests and avoid unnecessary desktop snapshots for launch-only commands.
-
-## 2026-11-21 — Fairy's reply chime and thinking animation
-
-- Added a soft two-note pixel chime for successful text replies and a preference to mute it.
-- Updated the compact thinking pill with a cyan and violet orbit around a small animated sparkle. The icon stays still with reduced motion and stops immediately when Fairy leaves the thinking state.
-
-## 2026-11-21 — scoped Windows control
-
-- Added an opt-in, deterministic Thai and English desktop-command route using the local Windows-MCP stdio protocol.
-- Added tool discovery, argument validation, a takeover check, task status, pause between actions and cancellation. Desktop task results stay in local chat history outside model context.
-- Supported bounded app launching and switching, Notepad typing, safe menu targeting, scroll, pointer actions, display inspection and a temporary capture view.
-
-## 2026-11-21 — automatic web research
-
-- Added automatic, verify, deep and offline research modes with separate search consent and a time limit.
-- The Qt chat and Island show actual search activity and support cancellation. Retrieved source links, titles and available publication or update dates travel with the stored reply.
-- Added Brave and Tavily adapters, public GitHub release lookup, bounded HTTPS reading and credential storage for optional search keys.
-
-## 2026-11-21 — spring-driven Fairy Island
-
-- Added a cyan glass rim, compact microphone control and the selected model to the native Island. Dragging the header stretches the capsule and releasing it returns it to its saved anchor. Pulling down opens quick chat.
-- Preserved velocity when hover changes direction. The original emblem now tracks the pointer over the Island and dashboard hero, blinks and responds to voice and request states. The geometry and gaze frame timers stop on settling.
-- Island dictation uses the existing speech worker and chat consent path. An Island microphone session writes editable partial and final text to quick chat while preserving the dashboard draft.
-
-## 2026-11-21 — local voice chat
-
-- Added optional wake listening for “Fairy” and “แฟรี่”, push-to-talk, live editable Thai/English transcription, automatic end-of-speech detection and a timed follow-up window.
-- Added native microphone selection, sensitivity, an explicit microphone indicator, opt-in automatic sending and interruptible local speech output. Voice turns share the existing model selection, cloud consent, streaming, persistence and Island reply flow.
-
-## Unreleased — premium workspace and layered eye
-
-- Use the installed Qwen3-ASR speech assets from `D:\FAIRY` for local dictation with Whisper as a fallback.
-- Give Fairy a shared Thai-first personality for chat and voice, with saved preferences for form of address, humor and reply length. The mascot reacts to actual chat outcomes.
-- Add Anthropic Claude model discovery and message streaming through the existing cloud consent flow.
-- Keep wake-word standby out of the Island label. Add animated activity dots while listening, transcribing, thinking and receiving a reply.
-- Improve detection of quiet “แฟรี่” calls and prefer the Windows WASAPI default microphone.
-- Restyled the latest Fairy Island reply with a translucent surface, cyan-to-violet top edge, roomier Thai text and a brief completion highlight. Long replies and code wrap and scroll in the card.
-- Smooth Fairy Island hover at the edges. Recheck the pointer before opening, tolerate small excursions past the rounded outline, and reverse an in-flight collapse when the pointer returns.
-- Keep Fairy Island compact while thinking and open a smaller, scrollable reply card when answer text arrives.
-- Send from the main chat with Enter and add a line with Shift+Enter.
-
-- Fixed LM Studio discovery and streaming when the saved server address omits `/v1`.
-
-- Added NVIDIA and Google Gemini cloud presets. Smoothed Island expansion and mid-transition reversals with a stable input layout.
-
-- Added dashboard cards, grouped navigation, searchable provider models, current-session activity, on-demand Windows/NVIDIA telemetry, text attachments, copy and code coloring.
-- Added visual quality presets, glass opacity and native Island positioning, sizing, optional topmost and fullscreen hiding.
-- Composited the supplied mascot into reusable layers with a bounded gaze, blink, highlight, ring rotation and glow animation. Hidden surfaces and local inference suspend optional motion.
-
-## Earlier milestone — native Fairy Island and desktop design
-
-- Added the translucent native Fairy Island with hover expansion, quick chat, stop, keyboard focus and live response status.
-- Integrated the user's local eye image in the welcome view and animated overlay. Refined the responsive Thai layout, dark and light themes, chat bubbles, settings and keyboard controls.
-- Added finite transitions, a reduced-motion setting and incremental streamed text rendering.
-- Verified real Windows screenshots, idle performance and live LM Studio inference. See PROJECT_STATE.md for measurements.
-
-## 0.1.0 — 2026-11-21
-
-- Initialized the Windows desktop project and shared Codex and Claude Code handoff.
-- Added a native Thai-first chat window, searchable conversation history, and light and dark themes.
-- Added discoverable and manually selectable models for LM Studio, Ollama, OpenAI and OpenAI-compatible APIs.
-- Added cancellable streaming, Markdown rendering and SQLite persistence with interrupted-turn recovery.
-- Added per-endpoint cloud consent and Windows Credential Manager storage.
-- Added a Windows launcher and tests for providers, storage, credentials and the native chat flow.
+# Changelog
+
+## 2026-11-22 — history on the Code page, and a task generator for training data
+
+- The Code page has a "ประวัติ" button next to "ไฟล์": a side list of every earlier session, grouped by day (today, yesterday, last 7 days, older) with pinned ones on top, a search box (title, project, and what you asked), and a switch for only this project or all projects. Click to reopen (it follows the session to its own project folder); right-click to pin, rename or delete. Up to 200 sessions are kept, and pinned ones are never pruned.
+- `python -m fairy.evalgen --provider NVIDIA --model <name> --cloud --count 40` makes varied made-up coding tasks (14 kinds of bug, 14 small features to add, Thai, English and mixed requests, one or two bugs per project), has the model do them, and keeps each run labelled by the judge: only runs whose tests and hidden check really pass without touching the test file count as good. A run that failed because the service was down is skipped, not saved as a bad example. Paths of the computer and the user's name are removed from what is saved. `--stats` counts them and `--export file.jsonl` writes the good ones.
+- The coding agent now sends a model that gives up in its first steps back to work once ("do not give up yet"); on the fixed test set `gemma-3-4b-it` went from 0/6 to 2/6 (single runs, so noisy).
+
+## 2026-11-22 — a fixed test for models, and optional collecting of examples for training
+
+- `python -m fairy.evals --provider "LM Studio" --model <name>` runs six fixed coding tasks (Thai, English and mixed; fixing code, adding a function with its test, and explaining code read-only) on made-up projects and judges the result itself: it runs the tests, runs a hidden check, and counts a model that edited the test file as cheating. Results are saved, and `python -m fairy.evals --compare` lists every model side by side, so a new or newly trained model can be compared with the old ones in minutes. A remote model needs `--cloud`.
+- On the Code page, `/collect on` saves each finished task as a small file in the app's data folder (task, thoughts, steps, diffs, how it ended, rejected changes), labelled good, bad or unsure by itself, with keys, tokens, emails, the user's name in paths and the project path removed and secret files skipped. Off by default; nothing leaves the computer. `/mark good|bad` corrects the label and `/collect export` writes the good ones as JSON lines for later training.
+
+## 2026-11-22 — speak to the Code page, and a no-questions mode
+
+- The Code page has a microphone button next to Send: tap it to dictate one phrase, or hold it while you speak and release when done. The words appear in the message box (added after what you already typed), where you can fix them before pressing Enter. It uses the same local voice as the chat (Qwen3-ASR with Whisper as fallback). Even with "send voice by itself" on, a request to change code is never sent without you reading it first.
+- A new mode "ทำเลยไม่ต้องถาม" (`/mode auto`): Fairy edits files and runs ordinary commands without asking. Risky commands (delete, install packages, network, git changes, PowerShell, kill) still wait for your Allow; secret files, destructive system commands and deleting folders are still refused, and every change still shows its diff and can be undone with `/undo` (a command that already ran cannot be undone).
+
+## 2026-11-22 — a Code page like Claude Code or Codex
+
+- A new page "เขียนโค้ด" in the menu. Pick a project folder (git branch shown), tell Fairy what to do, and watch it work step by step: what it thinks (in Thai), a checklist plan that fills in, each file it reads or searches, each change as a green/red diff with Allow / Deny buttons inside the card, and each command with its output behind a click. Choose how careful it is (ask before every change, auto-allow edits, or read only), see the project's files in a tree (click to mention a file with `@`), type `/` for commands (`/plan`, `/diff`, `/undo`, `/mode`, `/folder`, `/clear`, `/help`), and reopen earlier sessions. A strip shows the files changed so far; `/undo` puts the last change back.
+- Safer for small models: Fairy warns when a change is to a test file, says what is close when an edit does not match, and now stops itself when it repeats the same step with the same result (it is told so after the first repeat and stopped after four). With this, `gemma-3-4b-it` fixed a real planted bug end to end.
+
+## 2026-11-22 — presentations tried with a real model
+
+- A full 8-slide deck on Thai population took about 1.5 minutes with the local model and came out with a real chart from World Bank data, numbers matching the statistics office page, and a sources slide. The outline is now tidied, thin slides are asked for again, and sections are numbered properly.
+
+## 2026-11-22 — PowerPoint presentations
+
+- Say "ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ" and Fairy researches the topic (if web search is on) from sources that allow it (Wikipedia, free-licensed Wikimedia pictures, World Bank data, OpenAlex, public pages), plans the story, writes each slide, designs it in one of 7 themes and 12 layouts, and gives you a real .pptx with editable text, charts and tables, speaker notes and a sources slide. A picture of all the slides appears in the chat. Ask for changes afterwards ("เปลี่ยนธีมเป็นมืด", "เพิ่มสไลด์สรุป"). Numbers that the research does not contain are removed, not guessed. Needs `pip install -e .[deck]`.
+
+## 2026-11-22 — tried with a real model, and what that fixed
+
+- Charts and diagrams now appear far more reliably with a small local model (about half before, nine of nine after a short reminder added to what the model sees), and the reader accepts the shapes the model actually writes.
+- Fairy no longer learns anything from a message that mentions secrets, health, money, legal matters, religion, politics or intimate life, even when the model rewords them.
+
+## 2026-11-22 — memory in categories, careful learning, and a 3D brain
+
+- Memories now have 12 categories, an importance and a use count, and up to 600 can be kept. Fairy brings forward the ones that fit what you are talking about.
+- Fairy can learn from your chats by itself: only facts about you that are worth keeping, never passwords, health, money or ID numbers, at most 3 per message, and it tells you each time, with a button to delete. A switch on the Memory page turns it off.
+- The Memory page has a 3D model brain: each memory is a point in the part of the brain for its category, lines show how memories relate. Drag to turn, scroll to zoom, click a point to see its links; the category chips filter the brain and the list.
+
+## 2026-11-22 — Fairy starts a chat by itself
+
+- A new Settings page "ชวนคุย": choose how often (from 20 seconds to 2 hours) Fairy speaks first. Now and then it looks at your screen and talks about what you are doing, in the character you set; other times it just chats. It shows the text on the island, saves it in the chat and can read it aloud. It stays quiet while it is busy, when you are away, or when an app is full screen. Off until you turn it on.
+
+## 2026-11-22 — 2.5D loading animations and music on the island
+
+- Thinking and working now show small 2.5D isometric blocks on the Dynamic Island instead of dots. When Spotify, YouTube in a browser or another player is playing, the island shows dancing pillars and the song title; it goes still when the music pauses. A switch in Settings turns the music part off. Only the title is read from Windows; no sound is recorded.
+
+## 2026-11-22 — charts, flow diagrams and call-out boxes
+
+- Ask Fairy for a graph ("ทำกราฟยอดขาย…") and it can draw a bar, line, area, pie or donut chart right in the reply, in the colours of your theme, and a flow diagram for steps. Tips and warnings appear as coloured boxes. Copying the message gives the chart's numbers as text. Everything is drawn on your PC; no new package.
+
+## 2026-11-22 — chat replies laid out like a finished page
+
+- Replies in the chat are now formatted while Fairy writes them: tables with a tinted header and striped rows, headings, numbered steps, bullets, quotes and code on a card. Fairy is asked to use a table when comparing things and plain sentences for short answers. A table is read aloud as a list, not as "|" signs.
+
+## 2026-11-22 — a coding mode
+
+- Type "โค้ด: …" (or "code: …") and Fairy works on a project folder you choose, with a local or an online model: it reads and searches the code, proposes changes that you see as a coloured diff and approve one by one, runs tests, and tells you what really changed and whether the tests passed. It never touches secret files, never deletes files, asks before any command that is not a plain test or check, and "โค้ด: ย้อนกลับ" restores the last changed file. Online models are asked about first.
+
+## 2026-11-22 — shorter web answers, and translating the screen
+
+- Web answers are short, with no citation numbers or links; the sources are still saved and can be listed with a setting. Searches are built from the question without filler and also use the English names.
+- Say "แปลหน้านี้เป็นไทย" and Fairy reads the text on your screen and draws the translation over it, in the same colours, with a bar to see the original or close it.
+
+## 2026-11-22 — a better Thai reading voice
+
+- Voice options also lets you set the speaking speed (70% to 150%).
+- Fairy now says numbers, dates, times and common English and tech words in Thai when it reads a reply aloud, instead of skipping them, pauses at sentence ends, and keeps the Thai voice loaded while it talks. A new "reading voice style" in Voice options has natural, Fairy (calm and measured) and bright. The Thai voice is also found in the older project's folder, `D:\FAIRY\assets\tts-th-female`.
+
+## 2026-11-22 — Fairy looks at the screen by itself
+
+- Say "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง" or "ดูหน้าจอหน่อย" and Fairy takes a picture of your screen and answers about it, with no key to press. A switch in Settings turns it off; an online model is asked about before the picture is sent; the picture is deleted after the answer.
+
+## 2026-11-22 — a more compact Dynamic Island
+
+- The expanded island is about 25 to 35 percent shorter: the quick switches moved into the header as icons, attached files became a paperclip with a count, and the answers to a question sit inside the reply card, where long answers are no longer cut off.
+
+## 2026-11-22 — Fairy asks questions with answer buttons
+
+- When Fairy truly does not know something, in a chat or while controlling the screen, it asks one question with likely answers. It pops out on the Dynamic Island and shows in the chat with buttons; press one, or type your own answer. It does not ask twice in a row.
+
+## 2026-11-22 — understanding typos and mis-heard words, and teaching words
+
+- Fairy understands commands with typing or hearing slips: missing tone marks, stretched letters, a misspelled "open", and Thai typed with the English keyboard layout. "เปดโน้ตแพดหนอยค้าบ" now opens Notepad.
+- Tell Fairy "เวลาฉันพูดว่า โครม หมายถึง Google Chrome" and it will read the word that way from then on. The Memory page lists the taught words.
+- The model that decides whether you want something done on the PC now sees the last few turns, so "that one" and "again" make sense.
+
+## 2026-11-22 — memory and asking about the screen
+
+- Tell Fairy "จำไว้ว่า …" and it remembers; "ลืมเรื่อง …" and it forgets. A new Memory page lists, edits and deletes what it keeps. Memories go to local models by default and to online models only if you allow it. Passwords and secrets are refused.
+- Press Ctrl+Alt+S (or the button by the message box) to take a picture of the screen you are on, then ask about it. The picture is deleted once answered.
+
+## 2026-11-22 — token counts and the Usage page
+
+- Fairy counts the tokens of every model request and shows them under each answer. A new Usage page adds up today's tokens across all models, with a chart over hours or days and breakdowns by model and by kind of work. Only numbers are kept.
+
+## 2026-11-22 — big files, Office, PDF and pictures; louder blip
+
+- Attach files up to 1 GB: documents (Word, Excel, PowerPoint, OpenDocument, RTF), PDF (needs the optional `pypdf`), pictures and text. Fairy reads them in pieces, shows progress on the island and summarises, saying how much it covered.
+- The wake blip is much louder, and the island's “Fairy” text is centred.
+
+## 2026-11-22 — drop files on the island
+
+- Drag text or code files onto the island or the chat window. The island stretches into a drop zone with a smooth animation, confirms the drop, and shows each file as a chip you can remove before you ask your question.
+- The island can open early when a file is dragged close to it (switch in Settings).
+- The attach button takes several files; files for an online model ask for your confirmation first.
+
+## 2026-11-22 — wake blip and the name as Fairy
+
+- A soft pixel blip plays when Fairy hears its name, so you know it is listening. It can be turned off in Settings.
+- The island and the voice text now write the name as “Fairy” in English.
+
+## 2026-11-22 — no more searches during ordinary talk
+
+- Everyday chat ("วันนี้เหนื่อยจัง", "ช่วยแนะนำเพลง…") no longer starts a web search. Fairy searches for prices, news, versions, comparisons, checkable facts, or when you ask it to look something up.
+- New web mode in Settings: "เมื่อฉันสั่งเท่านั้น" searches only when you say so.
+
+## 2026-11-22 — island upgrades and more search engines
+
+- The island shows each step while Fairy controls the PC with a progress line and the stop key, says when the microphone is waiting or listening (with a countdown and a level meter), and shows web search progress.
+- It has quick buttons for the microphone, screen control, web search and models, can copy the latest reply, and stays open when Fairy needs you to do a step.
+- Web search uses Bing and Bing News as well as DuckDuckGo, and skips spam and off-topic pages.
+
+## 2026-11-21 — web search with no keys
+
+- Fairy can now search the web without any account or key (DuckDuckGo), and searches when you ask it to look something up. Keys or a SearXNG address in Settings are still used first.
+- Fairy knows today's date and time from your PC.
+
+## 2026-11-21 — the microphone goes back to waiting
+
+- After you say the name and Fairy answers, the microphone goes back to waiting for the name instead of staying open.
+- Wind or a breath on the microphone, and words a speech model invents for noise, are no longer typed into the chat. After the name Fairy waits 12 seconds for your request.
+
+## 2026-11-21 — wake word that learns your voice
+
+- If saying "แฟรี่" does not wake Fairy, open Settings → Voice and press "ฝึกเสียงเรียกชื่อ", then say the name four times. Fairy learns how you say it and keeps only small feature templates, not audio.
+- The built-in wake word also tries more pronunciations of the name.
+
+## 2026-11-21 — aiming grid and zoom
+
+- Screenshots carry a labelled grid so the model can point at a cell, and can zoom into one to aim precisely.
+
+## 2026-11-21 — natural requests, free mouse
+
+- You no longer have to say "คุมจอ". If a message sounds like a request but matches no known pattern, the chat model decides from context whether to act on the screen or just answer. An online model asks you to confirm first.
+- Your mouse is no longer frozen while the AI is working. Moving it far enough still takes control back.
+
+## 2026-11-21 — screens, AI pointer and stop key
+
+- Settings lets you choose which displays the AI may control, or all of them.
+- The AI gets its own pointer with a glow, an "AI" tag and a ripple on every click. It can be turned off.
+- A short global key (default Ctrl + Alt + X) stops screen control. Moving the mouse still hands control back, as before.
+
+## 2026-11-21 — smaller control banner
+
+- The "AI is controlling this computer" banner at the top of the screen is half its former size. Set `FAIRY_MCP_NOTICE_SCALE` to change it.
+
+## 2026-11-21 — screen agent typing fix
+
+- Typing in screen-control mode no longer fails with "เครื่องมือ Windows รายงานข้อผิดพลาด" when the model forgot which box to use. Fairy asks the model to pick a box, passes tool errors back so it can retry, and shows the real error if it still fails.
+
+## 2026-11-21 — no extra takeover prompt
+
+- Windows-MCP's "AI is about to take control" countdown no longer appears before each command. A Settings switch brings it back.
+
+## 2026-11-21 — screen control for any model
+
+- Free-form screen requests ("กดเปิดช่อง … ใน YouTube", "เพิ่มเสียง", "ปิดหน้าต่าง Notepad", "คุมจอ: …") now run through a step-by-step agent that works with local and online models.
+- Fairy checks the screen after every step, stops before risky steps (delete, pay, send, passwords), and reports only the steps it really ran.
+- An online model asks for its own consent before screen text leaves the PC.
+- The agent can click a screen point, drag and hover, for apps and videos that expose no buttons.
+- It uses each provider's native tool calling when available and falls back to plain JSON, and it can send a screenshot to models that accept images.
+
+## 2026-11-21 — direct website shortcuts
+
+- Open named sites, explicit HTTPS links and YouTube searches in the Windows default browser directly from chat or dictation.
+- Use the existing launch permission and Offline guard. Voice auto-send accepts recognized commands without a configured chat model.
+
+## 2026-11-21 — desktop tool awareness
+
+- Give chat models the current Windows permissions and Windows-MCP installation status. Route natural capability questions to the actual service.
+- Wait briefly for idle before the first input, distinguish takeover from tool interruption, and recheck ownership and the Notepad window before retrying a zero-input shortcut once.
+
+## 2026-11-21 — open any installed app
+
+- "เปิด" or "open" followed by an app name opens any app in the Start menu, not only five fixed ones. Thai names and speech slips such as "เปิดโน้ตแพท" or "กูเกิลโคลม" work.
+- "เปิด Chrome ค้นหา …" opens the browser on Google results for the query.
+- Fairy only reports success once the app's window appears. When no app matches, it says so; when several match, it asks which one.
+- Opening an app no longer waits for Windows-MCP to start.
+
+## 2026-11-21 — accessibility
+
+- Tab moves through the window in reading order, and focus is visible on every control, including the main buttons, sliders and the message box.
+- Screen readers get clear names: switches without hidden marks, "Copy Fairy's message", "Model: …", the conversation list, and labelled settings fields. Page and section entries are announced as buttons, with "Current" on the one in view.
+- Ctrl+B collapses or expands the sidebar.
+
+## 2026-11-21 — Settings and dialogs, redesign round 3
+
+- Settings now has a section index and grouped cards, and uses switches instead of checkboxes. Messages show in a footer that is always visible.
+- The model, hardware, activity and voice windows share the new header and card style. The model list marks the model in use. Native title bars match the theme on Windows 11.
+- Light theme: links in replies are readable and switches show their "off" state clearly.
+
+## 2026-11-21 — new look for the main window, redesign round 2
+
+- Thai text in chat and the Island now wraps between words, using Windows' own Thai dictionary. Copied text stays clean.
+- New title bar, and a sidebar with icons that collapses to a narrow rail and remembers your choice. The menu shows only features that work today.
+- The dashboard greets you and shows live cards for the model, RAM, recent chat, Windows control, web research and the microphone.
+- Chat bubbles show Fairy's eye beside replies and your messages on the right. The composer uses icon buttons.
+- The dashboard eye uses less CPU while it moves.
+
+## 2026-11-21 — Fairy Island and eye, redesign round 1
+
+- Bundled IBM Plex Sans Thai (SIL OFL 1.1) for Thai and Latin UI text.
+- Fairy Island compresses when pressed, bounces back on release and lights its rim on hover.
+- While Fairy works, a stop bubble buds from the collapsed Island with a gooey neck. The space beside it stays click-through. The expanded Island shows the task's real elapsed time, plus pause for Windows control.
+- The eye bounces on success, shakes with a red ring on errors, dilates while listening, orbits its glint while thinking and scans while working. It slows during local inference and stays still with reduced motion or Eco.
+
+## 2026-11-21 — faster consecutive Windows commands
+
+- Keep one Windows-MCP process for two minutes after a desktop command. The next command skips the 5–7 second startup, and an app launch drops from about 10 to about 4 seconds. Fairy still releases desktop control after every command. Cancelled or failed commands close the process, as do closing Fairy and revoking Windows permissions.
+
+## 2026-11-21 — verified Windows-MCP launching and Notepad typing
+
+- Launch only apps whose exact name is in the Windows Start menu. A missing app no longer fuzzy-matches another one, such as Microsoft Edge opening Microsoft Store.
+- Confirm Notepad typing through UI Automation by window handle: a new empty tab before typing, and editor text exactly equal to the request afterwards. Text visible in other windows, including Fairy's own chat, no longer counts. Removed slow full-tree waits, so the typing turn finishes within its time limit.
+- Keep Fairy Island on the main window's monitor when Windows opens the window on a secondary display.
+- Let Fairy answer with requested exact text and stop opening every reply with a greeting.
+
+## 2026-11-21 — Windows app launch reliability
+
+- Ask for app-launch permission in chat on the first supported request. Keep keyboard and mouse permission separate.
+- Use the Windows-MCP launch policy and its verified launch result. Accept conversational Thai requests and avoid unnecessary desktop snapshots for launch-only commands.
+
+## 2026-11-21 — Fairy's reply chime and thinking animation
+
+- Added a soft two-note pixel chime for successful text replies and a preference to mute it.
+- Updated the compact thinking pill with a cyan and violet orbit around a small animated sparkle. The icon stays still with reduced motion and stops immediately when Fairy leaves the thinking state.
+
+## 2026-11-21 — scoped Windows control
+
+- Added an opt-in, deterministic Thai and English desktop-command route using the local Windows-MCP stdio protocol.
+- Added tool discovery, argument validation, a takeover check, task status, pause between actions and cancellation. Desktop task results stay in local chat history outside model context.
+- Supported bounded app launching and switching, Notepad typing, safe menu targeting, scroll, pointer actions, display inspection and a temporary capture view.
+
+## 2026-11-21 — automatic web research
+
+- Added automatic, verify, deep and offline research modes with separate search consent and a time limit.
+- The Qt chat and Island show actual search activity and support cancellation. Retrieved source links, titles and available publication or update dates travel with the stored reply.
+- Added Brave and Tavily adapters, public GitHub release lookup, bounded HTTPS reading and credential storage for optional search keys.
+
+## 2026-11-21 — spring-driven Fairy Island
+
+- Added a cyan glass rim, compact microphone control and the selected model to the native Island. Dragging the header stretches the capsule and releasing it returns it to its saved anchor. Pulling down opens quick chat.
+- Preserved velocity when hover changes direction. The original emblem now tracks the pointer over the Island and dashboard hero, blinks and responds to voice and request states. The geometry and gaze frame timers stop on settling.
+- Island dictation uses the existing speech worker and chat consent path. An Island microphone session writes editable partial and final text to quick chat while preserving the dashboard draft.
+
+## 2026-11-21 — local voice chat
+
+- Added optional wake listening for “Fairy” and “แฟรี่”, push-to-talk, live editable Thai/English transcription, automatic end-of-speech detection and a timed follow-up window.
+- Added native microphone selection, sensitivity, an explicit microphone indicator, opt-in automatic sending and interruptible local speech output. Voice turns share the existing model selection, cloud consent, streaming, persistence and Island reply flow.
+
+## Unreleased — premium workspace and layered eye
+
+- Use the installed Qwen3-ASR speech assets from `D:\FAIRY` for local dictation with Whisper as a fallback.
+- Give Fairy a shared Thai-first personality for chat and voice, with saved preferences for form of address, humor and reply length. The mascot reacts to actual chat outcomes.
+- Add Anthropic Claude model discovery and message streaming through the existing cloud consent flow.
+- Keep wake-word standby out of the Island label. Add animated activity dots while listening, transcribing, thinking and receiving a reply.
+- Improve detection of quiet “แฟรี่” calls and prefer the Windows WASAPI default microphone.
+- Restyled the latest Fairy Island reply with a translucent surface, cyan-to-violet top edge, roomier Thai text and a brief completion highlight. Long replies and code wrap and scroll in the card.
+- Smooth Fairy Island hover at the edges. Recheck the pointer before opening, tolerate small excursions past the rounded outline, and reverse an in-flight collapse when the pointer returns.
+- Keep Fairy Island compact while thinking and open a smaller, scrollable reply card when answer text arrives.
+- Send from the main chat with Enter and add a line with Shift+Enter.
+
+- Fixed LM Studio discovery and streaming when the saved server address omits `/v1`.
+
+- Added NVIDIA and Google Gemini cloud presets. Smoothed Island expansion and mid-transition reversals with a stable input layout.
+
+- Added dashboard cards, grouped navigation, searchable provider models, current-session activity, on-demand Windows/NVIDIA telemetry, text attachments, copy and code coloring.
+- Added visual quality presets, glass opacity and native Island positioning, sizing, optional topmost and fullscreen hiding.
+- Composited the supplied mascot into reusable layers with a bounded gaze, blink, highlight, ring rotation and glow animation. Hidden surfaces and local inference suspend optional motion.
+
+## Earlier milestone — native Fairy Island and desktop design
+
+- Added the translucent native Fairy Island with hover expansion, quick chat, stop, keyboard focus and live response status.
+- Integrated the user's local eye image in the welcome view and animated overlay. Refined the responsive Thai layout, dark and light themes, chat bubbles, settings and keyboard controls.
+- Added finite transitions, a reduced-motion setting and incremental streamed text rendering.
+- Verified real Windows screenshots, idle performance and live LM Studio inference. See PROJECT_STATE.md for measurements.
+
+## 0.1.0 — 2026-11-21
+
+- Initialized the Windows desktop project and shared Codex and Claude Code handoff.
+- Added a native Thai-first chat window, searchable conversation history, and light and dark themes.
+- Added discoverable and manually selectable models for LM Studio, Ollama, OpenAI and OpenAI-compatible APIs.
+- Added cancellable streaming, Markdown rendering and SQLite persistence with interrupted-turn recovery.
+- Added per-endpoint cloud consent and Windows Credential Manager storage.
+- Added a Windows launcher and tests for providers, storage, credentials and the native chat flow.
