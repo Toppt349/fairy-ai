@@ -178,6 +178,12 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
 
 
 class KeylessSearchTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        # The encyclopedia channel reads Wikipedia with urllib: never over the real network in a test.
+        patcher = patch("fairy.research.wikimedia_bytes", side_effect=OSError("offline test"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     PAGE = """<html><body>
     <a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fa%3Fx%3D1&amp;rut=abc">One</a>
     <a class="badge result__a" href="https://duckduckgo.com/y.js?ad_provider=bing">Ad</a>

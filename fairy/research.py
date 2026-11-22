@@ -22,6 +22,9 @@ MODES = ("auto", "ask", "verify", "deep", "offline")
 KEY_PROFILES = {
     "brave": Profile(Provider.COMPATIBLE, "https://api.search.brave.com/res/v1/web"),
     "tavily": Profile(Provider.COMPATIBLE, "https://api.tavily.com"),
+    "serper": Profile(Provider.COMPATIBLE, "https://google.serper.dev"),
+    "exa": Profile(Provider.COMPATIBLE, "https://api.exa.ai"),
+    "jina": Profile(Provider.COMPATIBLE, "https://s.jina.ai"),
 }
 UA = "FairyAI-Research/0.1"
 # Words that mean the answer depends on facts that change or need checking. Everyday words
@@ -47,7 +50,7 @@ PRIVATE = re.compile(
 )
 # Plainly asking Fairy to look something up on the web.
 ASKS_TO_SEARCH = re.compile(
-    r"ค้นหา|ค้นข้อมูล|หาข้อมูล|สืบค้น|เสิร์ช|\b(?:search|look up|look it up|google|find out)\b",
+    r"ค้นหา|ค้นข้อมูล|หาข้อมูล|สืบค้น|เสิร์ช|ค้นให้|ลองค้น|\b(?:search|look up|look it up|google|find out|find me)\b",
     re.I,
 )
 GITHUB_REPO = re.compile(r"https://github\.com/([\w.-]+/[\w.-]+)(?=$|[/\s?#])", re.I | re.ASCII)
@@ -274,6 +277,56 @@ async def tavily(client, query, key, fresh):
     return [item.get("url") for item in data.get("results", []) if isinstance(item, dict)]
 
 
+async def serper(client, query, key, fresh):
+    payload = {"q": query, "num": 8}
+    if re.search(r"[ก-๙]", query):
+        payload.update(gl="th", hl="th")
+    if fresh:
+        payload["tbs"] = "qdr:y"
+    data = await get_json(
+        client, "POST", "https://google.serper.dev/search", json=payload, headers={"X-API-KEY": key}
+    )
+    return [
+        item["link"]
+        for item in data.get("organic", [])
+        if isinstance(item, dict) and isinstance(item.get("link"), str)
+    ]
+
+
+async def exa(client, query, key, fresh):
+    data = await get_json(
+        client,
+        "POST",
+        "https://api.exa.ai/search",
+        json={"query": query, "numResults": 8, "type": "auto"},
+        headers={"x-api-key": key},
+    )
+    return [
+        item["url"]
+        for item in data.get("results", [])
+        if isinstance(item, dict) and isinstance(item.get("url"), str)
+    ]
+
+
+async def jina(client, query, key, fresh):
+    data = await get_json(
+        client,
+        "GET",
+        "https://s.jina.ai/",
+        params={"q": query},
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Accept": "application/json",
+            "X-Respond-With": "no-content",
+        },
+    )
+    return [
+        item["url"]
+        for item in data.get("data", [])
+        if isinstance(item, dict) and isinstance(item.get("url"), str)
+    ]
+
+
 def searx_endpoint(raw):
     if not raw.strip():
         return ""
@@ -396,6 +449,146 @@ async def bing_news(client, query, _configuration, fresh):
     return found[:8]
 
 
+TAGS = re.compile(r"<[^>]+>")
+TECH = re.compile(
+    r"\b(?:python|javascript|typescript|java|rust|golang|kotlin|swift|c\+\+|c#|sql|api|sdk|github|git|docker|"
+    r"linux|powershell|error|exception|traceback|bug|library|framework|npm|pip|pyside|qt|react|code|coding|"
+    r"programming|regex|compile|crash)\b|โค้ด|เขียนโปรแกรม|โปรแกรมมิ่ง|บั๊ก|ไลบรารี|เฟรมเวิร์ก|คอมไพล์",
+    re.I,
+)
+SCHOLAR = re.compile(
+    r"\b(?:paper|papers|research|study|studies|journal|arxiv|doi|thesis|survey|meta-analysis)\b|"
+    r"งานวิจัย|วิจัย|บทความวิชาการ|วิทยานิพนธ์|ผลการศึกษา|วารสาร",
+    re.I,
+)
+
+
+def plain(html):
+    return " ".join(unescape(TAGS.sub(" ", html or "")).split())
+
+
+async def hackernews(client, query, _configuration, fresh):
+    """Technology news and discussion: Hacker News stories through Algolia's public search."""
+    data = await get_json(
+        client,
+        "GET",
+        "https://hn.algolia.com/api/v1/search",
+        params={"query": query, "tags": "story", "hitsPerPage": 6},
+    )
+    return [
+        item["url"]
+        for item in data.get("hits", [])
+        if isinstance(item, dict) and isinstance(item.get("url"), str)
+    ]
+
+
+async def stackexchange(client, query, _configuration, fresh):
+    """Programming questions and answers: Stack Overflow's public excerpts, read as evidence directly."""
+    data = await get_json(
+        client,
+        "GET",
+        "https://api.stackexchange.com/2.3/search/excerpts",
+        params={
+            "q": query,
+            "site": "stackoverflow",
+            "pagesize": 4,
+            "sort": "relevance",
+            "order": "desc",
+        },
+    )
+    found = []
+    for item in data.get("items", []):
+        if not isinstance(item, dict) or not isinstance(item.get("question_id"), int):
+            continue
+        url = f"https://stackoverflow.com/questions/{item['question_id']}"
+        title, excerpt = plain(item.get("title")), plain(item.get("excerpt"))
+        if title and excerpt:
+            found.append(Source(f"Stack Overflow · {title}"[:180], url, excerpt[:2100]))
+    return found[:2]
+
+
+async def github_repos(client, query, _configuration, fresh):
+    """Open-source projects: GitHub's public repository search."""
+    data = await get_json(
+        client,
+        "GET",
+        "https://api.github.com/search/repositories",
+        params={"q": query, "per_page": 4, "sort": "stars", "order": "desc"},
+        headers={"Accept": "application/vnd.github+json"},
+    )
+    found = []
+    for item in data.get("items", []):
+        url = public_url(item.get("html_url")) if isinstance(item, dict) else None
+        if not url or url.host != "github.com" or not item.get("description"):
+            continue
+        topics = ", ".join(str(t) for t in item.get("topics", [])[:8])
+        text = (
+            f"GitHub repository {item.get('full_name')}: {item['description']}. "
+            f"Stars: {item.get('stargazers_count')}. Language: {item.get('language')}. "
+            f"Licence: {(item.get('license') or {}).get('spdx_id')}. Topics: {topics}."
+        )
+        found.append(
+            Source(
+                f"{item.get('full_name')} · GitHub",
+                str(url),
+                text[:2100],
+                str(item.get("pushed_at") or "")[:10],
+                "updated",
+            )
+        )
+    return found[:2]
+
+
+def abstract_text(index):
+    """OpenAlex stores an abstract as {word: [positions]}; put the words back in order."""
+    if not isinstance(index, dict):
+        return ""
+    words = {}
+    for word, places in index.items():
+        for place in places if isinstance(places, list) else []:
+            if isinstance(place, int) and 0 <= place < 5000:
+                words[place] = word
+    return " ".join(words[place] for place in sorted(words))
+
+
+async def openalex(client, query, _configuration, fresh):
+    """Scholarly works: OpenAlex (open data) with the abstract as the text."""
+    data = await get_json(
+        client,
+        "GET",
+        "https://api.openalex.org/works",
+        params={"search": query, "per-page": 4, "filter": "has_abstract:true"},
+    )
+    found = []
+    for item in data.get("results", []):
+        if not isinstance(item, dict):
+            continue
+        url = public_url(item.get("doi") or item.get("id"))
+        abstract = abstract_text(item.get("abstract_inverted_index"))
+        if not url or len(abstract) < 80:
+            continue
+        place = ((item.get("primary_location") or {}).get("source") or {}).get("display_name") or ""
+        found.append(
+            Source(
+                str(item.get("display_name") or url.host)[:180],
+                str(url),
+                f"{abstract[:1700]} ({place}, {item.get('publication_year')}; cited by {item.get('cited_by_count')})"[
+                    :2100
+                ],
+                str(item.get("publication_date") or ""),
+                "published",
+            )
+        )
+    return found[:2]
+
+
+async def encyclopedia(client, query, _configuration, fresh):
+    """The introduction of the best Wikipedia match, for questions about what or who something is."""
+    asked = re.sub(r"คืออะไร|คือใคร|คือ|^what is\b|^who is\b|\?$", "", query, flags=re.I).strip()
+    found = await wikipedia(client, asked or query)
+    return [found] if found else []
+
+
 async def keyless(client, query, _configuration, fresh):
     """Several key-free engines at once, interleaved so no single engine decides the sources.
 
@@ -404,6 +597,13 @@ async def keyless(client, query, _configuration, fresh):
     engines = [duckduckgo, bing]
     if fresh or NEWS.search(query):
         engines.insert(0, bing_news)
+    # Specialist channels join when the question is about code, research or what something is.
+    if TECH.search(query):
+        engines += [stackexchange, github_repos, hackernews]
+    if SCHOLAR.search(query):
+        engines.append(openalex)
+    if not fresh:
+        engines.append(encyclopedia)
 
     async def safe(engine):
         try:
@@ -550,7 +750,7 @@ def answers(source, query):
     return sum(word in text for word in words) >= needed
 
 
-SEARCH_TOOLS = {"brave": brave, "tavily": tavily}
+SEARCH_TOOLS = {"brave": brave, "tavily": tavily, "serper": serper, "exa": exa, "jina": jina}
 
 
 async def release(client, repo):
@@ -771,7 +971,14 @@ class Research:
                             results = await optional(
                                 search(client, search_query, configuration, fresh), name
                             )
-                            await open_pages(results or [], search_query)
+                            # Some channels hand back text already read (a Stack Overflow excerpt, a
+                            # paper's abstract); the rest hand back addresses to open.
+                            for ready in (r for r in results or [] if isinstance(r, Source)):
+                                add(ready, search_query)
+                            await open_pages(
+                                [r for r in results or [] if not isinstance(r, Source)],
+                                search_query,
+                            )
                 if query and not sources and not fresh and not direct:
                     notify("web_read")
                     add(

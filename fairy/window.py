@@ -1,5 +1,7 @@
+import os
 import re
 import shutil
+import tempfile
 import time
 from collections import deque
 from dataclasses import replace
@@ -85,6 +87,7 @@ from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .bench_page import BenchPage
 from .camera import router as vision_router
+from .camera.camera import to_image
 from .camera.island_camera import IslandCamera
 from .camera.page import VisionPage
 from .camera.service import CameraService
@@ -113,7 +116,7 @@ from .model_browser import ModelBrowser
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
 from .providers import ChatProvider
 from .reply_sound import play_reply_sound
-from .research import KEY_PROFILES, Research, decide
+from .research import ASKS_TO_SEARCH, KEY_PROFILES, RECENT, Research, decide
 from .settings import Settings
 from .spring import Spring
 from .storage import Storage
@@ -154,6 +157,12 @@ class MainWindow(QWidget):
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
         self.screen_consents: set[str] = set()
+        self.web_declined = (
+            False  # The user said no to searching this run: do not ask on every message
+        )
+        self.camera_consents: set[str] = (
+            set()
+        )  # Online models the user let see a camera picture, this run
         self.stop_key = StopHotkey(self.stop_desktop_control)
         self.screen_key = StopHotkey(self.ask_screen, SCREEN_ID)
         self.temp_paths: set[str] = set()
@@ -1989,6 +1998,47 @@ class MainWindow(QWidget):
     def prompt(self) -> str:
         return self.input.toPlainText().strip()
 
+    def attach_camera_picture(self, source: str):
+        """Attach a fresh camera picture to the message. None when attached; otherwise the sentence saying why not."""
+        profile = self.profile
+        if not profile.model:
+            return self.t("unconfigured")
+        frame = self.camera.latest_frame(max_age=1.5)
+        if frame is None:
+            return "ยังไม่ได้ภาพสดจากกล้องค่ะ ลองถามอีกครั้ง"
+        if not profile.local and profile.endpoint not in self.camera_consents:
+            host = urlsplit(profile.endpoint).netloc
+            if not self.confirm(
+                "ส่งภาพจากกล้องให้โมเดลออนไลน์",
+                f"ให้ Fairy ส่งภาพสดจากกล้องหนึ่งภาพไปที่ {host} พร้อมคำถามไหมคะ? ภาพอาจมีคนหรือของส่วนตัวในห้อง "
+                "Fairy จะถามครั้งเดียวต่อการเปิดโปรแกรม ถ้าไม่อนุญาต ภาพจะไม่ถูกส่งไปไหน",
+                self.t("allow"),
+            ):
+                self.camera.log("denied", source, "ไม่อนุญาตให้ส่งภาพจากกล้องไปโมเดลออนไลน์")
+                return "ไม่ได้ส่งภาพไปให้โมเดลออนไลน์ตามที่คุณเลือกค่ะ"
+            self.camera_consents.add(profile.endpoint)
+        image = to_image(frame, self.camera.mirror)
+        handle, name = tempfile.mkstemp(prefix="fairy-camera-", suffix=".jpg")
+        os.close(handle)
+        if not image.save(name, "JPG", 88):
+            Path(name).unlink(missing_ok=True)
+            return "เตรียมภาพจากกล้องไม่สำเร็จค่ะ"
+        try:
+            item = replace(load(name), temp=True)
+        except AttachError:
+            Path(name).unlink(missing_ok=True)
+            return "เตรียมภาพจากกล้องไม่สำเร็จค่ะ"
+        self.temp_paths.add(name)  # Deleted as soon as the answer is done
+        self.attachments.append(
+            replace(item, name="ภาพจากกล้อง " + datetime.now().strftime("%H:%M:%S"))
+        )
+        self.refresh_attachments()
+        where = "โมเดลในเครื่อง" if profile.local else urlsplit(profile.endpoint).netloc
+        self.camera.log(
+            "snapshot", source, f"ส่งภาพจากกล้องหนึ่งภาพให้ {where} (ไฟล์ชั่วคราว ลบหลังตอบเสร็จ)"
+        )
+        return None
+
     def ask_camera_permission(self) -> str:
         """The camera question: "once", "always" or "no". The default button is No."""
         dialog = QMessageBox(self)
@@ -2075,11 +2125,22 @@ class MainWindow(QWidget):
             and code_task is None
             and not self.attachments
         ):
-            if camera_intent := vision_router.camera_intent(prompt):
-                # Not a Windows-control job and not a question for the model: the camera service answers.
+            if camera_intent := vision_router.camera_intent(prompt, self.camera.state == "live"):
+                # Not a Windows-control job and not for the model to guess at: the camera tools answer.
                 plan, looked = None, True
                 source = "คำสั่งเสียง" if self.voice.pending else "คำสั่งแชต"
-                local_text = vision_router.reply(camera_intent, self.camera, source)
+                answer = vision_router.run(camera_intent, self.camera, source)
+                if answer.picture:
+                    local_text = self.attach_camera_picture(source)
+                    if (
+                        local_text is None
+                    ):  # The picture is attached: the chat model answers about it
+                        prompt = (
+                            "[ภาพที่แนบคือภาพสดจากกล้องเว็บแคมตอนนี้ ถ้าคุณมองไม่เห็นภาพ ให้บอกตรง ๆ ห้ามเดา] "
+                            + prompt
+                        )
+                else:
+                    local_text = answer.text
         if (
             local_text is None
             and not looked
@@ -2513,6 +2574,21 @@ class MainWindow(QWidget):
                 return
         research = None
         decision = decide(prompt, mode)
+        if (
+            decision == "search"
+            and (ASKS_TO_SEARCH.search(prompt) or RECENT.search(prompt) or "https://" in prompt)
+            and self.store.preference("web_consent", "0") != "1"
+            and not self.web_declined
+        ):
+            # The question needs the web (the user asked to search, or it is about prices or news).
+            # Staying silent and answering from memory looks like a search that never happened, so ask.
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if self.confirm(self.t("web_ask_title"), self.t("web_ask_body"), self.t("web_ask_yes")):
+                self.store.set_preference("web_consent", "1")
+                self.refresh_dashboard()
+            else:
+                self.web_declined = True
         if decision != "skip" and self.store.preference("web_consent", "0") == "1":
             keys = {
                 name: token

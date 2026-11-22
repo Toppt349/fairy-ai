@@ -28,10 +28,14 @@ from .desktop_control import (
 from .research import public_url
 from .vision import cell_box, grid_size, screenshot_jpeg
 
-MAX_STEPS = 14
+MAX_STEPS = 40  # Screen control keeps trying: a goal often needs a second and third way
 MAX_ELEMENTS = 50
 MODEL_TIMEOUT = 120
-TOTAL_TIMEOUT = 420
+TOTAL_TIMEOUT = 900
+MAX_FAILURES = 5  # Tool errors in a row (any step that works starts the count again)
+MAX_PUSHBACKS = 2  # Times a "stuck" is answered with "try another way" before it is believed
+MAX_NUDGES = 3  # Times a repeated step is answered with "do something different"
+MAX_HISTORY = 50
 SETTLE = 0.9
 GLIDE = 0.35  # Time the on-screen AI cursor gets to travel before the real click
 
@@ -99,6 +103,7 @@ Rules:
 - When a screenshot is attached, you may point at what you see with "image":true and x,y in IMAGE pixels, e.g. {"do":"click","image":true,"x":412,"y":230}. Otherwise use ids or screen x,y.
 - Do one small step, then look at the new screen. Never claim success before you see it.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
+- Keep going until the goal is really reached. When a step fails or nothing changes, try another way: a keyboard shortcut, a different element, scroll, a search URL with open_url, another app. Reply stuck only after several different ways failed, or when only the user can go on (a login, a captcha, a password, a payment).
 - Never delete, buy, pay, send messages, change settings or enter passwords. Reply stuck instead.
 - Use ask only when you truly cannot tell what the user means and a wrong guess would matter. Never ask about something you can see on screen or just try. Do not ask if the earlier chat already answers it.
 - Write "say" in the same language as the user's request.
@@ -297,6 +302,23 @@ def pick(step, elements):
     return elements[number - 1] if 1 <= number <= len(elements) else None
 
 
+def recovery_hint(reason):
+    """What to try after a tool error, so one failure does not end the job."""
+    text = reason.lower()
+    if "foreground" in text:
+        return (
+            "The window could not be brought to the front automatically. Click an element of that "
+            "window, or press alt+tab, or open it again with open_url or open_app."
+        )
+    if "not found" in text:
+        return (
+            "That name is not an installed app or an open window. A website is not an app: use "
+            "open_url. Use switch only with the exact title of a window listed under Other windows; "
+            "use open_app only with an installed app's name."
+        )
+    return "Try a different way."
+
+
 class Agent:
     def __init__(
         self,
@@ -330,7 +352,9 @@ class Agent:
         self.zoom = None
         self.zoomed = False
         self.last_point = None
-        self.failures = 0
+        self.failures = 0  # Tool errors in a row
+        self.lessons: list[str] = []  # What was tried and failed, for the model and for the report
+        self.pushbacks = self.nudges = 0
         # displays: allowed Windows device names, or None for every screen.
         self.displays = displays
         self.indices = None
@@ -378,9 +402,34 @@ class Agent:
 
     def report(self, extra=""):
         done = "\n".join(f"{number}. {text}" for number, text in enumerate(self.log, 1))
+        failed = "\n".join(f"- {text}" for text in self.lessons[-8:])
         return "\n\n".join(
-            part for part in (done and "ขั้นตอนที่ Fairy ทำจริง:\n" + done, extra) if part
+            part
+            for part in (
+                done and "ขั้นตอนที่ Fairy ทำจริง:\n" + done,
+                failed and "ที่ลองแล้วไม่สำเร็จ:\n" + failed,
+                extra,
+            )
+            if part
         )
+
+    async def observe(self, mcp):
+        """The screen as text. A failing snapshot is tried again before the turn gives up."""
+        for attempt in range(3):
+            try:
+                return snapshot_text(await mcp.call("Snapshot", **self.snapshot_arguments()))
+            except ControlError:
+                raise
+            except DesktopError as error:
+                if error.reason != "desktop_tool_error":
+                    raise
+                self.lessons.append(f"อ่านหน้าจอไม่ได้: {error.value or 'เครื่องมือรายงานข้อผิดพลาด'}")
+                if attempt == 2:
+                    raise DesktopError(
+                        "desktop_agent_stuck",
+                        self.report("Windows-MCP อ่านหน้าจอไม่ได้ติดกันหลายครั้ง"),
+                    ) from None
+                await asyncio.sleep(max(SETTLE, 0.2) * (attempt + 1))
 
     async def run(self):
         try:
@@ -424,13 +473,21 @@ class Agent:
                 await self.choose_displays(mcp)
             history = []
             bad = repeats = 0
-            last = None
+            last = seen_screen = None
+            trimmed = False
             for _ in range(MAX_STEPS):
                 self.notify("desktop_observing")
-                snapshot = snapshot_text(await mcp.call("Snapshot", **self.snapshot_arguments()))
+                snapshot = await self.observe(mcp)
                 front, others, elements = screen_state(snapshot)
                 self.bounds = self.allowed or parse_bounds(snapshot)
                 state = describe(front, others, elements, self.bounds)
+                screen = hash(state)
+                if len(history) > MAX_HISTORY:
+                    # Long jobs: forget the oldest turns but keep the goal and a list of what was done.
+                    del history[1:5]
+                    trimmed = True
+                if trimmed and self.log:
+                    state += "\nDone so far (latest last): " + " | ".join(self.log[-8:])
                 # Only the newest screen is kept in full; older ones would crowd a small model.
                 for turn in history:
                     turn[2] = ()
@@ -459,7 +516,17 @@ class Agent:
                 )
                 history.append(["user", prompt, pictures])
                 self.notify("desktop_agent_thinking")
-                reply = await self.ask(history)
+                try:
+                    reply = await self.ask(history)
+                except TimeoutError:
+                    bad += 1
+                    self.lessons.append("โมเดลตอบช้าเกินกำหนดในหนึ่งขั้น")
+                    if bad >= 3:
+                        raise DesktopError(
+                            "desktop_agent_stuck", self.report("โมเดลตอบช้าเกินกำหนดหลายครั้ง")
+                        ) from None
+                    history.pop()  # Ask again with the same screen
+                    continue
                 step = parse_action(reply)
                 if step is None:
                     bad += 1
@@ -505,17 +572,56 @@ class Agent:
                             "desktop_agent_ask", asking.compose(question, options, self.report())
                         )
                     say = question or say
+                if (
+                    kind == "stuck"
+                    and self.pushbacks < MAX_PUSHBACKS
+                    and not (RISKY.search(say) or SECRET.search(say))
+                ):
+                    # Do not take the first "I cannot" for an answer: ask for another way.
+                    self.pushbacks += 1
+                    tried = "; ".join(self.log[-6:] + self.lessons[-4:]) or "nothing yet"
+                    history.append(
+                        [
+                            "user",
+                            "Do not give up yet. Tried so far: "
+                            + tried
+                            + ". Look at the new screen and try a DIFFERENT way: another "
+                            "element, a keyboard shortcut, scroll, a search URL with open_url, or "
+                            "look at the screenshot. Reply stuck again only if every way failed or "
+                            "only the user can continue (login, captcha, password, payment).",
+                            (),
+                        ]
+                    )
+                    continue
                 if kind in {"stuck", "ask"}:
                     raise DesktopError(
                         "desktop_agent_stuck", "\n\n".join(p for p in (say, self.report()) if p)
                     )
                 signature = json.dumps(step, sort_keys=True)
-                repeats = repeats + 1 if signature == last else 0
-                last = signature
+                # The same step on a screen that did not change is a loop; on a changing screen
+                # (scrolling a long page) it is just work.
+                repeats = repeats + 1 if signature == last and screen == seen_screen else 0
+                last, seen_screen = signature, screen
                 if repeats >= 2:
-                    raise DesktopError(
-                        "desktop_agent_stuck", self.report("Fairy หยุดเพราะโมเดลทำขั้นเดิมซ้ำ ๆ")
+                    self.nudges += 1
+                    if self.nudges > MAX_NUDGES:
+                        raise DesktopError(
+                            "desktop_agent_stuck",
+                            self.report(
+                                "Fairy หยุดเพราะทำขั้นเดิมซ้ำ ๆ แล้วหน้าจอไม่เปลี่ยน แม้ลองเปลี่ยนวิธีแล้ว"
+                            ),
+                        )
+                    self.lessons.append(f"{label(step, elements)} ซ้ำแล้วหน้าจอไม่เปลี่ยน")
+                    history.append(
+                        [
+                            "user",
+                            "You repeated the same step and the screen did not change. Do something "
+                            "DIFFERENT now (another element, a shortcut, scroll, a URL, or look).",
+                            (),
+                        ]
                     )
+                    repeats, last = 0, None
+                    continue
                 if kind == "look":
                     if getattr(self.provider, "can_see", None) is False:
                         note = "This model cannot see images. Use the Elements list."
@@ -661,17 +767,21 @@ class Agent:
     async def act(self, mcp, step, elements, front):
         """Run one step. A tool error is given back to the model so it can try something else."""
         try:
-            return await self.run_step(mcp, step, elements, front)
+            outcome = await self.run_step(mcp, step, elements, front)
         except DesktopError as error:
             if error.reason != "desktop_tool_error":
                 raise
             self.failures += 1
-            if self.failures >= 3:
+            reason = error.value or "the tool reported an error"
+            self.lessons.append(f"{label(step, elements)}: {reason[:120]}")
+            if self.failures >= MAX_FAILURES:
                 raise DesktopError(
                     "desktop_agent_stuck",
-                    self.report(f"Windows-MCP รายงานข้อผิดพลาด: {error.value or 'ไม่ทราบสาเหตุ'}"),
+                    self.report(f"Windows-MCP รายงานข้อผิดพลาดติดกัน {self.failures} ครั้ง: {reason}"),
                 ) from None
-            return f"Failed: {error.value or 'the tool reported an error'}. Try a different way."
+            return f"Failed: {reason}. {recovery_hint(reason)}"
+        self.failures = 0
+        return outcome
 
     async def run_step(self, mcp, step, elements, front):
         kind = step["do"]

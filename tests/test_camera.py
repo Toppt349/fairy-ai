@@ -404,7 +404,7 @@ class RouterTests(unittest.TestCase):
             "Fairy เปิดกล้องหน่อย": ("open", False),
             "เปิดเว็บแคม": ("open", False),
             "open the camera": ("open", False),
-            "เปิดกล้องแล้วดูให้หน่อยว่านี่คืออะไร": ("open", True),
+            "เปิดกล้องแล้วดูให้หน่อยว่านี่คืออะไร": ("describe", False),
             "ปิดกล้อง": ("close", False),
             "ปิดกล้องได้เลย": ("close", False),
             "stop camera": ("close", False),
@@ -444,8 +444,14 @@ class RouterTests(unittest.TestCase):
         opened = router.reply(router.CameraIntent("open"), Stub(), "แชต")
         self.assertIn("เปิดกล้องแล้ว", opened)
         self.assertNotIn("ยังตอบว่าเห็นอะไร", opened)
-        view = router.reply(router.CameraIntent("open", wants_view=True), Stub(), "แชต")
-        self.assertIn("ยังตอบว่าเห็นอะไรในภาพไม่ได้", view)
+        asked = router.run(router.CameraIntent("describe", opens=True), Stub(), "แชต")
+        self.assertTrue(asked.picture)  # A fresh picture goes to the chat model
+        self.assertEqual(asked.text, "")
+        refused = router.run(
+            router.CameraIntent("describe"), Stub(detail="denied", outcome="closed"), "แชต"
+        )
+        self.assertFalse(refused.picture)
+        self.assertIn("ไม่ได้รับอนุญาต", refused.text)
         self.assertIn(
             "กล้องเปิดอยู่แล้ว", router.reply(router.CameraIntent("open"), Stub("live"), "แชต")
         )
@@ -612,12 +618,6 @@ class ChatAndPageTests(WindowCase):
         self.assertEqual(self.window.camera.state, "closed")
         self.assertIn("ไม่ได้รับอนุญาต", self.last_reply())
         self.assertEqual(self.cameras.requests, [])
-
-    def test_asking_what_it_sees_does_not_pretend(self):
-        self.say("เปิดกล้องแล้วดูให้หน่อยว่านี่คืออะไร")
-        reply = self.last_reply()
-        self.assertIn("เปิดกล้องแล้ว", reply)
-        self.assertIn("ยังตอบว่าเห็นอะไรในภาพไม่ได้", reply)
 
     def test_the_page_is_in_the_menu_and_its_button_opens_and_closes_the_camera(self):
         self.assertIn("vision", self.window.nav)

@@ -142,7 +142,7 @@ class AgentTests(unittest.TestCase):
         self.assertIn("ONE JSON", system)
 
     def test_cannot_claim_success_before_doing_anything(self):
-        model = FakeModel('{"do":"done","say":"finished"}', '{"do":"stuck","say":"no idea"}')
+        model = FakeModel('{"do":"done","say":"finished"}', *['{"do":"stuck","say":"no idea"}'] * 3)
         with self.assertRaises(DesktopError) as err:
             drive(model)
         self.assertEqual(err.exception.reason, "desktop_agent_stuck")
@@ -166,9 +166,14 @@ class AgentTests(unittest.TestCase):
         with self.assertRaises(DesktopError) as err:
             drive(FakeModel("I would like to", "hmm", "ok"))
         self.assertEqual(err.exception.reason, "desktop_agent_bad_reply")
+        # The same step on a screen that never changes: nudged to try something else, then stopped.
+        model = FakeModel(*['{"do":"scroll","dir":"down"}'] * 30)
         with self.assertRaises(DesktopError) as err:
-            drive(FakeModel(*['{"do":"scroll","dir":"down"}'] * 5))
+            drive(model)
         self.assertEqual(err.exception.reason, "desktop_agent_stuck")
+        self.assertIn("ทำขั้นเดิมซ้ำ", err.exception.value)
+        self.assertIn("ซ้ำแล้วหน้าจอไม่เปลี่ยน", err.exception.value)
+        self.assertTrue(any("did not change" in turn for turn in model.seen[-1][0]))
         agent.MAX_STEPS = 2
         with self.assertRaises(DesktopError) as err:
             drive(FakeModel('{"do":"key","keys":"tab"}', '{"do":"key","keys":"enter"}'))
@@ -208,7 +213,7 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(desktop.actions(), [])
 
     def test_model_sees_screen_size_and_element_positions(self):
-        model = FakeModel('{"do":"done","say":"x"}', '{"do":"stuck","say":"y"}')
+        model = FakeModel('{"do":"done","say":"x"}', *['{"do":"stuck","say":"y"}'] * 3)
         with self.assertRaises(DesktopError):
             drive(model)
         shown = model.seen[0][0][0]
@@ -327,7 +332,7 @@ class VisionAndNativeToolTests(unittest.TestCase):
                     return content(keep)
                 return result
 
-        seeing = NativeModel({"do": "done", "say": "x"}, {"do": "stuck", "say": "y"})
+        seeing = NativeModel({"do": "done", "say": "x"}, *[{"do": "stuck", "say": "y"}] * 3)
         with self.assertRaises(DesktopError):
             drive(seeing, Sparse())
         self.assertEqual(seeing.images[0], 1)
@@ -395,12 +400,8 @@ class ToolErrorTests(unittest.TestCase):
         desktop, _ = drive(FakeModel('{"do":"type","text":"x"}', '{"do":"done"}'), Focused())
         self.assertEqual(desktop.actions(), [("Type", {"text": "x", "loc": [900, 115]})])
 
-    def test_tool_errors_go_back_to_the_model_and_three_stop_the_turn(self):
-        model = FakeModel(
-            '{"do":"type","id":1,"text":"a"}',
-            '{"do":"type","id":1,"text":"b"}',
-            '{"do":"type","id":1,"text":"c"}',
-        )
+    def test_tool_errors_go_back_to_the_model_and_five_in_a_row_stop_the_turn(self):
+        model = FakeModel(*[f'{{"do":"type","id":1,"text":"{letter}"}}' for letter in "abcde"])
         with self.assertRaises(DesktopError) as err:
             drive(model, FailingDesktop())
         self.assertEqual(err.exception.reason, "desktop_agent_stuck")
@@ -594,7 +595,7 @@ class AimingTests(unittest.TestCase):
         del x
 
     def test_zoom_without_a_screenshot_or_on_a_bad_cell_is_explained(self):
-        model = FakeModel('{"do":"zoom","cell":"A1"}', '{"do":"stuck","say":"x"}')
+        model = FakeModel('{"do":"zoom","cell":"A1"}', *['{"do":"stuck","say":"x"}'] * 3)
         with self.assertRaises(DesktopError):
             drive(model)
         self.assertIn("Cannot zoom", model.seen[1][0][-2])

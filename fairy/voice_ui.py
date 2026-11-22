@@ -246,7 +246,12 @@ class Voice(QObject):
             self.say(greeting)
             if self.main.island.isVisible():
                 self.main.island.expand(True)
-            if self.main.store.preference("voice_tts") == "1":
+            # Speaking the greeting keeps the microphone shut for seconds (the voice loads, then it talks),
+            # so it is only done when the user chose it. By default Fairy listens at once, after the chime.
+            if (
+                self.main.store.preference("voice_tts") == "1"
+                and self.main.store.preference("voice_greet") == "1"
+            ):
                 self.write("speak", self.speech(greeting))
         elif event == "begin":
             self.original = self.preview = self.draft_text()
@@ -449,10 +454,13 @@ class VoiceOptions(QDialog):
         center_labels(style_form)
         auto = Toggle(t("voice_auto"))
         speak = Toggle(t("voice_read"))
+        greet = Toggle(t("voice_greet"))
         auto.setChecked(store.preference("voice_auto") == "1")
         speak.setChecked(store.preference("voice_tts") == "1")
+        greet.setChecked(store.preference("voice_greet") == "1")
         layout.addWidget(auto)
         layout.addWidget(speak)
+        layout.addWidget(greet)
         layout.addLayout(style_form)
         learn = QHBoxLayout()
         teach = button(t("voice_calibrate"))
@@ -489,6 +497,7 @@ class VoiceOptions(QDialog):
                 ("sensitivity", sensitivity.currentData()),
                 ("auto", str(int(auto.isChecked()))),
                 ("tts", str(int(speak.isChecked()))),
+                ("greet", str(int(greet.isChecked()))),
                 ("style", style.currentData()),
                 ("speed", str(pace.currentData())),
             ):

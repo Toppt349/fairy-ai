@@ -170,6 +170,11 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.persona, Persona("boss", "off", "short"))
         self.store.set_preference("voice_tts", "1")
         with patch.object(window.voice, "write") as write:
+            # By default the microphone is not shut for a spoken greeting: Fairy listens at once.
+            window.voice.handle_event("wake", "")
+            write.assert_not_called()
+        self.store.set_preference("voice_greet", "1")
+        with patch.object(window.voice, "write") as write:
             window.voice.handle_event("wake", "")
             write.assert_called_once_with(
                 "speak", {"text": "มีอะไรให้ช่วยคะ เจ้านาย?", "style": "natural", "speed": 1.0}
@@ -900,6 +905,55 @@ class DesktopTests(unittest.TestCase):
             window.feed.itemAt(1).widget().findChild(QTextBrowser).toPlainText(),
         )
         self.assertIn("web_compare", [step for _, step in window.events])
+
+    def test_a_question_that_needs_the_web_asks_once_instead_of_silently_not_searching(self):
+        profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234", "test")
+        self.store.save_settings(profile, "th", "dark")
+        window = self.window()
+        self.assertEqual(self.store.preference("web_consent", "0"), "0")
+        evidence = (Source("Gold", "https://example.org/gold", "ราคาทองวันนี้ 40,000 บาท"),)
+        searched = []
+
+        async def research(prompt, mode, notify, budget, detail=None):
+            searched.append(prompt)
+            return evidence
+
+        async def stream(provider, messages):
+            yield "ตอบแล้ว"
+
+        with (
+            patch.object(ChatProvider, "stream", stream),
+            patch.object(window.research, "run", new=AsyncMock(side_effect=research)),
+            patch.object(window, "confirm", return_value=False) as ask,
+        ):
+            window.input.setPlainText("ค้นหาราคาทองวันนี้")
+            window.send()
+            until(lambda: window.worker is None)
+            self.assertEqual(ask.call_count, 1)
+            self.assertEqual(searched, [])  # Declined: nothing is sent to a search engine
+            self.assertEqual(self.store.preference("web_consent", "0"), "0")
+            window.input.setPlainText("ค้นหาราคาน้ำมันวันนี้")
+            window.send()
+            until(lambda: window.worker is None)
+            self.assertEqual(ask.call_count, 1)  # Not asked again on every message
+        window.web_declined = False
+        with (
+            patch.object(ChatProvider, "stream", stream),
+            patch.object(window.research, "run", new=AsyncMock(side_effect=research)),
+            patch.object(window, "confirm", return_value=True) as ask,
+        ):
+            window.input.setPlainText("ค้นหาราคาทองวันนี้")
+            window.send()
+            until(lambda: window.worker is None)
+            self.assertEqual(ask.call_count, 1)
+        self.assertEqual(self.store.preference("web_consent"), "1")
+        self.assertEqual(searched, ["ค้นหาราคาทองวันนี้"])
+        # Ordinary conversation never triggers the question.
+        with patch.object(window, "confirm", side_effect=AssertionError("asked")):
+            window.prepare_chat("วันนี้เหนื่อยจัง", "auto", None)
+            window.prepare_chat(
+                "เปรียบเทียบให้หน่อย", "auto", None
+            )  # "compare" alone is not a web request
 
     def test_offline_rejects_a_remote_model_without_request(self):
         self.store.save_settings(

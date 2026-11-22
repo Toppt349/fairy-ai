@@ -242,6 +242,16 @@ STRINGS = {
         "อนุญาตให้ส่งคำถามปัจจุบันไปยังบริการค้นหาออนไลน์",
         "Allow the current question to be sent to online search services",
     ),
+    "web_ask_title": ("ค้นหาบนอินเทอร์เน็ตไหมคะ", "Search the web?"),
+    "web_ask_body": (
+        "คำถามนี้ต้องใช้ข้อมูลจากอินเทอร์เน็ต Fairy จะส่งเฉพาะคำค้นสั้น ๆ (ไม่ส่งไฟล์หรือข้อมูลส่วนตัว) "
+        "ไปยังเครื่องมือค้นหา เช่น Bing และ DuckDuckGo แล้วอ่านหน้าเว็บสาธารณะ และเก็บแหล่งที่มาไว้กับคำตอบ "
+        "ถ้ากด “ไม่ค้น” Fairy จะตอบจากความรู้ของโมเดลเท่านั้น อนุญาตแล้วปิดทีหลังได้ที่ตั้งค่า > ค้นข้อมูลออนไลน์",
+        "This question needs the internet. Fairy sends only a short search query (no files or personal data) to "
+        "search engines such as Bing and DuckDuckGo, reads public pages and keeps the sources with the answer. "
+        "If you decline, Fairy answers from the model alone. You can turn this off in Settings > Web research.",
+    ),
+    "web_ask_yes": ("ค้นเลย", "Search"),
     "web_budget": ("เวลาค้นสูงสุด (วินาที)", "Research time limit (seconds)"),
     "web_classify": ("กำลังพิจารณาว่าต้องค้นหรือไม่…", "Checking whether to research…"),
     "web_search": ("กำลังค้นหาข้อมูล…", "Searching the web…"),
@@ -715,7 +725,11 @@ STRINGS = {
     "voice_high": ("สูง", "High"),
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
     "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
-    "voice_read": ("อ่านคำทักทายและคำตอบออกเสียง", "Speak the greeting and voice chat replies"),
+    "voice_greet": (
+        "พูดคำทักทายก่อนให้พูด (ช้าลงหลายวินาที ปิดไว้จะฟังได้ทันทีหลังเสียงเรียก)",
+        "Speak a greeting before listening (several seconds slower; off means it listens right after the chime)",
+    ),
+    "voice_read": ("อ่านคำตอบออกเสียง", "Speak voice chat replies"),
     "voice_calibrate": ("ฝึกเสียงเรียกชื่อ “Fairy”", "Teach Fairy my voice"),
     "voice_forget": ("ลบเสียงที่ฝึกไว้", "Forget my voice"),
     "voice_calibrate_hint": (
