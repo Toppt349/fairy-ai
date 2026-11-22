@@ -4,6 +4,7 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -534,9 +535,12 @@ class ModelStoreTests(unittest.TestCase):
         return ModelStore(self.folder, opener)
 
     def test_the_official_files_and_their_sizes(self):
-        self.assertEqual(set(models.MODELS), {"hands", "gestures", "pose", "face", "objects"})
+        self.assertEqual(
+            set(models.MODELS),
+            {"hands", "gestures", "pose", "face", "objects", *models.VLM_KEYS},
+        )
         for key, model in models.MODELS.items():
-            if key == "objects":
+            if key == "objects" or key in models.VLM_KEYS:
                 continue
             self.assertTrue(
                 (models.BASE + model.path).startswith(
@@ -544,7 +548,7 @@ class ModelStoreTests(unittest.TestCase):
                 )
             )
             self.assertTrue(model.filename.endswith(".task"))
-        self.assertEqual(models.total_megabytes(), 45.1)
+        self.assertEqual(models.total_megabytes(), 308.8)
         self.assertEqual(models.total_megabytes(["pose", "face"]), 9.6)
 
     def test_a_download_is_checked_and_kept_under_its_real_name(self):
@@ -555,7 +559,9 @@ class ModelStoreTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), data)
         self.assertEqual(seen[-1], (len(data), len(data)))
         self.assertTrue(store.has("pose"))
-        self.assertEqual(store.missing(), ["hands", "gestures", "face", "objects"])
+        self.assertEqual(
+            store.missing(), ["hands", "gestures", "face", "objects", *models.VLM_KEYS]
+        )
         self.assertEqual(self.requests, [models.BASE + models.MODELS["pose"].path])
         self.assertFalse(list(self.folder.glob("*.part")))
 
@@ -1003,6 +1009,52 @@ class VisionPageTests(WindowCase):
         self.assertFalse(self.page.preview.grab().isNull())
         self.camera.set_option("mirror", False)
         self.assertFalse(self.page.preview.grab().isNull())
+
+    def test_the_local_vision_model_switch_asks_naming_its_files_source_and_limits(self):
+        with patch.object(self.window, "confirm", return_value=False) as ask:
+            self.page.vlm_toggle.setChecked(True)
+        body = ask.call_args.args[1]
+        for needle in (
+            "smolvlm2_vision_int8.onnx",
+            "smolvlm2_decoder_int8.onnx",
+            "huggingface.co/HuggingFaceTB/SmolVLM2-256M-Video-Instruct",
+            "Apache-2.0",
+            "263.7 MB",
+            "ภาษาอังกฤษ",
+        ):
+            self.assertIn(needle, body)
+        self.assertFalse(self.page.vlm_toggle.isChecked())  # Declined: it stays off
+        self.assertEqual(self.requests, [])
+        self.assertFalse(self.vision.vlm_on())
+
+    def test_a_yes_downloads_the_vlm_files_then_switches_it_on(self):
+        plain = {k: replace(m, sha256="") for k, m in models.MODELS.items()}
+        with (
+            patch.dict(models.MODELS, plain),
+            patch.object(self.window, "confirm", return_value=True),
+        ):
+            self.page.vlm_toggle.setChecked(True)
+            self.assertTrue(
+                until(
+                    lambda: (
+                        self.page.downloader is None
+                        and self.vision.store.preference("vision_vlm") == "1"
+                    )
+                )
+            )
+        self.assertEqual(len(self.requests), 4)
+        self.assertTrue(all("huggingface.co/HuggingFaceTB" in url for url in self.requests))
+        self.assertTrue(self.vision.vlm_on())
+        self.assertTrue(self.page.vlm_toggle.isChecked())
+        self.vision.set_vlm(False)
+        self.assertFalse(self.vision.vlm_on())
+        details = " ".join(
+            e["detail"]
+            for e in self.camera.audit.entries()
+            if e["action"] in {"download", "analysis"}
+        )
+        self.assertIn("smolvlm2_vision_int8.onnx", details)
+        self.assertIn("โมเดลมองภาพในเครื่อง", details)
 
     def test_the_download_button_shows_what_is_still_missing(self):
         self.page.fill_detection()

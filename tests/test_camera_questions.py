@@ -9,7 +9,7 @@ from uuid import uuid4
 from PySide6.QtWidgets import QApplication
 
 from fairy.camera import camera as camera_module
-from fairy.camera import router
+from fairy.camera import models, router, vlm
 from fairy.camera.models import ModelStore
 from fairy.camera.trackers import RawFace, RawPose
 from fairy.core import Profile, Provider
@@ -308,6 +308,98 @@ class ObjectQuestionTests(WindowCase):
         with patch.object(ChatProvider, "stream", stream):
             self.ask("ตอนนี้ถืออะไรอยู่")
         self.assertTrue(seen and seen[0][-1].images)
+
+
+class LocalVisionTests(WindowCase):
+    def turn_on(self):
+        for key in models.VLM_KEYS:
+            self.vision.models.path(key).write_bytes(os.urandom(1_100_000))
+        self.vision.set_vlm(True)
+        self.assertTrue(self.vision.vlm_on())
+
+    def test_the_chat_model_answers_in_thai_from_the_local_vision_models_words_with_no_picture(
+        self,
+    ):
+        self.turn_on()
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(messages)
+            yield "เห็นโทรศัพท์ค่ะ"
+
+        with (
+            patch.object(
+                vlm, "ask_in_background", lambda *a, **k: ("A person holding a phone.", "")
+            ),
+            patch.object(ChatProvider, "stream", stream),
+        ):
+            self.ask("ตอนนี้ถืออะไรอยู่")
+        self.assertEqual(len(seen), 1)
+        last = seen[0][-1]
+        self.assertFalse(last.images)  # No picture goes to the chat model, local or online
+        self.assertIn("A person holding a phone.", last.content)
+        self.assertIn("ห้ามอ้างว่าเห็นภาพเอง", last.content)
+        self.assertIn("เห็นโทรศัพท์", self.last_reply())
+        self.assertIn(
+            "ภาพไม่ออกจากเครื่อง", " ".join(e["detail"] for e in self.camera.audit.entries(10))
+        )
+
+    def test_an_online_model_gets_only_words_and_is_not_asked_about_a_picture(self):
+        self.turn_on()
+        self.store.save_settings(
+            Profile.checked(Provider.NVIDIA, "https://integrate.api.nvidia.com/v1", "big"),
+            "th",
+            "dark",
+        )
+        self.window.load_preferences()
+        self.store.set_preference("image_auto", "0")  # Even with the question switched back on
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(messages)
+            yield "ตอบแล้ว"
+
+        with (
+            patch.object(vlm, "ask_in_background", lambda *a, **k: ("A cup.", "")),
+            patch.object(ChatProvider, "stream", stream),
+            patch.object(self.window.credentials, "read", return_value="test-key"),
+            patch.object(self.window, "confirm", return_value=True) as confirm,
+        ):
+            self.ask("ตอนนี้ถืออะไรอยู่")
+        self.assertFalse(seen[0][-1].images)
+        asked = [call.args[0] for call in confirm.call_args_list]
+        self.assertNotIn("ส่งภาพจากกล้องให้โมเดลออนไลน์", asked)
+
+    def test_when_the_local_model_fails_the_picture_route_is_used_as_before(self):
+        self.turn_on()
+        seen = []
+
+        async def stream(provider, messages, *, system=None):
+            seen.append(messages)
+            yield "เห็นหนังสือค่ะ"
+
+        with (
+            patch.object(vlm, "ask_in_background", lambda *a, **k: ("", "RuntimeError")),
+            patch.object(ChatProvider, "stream", stream),
+        ):
+            self.ask("ตอนนี้ถืออะไรอยู่")
+        self.assertTrue(seen[0][-1].images)
+
+    def test_with_the_switch_off_nothing_is_run(self):
+        for key in models.VLM_KEYS:
+            self.vision.models.path(key).write_bytes(os.urandom(1_100_000))
+        self.assertFalse(
+            self.vision.vlm_on()
+        )  # The files are there but the user has not switched it on
+
+        async def stream(provider, messages, *, system=None):
+            yield "ok"
+
+        with (
+            patch.object(vlm, "ask_in_background", side_effect=AssertionError("run")),
+            patch.object(ChatProvider, "stream", stream),
+        ):
+            self.ask("ตอนนี้ถืออะไรอยู่")
 
 
 class PictureTests(WindowCase):

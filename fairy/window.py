@@ -2144,7 +2144,16 @@ class MainWindow(QWidget):
                 plan, looked = None, True
                 source = "คำสั่งเสียง" if self.voice.pending else "คำสั่งแชต"
                 answer = vision_router.run(camera_intent, self.camera, source)
-                if answer.picture:
+                if answer.note:
+                    if self.profile.model:
+                        prompt = (
+                            "[โมเดลมองภาพในเครื่องของ Fairy ดูภาพสดจากกล้องแล้วรายงานเป็นภาษาอังกฤษว่า: "
+                            f"“{answer.note}” โมเดลนี้เล็กและอาจผิด ใช้เป็นเบาะแส ถ้าไม่มั่นใจให้บอกตรง ๆ "
+                            "ห้ามอ้างว่าเห็นภาพเอง ตอบเป็นภาษาไทย] " + prompt
+                        )
+                    else:
+                        local_text = "โมเดลมองภาพในเครื่องรายงาน (ภาษาอังกฤษ): " + answer.note
+                elif answer.picture:
                     local_text = self.attach_camera_picture(source)
                     if (
                         local_text is None

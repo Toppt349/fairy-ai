@@ -28,7 +28,7 @@ deck = ["python-pptx>=1.0,<2"]
 music = ["winrt-Windows.Media.Control>=4!10,<5!0"]
 files = ["pypdf>=5,<7"]
 # The camera (Fairy Vision): OpenCV reads the webcam
-vision = ["opencv-python-headless>=4.10,<5", "onnxruntime"]
+vision = ["opencv-python-headless>=4.10,<5", "onnxruntime", "tokenizers", "pillow"]
 # Hands, pose and face points: install `mediapipe` itself with `pip install --no-deps mediapipe` (it pulls a second OpenCV)
 vision-landmarks = ["absl-py", "matplotlib", "flatbuffers", "certifi"]
 dev = ["ruff>=0.15,<0.16"]

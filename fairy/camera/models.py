@@ -21,13 +21,22 @@ LICENCE = "Apache-2.0 (ตามการ์ดโมเดลของ Google �
 YOLOX_URL = (
     "https://github.com/Megvii-BaseDetection/YOLOX/releases/download/0.1.1rc0/yolox_tiny.onnx"
 )
-# Where a download may start and where GitHub's release storage may send it on to; nothing else is accepted.
+SMOLVLM = "https://huggingface.co/HuggingFaceTB/SmolVLM2-256M-Video-Instruct/resolve/main/"
+SMOLVLM_ORIGIN = "huggingface.co/HuggingFaceTB/SmolVLM2-256M-Video-Instruct"
+SMOLVLM_LICENCE = "Apache-2.0 (ตามการ์ดโมเดลของ HuggingFaceTB บน Hugging Face)"
+# Where a download may start and where the release storage may send it on to; nothing else is accepted.
 ALLOWED_HOSTS = {
     "storage.googleapis.com",
     "github.com",
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com",
+    "huggingface.co",
 }
+ALLOWED_SUFFIXES = (".hf.co",)  # Hugging Face's content network (the exact host changes)
+
+
+def host_allowed(host) -> bool:
+    return bool(host) and (host in ALLOWED_HOSTS or host.endswith(ALLOWED_SUFFIXES))
 
 
 @dataclass(frozen=True)
@@ -83,7 +92,52 @@ MODELS = {
         "github.com/Megvii-BaseDetection/YOLOX (ไฟล์ release 0.1.1rc0)",
         "Apache-2.0 (ตามสัญญาอนุญาตของที่เก็บ YOLOX บน GitHub)",
     ),
+    "vlm_vision": ModelFile(
+        "vlm_vision",
+        "smolvlm2_vision_int8.onnx",
+        "",
+        94.2,
+        "ตาของโมเดลมองภาพในเครื่อง (SmolVLM2-256M)",
+        SMOLVLM + "onnx/vision_encoder_int8.onnx",
+        "39f0efae9614b1679404961efb970bf307adb76b4d9fb4e25f1e3c564611963d",
+        SMOLVLM_ORIGIN,
+        SMOLVLM_LICENCE,
+    ),
+    "vlm_decoder": ModelFile(
+        "vlm_decoder",
+        "smolvlm2_decoder_int8.onnx",
+        "",
+        137.6,
+        "สมองเขียนคำตอบของโมเดลมองภาพ (SmolVLM2-256M)",
+        SMOLVLM + "onnx/decoder_model_merged_int8.onnx",
+        "03304ea9501d2d72c3858d668a56f54fc42fc54132759c389e54ff706f3d37c1",
+        SMOLVLM_ORIGIN,
+        SMOLVLM_LICENCE,
+    ),
+    "vlm_embed": ModelFile(
+        "vlm_embed",
+        "smolvlm2_embed_int8.onnx",
+        "",
+        28.4,
+        "ตารางคำของโมเดลมองภาพ (SmolVLM2-256M)",
+        SMOLVLM + "onnx/embed_tokens_int8.onnx",
+        "e2cdc3690af5719c7463254f96c3b665a9e24add2a1fa6f594347d67a422710a",
+        SMOLVLM_ORIGIN,
+        SMOLVLM_LICENCE,
+    ),
+    "vlm_tokenizer": ModelFile(
+        "vlm_tokenizer",
+        "smolvlm2_tokenizer.json",
+        "",
+        3.5,
+        "ตัวตัดคำของโมเดลมองภาพ (SmolVLM2-256M)",
+        SMOLVLM + "tokenizer.json",
+        "5ece781dc8d2b2f3e2f289ca0ae50b17cfc27dd27bfe7971bb8241e0b964331a",
+        SMOLVLM_ORIGIN,
+        SMOLVLM_LICENCE,
+    ),
 }
+VLM_KEYS = ("vlm_vision", "vlm_decoder", "vlm_embed", "vlm_tokenizer")
 
 
 def total_megabytes(keys=None) -> float:
@@ -109,7 +163,7 @@ class ModelStore:
         """Fetch one official file. Raises OSError on any failure (and leaves no partial file behind)."""
         model = MODELS[key]
         url = model.url or BASE + model.path
-        if urlsplit(url).scheme != "https" or urlsplit(url).hostname not in ALLOWED_HOSTS:
+        if urlsplit(url).scheme != "https" or not host_allowed(urlsplit(url).hostname):
             raise OSError("not an allowed source")
         self.folder.mkdir(parents=True, exist_ok=True)
         target = self.path(key)
@@ -119,7 +173,7 @@ class ModelStore:
         try:
             with self.opener(request, timeout=60) as response, temporary.open("wb") as out:
                 landed = getattr(response, "geturl", lambda: url)()  # Where redirects ended up
-                if urlsplit(landed).hostname not in ALLOWED_HOSTS:
+                if not host_allowed(urlsplit(landed).hostname):
                     raise OSError("redirected to a source that is not allowed")
                 expected = int(response.headers.get("Content-Length", 0) or 0)
                 done = 0

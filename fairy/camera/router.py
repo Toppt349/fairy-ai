@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from PySide6.QtCore import QEventLoop, QTimer
 
+from . import vlm
 from .geometry import FINGER_NAMES_TH
 from .gestures import gesture_name
 
@@ -87,6 +88,9 @@ class CameraIntent:
 class Answer:
     text: str = ""  # A finished answer in Thai
     picture: bool = False  # Or: a fresh picture should go to the chat model with the question
+    note: str = (
+        ""  # Or: what the local vision model said (English), for the chat model to answer from
+    )
 
 
 def camera_intent(text: str, live: bool = False) -> CameraIntent | None:
@@ -269,6 +273,23 @@ def describe_holding(results) -> str | None:
     )
 
 
+def vlm_answer(camera, source: str, holding: bool) -> str:
+    """What the local vision-language model says about one fresh picture, or "" (it is off, missing or failed)."""
+    vision = getattr(camera, "vision", None)
+    if vision is None or not vision.vlm_on():
+        return ""
+    frame = camera.latest_frame(max_age=1.5)
+    if frame is None:
+        return ""
+    question = vlm.HOLDING_QUESTION if holding else vlm.DEFAULT_QUESTION
+    text, error = vlm.ask_in_background(camera.vision.models, frame[:, :, ::-1], question)
+    if error:
+        camera.log("error", source, f"โมเดลมองภาพในเครื่องใช้ไม่ได้ ({error}): ส่งภาพให้โมเดลแชตแทน")
+        return ""
+    camera.log("analysis", source, "ใช้โมเดลมองภาพในเครื่องดูภาพหนึ่งภาพ (ภาพไม่ออกจากเครื่อง ไม่ถูกบันทึก)")
+    return text
+
+
 def holding_answer(camera, source: str) -> str | None:
     found = analyse_together(camera, ("hands", "objects"), source)
     return describe_holding(found) if found else None
@@ -327,6 +348,10 @@ def run(intent: CameraIntent, camera, source: str) -> Answer:
             return Answer(problem)
         if intent.holding and (local := holding_answer(camera, source)):
             return Answer(local)  # Answered here, from the detectors; no picture leaves the PC
+        if note := vlm_answer(camera, source, intent.holding):
+            return Answer(
+                note=note
+            )  # The local vision model looked; the chat model answers in Thai from it
         return Answer(picture=True)
     return Answer(answer_question(intent, camera, source))
 

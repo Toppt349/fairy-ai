@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-23 (night) — Fairy Vision phase 4: a vision-language model on this PC
+
+- A switch on the Vision page, “โมเดลมองภาพในเครื่อง”, lets Fairy look at a camera picture with SmolVLM2-256M (HuggingFaceTB, Apache-2.0 per its model card) through onnxruntime on the CPU. The three int8 ONNX files and the tokenizer (263.7 MB in all) come from the official Hugging Face repo only after the user says yes in the usual dialog (files, size, source, licence, and that the model is small, English-only and can be wrong); each file is checked against a pinned SHA-256, and redirects may only land on huggingface.co or Hugging Face's own content network (`*.hf.co`).
+- How it is used: for “ตอนนี้ถืออะไรอยู่”, “นี่คืออะไร”, “ในภาพมีอะไร”, after the hand and object detectors have had their turn, the local model looks at one fresh picture (in memory, never saved) and writes a short English answer; Fairy gives that to the chat model as text, which answers in Thai and is told to say so if unsure and never to claim it saw the picture. So no picture leaves the PC even when the chat model is online, and a text-only chat model gets eyes. With no chat model set, the English answer is shown as it is. If the local model is off, missing or fails, the old route (send the picture to the chat model, with its consent rules) is used.
+
 ## 2026-11-23 (later) — Talking on without the name, and a noise gate
 
 - Continuous talk (setting “คุยต่อเนื่อง”, on by default): the name is said once, then Fairy listens for a request for 60 seconds of quiet. Each time something is really said, and each time Fairy answers (spoken or not, for a spoken request), the minute starts again; unclear noise does not restart it. After a minute of quiet it goes back to waiting for the name. The island shows the countdown from 60. Typed questions never open the microphone. Turn the setting off to get the old 12-second wait back.

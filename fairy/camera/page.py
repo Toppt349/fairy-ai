@@ -21,7 +21,7 @@ from ..widgets import Select, Toggle, button, label
 from .analysis import LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
 from .gestures import gesture_name
-from .models import MODELS, Downloader, total_megabytes
+from .models import MODELS, VLM_KEYS, Downloader, total_megabytes
 from .objects import summary as object_summary
 from .privacy import PERMISSIONS
 from .service import ERRORS
@@ -351,6 +351,11 @@ class VisionPage(QWidget):
             toggle.toggled.connect(lambda on, name=layer: self.layer_toggled(name, on))
             self.layer_toggles[layer] = toggle
             column.addWidget(toggle)
+        self.vlm_toggle = Toggle(
+            "โมเดลมองภาพในเครื่อง (ตอบเรื่องภาพ ส่งให้โมเดลแชตเป็นข้อความ ภาพไม่ออกนอกเครื่อง)"
+        )
+        self.vlm_toggle.toggled.connect(self.vlm_toggled)
+        column.addWidget(self.vlm_toggle)
         self.overlay_toggle = Toggle("แสดงเส้นและจุดบนภาพ")
         self.overlay_toggle.toggled.connect(self.camera.vision.set_overlay)
         column.addWidget(self.overlay_toggle)
@@ -488,14 +493,21 @@ class VisionPage(QWidget):
             toggle.blockSignals(True)
             toggle.setChecked(layer in on)
             toggle.blockSignals(False)
+        self.vlm_toggle.blockSignals(True)
+        self.vlm_toggle.setChecked(vision.vlm_on())
+        self.vlm_toggle.blockSignals(False)
         self.overlay_toggle.blockSignals(True)
         self.overlay_toggle.setChecked(vision.overlay)
         self.overlay_toggle.blockSignals(False)
         self.profile.setCurrentIndex(max(0, self.profile.findData(vision.profile)))
         lines_ = []
+        mark = "✓" if not vision.vlm_missing() else "○"
+        lines_.append(
+            f"{mark} โมเดลมองภาพในเครื่อง SmolVLM2-256M ({total_megabytes(VLM_KEYS)} MB, {len(VLM_KEYS)} ไฟล์)"
+        )
         for key, model in MODELS.items():
-            if key == "hands":
-                continue  # The gesture model contains the hand model; this one is not used
+            if key == "hands" or key in VLM_KEYS:
+                continue  # The gesture model contains the hand model; the vision-language files are listed as one
             mark = "✓" if vision.models.has(key) else "○"
             lines_.append(f"{mark} {model.use} — {model.filename} ({model.megabytes:g} MB)")
         licences = "\n".join(sorted({f"• {m.licence}" for k, m in MODELS.items() if k != "hands"}))
@@ -529,11 +541,23 @@ class VisionPage(QWidget):
             return
         vision.set_layer(layer, on, "ผู้ใช้ (หน้ากล้อง)")
 
-    def ask_download(self, layer) -> None:
+    def vlm_toggled(self, on: bool) -> None:
+        vision = self.camera.vision
+        if on and vision.vlm_missing():
+            self.vlm_toggle.blockSignals(True)
+            self.vlm_toggle.setChecked(False)
+            self.vlm_toggle.blockSignals(False)
+            self.ask_download("vlm", VLM_KEYS)
+            return
+        vision.set_vlm(on, "ผู้ใช้ (หน้ากล้อง)")
+
+    def ask_download(self, layer, wanted=None) -> None:
         """Ask before fetching model files, and say exactly what, from where and how big."""
         vision = self.camera.vision
         keys = [
-            k for k in (LAYER_MODELS[layer] if layer else DOWNLOADABLE) if not vision.models.has(k)
+            k
+            for k in (wanted or (LAYER_MODELS[layer] if layer else DOWNLOADABLE))
+            if not vision.models.has(k)
         ]
         if not keys or self.downloader is not None:
             return
@@ -545,7 +569,12 @@ class VisionPage(QWidget):
             f"จะดาวน์โหลดไฟล์โมเดลทางการ รวม {total_megabytes(keys)} MB\n{files}\n\n"
             f"จาก {' และ '.join(sorted({MODELS[k].origin for k in keys}))} เก็บในโฟลเดอร์ข้อมูลของแอป "
             f"ไม่ส่งภาพหรือข้อมูลใดออกไป (ใช้อินเทอร์เน็ตเฉพาะตอนดาวน์โหลด)\n"
-            f"สัญญาอนุญาต: {'; '.join(sorted({MODELS[k].licence for k in keys}))}",
+            f"สัญญาอนุญาต: {'; '.join(sorted({MODELS[k].licence for k in keys}))}"
+            + (
+                "\n\nโมเดลนี้เล็ก ตอบเป็นภาษาอังกฤษและอาจผิดพลาด Fairy ใช้คำตอบเป็นเบาะแส แล้วให้โมเดลแชตตอบเป็นภาษาไทย"
+                if VLM_KEYS[0] in keys
+                else ""
+            ),
             "ดาวน์โหลด",
         ):
             return
@@ -580,7 +609,10 @@ class VisionPage(QWidget):
         else:
             self.download_result = "ดาวน์โหลดเสร็จแล้ว"
             layer = getattr(self, "pending_layer", None)
-            if layer and not self.camera.vision.missing_for(layer):
+            if layer == "vlm":
+                if not self.camera.vision.vlm_missing():
+                    self.camera.vision.set_vlm(True, "ผู้ใช้ (หน้ากล้อง)")
+            elif layer and not self.camera.vision.missing_for(layer):
                 self.camera.vision.set_layer(layer, True, "ผู้ใช้ (หน้ากล้อง)")
         QTimer.singleShot(8000, self.clear_download_result)
         self.fill_detection()

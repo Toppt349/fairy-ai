@@ -25,7 +25,7 @@ from .geometry import (
     rotation_angles,
 )
 from .gestures import GestureFilter, PoseFilter, WaveDetector, arms_raised
-from .models import MODELS, ModelStore
+from .models import MODELS, VLM_KEYS, ModelStore
 from .objects import ObjectDetector, ObjectTracker, held_by_hands
 from .trackers import FaceTracker, HandTracker, ModelMissing, PoseTracker
 
@@ -435,6 +435,20 @@ class VisionAnalysis(QObject):
 
     def missing_for(self, layer: str) -> list[str]:
         return [key for key in LAYER_MODELS[layer] if not self.models.has(key)]
+
+    def vlm_missing(self) -> list[str]:
+        return [key for key in VLM_KEYS if not self.models.has(key)]
+
+    def vlm_on(self) -> bool:
+        """The local vision-language model is switched on and its files are there."""
+        return self.store.preference("vision_vlm", "0") == "1" and not self.vlm_missing()
+
+    def set_vlm(self, on: bool, source: str = "ผู้ใช้") -> None:
+        if self.store.preference("vision_vlm", "0") == ("1" if on else "0"):
+            return
+        self.store.set_preference("vision_vlm", "1" if on else "0")
+        self.service.log("analysis", source, ("เปิด" if on else "ปิด") + "โมเดลมองภาพในเครื่อง")
+        self.changed.emit()
 
     def models_ready(self) -> dict[str, bool]:
         return {key: self.models.has(key) for key in MODELS}
