@@ -2,6 +2,7 @@
 
 ## 2026-11-22 — a better Thai reading voice
 
+- Voice options also lets you set the speaking speed (70% to 150%).
 - Fairy now says numbers, dates, times and common English and tech words in Thai when it reads a reply aloud, instead of skipping them, pauses at sentence ends, and keeps the Thai voice loaded while it talks. A new "reading voice style" in Voice options has natural, Fairy (calm and measured) and bright. The Thai voice is also found in the older project's folder, `D:\FAIRY\assets\tts-th-female`.
 
 ## 2026-11-22 — Fairy looks at the screen by itself

@@ -22,6 +22,7 @@ STYLES = {
     "calm": (0.55, 1.08, 0.7),  # Fairy: steadier, a little slower, longer pauses
     "bright": (0.7, 0.95, 0.85),
 }
+SPEEDS = (0.7, 0.85, 1.0, 1.2, 1.5)  # Choices for how fast Fairy reads; 1.0 is the voice's own pace
 IDLE_SECONDS = 30  # The Thai voice is given back to memory this long after it last spoke
 VOICE_GAIN = (
     1.3  # The model's output is quiet (peak about 0.5); this brings it near the chime's level
@@ -232,7 +233,7 @@ class ThaiSpeaker:
         self.session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
         self.mapping = json.loads(Path(config).read_text("utf-8"))["phoneme_id_map"]
 
-    def render(self, text, style="natural"):
+    def render(self, text, style="natural", speed=1.0):
         import numpy as np
 
         sequence = [0]
@@ -246,9 +247,24 @@ class ThaiSpeaker:
             {
                 "input": np.asarray([sequence], np.int64),
                 "input_lengths": np.asarray([len(sequence)], np.int64),
-                "scales": np.asarray(STYLES.get(style, STYLES["natural"]), np.float32),
+                "scales": scales(style, speed),
             },
         )[0].reshape(-1)
+
+
+def clamp_speed(speed):
+    try:
+        return max(0.5, min(2.0, float(speed)))
+    except (TypeError, ValueError):
+        return 1.0
+
+
+def scales(style, speed=1.0):
+    """The voice model's (noise, length, noise width); a quicker pace is a shorter length."""
+    import numpy as np
+
+    noise, length, width = STYLES.get(style, STYLES["natural"])
+    return np.asarray([noise, length / clamp_speed(speed), width], np.float32)
 
 
 _speaker = None
@@ -283,17 +299,17 @@ def release_soon(seconds=IDLE_SECONDS):
         _idle.start()
 
 
-def thai_audio(text, style):
+def thai_audio(text, style, speed=1.0):
     """(samples, rate) from the local Thai voice, or None when it is not installed."""
     try:
         speaker = thai_speaker()
     except Exception:
         return None
-    audio = speaker.render(text, style) * VOICE_GAIN
+    audio = speaker.render(text, style, speed) * VOICE_GAIN
     return audio.clip(-0.95, 0.95), 22050
 
 
-async def windows_audio(text, language):
+async def windows_audio(text, language, speed=1.0):
     import numpy as np
     from winrt.windows.media.speechsynthesis import SpeechSynthesizer, VoiceGender
     from winrt.windows.storage.streams import DataReader
@@ -305,6 +321,7 @@ async def windows_audio(text, language):
         if not voices:
             return None
         synth.voice = next((v for v in voices if v.gender == VoiceGender.FEMALE), voices[0])
+        synth.options.speaking_rate = clamp_speed(speed)
         with await synth.synthesize_text_to_stream_async(text) as stream:
             with DataReader(stream.get_input_stream_at(0)) as reader:
                 size = await reader.load_async(stream.size)
@@ -316,21 +333,21 @@ async def windows_audio(text, language):
             ) / 32768, wav.getframerate()
 
 
-def speak(text, interrupted, style="natural"):
+def speak(text, interrupted, style="natural", speed=1.0):
     """Read a reply aloud. Numbers and known English words are said in Thai first, and the text is
     cut into short pieces so that stopping is quick, with a pause after each sentence."""
     import numpy as np
     import sounddevice as sd
 
-    stretch = thai_speech.timing(style)
+    stretch = thai_speech.timing(style) / clamp_speed(speed)  # Quicker reading pauses less too
     stream, rate_now = None, 0
     try:
         for piece, pause, language in thai_speech.pieces(thai_speech.prepare(text)):
             if interrupted.is_set():
                 return
-            audio = thai_audio(piece, style) if language == "th" else None
+            audio = thai_audio(piece, style, speed) if language == "th" else None
             if audio is None:
-                audio = asyncio.run(windows_audio(piece, language))
+                audio = asyncio.run(windows_audio(piece, language, speed))
             if audio is None:
                 if language == "en":
                     continue  # No English voice here: skip the word rather than stop reading

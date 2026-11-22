@@ -102,15 +102,15 @@ class Conversation:
             self.after_speech = "armed" if action == "speak_reply" and self.armed else "listening"
             self.enter("speaking")
             self.interrupt = token = Event()
-            words, style = (
-                (value.get("text", ""), value.get("style", "natural"))
+            words, style, speed = (
+                (value.get("text", ""), value.get("style", "natural"), value.get("speed", 1.0))
                 if isinstance(value, dict)
-                else (value, "natural")
+                else (value, "natural", 1.0)
             )
 
             def play():
                 try:
-                    speak(words, token, style)
+                    speak(words, token, style, speed)
                     result = "done"
                 except Exception:
                     result = "voice_tts_error"
@@ -283,7 +283,12 @@ def main():
             try:
                 heard = json.loads(sys.stdin.buffer.readline())
                 if isinstance(heard, dict):
-                    speak(heard.get("text", ""), Event(), heard.get("style", "natural"))
+                    speak(
+                        heard.get("text", ""),
+                        Event(),
+                        heard.get("style", "natural"),
+                        heard.get("speed", 1.0),
+                    )
                 else:
                     speak(heard, Event())
             except Exception:

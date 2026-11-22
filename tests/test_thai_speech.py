@@ -150,12 +150,12 @@ class VoiceEngineTests(unittest.TestCase):
             def close(self):
                 pass
 
-        def thai(piece, style):
-            rendered.append(("th", piece, style))
+        def thai(piece, style, speed=1.0):
+            rendered.append(("th", piece, style, speed))
             return np.ones(2205, np.float32) * 0.1, 22050
 
-        async def windows(piece, language):
-            rendered.append((language, piece, None))
+        async def windows(piece, language, speed=1.0):
+            rendered.append((language, piece, None, speed))
             return (np.ones(1600, np.float32) * 0.1, 16000) if language == "en" else None
 
         stopper = threading.Event()
@@ -166,16 +166,30 @@ class VoiceEngineTests(unittest.TestCase):
             patch.object(voice_audio, "windows_audio", windows),
             patch.object(voice_audio, "release_soon", lambda *a: None),
         ):
-            voice_audio.speak("ราคา 5 บาท. Hello world", stopper, "calm")
+            voice_audio.speak("ราคา 5 บาท. Hello world", stopper, "calm", 1.5)
             self.assertEqual(
                 rendered,
-                [("th", "ราคา ห้า บาท", "calm"), ("en", "Hello world", None)],
+                [("th", "ราคา ห้า บาท", "calm", 1.5), ("en", "Hello world", None, 1.5)],
             )
             self.assertGreater(len(played), 3)
             before = len(played)
             stopper.set()
             voice_audio.speak("สวัสดีค่ะ", stopper)
             self.assertEqual(len(played), before)  # Stopped before saying anything
+
+    def test_speed_shortens_or_lengthens_the_models_length_scale_within_limits(self):
+        natural = voice_audio.scales("natural", 1.0)
+        self.assertAlmostEqual(
+            float(voice_audio.scales("natural", 1.5)[1]), float(natural[1]) / 1.5, places=5
+        )
+        self.assertGreater(voice_audio.scales("natural", 0.7)[1], natural[1])
+        self.assertEqual(voice_audio.clamp_speed(99), 2.0)
+        self.assertEqual(voice_audio.clamp_speed(0), 0.5)
+        self.assertEqual(voice_audio.clamp_speed("fast"), 1.0)
+        self.assertEqual(voice_audio.SPEEDS, (0.7, 0.85, 1.0, 1.2, 1.5))
+        # The calm style at normal speed is slower than natural, and a quicker pace undoes that.
+        self.assertGreater(voice_audio.scales("calm", 1.0)[1], natural[1])
+        self.assertLess(voice_audio.scales("calm", 1.2)[1], natural[1])
 
     def test_a_missing_english_voice_skips_the_word_but_a_missing_thai_voice_is_an_error(self):
         class Stream:
@@ -187,12 +201,12 @@ class VoiceEngineTests(unittest.TestCase):
             def write(self, data):
                 pass
 
-        async def nothing(piece, language):
+        async def nothing(piece, language, speed=1.0):
             return None
 
         with (
             patch.dict(sys.modules, {"sounddevice": types.SimpleNamespace(OutputStream=Stream)}),
-            patch.object(voice_audio, "thai_audio", lambda piece, style: None),
+            patch.object(voice_audio, "thai_audio", lambda piece, style, speed=1.0: None),
             patch.object(voice_audio, "windows_audio", nothing),
             patch.object(voice_audio, "release_soon", lambda *a: None),
         ):

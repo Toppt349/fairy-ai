@@ -84,7 +84,12 @@ class Voice(QObject):
 
     def speech(self, text):
         """What the voice process is given to say: the words and the chosen voice style."""
-        return {"text": text, "style": self.main.store.preference("voice_style", "natural")}
+        store = self.main.store
+        try:
+            speed = float(store.preference("voice_speed", "1.0"))
+        except ValueError:
+            speed = 1.0
+        return {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
 
     def write(self, action, value=None):
         if self.process:
@@ -398,8 +403,24 @@ class VoiceOptions(QDialog):
         for key in ("natural", "calm", "bright"):
             style.addItem(t("voice_style_" + key), key)
         style.setCurrentIndex(max(0, style.findData(store.preference("voice_style", "natural"))))
+        pace = Select()
+        pace.setAccessibleName(t("voice_speed"))
+        for number, key in zip(
+            (0.7, 0.85, 1.0, 1.2, 1.5), ("slowest", "slow", "normal", "fast", "fastest")
+        ):
+            pace.addItem(t("voice_speed_" + key), number)
+        saved_pace = store.preference("voice_speed", "1.0")
+        pace.setCurrentIndex(
+            max(
+                0,
+                pace.findData(
+                    float(saved_pace) if saved_pace.replace(".", "", 1).isdigit() else 1.0
+                ),
+            )
+        )
         style_form = QFormLayout()
         style_form.addRow(t("voice_style"), style)
+        style_form.addRow(t("voice_speed"), pace)
         center_labels(style_form)
         auto = Toggle(t("voice_auto"))
         speak = Toggle(t("voice_read"))
@@ -444,6 +465,7 @@ class VoiceOptions(QDialog):
                 ("auto", str(int(auto.isChecked()))),
                 ("tts", str(int(speak.isChecked()))),
                 ("style", style.currentData()),
+                ("speed", str(pace.currentData())),
             ):
                 store.set_preference("voice_" + key, value)
             if on.isChecked():

@@ -1881,6 +1881,44 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(dialog.screen_auto.isChecked())
         self.assertEqual(dialog.screen_auto.text().replace("\u200b", ""), window.t("screen_auto"))
 
+    def test_the_reading_voice_style_and_speed_are_chosen_in_voice_options_and_sent_with_the_text(
+        self,
+    ):
+        from fairy.voice_ui import VoiceOptions
+        from fairy.widgets import Select
+
+        window = self.window()
+        sent = []
+        with patch("fairy.voice_ui.launch"):
+            dialog = VoiceOptions(window.voice)
+        self.addCleanup(dialog.deleteLater)
+        choices = {w.accessibleName(): w for w in dialog.findChildren(Select)}
+        style, pace = choices[window.t("voice_style")], choices[window.t("voice_speed")]
+        self.assertEqual(
+            (style.currentData(), pace.currentData()), ("natural", 1.0)
+        )  # The defaults
+        self.assertEqual(
+            [pace.itemData(i) for i in range(pace.count())], [0.7, 0.85, 1.0, 1.2, 1.5]
+        )
+        style.setCurrentIndex(style.findData("calm"))
+        pace.setCurrentIndex(pace.findData(1.2))
+        apply = next(
+            b for b in dialog.findChildren(QPushButton) if b.text() == window.t("voice_apply")
+        )
+        apply.click()
+        self.assertEqual(self.store.preference("voice_style"), "calm")
+        self.assertEqual(self.store.preference("voice_speed"), "1.2")
+        with (
+            patch.object(window.voice, "process", object()),
+            patch.object(
+                window.voice, "write", lambda action, value=None: sent.append((action, value))
+            ),
+        ):
+            window.voice.write("speak", window.voice.speech("สวัสดี"))
+        self.assertEqual(sent, [("speak", {"text": "สวัสดี", "style": "calm", "speed": 1.2})])
+        self.store.set_preference("voice_speed", "not a number")
+        self.assertEqual(window.voice.speech("x")["speed"], 1.0)  # A damaged setting falls back
+
     def chat_model(self):
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
