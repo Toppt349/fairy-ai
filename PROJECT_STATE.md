@@ -2,6 +2,37 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## A better Thai reading voice, and a plan for a Fairy-like voice (2026-11-22, Claude Code)
+
+**What was found.** The old project `D:\FAIRY` keeps the same Thai voice Fairy already uses: Meta MMS-TTS Thai, fine-tuned by VIZINTZOR (FEMALEV2), converted to ONNX by `tranhuyluyen`, pinned to the same revision (`3f78c56…`), licence CC BY-NC 4.0 (personal, non-commercial use; credited in `THIRD_PARTY_NOTICES.md`). Windows here has only English voices (David, Zira, Mark). So the gain is not a new model file but how the text is prepared and read, which the old project did better.
+
+**What was changed (the quality step)**
+- `fairy/thai_speech.py` rewrites a reply the way a person would read it before it reaches the voice: numbers as Thai words (2026 → สองพันยี่สิบหก, 35,500, decimals, clock times, phone numbers digit by digit, Thai digits, percent and money signs), about 90 common English words and tech terms as their Thai reading (GPU, Chrome, API, Fairy → แฟรี่ …), unknown short acronyms spelled by letter, markdown, links, code blocks and emoji removed. This matters because the model only knows the digits 0, 1, 2 and 4 and silently skipped everything else: on a sample sentence the old path produced **4.5 s of speech for text that takes 9.0 s to say**, losing the time, the price and the English terms.
+- The reply is cut into pieces of at most 90 characters at sentence ends and spaces, never in front of a tone mark, with a pause after each by its punctuation (full stop 0.28 s, question 0.30, newline 0.34, comma 0.12). One audio stream is kept open for the whole reply instead of one per fragment.
+- The local Thai voice now comes first for Thai text (Windows' Thai voice only if the model is absent); English runs go to the Windows English voice, and are skipped rather than stopping the reading when no English voice exists. The model is loaded once and given back after 30 s of silence. It is found in the Hugging Face cache, else in `D:\FAIRY\assets\tts-th-female` (or the folder in `FAIRY_THAI_VOICE`). Output is lifted by a fixed gain of 1.3 (the model's own peak is about 0.5).
+- **Styles** (Voice options, "สไตล์เสียงอ่านคำตอบ"): natural; **Fairy, calm and measured** (a steadier model setting, 8% slower, pauses stretched 25%); bright (5% quicker, pauses shorter). The style travels with each message to the voice process.
+
+**Measured, on this PC with the real model** (CPU only): model load 1.5 s; synthesis runs at about 0.3 of real time (a 9 s sentence takes about 2.9 s), so reading can start within about a second and keeps ahead of playback; style lengths 9.0 s natural, 9.8 s calm, 8.7 s bright for the same sentence; no NaN, peak 0.5 to 0.74 after gain, RMS about 0.11. Three demo files were produced for listening. **Nobody has listened to them in this session**, so how natural the voice sounds, and whether "calm" sounds like Fairy, is for the user to judge.
+
+**Tests.** `tests/test_thai_speech.py` (11): number words from 0 to 2,500,000 and the special forms (เอ็ด, ยี่), decimals, clock, phone and Thai digits, English words and acronyms, markdown/link/code/emoji cleaning, piece order, pauses, cutting rules, the older project's voice as a fallback (and not for downloads), the style scales, speaking pieces in order with stop, and the missing-voice cases. The whole suite was run offscreen.
+
+### Plan: a voice close to Fairy
+
+Fairy's character (see `persona.py`): calm, composed, analytical, restrained, dry humour, caring through useful help; Thai first. The target is a young adult female voice, steady and soft, unhurried, with short clean pauses and little vocal "drama". It is an original character, so this is voice design, not copying a person.
+
+1. **Write the voice brief** (above) and 10 test sentences: greetings, numbers and dates, a Thai-English mix, an apology, a dry joke, a long explanation, a warning.
+2. **Candidate listening test on the user's speakers** (blind A/B), measuring real-time factor, RAM and time to first audio on this PC:
+   - *Current MMS Thai female V2 with the three styles* (done, CPU, about 110 MB, CC BY-NC 4.0).
+   - *VachanaTTS* (VIZINTZOR, VITS on Piper code, ONNX, CPU or GPU, voices th_f_1 and th_f_2 and two male, 22.05 kHz, repository tagged MIT, about 60 MB per voice), installable with `pip install vachanatts`.
+   - *VaniraTTS* (VIZINTZOR, ONNX, speakers 1 to 4 with two female, licence not verified).
+   - *F5-TTS-THAI* (flow matching, CC BY 4.0, zero-shot voice cloning from a short reference clip, much more natural but heavy; likely needs a GPU, and the model card says long text and some words are still wrong). *ThonburianTTS* (academic, E2/F5 based) and *OpenJaiTTS* (CC BY-NC) are further options to try if a GPU is used.
+3. **Shape the chosen voice into "Fairy"** with a small, adjustable preset: model prosody settings, a slight pitch or tempo change with compensation, warmth equalisation, light compression, no reverb; tuned by ear with three knobs and saved as the "Fairy" style.
+4. **Cloning only with permission.** A reference clip may be the user's own voice, a voice actor who agrees in writing, or a licensed dataset. Voices of existing characters' actors or real people are not to be cloned without consent; the licences of the base models (CC BY-NC) also forbid commercial use.
+5. **Wire the winner in as an optional extra** (`pip install -e .[voice-hq]`, model download only with consent), keeping the MMS voice as the fallback, and a switch in Voice options.
+6. **Acceptance:** the user prefers it over the current voice in a blind test on 8 of 10 sentences; first audio within about 1.5 s of the reply on this PC; numbers, dates and English terms all spoken; memory freed 30 s after speaking.
+
+**Not done / not verified.** Nothing above step 1 of the plan was installed or tried; VachanaTTS, VaniraTTS and F5-TTS-THAI were read about, not run, and their licences should be read on their pages before use. The listening judgement (naturalness, tones, "Fairy-ness") is the user's. The reading style is applied only to spoken replies. Fairy must be restarted.
+
 ## Fairy looks at the screen by itself, by context (2026-11-22, Claude Code)
 
 **What it does.** When the user's words clearly mean something on the screen, Fairy takes a picture of the screen by itself and sends it with the question, with no key pressed: "ดูหน้าจอหน่อย", "บนหน้าจอมีอะไร", "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง", "ปุ่มนี้ใช้ทำอะไร", "what's on my screen", "what does this error say", "translate this message". Tone marks may be missing ("ตรงนีแปลวาอะไร", "ดูหนาจอหนอย"). Vague ones ("อันนี้ดีไหม") and ordinary talk ("วันนี้อากาศดีมาก", "ซื้อจอใหม่ดีไหม", "what is a screen reader") are not touched.

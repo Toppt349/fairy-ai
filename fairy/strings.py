@@ -256,6 +256,10 @@ STRINGS = {
     "web_sources": ("แหล่งข้อมูลที่อ่าน", "Retrieved sources"),
     "nav_usage": ("การใช้งาน", "Usage"),
     "nav_memory": ("ความจำ", "Memory"),
+    "voice_style": ("สไตล์เสียงอ่านคำตอบ", "Reading voice style"),
+    "voice_style_natural": ("ธรรมชาติ", "Natural"),
+    "voice_style_calm": ("Fairy สุขุม ใจเย็น", "Fairy: calm and measured"),
+    "voice_style_bright": ("สดใส เร็วขึ้นนิด", "Bright and a little quicker"),
     "screen_auto": (
         "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
         "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",

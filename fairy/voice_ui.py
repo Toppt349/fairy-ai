@@ -82,6 +82,10 @@ class Voice(QObject):
             self.main.island.eye.start_motion()
             self.main.hero.eye.start_motion()
 
+    def speech(self, text):
+        """What the voice process is given to say: the words and the chosen voice style."""
+        return {"text": text, "style": self.main.store.preference("voice_style", "natural")}
+
     def write(self, action, value=None):
         if self.process:
             data = (json.dumps([action, value]) + "\n").encode()
@@ -214,7 +218,7 @@ class Voice(QObject):
             if self.main.island.isVisible():
                 self.main.island.expand(True)
             if self.main.store.preference("voice_tts") == "1":
-                self.write("speak", greeting)
+                self.write("speak", self.speech(greeting))
         elif event == "begin":
             self.original = self.preview = self.draft_text()
             self.pending = False
@@ -308,9 +312,9 @@ class Voice(QObject):
     def finished(self):
         if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
             if self.process and self.armed:
-                self.write("speak_reply", self.turn_result)
+                self.write("speak_reply", self.speech(self.turn_result))
             else:
-                self.start(False, reply=self.turn_result)
+                self.start(False, reply=self.speech(self.turn_result))
         elif self.process and self.armed:
             self.write("arm")
         self.turn_result = None
@@ -389,12 +393,21 @@ class VoiceOptions(QDialog):
                 probe.waitForFinished(1000)
 
         self.finished.connect(end_probe)
+        style = Select()
+        style.setAccessibleName(t("voice_style"))
+        for key in ("natural", "calm", "bright"):
+            style.addItem(t("voice_style_" + key), key)
+        style.setCurrentIndex(max(0, style.findData(store.preference("voice_style", "natural"))))
+        style_form = QFormLayout()
+        style_form.addRow(t("voice_style"), style)
+        center_labels(style_form)
         auto = Toggle(t("voice_auto"))
         speak = Toggle(t("voice_read"))
         auto.setChecked(store.preference("voice_auto") == "1")
         speak.setChecked(store.preference("voice_tts") == "1")
         layout.addWidget(auto)
         layout.addWidget(speak)
+        layout.addLayout(style_form)
         learn = QHBoxLayout()
         teach = button(t("voice_calibrate"))
         forget = button(t("voice_forget"))
@@ -430,6 +443,7 @@ class VoiceOptions(QDialog):
                 ("sensitivity", sensitivity.currentData()),
                 ("auto", str(int(auto.isChecked()))),
                 ("tts", str(int(speak.isChecked()))),
+                ("style", style.currentData()),
             ):
                 store.set_preference("voice_" + key, value)
             if on.isChecked():

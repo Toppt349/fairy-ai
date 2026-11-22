@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — a better Thai reading voice
+
+- Fairy now says numbers, dates, times and common English and tech words in Thai when it reads a reply aloud, instead of skipping them, pauses at sentence ends, and keeps the Thai voice loaded while it talks. A new "reading voice style" in Voice options has natural, Fairy (calm and measured) and bright. The Thai voice is also found in the older project's folder, `D:\FAIRY\assets\tts-th-female`.
+
 ## 2026-11-22 — Fairy looks at the screen by itself
 
 - Say "ตรงนี้แปลว่าอะไร", "error นี้แก้ยังไง" or "ดูหน้าจอหน่อย" and Fairy takes a picture of your screen and answers about it, with no key to press. A switch in Settings turns it off; an online model is asked about before the picture is sent; the picture is deleted after the answer.

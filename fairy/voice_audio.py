@@ -4,14 +4,28 @@ import asyncio
 import io
 import json
 import os
-import re
+import threading
 import wave
 from pathlib import Path
+
+from . import thai_speech
 
 RATE = 16000
 THAI_VOICE = "tranhuyluyen/piper-voices-thai"
 VOICE_REVISION = "3f78c561e47fc5692f369a2ff65ad2139a7e6c3d"
 VOICE_FILE = "th_TH-mms_female-medium.onnx"
+# The same voice, kept by the older project, is used when it is not in the Hugging Face cache.
+OLD_PROJECT_VOICE = Path(os.getenv("FAIRY_THAI_VOICE") or r"D:\FAIRY\assets\tts-th-female")
+# (noise, length, noise width) for the voice model; the third value is how much the pauses stretch.
+STYLES = {
+    "natural": (0.667, 1.0, 0.8),
+    "calm": (0.55, 1.08, 0.7),  # Fairy: steadier, a little slower, longer pauses
+    "bright": (0.7, 0.95, 0.85),
+}
+IDLE_SECONDS = 30  # The Thai voice is given back to memory this long after it last spoke
+VOICE_GAIN = (
+    1.3  # The model's output is quiet (peak about 0.5); this brings it near the chime's level
+)
 
 
 def inputs():
@@ -189,14 +203,21 @@ def transcript(model, pcm, partial=False):
 
 
 def voice_files(local=True):
+    """The Thai voice's model and settings files: the Hugging Face copy, else the older project's."""
     from huggingface_hub import hf_hub_download
 
-    return [
-        hf_hub_download(
-            THAI_VOICE, VOICE_FILE + ext, revision=VOICE_REVISION, local_files_only=local
-        )
-        for ext in ("", ".json")
-    ]
+    try:
+        return [
+            hf_hub_download(
+                THAI_VOICE, VOICE_FILE + ext, revision=VOICE_REVISION, local_files_only=local
+            )
+            for ext in ("", ".json")
+        ]
+    except Exception:
+        model, config = OLD_PROJECT_VOICE / "model.onnx", OLD_PROJECT_VOICE / "model.onnx.json"
+        if local and model.is_file() and config.is_file():
+            return [str(model), str(config)]
+        raise
 
 
 class ThaiSpeaker:
@@ -211,7 +232,7 @@ class ThaiSpeaker:
         self.session = ort.InferenceSession(path, options, providers=["CPUExecutionProvider"])
         self.mapping = json.loads(Path(config).read_text("utf-8"))["phoneme_id_map"]
 
-    def render(self, text):
+    def render(self, text, style="natural"):
         import numpy as np
 
         sequence = [0]
@@ -225,9 +246,51 @@ class ThaiSpeaker:
             {
                 "input": np.asarray([sequence], np.int64),
                 "input_lengths": np.asarray([len(sequence)], np.int64),
-                "scales": np.asarray([0.667, 1.0, 0.8], np.float32),
+                "scales": np.asarray(STYLES.get(style, STYLES["natural"]), np.float32),
             },
         )[0].reshape(-1)
+
+
+_speaker = None
+_idle = None
+_gate = threading.Lock()
+
+
+def thai_speaker():
+    """The Thai voice, loaded once and kept while Fairy keeps talking."""
+    global _speaker
+    with _gate:
+        if _idle is not None:
+            _idle.cancel()
+        if _speaker is None:
+            _speaker = ThaiSpeaker()
+        return _speaker
+
+
+def release_thai_speaker():
+    global _speaker
+    with _gate:
+        _speaker = None
+
+
+def release_soon(seconds=IDLE_SECONDS):
+    global _idle
+    with _gate:
+        if _idle is not None:
+            _idle.cancel()
+        _idle = threading.Timer(seconds, release_thai_speaker)
+        _idle.daemon = True
+        _idle.start()
+
+
+def thai_audio(text, style):
+    """(samples, rate) from the local Thai voice, or None when it is not installed."""
+    try:
+        speaker = thai_speaker()
+    except Exception:
+        return None
+    audio = speaker.render(text, style) * VOICE_GAIN
+    return audio.clip(-0.95, 0.95), 22050
 
 
 async def windows_audio(text, language):
@@ -253,31 +316,45 @@ async def windows_audio(text, language):
             ) / 32768, wav.getframerate()
 
 
-def speak(text, interrupted):
+def speak(text, interrupted, style="natural"):
+    """Read a reply aloud. Numbers and known English words are said in Thai first, and the text is
+    cut into short pieces so that stopping is quick, with a pause after each sentence."""
+    import numpy as np
     import sounddevice as sd
 
-    thai = None
-    # Render small groups so stop does not wait for a long reply to synthesize.
-    for token in re.findall(
-        r"[\u0e00-\u0e7f][\u0e00-\u0e7f ]{0,119}|[A-Za-z0-9][A-Za-z0-9 .,!?'-]{0,119}", text
-    ):
-        if interrupted.is_set():
-            return
-        language = "th" if re.match(r"[\u0e00-\u0e7f]", token) else "en"
-        audio = asyncio.run(windows_audio(token, language))
-        if audio is None and language == "th":
-            if thai is None:
-                thai = ThaiSpeaker()
-            audio = thai.render(token), 22050
-        if audio is None:
-            raise RuntimeError("voice unavailable")
-        samples, rate = audio
-        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as stream:
+    stretch = thai_speech.timing(style)
+    stream, rate_now = None, 0
+    try:
+        for piece, pause, language in thai_speech.pieces(thai_speech.prepare(text)):
+            if interrupted.is_set():
+                return
+            audio = thai_audio(piece, style) if language == "th" else None
+            if audio is None:
+                audio = asyncio.run(windows_audio(piece, language))
+            if audio is None:
+                if language == "en":
+                    continue  # No English voice here: skip the word rather than stop reading
+                raise RuntimeError("voice unavailable")
+            samples, rate = audio
+            if stream is None or rate != rate_now:
+                if stream is not None:
+                    stream.stop()
+                    stream.close()
+                stream = sd.OutputStream(samplerate=rate, channels=1, dtype="float32")
+                stream.start()
+                rate_now = rate
+            samples = np.concatenate(
+                [samples.astype(np.float32), np.zeros(int(rate * pause * stretch), np.float32)]
+            )
             for start in range(0, len(samples), rate // 20):
                 if interrupted.is_set():
                     stream.abort()
                     return
                 stream.write(samples[start : start + rate // 20])
+    finally:
+        if stream is not None:
+            stream.close()
+        release_soon()
 
 
 # Words speech models invent for silence or noise; a real request is never only one of these.
