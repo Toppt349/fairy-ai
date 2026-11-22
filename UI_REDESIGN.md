@@ -1,0 +1,79 @@
+# Redesigning Fairy's UI and Fairy Island: ground rules
+
+Read this before changing how the main window or Fairy Island looks or moves. It lists what must survive a redesign, how to
+see the result, and the problems already found. Keep it current: a redesign step that changes one of these rules updates
+this file in the same commit.
+
+## What must not be lost
+
+**Fairy Island behaviour** (each item has tests in `tests/test_desktop.py`; a redesign keeps them passing or changes them
+on purpose, saying so in the commit):
+
+- Opens on hover after a short delay, stays open while the pointer is within a small margin, reverses an in-flight
+  collapse when the pointer returns (`test_island_hover_edge_and_live_reversal`, `test_island_hit_region_focus_keyboard_and_persistence`).
+- Only the rounded outline takes clicks (the window mask); the main window keeps keyboard focus while the island opens on
+  hover; Escape collapses it; the switch hides it and is remembered.
+- Spring gestures: press squish, hover glow, header drag that springs home, reduced motion respected
+  (`test_island_press_squish_hover_glow_and_reduced_motion`, `test_island_header_drag_springs_home_without_submitting`).
+- Opens on the screen of the main window (`test_island_opens_on_the_main_window_screen`).
+- Compact thinking indicator; live steps, progress and the stop key during screen control; a step that needs the user
+  stays open until they look (`test_island_shows_live_steps_progress_and_the_stop_key_during_screen_control`,
+  `test_island_keeps_a_step_that_needs_the_user_open_until_they_look`); the stop bubble only when real work runs.
+- The latest reply preview fits the card and keeps code readable (`test_island_finished_reply_fits_and_preserves_code`);
+  copy button.
+- Voice: standby and busy animation, the listening countdown (60 s with continuous talk), the level bars and the wake
+  pulse, voice editing and the microphone control (`test_island_voice_*`, `test_island_shows_the_microphone_wait_level_and_a_wake_pulse`).
+- Quick actions change the real settings (`test_island_quick_actions_change_real_settings`).
+- The soft reply chime and the wake sound (`tests/test_sounds.py`), both silent when switched off.
+
+**The eye**: the original layered Fairy eye artwork, its gaze following the pointer, blinking and its reactions to
+outcomes, with reduced motion respected (`test_eye_reacts_to_outcomes_and_respects_reduced_motion`, `tests/test_mascot.py`).
+Restyling around it is fine; replacing the artwork is not.
+
+**Privacy signals** (never weaker after a redesign):
+
+- The camera's visible indicator whenever it is live (the small camera beside the island and the page's status), and the
+  × that closes it at once. No camera picture is shown anywhere without the camera being live and allowed.
+- The listening state is always visible while the microphone takes requests without the name.
+- Screen control shows that it is acting and how to stop it.
+
+**Language and data**: Thai first, every visible string through `fairy/strings.py` or the existing Thai text; the user's
+settings, conversations, memories and keys are never touched by design work.
+
+**Settings and controls**: one section at a time in Settings, the rounded drop-down (`widgets.Select`), the wheel guard
+(the scroll wheel never changes a control by accident: `tests/test_wheel_guard.py`), the window fitting the screen
+(`tests/test_layout_fit.py`).
+
+## How to see the result
+
+`tools/ui_snapshots.py` draws Fairy's own windows (never the desktop or other apps) on the offscreen platform with a
+made-up profile, and saves pictures of the home, chat and Vision pages at 1366x768 and 1920x1080, and of the island
+idle, open, thinking and with a reply, in both themes:
+
+    .venv/Scripts/python.exe tools/ui_snapshots.py
+    .venv/Scripts/python.exe tools/ui_snapshots.py --scale 1.5
+
+Pictures go to `%LOCALAPPDATA%/Fairy AI/UI review/<date-time>/`. Take them before and after each step and compare.
+Animations cannot be judged from still pictures: the user looks at the running app for those.
+
+Acceptance that only the user can do: mixed-DPI monitors, full-screen apps, Narrator, the chime's volume on their
+speakers and headset, and whether it looks good.
+
+## Problems the snapshots already show (2026-11-24)
+
+- Vision page at 1366x768 with 150 % scale: the settings card runs past the right edge and is cut off, it overlaps the
+  preview card, and the “ถ่ายภาพ…” button is clipped. The page needs a layout that stacks at narrow widths.
+- Sidebar at 1366x768 (100 % and 150 %): the conversation list at the bottom is squeezed to a sliver behind the
+  “Fairy Island” and Settings buttons, and at 150 % the last menu items are cut.
+- Island reply card: the preview starts scrolled into the list, so the first line of the reply is hidden in the picture.
+
+## How to work
+
+1. One piece at a time (the island, then one page), never the whole window in one change.
+2. After each piece: `ruff format`, `ruff check`, the island and layout tests (`tests.test_desktop`, `tests.test_layout_fit`,
+   `tests.test_wheel_guard`, `tests.test_mascot`, `tests.test_sounds`, and `tests.test_vision` / `tests.test_camera` when
+   the Vision page changes), then the snapshots.
+3. Animations: keep the existing timers that stop when settled; nothing animates while idle and hidden; reduced motion
+   turns movement off. The PC is a Ryzen 7 4800H with a 4 GB RTX 3050 Laptop and 15 GB of RAM; measure before adding
+   continuous effects (blur, particles), which are the first to drop frames.
+4. Record what changed and what was checked in `PROJECT_STATE.md` and `CHANGELOG.md`, and commit locally.

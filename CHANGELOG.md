@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-11-24 — Ready for the UI redesign
+
+- `UI_REDESIGN.md`: what a redesign of the main window and Fairy Island must keep (each island behaviour with the test
+  that protects it, the original eye, the privacy signals, Thai text, the settings controls), how to see the result, the
+  layout problems already found, and how to work step by step.
+- `tools/ui_snapshots.py`: pictures of Fairy's own windows only (offscreen, made-up data, never the desktop or the user's
+  data): home, chat and Vision pages at 1366x768 and 1920x1080, the island idle, open, thinking and with a reply, both
+  themes, any scale (`--scale 1.5`).
+- The island hover test (`test_island_hit_region_focus_keyboard_and_persistence`) failed because Qt's offscreen test
+  platform moves the pointer without sending enter and leave events; the test now delivers them as Windows does. The
+  island itself was fine (it opens when it gets the enter event). The whole `tests.test_desktop` suite now passes.
+
 ## 2026-11-24 — Fairy Vision phase 5: one router, and voice words that end the talk
 
 - `fairy/routing.py` is now the one place that says where a message goes (camera, coding, teaching a word, memory, decks, translating the screen, reading the screen, commands for the PC, web research, or plain chat), with one explicit order and a Thai explanation of why (`Route.explain`), and it lists the other tools whose checks matched too. `window.send` asks it first and keeps the result in `last_route`. Conflicts found by its test table and fixed: “ถ่ายรูปหน้าจอ” / “ถ่ายหน้าจอ” / “แคปจอ” are screenshot commands (were plain chat or doubtful); a doubtful “do something on the PC” guess gives way to a web search when the words ask for facts (“ค้นหาราคาทองวันนี้”); a slip in the verb of a camera request (“เปดกล้อง”) is still a camera request, typed or spoken.

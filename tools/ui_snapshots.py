@@ -1,0 +1,133 @@
+"""Pictures of Fairy's own windows for design review: the main window and Fairy Island, in a few states.
+
+Only Fairy's widgets are drawn (``QWidget.grab``), on Qt's offscreen platform, so nothing appears on the desktop and no
+other window of the user's is ever captured. The data is a temporary, made-up profile: the user's real settings,
+conversations and keys are never opened.
+
+Usage (one run per scale, because Qt reads the scale when it starts):
+
+    python tools/ui_snapshots.py                       # 100 %, both themes, 1366x768 and 1920x1080
+    python tools/ui_snapshots.py --scale 1.5
+    python tools/ui_snapshots.py --out D:/somewhere --themes dark
+
+The pictures go to %LOCALAPPDATA%/Fairy AI/UI review/<date-time>/ unless --out says otherwise, with a list of what was
+captured in index.txt.
+"""
+
+import argparse
+import os
+import sys
+import tempfile
+import time
+from datetime import datetime
+from pathlib import Path
+
+SIZES = ((1366, 768), (1920, 1080))
+REPLY = (
+    "พักสายตาง่าย ๆ สามข้อค่ะ\n\n"
+    "1. ทุก 20 นาที มองไกล 20 ฟุตนาน 20 วินาที\n"
+    "2. กะพริบตาบ่อย ๆ\n"
+    "3. ปรับแสงจอให้ใกล้กับแสงในห้อง"
+)
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--scale", type=float, default=1.0, help="Screen scale, e.g. 1.0 or 1.5")
+    parser.add_argument("--themes", default="dark,light", help="Comma-separated: dark, light")
+    parser.add_argument("--out", default="", help="Folder for the pictures")
+    return parser.parse_args()
+
+
+def settle(app, seconds=0.4):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+
+
+def main() -> int:
+    options = arguments()
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    os.environ["QT_SCALE_FACTOR"] = f"{options.scale:g}"
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+    from PySide6.QtWidgets import QApplication
+
+    from fairy.core import Profile, Provider
+    from fairy.credentials import Credentials
+    from fairy.storage import Storage
+    from fairy.window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    app.setStyle("Fusion")
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    base = Path(os.environ.get("LOCALAPPDATA", tempfile.gettempdir())) / "Fairy AI" / "UI review"
+    out = Path(options.out) if options.out else base / stamp
+    out.mkdir(parents=True, exist_ok=True)
+    taken: list[str] = []
+
+    def save(widget, name):
+        settle(app)
+        picture = widget.grab()
+        path = out / f"{name}-{options.scale:g}x.png"
+        if picture.isNull() or not picture.save(str(path)):
+            print("could not capture", name, file=sys.stderr)
+            return
+        taken.append(f"{path.name}  {picture.width()}x{picture.height()} px")
+
+    for theme in [t.strip() for t in options.themes.split(",") if t.strip()]:
+        with tempfile.TemporaryDirectory() as folder:
+            store = Storage(Path(folder) / "review.sqlite3")
+            store.save_settings(
+                Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "review-model"),
+                "th",
+                theme,
+            )
+            for name, value in {
+                "reply_sound": "0",
+                "wake_sound": "0",
+                "music_island": "0",
+                "camera_permission": "never",  # A picture of the page, never of the camera
+            }.items():
+                store.set_preference(name, value)
+            window = MainWindow(store, Credentials(f"FairyAI-Review-{stamp}"))
+            window.motion_enabled = False
+            window.show()
+            island = window.island
+            for width, height in SIZES:
+                tag = f"{theme}-{width}x{height}"
+                window.resize(round(width / options.scale), round(height / options.scale))
+                window.switch_page(0)
+                save(window, f"main-home-{tag}")
+                conversation, response = store.begin_turn(None, "แนะนำวิธีพักสายตาหน่อย")
+                store.finish_turn(response, REPLY, "complete")
+                window.conversation = conversation
+                window.render_chat()
+                window.switch_page(1)
+                save(window, f"main-chat-{tag}")
+                if "vision" in window.nav:
+                    window.nav["vision"].click()
+                    save(window, f"main-vision-{tag}")
+            island.expand(False)
+            save(island, f"island-idle-{theme}")
+            island.expand(True)
+            save(island, f"island-open-{theme}")
+            island.set_state("waiting")
+            save(island, f"island-thinking-{theme}")
+            island.set_state("idle")
+            island.append_reply(REPLY)
+            save(island, f"island-reply-{theme}")
+            window.close()
+            store.close()
+    (out / "index.txt").write_text(
+        f"Fairy UI review {stamp}, scale {options.scale:g}\n" + "\n".join(taken) + "\n",
+        encoding="utf-8",
+    )
+    print(out)
+    print("\n".join(taken))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

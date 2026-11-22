@@ -2,6 +2,17 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Preparation for the UI redesign (2026-11-24, Claude Code)
+
+- Added `UI_REDESIGN.md` and `tools/ui_snapshots.py` (see CHANGELOG). Ran the snapshot tool at 100 % (both themes) and
+  150 % (dark): 20 and 10 pictures, Thai text renders. They show three real layout problems listed in `UI_REDESIGN.md`
+  (the Vision page overflows at 1366x768 150 %, the sidebar's conversation list is squeezed at 1366x768, the island's
+  reply preview starts scrolled). These were not fixed: they are inputs for the redesign.
+- Fixed the long-failing island hover test (an offscreen-platform limit, not an app bug: verified by calling the
+  island's hover handler directly, which opens it to 384 px).
+- Next exact acceptance task: the redesign's first piece, Fairy Island, following `UI_REDESIGN.md`, with snapshots
+  before and after and the user's own look at the animations.
+
 ## Vision phase 5: one router and voice commands (2026-11-24, Claude Code)
 
 - Code: `fairy/routing.py` (`route`, `candidates`, `Context`, `Route`, `voice_command`, `camera_intent` with slip repair), `window.send` (asks the router, `routing_context`, `last_route`), `voice_ui` (`end_talk`), `desktop_control.SCREENSHOT_COMMAND`. Verified: `tests/test_routing.py` (about 15 tests: a table of sentences and where each goes, camera over PC command, facts over a doubtful control guess, clear command over web, camera waits for the camera to be open, follow-ups after a screen job, forced or attached messages, screen control off, offline, slips, explanations, end-of-talk words and the look-alikes that must not end it) and a window test of the voice words. The router changes only the camera branch of `window.send` and records its answer; the other branches of `send` still run in their old order, because that order was checked against the router's and found to agree (the router's table is the specification of it, but it is not yet what drives them). Not done: moving every branch of `send` to be driven by the router; speaking commands that need hearing while Fairy talks (“หยุดพูด” is recognised as a stop command but nothing acts on it: only “end” does, and while Fairy speaks only its name is listened for).

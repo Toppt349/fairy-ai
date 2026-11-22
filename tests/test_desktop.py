@@ -216,11 +216,16 @@ class DesktopTests(unittest.TestCase):
         window.activateWindow()
         window.input.setFocus()
         until(window.input.hasFocus)
+        # The offscreen test platform moves the pointer but does not send enter and leave events,
+        # so they are delivered here the way Windows delivers them.
         QTest.mouseMove(island, island.rect().center())
+        inside = island.rect().center()
+        QApplication.sendEvent(island, QEnterEvent(inside, inside, island.mapToGlobal(inside)))
         until(lambda: island.width() == 384)
         self.assertFalse(island.mask().contains(island.rect().topLeft()))
         self.assertTrue(window.input.hasFocus())
         QTest.mouseMove(window.input, window.input.rect().center())
+        QApplication.sendEvent(island, QEvent(QEvent.Type.Leave))
         until(lambda: island.width() == 208)
         window.focus_island()
         until(lambda: island.entry.hasFocus())
