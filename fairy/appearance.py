@@ -148,10 +148,9 @@ def stylesheet(p: Palette) -> str:
         QWidget#islandFileBar {{ background: transparent; }}
         QPushButton[qbtn="true"] {{ border: 1px solid transparent; background: transparent; border-radius: 14px;
             padding: 0px; min-height: 0px; color: {p.accent}; font-size: 12px; font-weight: 700; }}
-        QPushButton[qbtn="true"]:hover {{ background: {rgba(p.accent, 0.14)}; border-color: transparent; }}
-        QPushButton[qbtn="true"]:checked {{ color: {p.accent}; background: {rgba(p.accent, 0.20)}; border-color: transparent; }}
-        QPushButton[qbtn="true"]:pressed {{ background: {rgba(p.accent, 0.26)}; border-color: transparent; }}
-        QPushButton[qbtn="true"]:disabled {{ background: transparent; border-color: transparent; }}
+        QPushButton[qbtn="true"]:hover {{ background: {rgba(p.accent, 0.14)}; }}
+        QPushButton[qbtn="true"]:checked {{ background: {rgba(p.accent, 0.18)}; border-color: {rgba(p.accent, 0.55)}; }}
+        QPushButton[qbtn="true"]:disabled {{ background: transparent; }}
         QPushButton[qbtn="true"]:focus {{ border: 1px solid {p.accent}; }}
         QPushButton[answer="true"] {{ text-align: left; padding: 3px 12px; border-radius: 10px; font-size: 13px; }}
         QPushButton#islandModelLink {{ background: transparent; border: 0; padding: 0px; min-height: 0px; }}
@@ -241,6 +240,7 @@ def stylesheet(p: Palette) -> str:
         QPushButton#islandHeader[centered="true"] {{ text-align: center; padding: 0px 46px 0px 46px; }}
         QLabel#islandModel {{ font-size: 12px; color: {p.muted}; }}
         QPushButton#islandMic {{ border-radius: 16px; padding: 0px; min-height: 0px; }}
+        QPushButton#islandHeader:focus, QPushButton#islandHeader:hover, QPushButton#islandHeader:pressed {{ border-color: transparent; }}
         QPushButton#islandBud {{ border-radius: 13px; padding: 0px; min-height: 0px;
             background: transparent; border: 1px solid transparent; }}
         QPushButton#islandBud:hover {{ background: {p.hover}; }}

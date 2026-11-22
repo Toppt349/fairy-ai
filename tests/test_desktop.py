@@ -1730,13 +1730,12 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(
                 item.focusPolicy(), Qt.FocusPolicy.TabFocus, item.objectName() or item.text()
             )
-        # The on/off state, hover and press of the header icons are fills, never an outline.
+        # The header text ("พร้อมสนทนา") must never get a frame over it, however it got the focus.
         for palette in (DARK, LIGHT):
             rules = stylesheet(palette)
-            for state in ("checked", "hover", "pressed"):
-                start = rules.index(f'QPushButton[qbtn="true"]:{state}')
-                end = rules.index("}", start)
-                self.assertIn("border-color: transparent", rules[start:end])
+            for state in ("focus", "hover", "pressed"):
+                start = rules.index(f"QPushButton#islandHeader:{state}")
+                self.assertIn("border-color: transparent", rules[start : rules.index("}", start)])
 
     def chat_model(self):
         self.store.save_settings(
