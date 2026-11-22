@@ -290,7 +290,7 @@ def stat_pairs(raw) -> tuple[tuple[str, str], ...]:
     for item in raw if isinstance(raw, list) else ():
         if isinstance(item, dict):
             value, label = (
-                text_of(item.get("value"), 14),
+                text_of(item.get("value"), 22),
                 text_of(item.get("label") or item.get("text"), 46),
             )
             if value and label:

@@ -101,6 +101,7 @@ PLAN_SYSTEM = """You design presentations. Reply with JSON only, no other text.
 {"title":"short deck title","subtitle":"one line","slides":[{"layout":"bullets","title":"slide title","goal":"what this slide must tell, one sentence","needs":"none"}]}
 layout is one of: bullets, two_column, compare, stats, chart, table, steps, section.
 - Do not include the first (title) slide or the closing slide; they are added for you.
+- Use at most one section slide, never as the last slide. Never repeat a title. Every slide must be about the topic itself.
 - Make the slides tell one story from the opening idea to a clear conclusion; every slide has one idea.
 - Mix layouts so the deck is not a wall of bullets: use stats for key numbers, chart for a trend or share, steps for a process, compare or two_column for two sides, table for a comparison grid, section to open a new part.
 - needs is "chart", "table", "stats" or "none": use chart/stats/table only when the evidence contains real numbers for it.
@@ -229,6 +230,63 @@ def verified(slide: Slide, known: str) -> Slide | None:
     return None
 
 
+def tidy_plan(items: list[dict], middle: int, datasets) -> list[dict]:
+    """The outline made sound: no repeated titles, no section at the end, one section at most, a chart when there is data."""
+    seen, kept, sections = set(), [], 0
+    for item in items:
+        title = str(item.get("title", "")).strip().casefold()
+        if not title or title in seen:
+            continue
+        seen.add(title)
+        if str(item.get("layout", "")).lower() == "section":
+            sections += 1
+            if sections > 1:
+                continue
+        kept.append(item)
+    while kept and str(kept[-1].get("layout", "")).lower() == "section":
+        kept.pop()
+    if datasets and not any(str(i.get("layout", "")).lower() == "chart" for i in kept):
+        chart = {
+            "layout": "chart",
+            "title": datasets[0].title,
+            "goal": f"Show {datasets[0].title} over the years",
+        }
+        kept.insert(min(1, len(kept)), chart)
+    while len(kept) > middle:
+        drop = next(
+            (i for i in reversed(kept) if str(i.get("layout", "")).lower() not in {"chart"}),
+            kept[-1],
+        )
+        kept.remove(drop)
+    return kept
+
+
+def thin_reason(slide: Slide) -> str:
+    """Why a slide is too thin to be worth showing (a hint for asking again), or ""."""
+    if slide.layout == "bullets" and len(slide.bullets) < 3:
+        return "Write 3 to 5 bullets, each a full short point."
+    if slide.layout in {"two_column", "compare"} and any(len(c.bullets) < 2 for c in slide.columns):
+        return "Write 2 to 4 bullets in each column."
+    if slide.layout == "stats" and len(slide.stats) < 2:
+        return "Give 2 to 4 stats, each with a value found in the evidence."
+    if slide.layout == "steps" and len(slide.steps) < 3:
+        return "Give 3 to 5 steps."
+    if slide.layout == "table" and slide.table and len(slide.table.rows) < 2:
+        return "Give at least 3 rows, using only numbers from the evidence."
+    return ""
+
+
+def demote(slide: Slide) -> Slide:
+    """A table with one row is not a table: its content as bullets."""
+    if slide.layout == "table" and slide.table and slide.table.rows:
+        lines = tuple(
+            "; ".join(f"{c}: {v}" for c, v in zip(slide.table.columns, row, strict=False) if v)
+            for row in slide.table.rows
+        )
+        return replace(slide, layout="bullets", bullets=lines, table=None)
+    return slide
+
+
 # -- the run -----------------------------------------------------------------------------------------------
 
 
@@ -301,7 +359,7 @@ async def make_deck(
     )
     if not items:
         return None
-    items = [i for i in items if isinstance(i, dict)][: middle + 2]
+    items = tidy_plan([i for i in items if isinstance(i, dict)], middle, evidence.datasets)
     title = str(plan.get("title") or brief.topic)[:80] if isinstance(plan, dict) else brief.topic
     subtitle = str(plan.get("subtitle") or "")[:110] if isinstance(plan, dict) else ""
 
@@ -350,6 +408,23 @@ async def make_deck(
             slide = clean_slide(raw)
         else:
             slide = None
+        if slide is not None and (
+            why := thin_reason(slide)
+        ):  # One more try, saying what was missing
+            again = await ask_json(
+                provider,
+                SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
+                f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}\n\nYour first attempt was too thin. {why}",
+            )
+            if isinstance(again, dict):
+                again["layout"] = layout
+                again.setdefault("title", item.get("title") or "")
+                if dataset is not None:
+                    again["chart"] = raw.get("chart")
+                better = clean_slide(again)
+                if better is not None and len(thin_reason(better)) <= len(why):
+                    slide = better if not thin_reason(better) else slide
+            slide = demote(slide)
         if slide is None:
             slide = clean_slide(
                 {

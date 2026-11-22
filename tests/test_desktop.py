@@ -2895,7 +2895,9 @@ class DesktopTests(unittest.TestCase):
         self.assertNotIn("ยังไม่ได้ระบุแนว", reply)  # The user named a style
         self.assertIn(f"fairy-deck:open:{deck_id}", reply)
         self.assertTrue(deck_store.pptx_path(deck_id).is_file())
-        self.assertEqual(sum(1 for system, _ in calls if "ONE slide" in system), 2)
+        self.assertEqual(
+            sum(1 for system, _ in calls if "ONE slide" in system), 4
+        )  # Two slides, each asked for again because it was thin
         view = [v for v in window.findChildren(RenderedMessage) if v.drawings][-1]
         self.assertIn("งานนำเสนอ", view.drawings[0])  # The picture of all slides is in the chat
         self.assertEqual(window.last_deck_id(), deck_id)

@@ -6,6 +6,7 @@ Text sizes are chosen here by measuring the text, so nothing is left to overflow
 """
 
 from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QFont, QFontMetricsF
@@ -221,6 +222,7 @@ def lay_title(slide, deck, theme, number):
 
 
 def lay_section(slide, deck, theme, number):
+    count = 1 + sum(1 for earlier in deck.slides[: number - 1] if earlier.layout == "section")
     scene = Scene((theme.background2, theme.background))
     decorate(scene, theme, True)
     scene.items.append(
@@ -229,7 +231,7 @@ def lay_section(slide, deck, theme, number):
             150,
             400,
             260,
-            (Para(f"{number - 1:02d}", 190, theme.accent, bold=True),),
+            (Para(f"{count:02d}", 190, theme.accent, bold=True),),
             anchor="middle",
         )
     )
@@ -534,7 +536,7 @@ def lay_sources(slide, deck, theme, number):
                 y + h,
                 WIDTH - 2 * MARGIN - 24,
                 24,
-                (Para(url[:110], 13, theme.accent),),
+                (Para(unquote(url)[:100], 13, theme.accent),),
             )
         )
         y += h + 34

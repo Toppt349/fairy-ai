@@ -923,7 +923,9 @@ class AgentTests(QtCase):
         self.assertEqual(
             chart.chart.series[0][1], list(DATASET.values)
         )  # The real data, not the model's numbers
-        self.assertFalse(any("โมเดลเขียนไม่ได้" in n for n in result.notes))  # Only words were asked of the model
+        self.assertFalse(
+            any("โมเดลเขียนไม่ได้" in n for n in result.notes)
+        )  # Only words were asked of the model
         self.assertEqual(made.slides[3].layout, "bullets")  # The invented number was cut
         self.assertNotIn("999", json.dumps(deck_model.to_json(made), ensure_ascii=False))
         self.assertTrue(any("ตัวเลขไม่ตรงกับข้อมูล" in n for n in result.notes))
@@ -936,12 +938,98 @@ class AgentTests(QtCase):
         self.assertEqual({a[0] for a in steps}, {"deck_research", "deck_plan", "deck_write"})
         self.assertIn(("deck_write", "2/4"), steps)
         slide_requests = [u for s, u in model.asked if s and "ONE slide" in s]
-        self.assertEqual(len(slide_requests), 4)
+        self.assertEqual(len(slide_requests), 6)  # Four slides, and two thin ones asked for again
         self.assertIn(
             "ประเทศไทยมีประชากรประมาณ 66 ล้านคน", slide_requests[0]
         )  # The evidence reaches the slide's request
-        self.assertIn("real data", slide_requests[1])
+        self.assertTrue(any("real data" in r for r in slide_requests))
         self.assertTrue(result.searched)
+
+    def test_a_thin_slide_is_asked_for_again_with_what_was_missing_and_the_better_one_is_used(self):
+        class Better(FakeModel):
+            async def stream(self, messages, *, system=None):
+                user = messages[-1].content
+                if system and "ONE slide" in system and "too thin" in user:
+                    self.asked.append((system, user))
+                    yield json.dumps(
+                        {"title": "ภาพรวม", "bullets": ["หนึ่ง", "สอง", "สาม", "สี่"]},
+                        ensure_ascii=False,
+                    )
+                    return
+                async for piece in super().stream(messages, system=system):
+                    yield piece
+
+        plan = {
+            "title": "ก",
+            "slides": [
+                {"layout": "bullets", "title": "ภาพรวม", "goal": "ภาพรวม"},
+                {"layout": "bullets", "title": "ต่อไป", "goal": "ต่อไป"},
+            ],
+        }
+        model = Better(
+            plan,
+            {
+                1: {"title": "ภาพรวม", "bullets": ["แค่ข้อเดียว"]},
+                2: {"title": "ต่อไป", "bullets": ["ก", "ข", "ค"]},
+            },
+        )
+        result, _ = self.make(model, Evidence([WIKI]))
+        first = next(s for s in result.deck.slides if s.title == "ภาพรวม")
+        self.assertEqual(len(first.bullets), 4)
+        retry = [u for _, u in model.asked if "too thin" in u]
+        self.assertEqual(len(retry), 1)
+        self.assertIn("Write 3 to 5 bullets", retry[0])
+
+    def test_a_table_that_stays_a_single_row_becomes_words(self):
+        table = {"columns": ["ปี", "ประชากร"], "rows": [["2566", "66 ล้าน"]]}
+        plan = {"title": "ก", "slides": [{"layout": "table", "title": "สถิติ", "goal": "สถิติ"}]}
+        result, _ = self.make(
+            FakeModel(plan, {1: {"title": "สถิติ", "table": table}}),
+            Evidence([WIKI]),
+            user_text="66 ล้าน 2566",
+        )
+        slide = next(s for s in result.deck.slides if s.title == "สถิติ")
+        self.assertEqual(slide.layout, "bullets")
+        self.assertIn("ปี: 2566; ประชากร: 66 ล้าน", slide.bullets[0])
+
+    def test_the_outline_is_made_sound_and_a_chart_is_added_when_there_is_data(self):
+        raw = [
+            {"layout": "section", "title": "เริ่ม"},
+            {"layout": "bullets", "title": "ก"},
+            {"layout": "bullets", "title": "ก"},  # A repeat
+            {"layout": "section", "title": "ส่วนสอง"},  # A second section
+            {"layout": "steps", "title": "ข"},
+            {"layout": "bullets", "title": "ค"},
+            {"layout": "section", "title": "จบส่วน"},  # A section last
+        ]
+        tidy = deck_agent.tidy_plan(raw, 6, [DATASET])
+        titles = [i["title"] for i in tidy]
+        self.assertEqual(titles.count("ก"), 1)
+        self.assertEqual([i["layout"] for i in tidy].count("section"), 1)
+        self.assertNotEqual(tidy[-1]["layout"], "section")
+        self.assertEqual(tidy[1]["layout"], "chart")  # Right after the first slide
+        self.assertEqual(tidy[1]["title"], DATASET.title)
+        self.assertEqual(len(deck_agent.tidy_plan(raw * 3, 4, [])), 4)
+
+    def test_sections_are_numbered_one_two_three_not_by_their_place(self):
+        slides = [
+            Slide("title", title="ก"),
+            Slide("section", title="หนึ่ง"),
+            Slide("bullets", title="ข", bullets=("ค",)),
+            Slide("bullets", title="ง", bullets=("จ",)),
+            Slide("section", title="สอง"),
+            Slide("closing", title="จบ"),
+        ]
+        scenes = deck_layout.scenes_for(Deck("ก", "clean", "th", tuple(slides)))
+        numbers = [
+            p.text
+            for scene in (scenes[1], scenes[4])
+            for i in scene.items
+            if isinstance(i, deck_layout.Text)
+            for p in i.paras
+            if p.size == 190
+        ]
+        self.assertEqual(numbers, ["01", "02"])
 
     def test_without_the_web_the_deck_says_so_and_numbers_cannot_be_trusted(self):
         slides = {

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — presentations tried with a real model
+
+- A full 8-slide deck on Thai population took about 1.5 minutes with the local model and came out with a real chart from World Bank data, numbers matching the statistics office page, and a sources slide. The outline is now tidied, thin slides are asked for again, and sections are numbered properly.
+
 ## 2026-11-22 — PowerPoint presentations
 
 - Say "ทำสไลด์เรื่อง … 8 หน้า สไตล์ทางการ" and Fairy researches the topic (if web search is on) from sources that allow it (Wikipedia, free-licensed Wikimedia pictures, World Bank data, OpenAlex, public pages), plans the story, writes each slide, designs it in one of 7 themes and 12 layouts, and gives you a real .pptx with editable text, charts and tables, speaker notes and a sources slide. A picture of all the slides appears in the chat. Ask for changes afterwards ("เปลี่ยนธีมเป็นมืด", "เพิ่มสไลด์สรุป"). Numbers that the research does not contain are removed, not guessed. Needs `pip install -e .[deck]`.

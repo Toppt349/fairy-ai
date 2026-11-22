@@ -2,6 +2,16 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## First real-model presentation, and what it changed (2026-11-22, Claude Code)
+
+LM Studio was off; the local server was started with `lms server start` (still running; nothing was loaded, `gemma-3-4b-it` loaded on the first request). "ทำสไลด์เรื่องประชากรของประเทศไทย 8 หน้า สไตล์ทางการ" went through the real pipeline (real Wikipedia, real web research, real World Bank data, real model) three times.
+
+- **Speed:** 65 to 90 seconds for 8 slides with `gemma-3-4b-it` (about 8 to 12 model calls).
+- **First run (before changes):** the layout looked clean but the content was weak: slides with one bullet, a steps slide about how to calculate density (an off-topic Wikipedia hit), a one-row table, a second section slide numbered "06", and **no chart although World Bank data had been found** (the model's outline had not asked for one).
+- **Fixes:** the outline is now tidied in code (`tidy_plan`: no repeated titles, at most one section and never last, a chart added after the first slide whenever real data exists, length kept); a slide that is too thin (fewer than 3 bullets, a column with fewer than 2, fewer than 2 stats or 3 steps, a one-row table) is asked for once more with what was missing, and a table that stays one row becomes words; sections are numbered 01, 02... by order; stat values may be longer; source addresses are shown readable; line charts show value labels only for 7 points or fewer.
+- **Result:** 8 slides, a real line chart of the World Bank population series, four stat cards with numbers that match the National Statistical Office page that was read (70.3 million, 34.1 and 36.2 million by sex, 136 per sq.km), full bullet slides, no notes about removed numbers, a sources slide listing six sources with licences. Contact sheet looked at in the corporate theme. A sample file is in the project folder: `ตัวอย่าง-ประชากรไทย.pptx` (not committed).
+- **Still weak:** the model's wording is plain; no photo was found for this topic (Commons has none under a free licence for the chosen articles); the section slide in the middle adds little; facts are only as good as the pages found (it quoted the NSO page correctly). **Nobody has opened the file in PowerPoint yet.**
+
 ## PowerPoint presentations made by Fairy (2026-11-22, Claude Code)
 
 The user asked Fairy to make PowerPoint presentations: designed nicely, laid out well, in any style the user names, researched from sources that really allow it and matching the topic, with a question back when it does not know. Permission to install `python-pptx` was taken from "ทำให้หน่อย" after it was asked about.

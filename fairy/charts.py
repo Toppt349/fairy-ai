@@ -423,7 +423,7 @@ def draw_cartesian(chart, colors, width, ratio) -> QImage:
     zero = y_of(0) if low <= 0 <= high else plot.bottom()
     count = len(chart.series)
     bar_room = band * 0.72 / count
-    show_values = bar_room >= 30 if chart.kind == "bar" else n * count <= 10
+    show_values = bar_room >= 30 if chart.kind == "bar" else n * count <= 7
     for s, (_, vs) in enumerate(chart.series):
         color = QColor(palette[s % len(palette)])
         if chart.kind == "bar":
