@@ -133,7 +133,9 @@ class ChatWorker(RequestWorker):
         files=None,
         local_reply=None,
         recent=(),
+        can_ask=True,
     ) -> None:
+        self.can_ask = can_ask
         self.files = files
         self.local_reply = local_reply  # Text to show as is, with no model involved
         self.recap = tolerant.recap(recent)  # The last few turns, for "that one" and "again"
@@ -188,6 +190,7 @@ class ChatWorker(RequestWorker):
                         cursor=self.cursor_event.emit if self.pointer else None,
                         progress=self.progress.emit,
                         background=self.recap,
+                        can_ask=self.can_ask,
                     )
                 else:
                     key, value = await execute(

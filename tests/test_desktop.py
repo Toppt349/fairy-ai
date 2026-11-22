@@ -13,7 +13,7 @@ from uuid import uuid4
 from PySide6.QtCore import QEvent, QPoint, Qt
 from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QListWidget, QTextBrowser, QWidget
+from PySide6.QtWidgets import QApplication, QListWidget, QPushButton, QTextBrowser, QWidget
 
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
@@ -1547,6 +1547,109 @@ class DesktopTests(unittest.TestCase):
             recent, (("user", "คุยเรื่อง Spotify หน่อย"), ("assistant", "Spotify เป็นแอปฟังเพลงค่ะ"))
         )
         window.worker = None
+
+    def test_a_question_shows_buttons_in_the_chat_and_the_island_and_an_answer_carries_on(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        asked = []
+
+        async def reply(provider, messages, *, system=None):
+            asked.append(messages[-1].content)
+            if len(asked) == 1:
+                yield "ASK: คุณหมายถึงไฟล์ไหน?\n- รายงาน2025.docx\n- รายงานร่าง.docx"
+            elif len(asked) == 2:
+                yield "ASK: ขอถามอีกข้อ\n- ใช่\n- ไม่"  # Right after an answer: only text
+            else:
+                yield "ได้ค่ะ"
+
+        window.input.setPlainText("เปิดรายงานให้หน่อย")
+        with patch.object(ChatProvider, "stream", reply):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+            # The stored reply keeps the ASK lines; the chat shows the question with buttons.
+            self.assertTrue(self.store.messages(window.conversation)[-1].content.startswith("ASK:"))
+            bars = [
+                b for b in window.findChildren(QWidget) if b.property("askBar") and b.isVisible()
+            ]
+            self.assertEqual(len(bars), 1)
+            chips = [b.text() for b in bars[0].findChildren(QPushButton) if b.text()]
+            self.assertEqual(chips, ["รายงาน2025.docx", "รายงานร่าง.docx"])
+            shown = [plain(w.toPlainText()) for w in window.findChildren(QTextBrowser)]
+            self.assertIn("คุณหมายถึงไฟล์ไหน?", shown)
+            self.assertFalse(any("ASK:" in text for text in shown))
+            # The island pops out with the question and the same answers.
+            island = window.island
+            self.assertEqual(island.question.text, "คุณหมายถึงไฟล์ไหน?")
+            self.assertEqual(island.attention, "ask")
+            self.assertTrue(island.ask_bar.isVisibleTo(island))
+            self.assertEqual(
+                [b.toolTip() for b in island.ask_bar.findChildren(QPushButton) if b.toolTip()],
+                ["รายงาน2025.docx", "รายงานร่าง.docx"],
+            )
+            self.assertEqual(island.summary.text(), window.t("island_attention_ask"))
+            self.assertEqual(island.ask_open.target, 1.0)
+            # Pressing a button sends that text as the answer; the buttons go away.
+            bars[0].findChildren(QPushButton)[0].click()
+            until(lambda: window.worker is None)
+        self.assertEqual(asked[1], "รายงาน2025.docx")
+        self.assertFalse(
+            any(b.property("askBar") and b.isVisible() for b in window.findChildren(QWidget))
+        )
+        self.assertIsNone(window.island.question)
+        self.assertEqual(window.island.ask_open.target, 0.0)
+        # A question straight after an answer is shown as plain text, with no buttons.
+        self.assertTrue(self.store.messages(window.conversation)[-1].content.startswith("ASK:"))
+        self.assertFalse(
+            any(b.property("askBar") and b.isVisible() for b in window.findChildren(QWidget))
+        )
+        self.assertIsNone(window.island.question)
+        shown = [plain(w.toPlainText()) for w in window.findChildren(QTextBrowser)]
+        self.assertTrue(any("ขอถามอีกข้อ" in text and "ใช่" in text for text in shown))
+        self.assertFalse(any("ASK:" in text for text in shown))
+        # Opening the chat again shows the question as buttons only while it is the newest reply.
+        window.render_chat()
+        self.assertFalse(
+            any(b.property("askBar") and b.isVisible() for b in window.findChildren(QWidget))
+        )
+
+    def test_a_screen_task_that_asks_continues_with_the_answer_as_the_same_task(self):
+        from fairy.agent import Agent
+        from fairy.desktop_control import DesktopError
+
+        self.chat_model()
+        self.store.set_preference("desktop_control", "1")
+        window = self.window()
+        goals = []
+
+        async def fake_run(self):
+            goals.append(self.goal)
+            if len(goals) == 1:
+                from fairy import asking
+
+                raise DesktopError(
+                    "desktop_agent_ask",
+                    asking.compose("เปิดอันไหน?", ["Chrome", "Edge"], "ทำไปแล้ว: ไม่มี"),
+                )
+            return "desktop_agent_done", "เปิดแล้ว"
+
+        with (
+            patch.object(Agent, "run", fake_run),
+            patch("fairy.worker.ChatWorker.control_intent", new=AsyncMock(return_value=True)),
+        ):
+            window.input.setPlainText("คุมจอ: เปิดเบราว์เซอร์")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+            self.assertEqual(window.ask_goal, "เปิดเบราว์เซอร์")
+            self.assertEqual(window.island.question.options, ("Chrome", "Edge"))
+            window.answer_question("Edge")
+            until(lambda: window.worker is None)
+        self.assertEqual(len(goals), 2)
+        self.assertIn("เปิดเบราว์เซอร์", goals[1])
+        self.assertIn("User's answer to your question: Edge", goals[1])
+        self.assertEqual(window.ask_goal, "")
+        self.assertEqual(self.store.messages(window.conversation)[-1].content, "เปิดแล้ว")
 
     def chat_model(self):
         self.store.save_settings(

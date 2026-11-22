@@ -340,6 +340,7 @@ class FairyIsland(QWidget):
         self.wide = Spring(380, 30, tolerance=0.09)
         self.drop = Spring(420, 24, tolerance=0.003)
         self.files_open = Spring(380, 30, tolerance=0.003)
+        self.ask_open = Spring(380, 30, tolerance=0.003)
         self.bud = Spring(330, 19, tolerance=0.003)
         self.springs = (
             self.opening,
@@ -351,6 +352,7 @@ class FairyIsland(QWidget):
             self.wide,
             self.drop,
             self.files_open,
+            self.ask_open,
         )
         self.align = 1
         self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
@@ -367,6 +369,7 @@ class FairyIsland(QWidget):
         self.live = ""
         self.step = (0, 0)
         self.attention = ""
+        self.question = None  # The question Fairy is waiting on, shown with answer buttons
         self.mic_tick = QTimer(self, interval=500)
         self.mic_tick.timeout.connect(self.sync)
         # Dropping files: the pill stretches into a drop zone while a file is dragged over it.
@@ -520,6 +523,12 @@ class FairyIsland(QWidget):
         reply_layout.addWidget(self.reply)
         self.reply_card.hide()
         details.addWidget(self.reply_card)
+        self.ask_bar = QWidget()
+        QHBoxLayout(self.ask_bar).setContentsMargins(0, 0, 0, 0)
+        self.ask_bar.layout().setSpacing(6)
+        self.ask_bar.setFixedHeight(QUICK_HEIGHT)
+        self.ask_bar.hide()
+        details.addWidget(self.ask_bar)
         self.details.hide()
         # Drops reach the island itself, not the text fields inside it.
         for inner in (self.entry, self.reply, self.reply.viewport()):
@@ -1002,6 +1011,59 @@ class FairyIsland(QWidget):
             self.expand(True)
             self.reply_peek = True
 
+    def show_question(self, question):
+        """Pop open with the question and up to three answer buttons; it stays until answered."""
+        self.question = question
+        layout = self.ask_bar.layout()
+        while layout.count():
+            widget = layout.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        shown = question.options[:3]
+        for option in shown:
+            chip = button(option if len(option) <= 14 else option[:13] + "…", quick=True)
+            chip.setToolTip(option)
+            chip.setAccessibleName(option)
+            chip.clicked.connect(lambda _=False, answer=option: self.main.answer_question(answer))
+            layout.addWidget(chip)
+        if len(question.options) != len(shown) or not question.options:
+            other = button(self.main.t("ask_other"), quick=True)
+            other.clicked.connect(lambda: (self.expand(True), self.entry.setFocus()))
+            layout.addWidget(other)
+        layout.addStretch()
+        self.ask_bar.setVisible(True)
+        self.ask_open.target = 1.0
+        self.attention = "ask"
+        self.sync()
+        if self.isVisible():
+            self.reply_timer.stop()
+            self.reply_peek = True
+            self.expand(True)
+            self.reply_peek = True
+            self.attention = "ask"
+            self.sync()
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.ask_open.snap(1.0)
+            self.place(self.phase)
+
+    def clear_question(self):
+        if self.question is None and self.ask_open.target == 0.0:
+            return
+        self.question = None
+        self.ask_bar.setVisible(False)
+        self.ask_open.target = 0.0
+        if self.attention == "ask":
+            self.attention = ""
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.ask_open.snap(0.0)
+            self.place(self.phase)
+
     def copy_reply(self):
         QApplication.clipboard().setText(plain(self.reply.toPlainText()))
         self.reply_copy.setText(self.main.t("island_copied"))
@@ -1022,6 +1084,7 @@ class FairyIsland(QWidget):
             self.place(self.phase)
 
     def begin_reply(self):
+        self.clear_question()
         self.attention = ""
         self.reply.source_urls.clear()
         self.stop_reply_finish()
@@ -1070,7 +1133,7 @@ class FairyIsland(QWidget):
         if follow:
             scroll.setValue(scroll.maximum())
 
-    def finish_reply(self, state, *, tail, sources=()):
+    def finish_reply(self, state, *, tail, sources=(), question=None):
         self.append_reply(tail)
         if state == "complete":
             self.reply.finish_markdown()
@@ -1081,7 +1144,12 @@ class FairyIsland(QWidget):
                 self.paint_reply_finish(1.0)
                 self.reply_finish.start()
         self.reply.setPlaceholderText(self.main.t(state))
-        if self.reply_peek:
+        if question is not None:
+            # Show the question itself, not the ASK: lines it was written in, with buttons below.
+            self.reply.setPlainText(word_breaks(self.main.question_text(question)))
+            self.fit_reply()
+            self.show_question(question)
+        elif self.reply_peek:
             self.reply_timer.start()
 
     def paint_reply_finish(self, strength):
@@ -1250,6 +1318,7 @@ class FairyIsland(QWidget):
                 + 30
                 + self.reply_motion.currentValue()
                 + self.files_open.value * QUICK_ROW
+                + self.ask_open.value * QUICK_ROW
             )
             + self.drop.value * DROP_HEIGHT * (1 - phase)
             + pull * 0.20
@@ -1322,6 +1391,7 @@ class FairyIsland(QWidget):
             ENTRY_HEIGHT
             + QUICK_ROW
             + round(self.files_open.value * QUICK_ROW)
+            + round(self.ask_open.value * QUICK_ROW)
             + (
                 0
                 if self.reply_card.isHidden()

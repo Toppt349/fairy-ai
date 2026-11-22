@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — Fairy asks questions with answer buttons
+
+- When Fairy truly does not know something, in a chat or while controlling the screen, it asks one question with likely answers. It pops out on the Dynamic Island and shows in the chat with buttons; press one, or type your own answer. It does not ask twice in a row.
+
 ## 2026-11-22 — understanding typos and mis-heard words, and teaching words
 
 - Fairy understands commands with typing or hearing slips: missing tone marks, stretched letters, a misspelled "open", and Thai typed with the English keyboard layout. "เปดโน้ตแพดหนอยค้าบ" now opens Notepad.

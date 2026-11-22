@@ -11,6 +11,7 @@ import os
 import re
 from dataclasses import dataclass
 
+from . import asking
 from .apps import installed, resolve
 from .apps import launch as launch_app
 from .core import FairyError, Message
@@ -35,7 +36,7 @@ SETTLE = 0.9
 GLIDE = 0.35  # Time the on-screen AI cursor gets to travel before the real click
 
 ACTIONS = (
-    "open_app open_url switch click type key scroll drag hover look zoom wait done stuck"
+    "open_app open_url switch click type key scroll drag hover look zoom wait ask done stuck"
 ).split()
 TOOL_DESCRIPTION = (
     "Take exactly one step on the Windows PC, or finish with done / stuck. "
@@ -65,6 +66,8 @@ ACT_SCHEMA = {
         "dir": {"type": "string", "enum": ["up", "down", "left", "right"]},
         "seconds": {"type": "number"},
         "say": {"type": "string"},
+        "question": {"type": "string"},
+        "options": {"type": "array", "items": {"type": "string"}},
     },
     "required": ["do"],
 }
@@ -88,6 +91,7 @@ Actions:
 {"do":"wait","seconds":2}                           wait for a page or app to load
 {"do":"done","say":"short message to the user"}     the goal is reached AND you can see it on screen
 {"do":"stuck","say":"why you cannot continue"}      you cannot do it or need the user's help
+{"do":"ask","question":"Which one?","options":["Chrome","Edge"]}   several things fit and nothing on screen tells them apart: ask ONE short question with 2-4 likely answers
 
 Rules:
 - Use ids from the latest "Elements" list (they change every turn). Use x,y only when nothing in the list fits; they must lie inside the Screen size shown. Each element shows its position as @x,y.
@@ -96,6 +100,7 @@ Rules:
 - Do one small step, then look at the new screen. Never claim success before you see it.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
 - Never delete, buy, pay, send messages, change settings or enter passwords. Reply stuck instead.
+- Use ask only when you truly cannot tell what the user means and a wrong guess would matter. Never ask about something you can see on screen or just try. Do not ask if the earlier chat already answers it.
 - Write "say" in the same language as the user's request.
 
 Example
@@ -307,8 +312,10 @@ class Agent:
         cursor=None,
         progress=None,
         background="",
+        can_ask=True,
     ):
         self.goal = goal
+        self.can_ask = can_ask  # False right after the user answered a question: do not ask again
         self.background = background  # A short recap of the chat, for words like "that one"
         self.provider = provider
         self.notify = notify
@@ -485,6 +492,19 @@ class Agent:
                         )
                         if part
                     )
+                if kind == "ask":
+                    question = str(step.get("question") or say).strip()
+                    options = step.get("options")
+                    options = (
+                        [str(o) for o in options if isinstance(o, str | int)]
+                        if isinstance(options, list)
+                        else []
+                    )
+                    if question and self.can_ask:
+                        raise DesktopError(
+                            "desktop_agent_ask", asking.compose(question, options, self.report())
+                        )
+                    say = question or say
                 if kind in {"stuck", "ask"}:
                     raise DesktopError(
                         "desktop_agent_stuck", "\n\n".join(p for p in (say, self.report()) if p)
@@ -786,6 +806,7 @@ async def run_agent(
     cursor=None,
     progress=None,
     background="",
+    can_ask=True,
 ):
     try:
         return await Agent(
@@ -798,6 +819,7 @@ async def run_agent(
             cursor=cursor,
             progress=progress,
             background=background,
+            can_ask=can_ask,
         ).run()
     except ControlError:
         raise

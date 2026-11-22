@@ -42,7 +42,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import desktop_control, screen_ask, tolerant
+from . import asking, desktop_control, screen_ask, tolerant
 from . import memory as remembered
 from .ai_cursor import AICursor
 from .appearance import DARK, LIGHT, MOTION, SIDEBAR_NARROW, SIDEBAR_WIDE, stylesheet
@@ -50,8 +50,8 @@ from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
+from .desktop_control import Command, model_capabilities
 from .desktop_control import command as desktop_command
-from .desktop_control import model_capabilities
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
 from .hotkey import DEFAULT as DEFAULT_HOTKEY
@@ -107,6 +107,8 @@ class MainWindow(QWidget):
         self.stop_key = StopHotkey(self.stop_desktop_control)
         self.screen_key = StopHotkey(self.ask_screen, SCREEN_ID)
         self.temp_paths: set[str] = set()
+        self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
+        self.turn_can_ask = True
         screen_ask.sweep()
         self.ai_cursor: AICursor | None = None
         QApplication.instance().installNativeEventFilter(self.stop_key)
@@ -1181,13 +1183,22 @@ class MainWindow(QWidget):
         self.heading.setText(self.t("chat"))
         self.switch_page(int(self.conversation is not None))
         try:
-            for message in self.store.messages(self.conversation):
-                self.add_message(message)
+            messages = self.store.messages(self.conversation)
+            after_question = False
+            for index, message in enumerate(messages):
+                question = None
+                if message.role == "assistant" and message.status == "complete":
+                    found = asking.parse(message.content)
+                    # Only the newest reply can still be answered, and never one right after an answer.
+                    if found and index == len(messages) - 1 and not after_question:
+                        question = found
+                    after_question = found is not None
+                self.add_message(message, question=question)
         except FairyError as error:
             self.say_error(error)
         self.scroll_to_end()
 
-    def add_message(self, message: Message, *, animate=False) -> RenderedMessage:
+    def add_message(self, message: Message, *, animate=False, question=None) -> RenderedMessage:
         assistant = message.role == "assistant"
         row = QWidget()
         row.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Maximum)
@@ -1238,8 +1249,18 @@ class MainWindow(QWidget):
         content = message.content
         if message.status in {"cancelled", "error", "interrupted"}:
             content += ("\n\n" if content else "") + self.t(message.status)
+        if assistant and message.status == "complete" and (found := asking.parse(content)):
+            content = asking.as_text(found) if question is None else self.question_text(found)
         text.display(content, markdown=assistant and message.status == "complete")
         append_sources(text, message.sources, self.t)
+        text.ask_bar = ask_bar = QWidget()
+        ask_bar.setProperty("askBar", True)
+        QHBoxLayout(ask_bar).setContentsMargins(0, 4, 0, 0)
+        ask_bar.layout().setSpacing(6)
+        ask_bar.setVisible(False)
+        layout.addWidget(ask_bar)
+        if question is not None:
+            self.show_question(text, question)
         text.usage_line = usage_line = label("", muted=True, usageLine=True)
         usage_line.setVisible(False)
         layout.addWidget(usage_line)
@@ -1249,6 +1270,44 @@ class MainWindow(QWidget):
             row.show()
             reveal_label(header, self.motion_enabled)
         return text
+
+    @staticmethod
+    def question_text(question) -> str:
+        """The question as shown above its buttons: the text, then anything Fairy added."""
+        return question.text + (f"\n\n{question.note}" if question.note else "")
+
+    def show_question(self, text, question) -> None:
+        """Buttons for the likely answers under a question; a click sends that answer."""
+        bar = text.ask_bar
+        layout = bar.layout()
+        while layout.count():
+            widget = layout.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        for option in question.options:
+            chip = button(option, quick=True)
+            chip.setToolTip(option)
+            chip.clicked.connect(lambda _=False, answer=option: self.answer_question(answer))
+            layout.addWidget(chip)
+        layout.addWidget(label(self.t("ask_hint"), usageLine=True))
+        layout.addStretch()
+        bar.setVisible(True)
+
+    def answer_question(self, answer) -> None:
+        """A button was pressed: send that answer as the user's next message."""
+        if self.worker is not None or not answer:
+            return
+        for bar in self.findChildren(QWidget):
+            if bar.property("askBar"):
+                bar.setVisible(False)
+        self.island.clear_question()
+        plan = None
+        if self.ask_goal and self.store.preference("desktop_control") == "1":
+            # The question came from a screen task: the answer carries on with that same task.
+            plan = Command("agent", f"{self.ask_goal}\nUser's answer to your question: {answer}")
+        self.send(quick_prompt=answer, forced_plan=plan)
 
     def show_usage_line(self, text, usage) -> None:
         """The small "in 1,240 · out 310 · 4.2 s" line under a counted reply."""
@@ -1319,13 +1378,34 @@ class MainWindow(QWidget):
         except FairyError as error:
             self.say_error(error)
 
-    def send(self, checked=False, *, quick_prompt=None):
+    def send(self, checked=False, *, quick_prompt=None, forced_plan=None):
         if self.worker is not None:
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
         taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
-        plan = desktop_command(tolerant.apply_aliases(prompt, taught))
+        plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        if (
+            plan is None
+            and self.ask_goal
+            and not self.attachments
+            and len(prompt) <= 200
+            and self.store.preference("desktop_control") == "1"
+        ):
+            # A typed answer to a screen question: the model decides whether it continues the task.
+            plan = Command(
+                "maybe", f"{self.ask_goal}\nUser's answer to your question: {prompt.strip()}"
+            )
+        self.ask_goal = ""
+        last_reply = next(
+            (
+                m.content
+                for m in reversed(self.store.messages(self.conversation, limit=4))
+                if m.role == "assistant"
+            ),
+            None,
+        )
+        self.turn_can_ask = not asking.answered(last_reply)
         # "จำไว้ว่า …", "ลืมเรื่อง …" and teaching a word are answered here, with no model involved.
         local = None
         if plan is None and not self.attachments:
@@ -1463,6 +1543,7 @@ class MainWindow(QWidget):
             else None,
             local_reply=local,
             recent=recent,
+            can_ask=self.turn_can_ask,
         )
         self.worker.progress.connect(self.island.set_progress)
         self.worker.detail.connect(self.island.set_detail)
@@ -1628,6 +1709,7 @@ class MainWindow(QWidget):
         follow = previous.maximum() - previous.value() < 42
         content = self.worker.answer()
         sources = self.worker.sources if state == "complete" else ()
+        question = asking.parse(content) if state == "complete" and self.turn_can_ask else None
         self.research_state = ""
         status = "web_unavailable" if state == "complete" and self.worker.research_failed else state
         self.status.setText(self.t.error(result) if state == "error" else self.t(status))
@@ -1645,13 +1727,24 @@ class MainWindow(QWidget):
             self.show_usage_line(self.active_message, calls_usage(calls))
             if state != "complete":
                 content += ("\n\n" if content else "") + self.t(state)
-            self.active_message.display(content, markdown=state == "complete")
+            shown = content
+            if question is not None:
+                shown = self.question_text(question)
+            elif state == "complete" and (found := asking.parse(content)):
+                shown = asking.as_text(found)  # A second question in a row is only text
+            self.active_message.display(shown, markdown=state == "complete")
+            if question is not None:
+                self.show_question(self.active_message, question)
+                if self.worker.desktop and self.worker.desktop[0].action == "agent":
+                    self.ask_goal = self.worker.desktop[0].target
             append_sources(self.active_message, sources, self.t)
             if self.worker.desktop_image:
                 self.show_desktop_image(self.active_message, self.worker.desktop_image)
             self.active_message = None
         self.events.append((datetime.now().strftime("%H:%M:%S"), state))
-        self.island.finish_reply(state, tail="".join(self.parts), sources=sources)
+        self.island.finish_reply(
+            state, tail="".join(self.parts), sources=sources, question=question
+        )
         self.island.set_state(state)
         self.voice.turn_result = content if state == "complete" else None
         reading_aloud = self.voice.voice_turn and self.store.preference("voice_tts") == "1"

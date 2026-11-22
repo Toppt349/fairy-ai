@@ -19,6 +19,11 @@ STRINGS = {
     ),
     "desktop_agent_thinking": ("กำลังคิดขั้นต่อไป…", "Planning the next step…"),
     "desktop_agent_done": ("{value}", "{value}"),
+    "desktop_agent_ask": ("{value}", "{value}"),
+    "island_attention_ask": ("Fairy มีคำถามค่ะ", "Fairy has a question"),
+    "ask_hint": ("เลือกคำตอบ หรือพิมพ์ตอบเองก็ได้", "Pick an answer, or type your own"),
+    "ask_other": ("อื่น ๆ…", "Other…"),
+    "ask_answered": ("ตอบแล้ว: {answer}", "Answered: {answer}"),
     "desktop_agent_stuck": (
         "Fairy ทำต่อไม่ได้ค่ะ\n\n{value}",
         "Fairy could not continue.\n\n{value}",

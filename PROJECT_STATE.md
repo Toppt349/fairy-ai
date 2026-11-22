@@ -2,6 +2,20 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Fairy asks when it truly does not know (2026-11-22, Claude Code)
+
+**What it does.** In the chat and while controlling the screen, Fairy can stop and ask one question with likely answers instead of guessing. The question pops out on the Dynamic Island (it stays open, headed "Fairy มีคำถามค่ะ", until answered) and appears in the chat, each with answer buttons. Pressing a button sends that text as the user's next message; typing an answer works too. The buttons exist only on the newest reply.
+
+- **Format** (`fairy/asking.py`): a model replies `ASK: <question>` then `- <option>` lines (2 to 5; none means "type your answer"). No tool calling is needed, so every model can do it. A malformed reply (one option, too many, too long, no question) is simply shown as text. The stored message keeps the ASK lines; the chat and island show the question and buttons.
+- **Teaching the model**: the persona prompt now explains the format and when to ask: only if a needed fact is missing and cannot come from the chat, memory or screen, and a wrong guess would cost something or several meanings truly differ; never for small talk or general knowledge; one question at a time; with one example of each case. The screen agent has a new `ask` action (question and options) and a rule to use it sparingly.
+- **Not asking all the time**: right after the user answered a question, a second question is shown as plain text with no buttons, and the screen agent turns it into a normal stop. This is enforced in code, not only in the prompt.
+- **Screen tasks**: when the screen agent asks, Fairy remembers the task. A button press carries on with the same task and the answer ("…\nUser's answer to your question: Edge"); a typed answer is offered to the model that decides whether it continues the task or is chat. The agent run itself ends at the question (nothing waits in the background), and the next run sees the last turns as background.
+- Island: a new row under the reply card holds up to three buttons (long names are cut) and an "Other…" button that focuses the island's text box; its height is a spring like the file chips.
+
+**Verified, controlled.** `tests/test_asking.py` (9): the parser on good, differently written and malformed replies, the text form, compose, the no-second-question rule, the persona wording, and the screen agent asking with options, refusing to ask twice and treating an empty ask as a stop. Window tests: a reply with ASK lines shows the question and buttons in the chat and island and hides the ASK text; pressing a button sends the answer and clears both; a question right after an answer is plain text; a reloaded chat shows no stale buttons; a screen task that asks continues with the answer as the same task. Rendered the chat card and the island. The whole suite was run offscreen.
+
+**Not verified.** No real model was asked whether it follows the format and the "only when you truly do not know" rule: a small model may ask too often, never, or write the format wrongly (then it is just text). How often it asks has not been measured. The island layout was seen offscreen only. Fairy must be restarted.
+
 ## Understanding slips, context, and teaching Fairy words (2026-11-22, Claude Code)
 
 **What was asked and what was chosen.** The user asked to "train" the AI to use tools by context and to understand typos, missing tone marks and mis-heard speech. Fine-tuning the local model was **not** done: it needs a GPU, a large labelled set and a conversion back into LM Studio, and it can silently make the model worse. The same goals were reached in Fairy's own layers instead, with numbers.
