@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from urllib.parse import urlsplit, urlunsplit
 
@@ -110,6 +110,8 @@ class Message:
     sources: tuple[tuple[str, str, str, str], ...] = ()
     # JPEG screenshots for vision-capable models; never stored in history.
     images: tuple[bytes, ...] = ()
+    # (tokens in, tokens out, seconds, exact) for a reply that was counted; not part of equality.
+    usage: tuple = field(default=(), compare=False)
 
 
 @dataclass(frozen=True)

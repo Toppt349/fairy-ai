@@ -81,6 +81,13 @@ def _path(name):
         s.moveTo(10, 11.5)
         s.lineTo(13.2, 8.2)
         f.addEllipse(QPointF(10, 11.5), 1.3, 1.3)
+    elif name == "usage":
+        s.moveTo(4.5, 16)
+        s.lineTo(4.5, 11)
+        s.moveTo(10, 16)
+        s.lineTo(10, 4.5)
+        s.moveTo(15.5, 16)
+        s.lineTo(15.5, 8)
     elif name == "activity":
         s.moveTo(2.8, 10.5)
         s.lineTo(6.2, 10.5)

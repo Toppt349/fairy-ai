@@ -1,6 +1,8 @@
 import json
 import sqlite3
+import time
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
@@ -29,6 +31,15 @@ class Storage:
                 );
                 CREATE INDEX IF NOT EXISTS messages_by_conversation
                     ON messages(conversation, id);
+                CREATE TABLE IF NOT EXISTS usage (
+                    id INTEGER PRIMARY KEY,
+                    at INTEGER NOT NULL, day TEXT NOT NULL, hour INTEGER NOT NULL,
+                    message INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+                    kind TEXT NOT NULL, model TEXT NOT NULL, local INTEGER NOT NULL,
+                    tokens_in INTEGER NOT NULL, tokens_out INTEGER NOT NULL,
+                    exact INTEGER NOT NULL, seconds REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS usage_by_day ON usage(day);
                 """)
             with self.db:
                 columns = {row[1] for row in self.db.execute("PRAGMA table_info(messages)")}
@@ -39,6 +50,8 @@ class Storage:
                 self.db.execute(
                     "UPDATE messages SET status = 'interrupted' WHERE status = 'active'"
                 )
+                # Counts older than about a year are of no use; the numbers are small anyway.
+                self.db.execute("DELETE FROM usage WHERE at < ?", (int(time.time()) - 400 * 86400,))
         except sqlite3.Error:
             self.db.close()
             raise FairyError(Failure.STORAGE) from None
@@ -115,15 +128,99 @@ class Storage:
         with self.transaction() as db:
             rows = db.execute(
                 """
-                SELECT role, content, status, sources FROM messages WHERE conversation = ?
-                ORDER BY id DESC LIMIT ?
+                SELECT m.role, m.content, m.status, m.sources, u.tokens_in, u.tokens_out,
+                       u.seconds, u.exact
+                FROM messages m LEFT JOIN (
+                    SELECT message, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,
+                           SUM(seconds) AS seconds, MIN(exact) AS exact
+                    FROM usage WHERE message IS NOT NULL GROUP BY message
+                ) u ON u.message = m.id
+                WHERE m.conversation = ? ORDER BY m.id DESC LIMIT ?
                 """,
                 (conversation, -1 if limit is None else limit),
             ).fetchall()
         return [
-            Message(role, content, status, tuple(map(tuple, json.loads(sources))))
-            for role, content, status, sources in reversed(rows)
+            Message(
+                role,
+                content,
+                status,
+                tuple(map(tuple, json.loads(sources))),
+                usage=(tin, tout, seconds, bool(exact)) if tin is not None else (),
+            )
+            for role, content, status, sources, tin, tout, seconds, exact in reversed(rows)
         ]
+
+    def record_usage(self, calls, message: int | None = None, *, now: float | None = None) -> None:
+        """Keep what model requests cost: numbers only, never the text."""
+        at = time.time() if now is None else now
+        moment = datetime.fromtimestamp(at)
+        rows = [
+            (
+                int(at),
+                moment.strftime("%Y-%m-%d"),
+                moment.hour,
+                message,
+                call.kind,
+                call.model,
+                int(call.local),
+                call.tokens_in,
+                call.tokens_out,
+                int(call.exact),
+                round(call.seconds, 2),
+            )
+            for call in calls
+        ]
+        if rows:
+            with self.transaction() as db:
+                db.executemany(
+                    "INSERT INTO usage(at, day, hour, message, kind, model, local, tokens_in, "
+                    "tokens_out, exact, seconds) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
+
+    def usage_totals(self, first: str, last: str) -> dict:
+        """Totals for the days first..last (YYYY-MM-DD, both included)."""
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT COALESCE(SUM(tokens_in), 0), COALESCE(SUM(tokens_out), 0), COUNT(*), "
+                "COALESCE(SUM(seconds), 0), COALESCE(SUM(exact), 0) FROM usage "
+                "WHERE day BETWEEN ? AND ?",
+                (first, last),
+            ).fetchone()
+        return dict(zip(("tokens_in", "tokens_out", "calls", "seconds", "exact"), row))
+
+    def usage_series(self, first: str, last: str, *, hourly: bool = False) -> list[tuple]:
+        """(day or hour, tokens in, tokens out) for the days first..last, in order."""
+        key = "hour" if hourly else "day"
+        with self.transaction() as db:
+            return db.execute(
+                f"SELECT {key}, SUM(tokens_in), SUM(tokens_out) FROM usage "
+                f"WHERE day BETWEEN ? AND ? GROUP BY {key} ORDER BY {key}",
+                (first, last),
+            ).fetchall()
+
+    def usage_models(self, first: str, last: str) -> list[tuple]:
+        """(model, local, tokens in, tokens out, calls), the biggest first."""
+        with self.transaction() as db:
+            return db.execute(
+                "SELECT model, MAX(local), SUM(tokens_in), SUM(tokens_out), COUNT(*) FROM usage "
+                "WHERE day BETWEEN ? AND ? GROUP BY model "
+                "ORDER BY SUM(tokens_in + tokens_out) DESC",
+                (first, last),
+            ).fetchall()
+
+    def usage_kinds(self, first: str, last: str) -> list[tuple]:
+        """(kind, tokens in, tokens out, calls), the biggest first."""
+        with self.transaction() as db:
+            return db.execute(
+                "SELECT kind, SUM(tokens_in), SUM(tokens_out), COUNT(*) FROM usage "
+                "WHERE day BETWEEN ? AND ? GROUP BY kind ORDER BY SUM(tokens_in + tokens_out) DESC",
+                (first, last),
+            ).fetchall()
+
+    def clear_usage(self) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM usage")
 
     def begin_turn(self, conversation: int | None, prompt: str) -> tuple[int, int]:
         with self.transaction() as db:

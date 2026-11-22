@@ -69,6 +69,8 @@ from .spring import Spring
 from .storage import Storage
 from .strings import Strings
 from .thai_text import word_breaks
+from .usage import calls_usage
+from .usage_page import UsagePage
 from .voice_ui import Voice
 from .widgets import (
     ChatInput,
@@ -230,7 +232,12 @@ class MainWindow(QWidget):
             ("nav_tools", (("desktop", "desktop"), ("web", "web"), ("voice", "voice"))),
             (
                 "nav_system",
-                (("models", "models"), ("hardware", "hardware"), ("activity", "activity")),
+                (
+                    ("models", "models"),
+                    ("hardware", "hardware"),
+                    ("usage", "usage"),
+                    ("activity", "activity"),
+                ),
             ),
         ):
             if group != "nav_main":
@@ -239,7 +246,7 @@ class MainWindow(QWidget):
                 self.section_labels.append(section)
                 nav_layout.addWidget(section)
             for route, glyph in items:
-                item = NavButton(glyph, selectable=route in ("home", "chat"))
+                item = NavButton(glyph, selectable=route in ("home", "chat", "usage"))
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 self.nav[route] = item
                 nav_layout.addWidget(item)
@@ -292,7 +299,10 @@ class MainWindow(QWidget):
         pane.addWidget(self.stack, 1)
         self.stack.addWidget(self.welcome_page())
         self.stack.addWidget(self.chat_page())
-        pane.addWidget(self.composer_card())
+        self.usage_page = UsagePage(self)
+        self.stack.addWidget(self.usage_page)
+        self.composer = self.composer_card()
+        pane.addWidget(self.composer)
         footer = QHBoxLayout()
         self.hint = label("", muted=True)
         self.mic_status = button("", flat=True)
@@ -405,6 +415,8 @@ class MainWindow(QWidget):
         self.stack.setCurrentIndex(index)
         self.nav["home"].setChecked(index == 0)
         self.nav["chat"].setChecked(index == 1)
+        self.nav["usage"].setChecked(index == 2)
+        self.composer.setVisible(index != 2)  # A statistics page has no use for the message box
         page = self.stack.currentWidget()
         if not self.motion_enabled or not self.isVisible():
             return
@@ -710,6 +722,10 @@ class MainWindow(QWidget):
             self.open_settings()
         elif route == "mascot":
             self.focus_island()
+        elif route == "usage":
+            self.usage_page.refresh()
+            self.switch_page(2)
+            self.heading.setText(self.t("nav_usage"))
         elif route == "home":
             self.switch_page(0)
             self.refresh_dashboard()
@@ -940,6 +956,7 @@ class MainWindow(QWidget):
             ("voice", "nav_voice"),
             ("models", "nav_models"),
             ("hardware", "hardware"),
+            ("usage", "nav_usage"),
             ("activity", "nav_activity"),
         ):
             self.nav[route].set_label(self.t(key))
@@ -953,9 +970,13 @@ class MainWindow(QWidget):
         self.greeting.setText(self.t("greeting", title=f" {title}" if title else ""))
         self.nav["home"].setChecked(self.stack.currentIndex() == 0)
         self.nav["chat"].setChecked(self.stack.currentIndex() == 1)
+        self.nav["usage"].setChecked(self.stack.currentIndex() == 2)
+        self.usage_page.retranslate()
         self.refresh_dashboard()
         if self.stack.currentIndex() == 0:
             self.heading.setText(self.t("home"))
+        elif self.stack.currentIndex() == 2:
+            self.heading.setText(self.t("nav_usage"))
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()
@@ -1133,10 +1154,26 @@ class MainWindow(QWidget):
             content += ("\n\n" if content else "") + self.t(message.status)
         text.display(content, markdown=assistant and message.status == "complete")
         append_sources(text, message.sources, self.t)
+        text.usage_line = usage_line = label("", muted=True, usageLine=True)
+        usage_line.setVisible(False)
+        layout.addWidget(usage_line)
+        if assistant and message.usage:
+            self.show_usage_line(text, message.usage)
         if animate:
             row.show()
             reveal_label(header, self.motion_enabled)
         return text
+
+    def show_usage_line(self, text, usage) -> None:
+        """The small "in 1,240 · out 310 · 4.2 s" line under a counted reply."""
+        line = getattr(text, "usage_line", None)
+        if line is None or not usage or self.store.preference("usage_line", "1") != "1":
+            return
+        tokens_in, tokens_out, seconds, exact = usage
+        shown = self.t("usage_line", i=f"{tokens_in:,}", o=f"{tokens_out:,}", s=f"{seconds:.1f}")
+        line.setText(shown if exact else shown + " " + self.t("usage_estimated"))
+        line.setToolTip(self.t("usage_line_tip"))
+        line.setVisible(True)
 
     def scroll_to_end(self) -> None:
         scroll = self.scroll.verticalScrollBar()
@@ -1446,9 +1483,15 @@ class MainWindow(QWidget):
         reveal_label(self.status, self.motion_enabled)
         try:
             self.store.finish_turn(self.response_id, content, state, sources=sources)
+            calls = list(getattr(self.worker.provider, "calls", ()))
+            self.store.record_usage(calls, self.response_id)
+            if self.stack.currentIndex() == 2:
+                self.usage_page.refresh()
         except FairyError as error:
             self.say_error(error)
+            calls = []
         if self.active_message is not None:
+            self.show_usage_line(self.active_message, calls_usage(calls))
             if state != "complete":
                 content += ("\n\n" if content else "") + self.t(state)
             self.active_message.display(content, markdown=state == "complete")

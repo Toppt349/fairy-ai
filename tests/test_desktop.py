@@ -100,7 +100,7 @@ class DesktopTests(unittest.TestCase):
         # Only features that exist appear; the sidebar collapses to icons with tooltips.
         self.assertEqual(
             set(window.nav),
-            {"home", "chat", "desktop", "web", "voice", "models", "hardware", "activity"},
+            {"home", "chat", "desktop", "web", "voice", "models", "hardware", "usage", "activity"},
         )
         self.assertFalse(hasattr(window, "explore"))
         with patch.object(window, "open_settings") as settings:
@@ -831,7 +831,7 @@ class DesktopTests(unittest.TestCase):
             else:
                 yield "รายงานต่างกัน [1] [2] [untrusted](https://bad.example/link)"
 
-        async def research(prompt, mode, notify, budget):
+        async def research(prompt, mode, notify, budget, detail=None):
             self.assertEqual(prompt, "Zorblax คืออะไร")
             notify("web_search")
             notify("web_read")
@@ -1236,6 +1236,76 @@ class DesktopTests(unittest.TestCase):
         ):
             self.assertFalse(window.send())
         self.assertEqual(asked, [window.t("attach_cloud_title")])
+
+    def counted_stream(self, text="ตอบแล้ว", tokens=(120, 30)):
+        """A stand-in for the model that also records what the real one would have counted."""
+        from fairy.usage import Call
+
+        async def fake(provider, messages, *, system=None):
+            provider.calls.append(
+                Call(*tokens, True, 1.5, provider.kind, provider.profile.model, True)
+            )
+            yield text
+
+        return fake
+
+    def test_a_reply_is_counted_shown_under_the_answer_and_added_up_on_the_usage_page(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        window.input.setPlainText("สวัสดี")
+        with patch.object(ChatProvider, "stream", self.counted_stream()):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        today = self.store.usage_totals(*(2 * [__import__("datetime").date.today().isoformat()]))
+        self.assertEqual((today["tokens_in"], today["tokens_out"], today["calls"]), (120, 30, 1))
+        reply = self.store.messages(window.conversation)[-1]
+        self.assertEqual(reply.usage, (120, 30, 1.5, True))
+        lines = [w for w in window.findChildren(QWidget) if w.property("usageLine")]
+        shown = [w.text() for w in lines if w.isVisible() and w.text()]
+        self.assertEqual(shown, [window.t("usage_line", i="120", o="30", s="1.5")])
+        window.nav["usage"].click()
+        page = window.usage_page
+        self.assertEqual(window.stack.currentWidget(), page)
+        self.assertEqual(window.heading.text(), window.t("nav_usage"))
+        self.assertTrue(window.nav["usage"].current)
+        self.assertFalse(window.nav["chat"].current)
+        self.assertFalse(window.composer.isVisible())
+        until(lambda: page.big.text() == "150")
+        self.assertIn("120", page.detail.text())
+        self.assertFalse(page.empty.isVisible())
+        self.assertTrue(page.chart_card.isVisibleTo(page))
+        self.assertEqual(page.chart.top, 200)
+        page.choose(7)
+        self.assertEqual(len(page.chart.rows), 7)
+        until(lambda: page.big.text() == "150")  # The number counts up to it
+        # The line can be turned off, and the numbers cleared, without touching the chat.
+        page.show_line.setChecked(False)
+        self.assertEqual(self.store.preference("usage_line"), "0")
+        window.nav["chat"].click()
+        self.assertTrue(window.composer.isVisible())
+        with patch.object(window, "confirm", return_value=True):
+            page.ask_clear()
+        self.assertEqual(self.store.usage_totals("2000-01-01", "2999-01-01")["calls"], 0)
+        self.assertTrue(page.empty.isVisibleTo(page))
+        self.assertEqual(len(self.store.messages(window.conversation)), 2)
+
+    def test_work_other_than_chat_is_filed_under_its_own_kind(self):
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        big = Path(self.files(big__log="x")[0])
+        big.write_text("\n".join(f"บรรทัด {i}" for i in range(20000)), encoding="utf-8")
+        window.add_attachments([str(big)])
+        window.input.setPlainText("สรุปให้หน่อย")
+        with patch.object(ChatProvider, "stream", self.counted_stream("สรุป")):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        kinds = {kind for kind, *_ in self.store.usage_kinds("2000-01-01", "2999-01-01")}
+        self.assertEqual(kinds, {"files"})
+        self.assertGreater(self.store.usage_totals("2000-01-01", "2999-01-01")["calls"], 1)
 
     def chat_model(self):
         self.store.save_settings(

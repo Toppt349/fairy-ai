@@ -45,6 +45,10 @@ Design tokens and the stylesheet live in `appearance.py`. Icons are path-drawn i
 
 `attachments.py` validates a file at drop time (suffix, magic bytes, size up to 1 GiB, text decoding) and keeps only a path for anything over 32 KB or not plain text. `documents.py` reads on demand, off the Qt thread: text is sampled evenly, Office/OpenDocument/RTF are streamed from the zip with the standard library under an unzip cap, PDF uses an optional lazily imported `pypdf`, and pictures are shrunk to JPEG. `summarize.py` maps each piece to notes with the active provider and folds them, reporting coverage; `worker.py` feeds the notes (or the pictures, via `Message.images`) to the answer and skips web search for such messages. The island shows progress through the worker's `progress` signal.
 
+## Token usage
+
+`ChatProvider` records a `usage.Call` for each request (the model's reported counts, else a marked estimate) in `provider.calls`, tagged with `provider.kind`, which `worker.py` sets as the turn moves between chat, file summaries, screen control, web search and routing checks. The Qt thread stores them with `Storage.record_usage` in the `usage` table once a turn ends (the worker thread never touches SQLite). `usage_page.py` paints the Usage page from the aggregation queries; `usage.py` holds the pure helpers.
+
 ## Web research
 
 `research.py` owns the question policy, provider registry, HTTPS reader, evidence budget and short in-memory cache. The ordinary cancellable chat worker handles optional model classification and research before invoking the selected provider for synthesis. No model-generated URL or tool call is executed. The website reader validates the resolved public address, pins the TLS connection, honors robots rules and rejects redirects, compressed responses and non-HTML content. It does not load subresources or execute scripts. Only titles, URLs and known dates from retrieved evidence are written with the final response. The Qt view accepts link clicks by checking that response's retrieved URLs.

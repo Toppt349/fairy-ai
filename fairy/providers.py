@@ -1,5 +1,7 @@
 import base64
 import json
+import math
+import time
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
 
@@ -7,6 +9,7 @@ import httpx
 
 from .core import CLOUD_PROVIDERS, Failure, FairyError, Message, Profile, Provider
 from .persona import Persona
+from .usage import Call, estimate_turns, reported
 
 
 @contextmanager
@@ -47,6 +50,10 @@ class ChatProvider:
         # None until tried: whether this model accepts images and native tool calls.
         self.can_see: bool | None = None
         self.tools_ok: bool | None = None
+        # What each request cost, newest last, and what the next requests are for.
+        self.calls: list[Call] = []
+        self.kind = "chat"
+        self.ask_usage = True  # Ask a streaming server to report its token counts
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
 
@@ -145,15 +152,37 @@ class ChatProvider:
             if self.profile.provider is Provider.GEMINI:
                 path = "openai/chat/completions"
         has_text = False
-        with safe_errors():
-            async with self.client(120) as client:
-                async with client.stream("POST", path, json=payload) as response:
-                    response.raise_for_status()
-                    events = self._claude_events(response) if claude else self._events(response)
-                    async for content in events:
-                        if content:
-                            has_text = True
-                            yield content
+        seen: dict[str, int] = {}
+        written: list[int] = []
+        started = time.monotonic()
+        asks = self.ask_usage and not claude and not self.ollama
+        if asks:
+            payload["stream_options"] = {"include_usage": True}
+        try:
+            with safe_errors():
+                async with self.client(120) as client:
+                    for attempt in (0, 1):
+                        async with client.stream("POST", path, json=payload) as response:
+                            if attempt == 0 and asks and response.status_code in {400, 422}:
+                                # A server that does not know the option: ask once without it.
+                                self.ask_usage = False
+                                del payload["stream_options"]
+                                continue
+                            response.raise_for_status()
+                            events = (
+                                self._claude_events(response, seen)
+                                if claude
+                                else self._events(response, seen)
+                            )
+                            async for content in events:
+                                if content:
+                                    has_text = True
+                                    written.append(len(content))
+                                    yield content
+                        break
+        finally:
+            if has_text or seen:
+                self._note(seen, turns, system if claude else "", sum(written), started)
         if not has_text:
             raise FairyError(Failure.EMPTY)
 
@@ -223,6 +252,7 @@ class ChatProvider:
             path = "api/chat" if self.ollama else "chat/completions"
             if self.profile.provider is Provider.GEMINI:
                 path = "openai/chat/completions"
+        started = time.monotonic()
         with safe_errors():
             async with self.client(120) as client:
                 response = await client.post(path, json=payload)
@@ -233,6 +263,21 @@ class ChatProvider:
                 data = response.json()
         call, text = self._tool_call(data, claude)
         self.tools_ok = call is not None
+        seen = {}
+        if isinstance(data, dict):
+            if self.ollama:
+                first, last = reported(
+                    {
+                        "prompt_tokens": data.get("prompt_eval_count"),
+                        "completion_tokens": data.get("eval_count"),
+                    }
+                )
+            else:
+                first, last = reported(data.get("usage"))
+            if first is not None and last is not None:
+                seen = {"in": first, "out": last}
+        written = len(text) + (len(json.dumps(call)) if call else 0)
+        self._note(seen, turns, system if claude else "", written, started)
         return call, text
 
     def _tool_call(self, data: dict, claude: bool) -> tuple[dict | None, str]:
@@ -257,11 +302,45 @@ class ChatProvider:
         except (ValueError, TypeError, KeyError, IndexError, AttributeError):
             return None, ""
 
-    async def _claude_events(self, response: httpx.Response) -> AsyncIterator[str]:
+    def _note(self, seen: dict, turns: list[dict], system: str, written: int, started: float):
+        """Remember what a request cost: the model's own counts, else an estimate."""
+        guessed = estimate_turns(turns, system)
+        spoken = math.ceil(written / 3.0) if written else 0
+        tokens_in, tokens_out = seen.get("in"), seen.get("out")
+        self.calls.append(
+            Call(
+                guessed if tokens_in is None else tokens_in,
+                spoken if tokens_out is None else tokens_out,
+                tokens_in is not None and tokens_out is not None,
+                time.monotonic() - started,
+                self.kind,
+                self.profile.model,
+                self.profile.local,
+            )
+        )
+
+    async def _claude_events(
+        self, response: httpx.Response, seen: dict | None = None
+    ) -> AsyncIterator[str]:
+        seen = {} if seen is None else seen
         stop_reason = None
         async for data in self._sse(response):
             event = json.loads(data)
             kind = event.get("type")
+            if kind == "message_start":
+                usage = event.get("message", {}).get("usage") or {}
+                first, _ = reported(usage)
+                extra = sum(
+                    value
+                    for key in ("cache_creation_input_tokens", "cache_read_input_tokens")
+                    if isinstance(value := usage.get(key), int)
+                )
+                if first is not None:
+                    seen["in"] = first + extra
+            if kind == "message_delta":
+                _, last = reported(event.get("usage"))
+                if last is not None:
+                    seen["out"] = last
             if kind == "error":
                 code = (
                     Failure.RATE_LIMIT
@@ -277,7 +356,10 @@ class ChatProvider:
                 return
         raise FairyError(Failure.INCOMPLETE)
 
-    async def _events(self, response: httpx.Response) -> AsyncIterator[str]:
+    async def _events(
+        self, response: httpx.Response, seen: dict | None = None
+    ) -> AsyncIterator[str]:
+        seen = {} if seen is None else seen
         if self.ollama:
             lines = (line async for line in response.aiter_lines() if line.strip())
         else:
@@ -292,10 +374,21 @@ class ChatProvider:
             if self.ollama:
                 yield event.get("message", {}).get("content") or ""
                 if event.get("done") is True:
+                    first, last = reported(
+                        {
+                            "prompt_tokens": event.get("prompt_eval_count"),
+                            "completion_tokens": event.get("eval_count"),
+                        }
+                    )
+                    if first is not None and last is not None:
+                        seen.update({"in": first, "out": last})
                     if event.get("done_reason") == "length":
                         raise FairyError(Failure.INCOMPLETE)
                     return
             else:
+                first, last = reported(event.get("usage"))
+                if first is not None and last is not None:
+                    seen.update({"in": first, "out": last})
                 choices = event.get("choices", [])
                 if choices:
                     choice = choices[0]

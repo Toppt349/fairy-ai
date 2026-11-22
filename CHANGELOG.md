@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-22 — token counts and the Usage page
+
+- Fairy counts the tokens of every model request and shows them under each answer. A new Usage page adds up today's tokens across all models, with a chart over hours or days and breakdowns by model and by kind of work. Only numbers are kept.
+
 ## 2026-11-22 — big files, Office, PDF and pictures; louder blip
 
 - Attach files up to 1 GB: documents (Word, Excel, PowerPoint, OpenDocument, RTF), PDF (needs the optional `pypdf`), pictures and text. Fairy reads them in pieces, shows progress on the island and summarises, saying how much it covered.

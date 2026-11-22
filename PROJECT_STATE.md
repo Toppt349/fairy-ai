@@ -2,6 +2,21 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Token counts and the Usage page (2026-11-22, Claude Code)
+
+**Planned with the user first, then built as agreed.**
+
+**What it does**
+- Every model request is counted. The model's own numbers are used when it reports them: `usage` on OpenAI-style replies (Fairy asks a streaming server for it with `stream_options.include_usage`, and asks again without the option if the server answers 400/422), `prompt_eval_count`/`eval_count` for Ollama, `message_start`/`message_delta` usage for Claude (cache tokens count as input), and `usage` on tool-call replies. Otherwise Fairy estimates (about 3 characters per token, 700 per picture) and marks the count as an estimate. A stream that is cut short is still counted from what was written. `ChatProvider.calls` holds the requests of one turn; `stream()` still yields plain text, so nothing that consumes it changed.
+- Each request is filed under a kind: chat, file summaries, screen control, web search, or other (the intent and "does this need the web" checks).
+- After a reply the window stores the turn's calls in a new `usage` table: time, day, hour, message id, kind, model, local or online, tokens in and out, exact or estimated, seconds. Numbers only, never text. Rows older than 400 days go when the store opens. Deleting a chat keeps the numbers.
+- Under each answer a small line reads "เข้า 1,240 · ออก 310 · 4.2 วินาที" ("(ประมาณ)" if any part was estimated). It reloads with old chats and can be switched off.
+- New page **การใช้งาน / Usage** in the sidebar (System group): a hero card with today's tokens across all models (counting up), in and out, request count, time, and the change against yesterday or the previous period; a Today / 7 days / 30 days switch; a stacked bar chart (hours or days, hover tooltips, bars rise in turn); breakdowns by model (with local/online) and by kind; a note with the share of exact counts; a switch for the line under replies; and a button to clear the statistics. The message box is hidden on this page. It follows the theme, language, motion setting and narrow widths (the two breakdowns stack under 760 px).
+
+**Verified, controlled.** `tests/test_usage.py` (12): estimates, reading counts from both wire formats and ignoring nonsense, periods and chart helpers, totals/series/models/kinds in SQLite, a reply carrying its usage, numbers surviving a deleted chat, old rows dropped, and the provider counts for LM Studio style, missing usage, the rejected option, Ollama, Claude, an early-closed stream and tool calls. Two window tests: a counted reply is stored, shown under the answer and added up on the page (switching range, turning the line off, clearing), and file work is filed under "files". Rendered the page dark and light, Thai and English, empty, narrow, and at 150% scale. The whole suite was run offscreen.
+
+**Not verified.** No local model server was running, so nothing was counted from a real LM Studio, Ollama or cloud reply yet; the wire formats are those of the documented APIs, tested against mock servers. Counts from different models use different tokenizers, so the all-models total is a measure of load, not an exact figure. Nothing from before this change is counted. Fairy must be restarted. `test_island_hit_region_focus_keyboard_and_persistence` still fails offscreen without these changes (hover).
+
 ## Files up to 1 GB, Office, PDF and pictures; louder blip; centred name (2026-11-22, Claude Code)
 
 **What it does**

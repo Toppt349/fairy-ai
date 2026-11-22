@@ -99,6 +99,12 @@ class Files:
     local: bool
 
 
+def label(provider, kind: str) -> None:
+    """Say what the next requests to this provider are for, so their tokens are filed right."""
+    if provider is not None:
+        provider.kind = kind
+
+
 class ChatWorker(RequestWorker):
     delta = Signal(str)
     research_step = Signal(str)
@@ -121,6 +127,7 @@ class ChatWorker(RequestWorker):
         files=None,
     ) -> None:
         self.files = files
+        self.provider = provider  # Its `calls` say what this turn cost in tokens
         self.screen_ok = screen_ok
         # Set when a screen-control turn stopped and needs the user: "risky" or "stuck".
         self.alert = ""
@@ -140,6 +147,7 @@ class ChatWorker(RequestWorker):
     async def collect(self, provider: ChatProvider, context: list[Message]) -> None:
         if self.desktop and self.desktop[0].action == "maybe":
             plan, strings = self.desktop
+            label(provider, "other")
             if await self.control_intent(provider, plan.target):
                 if not self.screen_ok:
                     # Screen text would leave this PC; that needs a clear yes, not a guess.
@@ -154,6 +162,7 @@ class ChatWorker(RequestWorker):
             plan, strings = self.desktop
             self.resume_signal = asyncio.Event()
             try:
+                label(provider, "control")
                 if plan.action == "agent":
                     key, value = await run_agent(
                         plan.target,
@@ -182,6 +191,7 @@ class ChatWorker(RequestWorker):
         if self.files and (self.files.documents or self.files.images):
             # The message now carries file notes or pictures; searching the web for it makes no sense.
             self.research = None
+            label(provider, "files")
             try:
                 context = await self.attach_context(provider, context)
             except (DocumentError, AttachError) as error:
@@ -197,6 +207,8 @@ class ChatWorker(RequestWorker):
                 self.parts.append(notice)
                 self.delta.emit(notice)
                 return
+            if self.sources:
+                label(provider, "search")  # The answer is built from what the web returned
         try:
             await self.stream_answer(provider, context)
         except FairyError:
@@ -260,8 +272,11 @@ class ChatWorker(RequestWorker):
         prompt = context[-1].content
         if decision == "classify":
             self.research_step.emit("web_classify")
+            label(provider, "other")
             if not await self.needs_evidence(provider, prompt):
+                label(provider, "chat")
                 return context
+            label(provider, "search")
         sources = await engine.run(prompt, mode, self.research_step.emit, budget, self.detail.emit)
         self.sources = tuple((item.title, item.url, item.date, item.date_kind) for item in sources)
         if sources:

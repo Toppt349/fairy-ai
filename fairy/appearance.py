@@ -183,6 +183,17 @@ def stylesheet(p: Palette) -> str:
         QDialog QListWidget::item {{ padding: 9px 10px; border-radius: 9px; }}
         QDialog QListWidget::item:selected {{ background: {rgba(p.accent, 0.16)}; color: {p.text}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
+        QLabel[usageLine="true"] {{ color: {p.muted}; font-size: 11px; }}
+        QLabel[bigNumber="true"] {{ color: {p.text}; font-size: 50px; font-weight: 700; }}
+        QLabel[deltaChip="true"] {{ color: {p.accent}; font-size: 12px; font-weight: 600;
+            background: {rgba(p.accent, 0.12)}; border: 1px solid {rgba(p.accent, 0.35)};
+            border-radius: 11px; padding: 3px 11px; }}
+        QWidget#settingsCard QLabel[strong="true"] {{ color: {p.text}; font-size: 13px; font-weight: 500; }}
+        QPushButton[segment="true"] {{ border: 1px solid {p.line}; background: {rgba(p.surface, 0.6)};
+            color: {p.muted}; padding: 6px 16px; border-radius: 15px; font-weight: 600; }}
+        QPushButton[segment="true"]:hover {{ color: {p.text}; border-color: {rgba(p.accent, 0.5)}; }}
+        QPushButton[segment="true"]:checked {{ background: {rgba(p.accent, 0.18)};
+            border-color: {p.accent}; color: {p.accent}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}
         QLabel[heading="true"] {{ font-size: 22px; font-weight: 600; }}
         QLabel[brand="true"] {{ font-family: "Segoe UI"; font-weight: 700; letter-spacing: 2px; }}
