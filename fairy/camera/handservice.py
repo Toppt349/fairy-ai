@@ -26,9 +26,6 @@ CALIBRATE_SECONDS = 6.0
 STALE = 0.4  # A picture older than this (seconds) is dropped, never acted on
 
 
-GLIDE_TAU = (
-    0.02  # Seconds: how quickly the real cursor follows the hand's newest position between pictures
-)
 GLIDE_MS = 12
 COAST = 0.12  # Seconds a missing hand is assumed to be where it was seen last
 TRIAL_STEPS = (
@@ -173,9 +170,21 @@ class HandControl(QObject):
             ease = float(self.store.preference("hand_pinch_ease", "1.0"))
         except ValueError:
             ease = 1.0
+        try:
+            smooth = float(self.store.preference("hand_smooth", "0.5"))
+        except ValueError:
+            smooth = 0.5
         return ControlSettings(
-            max(0.3, min(3.0, sensitivity)), zone, mapping, max(0.7, min(1.4, ease))
+            max(0.3, min(3.0, sensitivity)),
+            zone,
+            mapping,
+            smooth=max(0.0, min(1.0, smooth)),
+            pinch_ease=max(0.7, min(1.4, ease)),
         )
+
+    def set_smooth(self, value: float) -> None:
+        self.store.set_preference("hand_smooth", str(round(max(0.0, min(1.0, value)), 2)))
+        self.reload()
 
     def set_pinch_ease(self, value: float) -> None:
         self.store.set_preference("hand_pinch_ease", str(value))
@@ -184,7 +193,10 @@ class HandControl(QObject):
     def reload(self) -> None:
         was = self.controller.settings
         self.controller.settings = self.settings()
-        if was.pinch_ease != self.controller.settings.pinch_ease:
+        if (was.pinch_ease, was.smooth) != (
+            self.controller.settings.pinch_ease,
+            self.controller.settings.smooth,
+        ):
             self.controller.reset_tracking()  # The pinch distances are rebuilt for the new ease
         self.changed.emit()
 
@@ -467,7 +479,7 @@ class HandControl(QObject):
             self.trial_progress()
         if not self.enabled or self.target is None or self.shown is None:
             return
-        share = 1.0 - math.exp(-seconds / GLIDE_TAU)
+        share = 1.0 - math.exp(-seconds / self.controller.settings.glide())
         x = self.shown[0] + (self.target[0] - self.shown[0]) * share
         y = self.shown[1] + (self.target[1] - self.shown[1]) * share
         if math.dist((x, y), self.target) < 0.0008:

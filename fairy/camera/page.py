@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QScrollArea,
     QSizePolicy,
+    QSlider,
     QVBoxLayout,
     QWidget,
 )
@@ -390,12 +391,7 @@ class VisionPage(QWidget):
         self.refresh_button = button("ค้นหา", quick=True)
         self.refresh_button.setToolTip("ดูรายชื่อกล้องที่ Windows รู้จัก (ไม่ได้เปิดกล้อง)")
         self.refresh_button.clicked.connect(self.camera.refresh_cameras)
-        pick = QHBoxLayout()
-        pick.setSpacing(6)
-        pick.addWidget(label("กล้อง", muted=True))
-        pick.addWidget(self.camera_select, 1)
-        pick.addWidget(self.refresh_button)
-        column.addLayout(pick)
+        column.addLayout(row("กล้อง", self.camera_select))
         scan_row = QHBoxLayout()
         scan_row.setSpacing(6)
         self.scan_button = button("ไล่หากล้องทุกตัว", quick=True)
@@ -403,20 +399,22 @@ class VisionPage(QWidget):
             "ลองเปิดกล้องทีละหมายเลขชั่วครู่เพื่อหาตัวที่ใช้ได้ รวมกล้องจากแอปอื่น เช่น กล้องมือถือหรือ OBS (ไม่เก็บภาพ)"
         )
         self.scan_button.clicked.connect(self.start_scan)
+        scan_row.addWidget(self.refresh_button)
+        scan_row.addWidget(self.scan_button)
+        scan_row.addStretch(1)
+        column.addLayout(scan_row)
         self.scan_note = label("", note=True)
         self.scan_note.setWordWrap(True)
-        scan_row.addWidget(self.scan_button)
-        scan_row.addWidget(self.scan_note, 1)
-        column.addLayout(scan_row)
-        url_row = QHBoxLayout()
-        url_row.setSpacing(6)
+        column.addWidget(self.scan_note)
         self.url_input = QLineEdit()
-        self.url_input.setPlaceholderText("กล้องจากแอปอื่นผ่านเครือข่าย: http://192.168.1.5:8080/video")
+        self.url_input.setPlaceholderText("ที่อยู่กล้องเครือข่าย เช่น http://192.168.1.5:8080/video")
         self.url_input.setAccessibleName("ที่อยู่กล้องเครือข่าย")
         self.url_button = button("ใช้ที่อยู่นี้", quick=True)
         self.url_button.clicked.connect(self.use_url)
-        url_row.addWidget(self.url_input, 1)
+        column.addWidget(self.url_input)
+        url_row = QHBoxLayout()
         url_row.addWidget(self.url_button)
+        url_row.addStretch(1)
         column.addLayout(url_row)
         self.resolution = narrow(Select())
         for key in RESOLUTIONS:
@@ -496,12 +494,22 @@ class VisionPage(QWidget):
         self.hand_hud = Toggle("แสดง HUD (วงแหวนปลายนิ้วและโครงมือบนจอ)")
         self.hand_hud.toggled.connect(self.camera.hands.set_hud)
         column.addWidget(self.hand_hud)
-        self.hand_sensitivity = narrow(Select())
-        for value in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5):
-            self.hand_sensitivity.addItem(f"{value:g} เท่า", value)
-        self.hand_sensitivity.setAccessibleName("ความไวเมาส์")
-        self.hand_sensitivity.activated.connect(self.sensitivity_chosen)
-        column.addLayout(row("ความไว", self.hand_sensitivity))
+        self.hand_sensitivity, self.hand_sensitivity_value = self.slider(
+            column,
+            "ความไวการเคลื่อนไหว (มือขยับน้อย-มาก)",
+            6,
+            60,
+            lambda value: self.camera.hands.set_sensitivity(value / 20),
+            "ความไวเมาส์",
+        )
+        self.hand_smooth, self.hand_smooth_value = self.slider(
+            column,
+            "ความนิ่ง (ตามมือไว-นิ่งขึ้น)",
+            0,
+            100,
+            lambda value: self.camera.hands.set_smooth(value / 100),
+            "ความนิ่งของเคอร์เซอร์",
+        )
         self.hand_ease = narrow(Select())
         for value, name in ((0.8, "เข้มงวด (ต้องจีบชิด)"), (1.0, "ปกติ"), (1.25, "ง่าย (จีบหลวมก็นับ)")):
             self.hand_ease.addItem(name, value)
@@ -631,6 +639,7 @@ class VisionPage(QWidget):
             self.hand_toggle,
             self.hand_dry,
             self.hand_sensitivity,
+            self.hand_smooth,
             *self.hand_maps.values(),
         ):
             widget.blockSignals(True)
@@ -639,15 +648,17 @@ class VisionPage(QWidget):
         self.hand_hud.blockSignals(True)
         self.hand_hud.setChecked(hands.hud_on())
         self.hand_hud.blockSignals(False)
-        self.hand_sensitivity.setCurrentIndex(
-            max(0, self.hand_sensitivity.findData(round(controller.settings.sensitivity * 4) / 4))
-        )
+        self.hand_sensitivity.setValue(round(controller.settings.sensitivity * 20))
+        self.hand_sensitivity_value.setText(f"{controller.settings.sensitivity:.2f} เท่า")
+        self.hand_smooth.setValue(round(controller.settings.smooth * 100))
+        self.hand_smooth_value.setText(self.smooth_name(controller.settings.smooth))
         for key, select in self.hand_maps.items():
             select.setCurrentIndex(max(0, select.findData(controller.settings.mapping[key])))
         for widget in (
             self.hand_toggle,
             self.hand_dry,
             self.hand_sensitivity,
+            self.hand_smooth,
             *self.hand_maps.values(),
         ):
             widget.blockSignals(False)
@@ -686,8 +697,24 @@ class VisionPage(QWidget):
         else:
             hands.disable()
 
-    def sensitivity_chosen(self, _index: int) -> None:
-        self.camera.hands.set_sensitivity(self.hand_sensitivity.currentData())
+    def slider(self, column, text, low, high, changed, name):
+        """A labelled slider with its value written beside it; returns (slider, value label)."""
+        head = QHBoxLayout()
+        title = label(text, muted=True)
+        value = label("", note=True)
+        head.addWidget(title, 1)
+        head.addWidget(value)
+        column.addLayout(head)
+        control = QSlider(Qt.Orientation.Horizontal)
+        control.setRange(low, high)
+        control.setAccessibleName(name)
+        control.valueChanged.connect(changed)
+        column.addWidget(control)
+        return control, value
+
+    @staticmethod
+    def smooth_name(value: float) -> str:
+        return "ไว" if value < 0.25 else "สมดุล" if value < 0.7 else "นิ่ง"
 
     def hand_note(self, text: str) -> None:
         self.detect_note.setText(text)
@@ -702,7 +729,7 @@ class VisionPage(QWidget):
                 max(0, self.camera_select.findData(self.camera.camera_index))
             )
         else:
-            self.camera_select.addItem("กด “ค้นหา” หรือ “ไล่หากล้องทุกตัว”", 0)
+            self.camera_select.addItem("กด “ค้นหา”", 0)
         if self.camera.camera_url:
             self.camera_select.addItem("กล้องจากเครือข่าย (URL)", "url")
             if self.camera.uses_url:

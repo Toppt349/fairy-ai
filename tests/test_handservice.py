@@ -180,6 +180,27 @@ class Service(unittest.TestCase):
         self.assertTrue(hands.dry_run)
         self.assertTrue(hands.controller.paused)  # Changing the mode pauses first
 
+    def test_the_sliders_set_the_movement_sensitivity_and_the_steadiness(self):
+        window, hands = self.armed()
+        page = window.vision_page
+        page.fill_hands()
+        self.assertEqual(page.hand_sensitivity.value(), 20)  # 1.0 times
+        page.hand_sensitivity.setValue(30)  # What the user drags to: 1.5 times
+        self.assertEqual(hands.controller.settings.sensitivity, 1.5)
+        self.assertEqual(window.store.preference("hand_sensitivity"), "1.5")
+        self.assertIn("1.50", page.hand_sensitivity_value.text())
+        page.hand_smooth.setValue(100)
+        settings = hands.controller.settings
+        self.assertEqual(settings.smooth, 1.0)
+        quick, steady = hc.ControlSettings(smooth=0.0), hc.ControlSettings(smooth=1.0)
+        self.assertGreater(quick.cutoff(), steady.cutoff())  # Quick follows more
+        self.assertLess(quick.dead_zone(), steady.dead_zone())
+        self.assertLess(quick.glide(), steady.glide())
+        self.assertEqual(page.hand_smooth_value.text(), "นิ่ง")
+        window.run_hand_command("faster")  # The voice command moves the slider too
+        page.fill_hands()
+        self.assertEqual(page.hand_sensitivity.value(), 35)
+
     def test_calibration_fits_the_zone_to_the_reach_of_the_hand(self):
         window, hands = self.armed()
         hands.calibrate()

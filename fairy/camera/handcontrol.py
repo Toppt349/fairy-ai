@@ -49,9 +49,6 @@ PINCH_ON, PINCH_OFF = (
 HOLD_TO_DRAG = 0.35  # Seconds a pinch is held before it becomes a drag
 DOUBLE_WINDOW = 0.45  # A second short pinch within this is the second click of a double click
 DOUBLE_NEAR = 0.04  # ... and must be this close to the first (screen share)
-DEAD_ZONE = (
-    0.006  # Share of the screen: a hand that only trembles inside this does not move the cursor
-)
 FAST_MOVE = 0.9  # Screens a second: a pinch begun while the hand sweeps faster than this is not taken as a click
 REGAIN_HOLD = 0.3  # Seconds after the hand comes back before it may click
 EDGE = 0.05  # Share of the zone at each side that already counts as the edge of the screen
@@ -87,6 +84,22 @@ class ControlSettings:
         0.62,
     )  # The part of the picture (x0, y0, x1, y1) that covers the whole screen
     mapping: dict = field(default_factory=lambda: dict(DEFAULT_MAPPING))
+    smooth: float = (
+        0.5  # 0 follows the hand as quickly as possible .. 1 is the steadiest (more filtering)
+    )
+
+    def cutoff(self) -> float:
+        """The cursor filter's calm-when-slow cutoff (Hz): 2.0 quick, 1.0 in the middle, 0.5 steady."""
+        return 2.0 * 0.25 ** max(0.0, min(1.0, self.smooth))
+
+    def dead_zone(self) -> float:
+        """The share of the screen a trembling hand may move without the cursor following."""
+        return 0.003 * 3.33 ** max(0.0, min(1.0, self.smooth))
+
+    def glide(self) -> float:
+        """Seconds the real cursor takes to catch up with the newest position."""
+        return 0.01 * 5.0 ** max(0.0, min(1.0, self.smooth))
+
     pinch_ease: float = (
         1.0  # 0.7 strict (fingers must be closer) .. 1.4 easy (a looser pinch counts)
     )
@@ -126,7 +139,8 @@ class HandController:
     # -- housekeeping ------------------------------------------------------------------------------------------
 
     def reset_tracking(self):
-        self.filter_x, self.filter_y = OneEuro(1.0, 40.0), OneEuro(1.0, 40.0)
+        cutoff = self.settings.cutoff()
+        self.filter_x, self.filter_y = OneEuro(cutoff, 40.0), OneEuro(cutoff, 40.0)
         ease = max(0.5, min(1.6, self.settings.pinch_ease))
         self.pinch_index = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
         self.pinch_middle = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
@@ -209,7 +223,7 @@ class HandController:
                 return self.last_out
         self.spike_seen = False
         point = (self.filter_x(nx, now), self.filter_y(ny, now))
-        if self.last_out is not None and dist(point, self.last_out) < DEAD_ZONE:
+        if self.last_out is not None and dist(point, self.last_out) < self.settings.dead_zone():
             point = self.last_out  # Only trembling: the cursor stays
         else:
             self.last_out = point

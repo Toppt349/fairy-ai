@@ -82,6 +82,11 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   still releases buttons). Also found with the user's real audit log: on camera 1 (Camo) the status reported a black
   picture, and a static-image check was added (Camo showed brightness 132.4 in every frame: its waiting picture, so
   the phone was probably not connected). NOT felt by anyone.
+- Settings for movement (user request): the Vision page hand card has a slider for movement sensitivity (0.3-3x, also
+  moved by the voice command) and one for steadiness (quick .. steady; `ControlSettings.smooth` drives the cursor
+  filter cutoff, the dead zone and the glide time; default 0.5 equals the previous fixed values). The camera card was
+  re-laid out (the search buttons and the address button were cut off in a picture at 1366x768 and 1920x1080).
+  The hand card itself (below the fold) was not pictured.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 
