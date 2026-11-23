@@ -104,6 +104,18 @@ speakers and headset, and whether it looks good.
   (`widgets.FlowLayout`) instead of running off a narrow page.
 - A camera card joins the status cards and follows the camera's real state (on/off; pictures stay on the PC).
 
+## Settings (2026-11-24)
+
+- The section index is 236 px so the longest Thai name fits; its entries take focus by Tab only, and the dialog opens
+  with the keyboard in the section's first control (before, the index entry kept a focus ring that looked like a
+  second chosen section). The dialog opens on the section chosen last time (`settings_section`).
+- The footer says “บันทึกการตั้งค่า” (it saves every section, not only the model).
+- Drop-downs follow their column instead of their longest choice and long form rows put the field under the label.
+- The web section says the search-service keys are optional and what works without them.
+- Tried and undone: letting switches shrink so their words wrap; Qt's form layout then gave them too little height
+  and the words overlapped. Switches keep their one-line width.
+- The snapshot tool draws Settings at the size it has on a 1366x768 screen (the offscreen screen is only 800x600).
+
 ## How to work
 
 1. One piece at a time (the island, then one page), never the whole window in one change.

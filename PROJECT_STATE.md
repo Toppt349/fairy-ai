@@ -2,6 +2,14 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Settings redesign (2026-11-24, Claude Code, Opus 5.5)
+
+- Code: `settings.py` (`INDEX_WIDTH`, `choose_section`, `focus_section`, last section remembered, narrow drop-downs,
+  wrapping form rows, search-keys note), strings `settings_save` and `search_keys_note`, the snapshot tool's Settings
+  pictures. Verified: one new test (focus, Tab-only index, save text, drop-down policy, note, last section), the
+  desktop suite (125), layout, wheel, nav, code and model-test pages; pictures at 1366x768 at 100 % and 150 %. An
+  attempt to let switches wrap inside forms overlapped their words and was undone. Not looked at in the running app.
+
 ## Home page redesign (2026-11-24, Claude Code, Opus 5.5)
 
 - Code: `window.py` (`SUGGESTIONS`, chips in a `FlowLayout`, `camera_card`, `camera_state_shown`, entries shown while

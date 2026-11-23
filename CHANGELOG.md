@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-24 — Settings: clearer index, focus, save button and search keys
+
+- The section names are no longer cut (“โมเดลและผู้ให้บริการ”), and only the chosen section is highlighted: the dialog
+  opens with the keyboard in the section's first control instead of a focus ring on the index.
+- Settings reopen on the section used last time.
+- The save button says “บันทึกการตั้งค่า”, since it saves every section.
+- Drop-downs fit their column, and the web section explains that the search keys are optional.
+
 ## 2026-11-24 — Home page: Fairy's tools to try, a camera card; two sidebar fixes
 
 - “Things to try” now also offers Fairy's tools: today's news (web search), music on YouTube (screen control), explain

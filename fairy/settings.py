@@ -5,8 +5,10 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QFileDialog,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
     QScrollArea,
     QSlider,
@@ -36,6 +38,8 @@ from .widgets import (
     section_card,
 )
 from .worker import RequestWorker
+
+INDEX_WIDTH = 236  # Room for the longest Thai section name
 
 
 class Settings(QDialog):
@@ -76,7 +80,7 @@ class Settings(QDialog):
         index = QWidget()
         index.setObjectName("settingsIndex")
         index.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        index.setFixedWidth(214)
+        index.setFixedWidth(INDEX_WIDTH)
         side = QVBoxLayout(index)
         side.setContentsMargins(14, 20, 14, 16)
         side.setSpacing(3)
@@ -86,7 +90,9 @@ class Settings(QDialog):
         for key, glyph, title in self.SECTIONS:
             item = NavButton(glyph, selectable=True)
             item.set_label(t(title) if title != "island_size" else "Fairy Island")
-            item.clicked.connect(lambda checked=False, name=key: self.scroll_to(name))
+            item.clicked.connect(lambda checked=False, name=key: self.choose_section(name))
+            # Reached with Tab, but a click does not leave a focus ring next to the chosen section.
+            item.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             self.index_buttons[key] = item
             side.addWidget(item)
         side.addStretch(1)
@@ -179,6 +185,9 @@ class Settings(QDialog):
         self.searx.setPlaceholderText("http://127.0.0.1:8080")
         form.addRow("SearXNG", self.searx)
         self.search_keys = {}
+        keys_note = label(t("search_keys_note"), note=True)
+        keys_note.setWordWrap(True)
+        form.addRow(keys_note)
         for name, key_profile in KEY_PROFILES.items():
             field = QLineEdit()
             field.setEchoMode(QLineEdit.EchoMode.Password)
@@ -420,7 +429,7 @@ class Settings(QDialog):
         self.status.setWordWrap(True)
         bar.addWidget(self.status, 1)
         self.dismiss = button(t("cancel"), flat=True)
-        self.save = button(t("save"), primary=True)
+        self.save = button(t("settings_save"), primary=True)
         self.save.setDefault(True)
         bar.addWidget(self.dismiss)
         bar.addWidget(self.save)
@@ -428,7 +437,19 @@ class Settings(QDialog):
 
         available = parent.screen().availableGeometry()
         self.resize(min(900, available.width() - 60), min(680, available.height() - 60))
-        self.scroll_to("provider")
+        # Drop-downs are as wide as their column allows, not as wide as their longest choice, and a row whose
+        # label and field do not fit side by side puts the field under the label: nothing runs past the edge.
+        for select in self.findChildren(Select):
+            select.setSizeAdjustPolicy(
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+            )
+            select.setMinimumContentsLength(10)
+        for form in self.forms:
+            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+        # Open where the user was last time (a sidebar shortcut may still choose another section).
+        last = store.preference("settings_section", "provider")
+        self.current = last if last in self.cards else "provider"
+        self.scroll_to(self.current)
         self.setWindowFlag(Qt.WindowType.WindowMaximizeButtonHint, True)
         self.provider.currentIndexChanged.connect(self.load_profile)
         self.discover.clicked.connect(self.fetch)
@@ -441,11 +462,34 @@ class Settings(QDialog):
     def showEvent(self, event):
         super().showEvent(event)
         style_titlebar(self, self.colors)
+        QTimer.singleShot(0, self, self.focus_section)
         for item in self.index_buttons.values():
             item.recolor()
 
+    def choose_section(self, name):
+        """The user picked a section in the index: show it and remember it for next time."""
+        self.scroll_to(name)
+        self.store.set_preference("settings_section", name)
+
+    def focus_section(self):
+        """Put the keyboard in the first control of the section on show (not on the index, which looked
+        like a second chosen section)."""
+        card = self.cards.get(getattr(self, "current", ""))
+        if card is None or self.focusWidget() not in (None, *self.index_buttons.values()):
+            return
+        for widget in card.findChildren(QWidget):
+            if (
+                widget.isVisibleTo(card)
+                and widget.isEnabled()
+                and widget.focusPolicy() & Qt.FocusPolicy.TabFocus
+                and not isinstance(widget, QLabel)
+            ):
+                widget.setFocus(Qt.FocusReason.OtherFocusReason)
+                return
+
     def scroll_to(self, name):
         """Show one section at a time (a long page of everything was too busy to read)."""
+        self.current = name
         for key, card in self.cards.items():
             card.setVisible(key == name)
         for key, item in self.index_buttons.items():

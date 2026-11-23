@@ -964,6 +964,13 @@ STRINGS = {
         "Delete this conversation and its messages from this device?",
     ),
     "cancel": ("ยกเลิก", "Cancel"),
+    "settings_save": ("บันทึกการตั้งค่า", "Save settings"),
+    "search_keys_note": (
+        "คีย์ของบริการค้นหา (ไม่บังคับ): ใส่เฉพาะบริการที่คุณมีบัญชี ถ้าไม่ใส่ Fairy ยังค้นได้ด้วย Bing, DuckDuckGo, "
+        "Wikipedia, Stack Overflow, GitHub และ OpenAlex คีย์เก็บใน Windows Credential Manager",
+        "Search service keys (optional): only for services you have an account with. Without them Fairy still searches "
+        "Bing, DuckDuckGo, Wikipedia, Stack Overflow, GitHub and OpenAlex. Keys are kept in Windows Credential Manager",
+    ),
     "save": ("บันทึกและใช้โมเดลนี้", "Save and use this model"),
     "provider": ("ผู้ให้บริการ", "Provider"),
     "endpoint": ("ที่อยู่ API", "API address"),

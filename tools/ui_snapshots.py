@@ -121,6 +121,19 @@ def main() -> int:
                         bar.setValue(bar.maximum())
                         save(window, f"main-vision-lower-{tag}")
                         bar.setValue(0)
+            from fairy.settings import Settings
+
+            dialog = Settings(window, store, window.credentials, window.profile.provider, window.t)
+            dialog.show()
+            # The offscreen screen is small (800x600); size the dialog as on a 1366x768 screen at this scale.
+            dialog.resize(
+                min(900, round(1366 / options.scale) - 60),
+                min(680, round(768 / options.scale) - 60),
+            )
+            for key in ("provider", "web", "desktop", "appearance", "persona"):
+                dialog.scroll_to(key)
+                save(dialog, f"settings-{key}-{theme}")
+            dialog.reject()
             island.expand(False)
             save(island, f"island-idle-{theme}")
             island.expand(True)

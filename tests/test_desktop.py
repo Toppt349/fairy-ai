@@ -332,6 +332,42 @@ class DesktopTests(unittest.TestCase):
         until(lambda: not window.sections_hidden)
         self.assertTrue(all(window.nav[route].isHidden() for route in system))
 
+    def test_settings_open_where_the_user_left_with_focus_in_the_section_not_the_index(self):
+        from PySide6.QtWidgets import QComboBox, QLabel
+
+        from fairy.widgets import Select
+
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        dialog.show()
+        self.addCleanup(dialog.close)
+        until(lambda: dialog.focusWidget() is not None)
+        # The keyboard starts in the section's first control; the index is reached with Tab only.
+        self.assertNotIn(dialog.focusWidget(), dialog.index_buttons.values())
+        self.assertTrue(dialog.cards["provider"].isAncestorOf(dialog.focusWidget()))
+        self.assertEqual(
+            dialog.index_buttons["web"].focusPolicy(), Qt.FocusPolicy.TabFocus
+        )  # A click leaves no ring
+        self.assertEqual(dialog.save.text(), window.t("settings_save"))
+        # Drop-downs follow their column, not their longest choice.
+        for select in dialog.findChildren(Select):
+            self.assertEqual(
+                select.sizeAdjustPolicy(),
+                QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon,
+            )
+        # The search keys say they are optional.
+        dialog.index_buttons["web"].click()
+        notes = [w.text() for w in dialog.cards["web"].findChildren(QLabel)]
+        self.assertTrue(any("ไม่บังคับ" in text for text in notes))
+        dialog.close()
+        # Next time it opens on the section chosen last.
+        again = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        again.show()
+        self.addCleanup(again.close)
+        self.assertTrue(again.index_buttons["web"].isChecked())
+        self.assertFalse(again.cards["web"].isHidden())
+        self.assertTrue(again.cards["provider"].isHidden())
+
     def test_sidebar_folds_groups_so_the_conversation_list_has_room(self):
         from fairy import window as window_module
 
