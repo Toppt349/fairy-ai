@@ -42,6 +42,7 @@ ERRORS = {
 SIGNAL_NOTES = {
     "blank": " · ภาพมืด/ว่าง: ตรวจว่าแอปต้นทางเปิดและส่งภาพอยู่ หรือลองเลือกกล้องตัวอื่น",
     "stalled": " · ภาพไม่ขยับหรือช้ามาก: แอปต้นทางอาจยังไม่ส่งภาพ",
+    "static": " · ภาพเหมือนเดิมทุกเฟรม: แอปต้นทางอาจแสดงภาพรอ (ยังไม่ได้ต่อโทรศัพท์หรือยังไม่เริ่มส่งภาพ)",
 }
 
 
@@ -81,7 +82,8 @@ class CameraService(QObject):
         self.probe = probe_cameras  # Replaced in tests
         self.scanner = None
         self.signal = ""  # "blank" or "stalled" while the open camera gives nothing useful
-        self.dark_ticks = self.stall_ticks = 0
+        self.dark_ticks = self.stall_ticks = self.static_ticks = 0
+        self.last_sample = None
         self.ask_permission: Callable[[], str] | None = (
             None  # Set by the window: returns once, always or no
         )
@@ -387,24 +389,51 @@ class CameraService(QObject):
         total = sum(small.pixelColor(x, y).lightness() for x in range(16) for y in range(12))
         return total / 192
 
+    def sample(self) -> bytes | None:
+        """A tiny copy of the newest picture as bytes, to see whether it ever changes."""
+        image = self.last_frame
+        if image is None or image.isNull():
+            return None
+        small = image.scaled(32, 24).convertToFormat(QImage.Format.Format_Grayscale8)
+        return bytes(small.constBits())
+
     def check_signal(self, stats: dict) -> None:
         """A camera that is open but gives a black or a frozen picture (a phone app that is not connected, a virtual
         camera that is not started) is said so, instead of looking like a working camera."""
         if self.state != "live":
-            self.dark_ticks = self.stall_ticks = 0
+            self.dark_ticks = self.stall_ticks = self.static_ticks = 0
             self.signal = ""
             return
         level = self.brightness()
         self.dark_ticks = self.dark_ticks + 1 if level is not None and level < 3 else 0
         self.stall_ticks = self.stall_ticks + 1 if stats.get("fps", 0) < 0.5 else 0
-        signal = "blank" if self.dark_ticks >= 3 else "stalled" if self.stall_ticks >= 3 else ""
+        # A real camera's picture is never identical twice (sensor noise); the waiting picture of an app that is not
+        # connected to anything is.
+        sample = self.sample()
+        same = (
+            sample is not None and sample == self.last_sample and level is not None and level >= 3
+        )
+        self.static_ticks = self.static_ticks + 1 if same else 0
+        self.last_sample = sample
+        if self.dark_ticks >= 3:
+            signal = "blank"
+        elif self.stall_ticks >= 3:
+            signal = "stalled"
+        elif self.static_ticks >= 4:
+            signal = "static"
+        else:
+            signal = ""
         if signal != self.signal:
             self.signal = signal
             if signal:
                 self.log(
                     "signal",
                     "กล้อง",
-                    "ภาพมืดหรือว่าง" if signal == "blank" else "ภาพไม่เคลื่อนไหวหรือช้ามาก",
+                    {
+                        "blank": "ภาพมืดหรือว่าง",
+                        "stalled": "ภาพไม่เคลื่อนไหวหรือช้ามาก",
+                        "static": "ภาพเหมือนเดิมทุกเฟรม",
+                    }[signal],
                 )
 
     # -- a frame for others ---------------------------------------------------------------------------

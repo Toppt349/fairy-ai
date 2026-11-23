@@ -248,6 +248,22 @@ class Service(unittest.TestCase):
         hands.apply([hc.Action("click", 0.2, 0.2)])
         self.assertIsNone(hands.target)
 
+    def test_a_missed_picture_or_two_does_not_stall_the_hand_but_a_real_loss_still_counts(self):
+        window, hands = self.armed()
+        self.steady(hands)
+        self.feed(hands, [shape(PALM)], 1.0)
+        self.feed(hands, [shape(POINT, at=(0.5, 0.4))], 0.5)
+        hands.on_result(
+            SimpleNamespace(stamp=time.monotonic(), hands=[])
+        )  # The detector missed one picture
+        self.assertEqual(hands.view, shape(POINT, at=(0.5, 0.4)).points)  # Still drawn where it was
+        self.assertNotEqual(hands.controller.state, "lost")
+        hands.last_hands_at -= 1.0  # Now it has been gone for long
+        for _ in range(15):
+            hands.on_result(SimpleNamespace(stamp=time.monotonic(), hands=[]))
+        self.assertEqual(hands.controller.state, "lost")
+        self.assertIsNone(hands.view)
+
     def test_the_guided_check_follows_the_real_actions_and_saves_its_result(self):
         import json
         import tempfile

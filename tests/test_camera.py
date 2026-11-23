@@ -370,7 +370,7 @@ class RefusalTests(ServiceCase):
         self.assertEqual(service.camera_url, "http://192.168.1.5:8080/video")
 
     def test_a_black_or_frozen_picture_is_said_so_instead_of_looking_like_a_working_camera(self):
-        from PySide6.QtGui import QImage
+        from PySide6.QtGui import QColor, QImage
 
         service = self.service()
         service.state = "live"
@@ -392,6 +392,16 @@ class RefusalTests(ServiceCase):
         for _ in range(3):
             service.check_signal({"fps": 0})  # Pictures stopped coming
         self.assertEqual(service.signal, "stalled")
+        # A picture that is exactly the same every second (an app waiting for its phone) is said so too.
+        service.stall_ticks = 0
+        service.last_sample = None
+        for _ in range(6):
+            service.check_signal({"fps": 15})
+        self.assertEqual(service.signal, "static")
+        self.assertIn("เหมือนเดิม", service.status_text())
+        picture.fill(QColor(200, 10, 10))  # The picture changing clears it
+        service.check_signal({"fps": 15})
+        self.assertEqual(service.signal, "")
         service.state = "closed"
         service.check_signal({"fps": 0})
         self.assertEqual(service.signal, "")

@@ -62,7 +62,7 @@ class HandTracker:
         common = dict(
             num_hands=hands,
             min_hand_detection_confidence=confidence,
-            min_hand_presence_confidence=confidence,
+            min_hand_presence_confidence=min(confidence, 0.3),
         )
         if gestures:
             options = vision.GestureRecognizerOptions(

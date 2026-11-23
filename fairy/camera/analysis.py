@@ -251,7 +251,7 @@ class Analyzer:
             taken[raw.label] = number + 1
             key = raw.label if number == 0 else f"{raw.label}{number + 1}"
             smoother = self.smoothers.setdefault(
-                key, Smoother(min_cutoff=5.0, beta=8.0) if self.light else Smoother()
+                key, Smoother(min_cutoff=6.0, beta=12.0) if self.light else Smoother()
             )
             points = smoother(raw.points, now)
             shape = fingers(points)

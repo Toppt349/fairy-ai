@@ -76,6 +76,12 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   real service opens OBS (640x480, 57 brightness, 14.7 fps) and Camo (1280x720, 129, 14.7 fps). A black or frozen
   picture from an open camera is now reported in the status line and the audit log. Not verified: Phone Link's
   Media-Foundation-only camera (neither backend found it here), a phone-app camera that is really streaming, URLs.
+- Follow/track/reach round ("closer to the hand, track it better, move less"): zone about 36 % x 34 % of the picture
+  (less arm movement), cursor filter 1.0/40, landmark filter 6/12, glide 20 ms, hand presence bar 0.3, and a hand
+  missed for up to 0.12 s is assumed where it was (the HUD and cursor do not stall on one missed picture; a longer loss
+  still releases buttons). Also found with the user's real audit log: on camera 1 (Camo) the status reported a black
+  picture, and a static-image check was added (Camo showed brightness 132.4 in every frame: its waiting picture, so
+  the phone was probably not connected). NOT felt by anyone.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 

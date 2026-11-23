@@ -27,9 +27,10 @@ STALE = 0.4  # A picture older than this (seconds) is dropped, never acted on
 
 
 GLIDE_TAU = (
-    0.03  # Seconds: how quickly the real cursor follows the hand's newest position between pictures
+    0.02  # Seconds: how quickly the real cursor follows the hand's newest position between pictures
 )
 GLIDE_MS = 12
+COAST = 0.12  # Seconds a missing hand is assumed to be where it was seen last
 TRIAL_STEPS = (
     ("resume", "แบมือค้างไว้เพื่อเริ่ม"),
     ("move", "ชี้นิ้วชี้แล้วลากเคอร์เซอร์ไปรอบ ๆ"),
@@ -137,6 +138,7 @@ class HandControl(QObject):
         self.prompt = ""
         self.started_at = 0.0
         self.pictures = 0
+        self.last_hands, self.last_hands_at = None, 0.0
         self.steps = 0
         self.step_time = 0.0  # Seconds spent in controller + output, summed, for the measurements
         self.worst_step = 0.0
@@ -413,8 +415,13 @@ class HandControl(QObject):
                 self.finish_calibration()
             return
         began = time.perf_counter()
-        self.view = list(analysis.hands[0].points) if analysis.hands else None
-        actions = self.controller.update(analysis.hands, now)
+        hands = analysis.hands
+        if hands:
+            self.last_hands, self.last_hands_at = hands, now
+        elif self.last_hands and now - self.last_hands_at < COAST:
+            hands = self.last_hands  # One or two missed pictures: keep following where the hand was
+        self.view = list(hands[0].points) if hands else None
+        actions = self.controller.update(hands, now)
         self.apply(actions)
         spent = time.perf_counter() - began
         self.pictures += 1
