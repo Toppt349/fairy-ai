@@ -50,10 +50,11 @@ HOLD_TO_DRAG = 0.35  # Seconds a pinch is held before it becomes a drag
 DOUBLE_WINDOW = 0.45  # A second short pinch within this is the second click of a double click
 DOUBLE_NEAR = 0.04  # ... and must be this close to the first (screen share)
 DEAD_ZONE = (
-    0.005  # Share of the screen: a hand that only trembles inside this does not move the cursor
+    0.006  # Share of the screen: a hand that only trembles inside this does not move the cursor
 )
 FAST_MOVE = 0.9  # Screens a second: a pinch begun while the hand sweeps faster than this is not taken as a click
 REGAIN_HOLD = 0.3  # Seconds after the hand comes back before it may click
+EDGE = 0.05  # Share of the zone at each side that already counts as the edge of the screen
 SPIKE = 0.3  # Screens: a single-picture jump this big waits for the next picture to confirm it
 LOST_AFTER = 0.35  # Seconds without a hand before a held button is let go
 PAUSE_HOLD = 0.5  # Seconds a fist is held to pause
@@ -80,10 +81,10 @@ class Action:
 class ControlSettings:
     sensitivity: float = 1.0  # 1 maps the active zone to the screen; more moves the cursor further for the same hand move
     zone: tuple = (
-        0.21,
-        0.16,
-        0.79,
-        0.68,
+        0.28,
+        0.24,
+        0.72,
+        0.66,
     )  # The part of the picture (x0, y0, x1, y1) that covers the whole screen
     mapping: dict = field(default_factory=lambda: dict(DEFAULT_MAPPING))
     pinch_ease: float = (
@@ -125,7 +126,7 @@ class HandController:
     # -- housekeeping ------------------------------------------------------------------------------------------
 
     def reset_tracking(self):
-        self.filter_x, self.filter_y = OneEuro(1.0, 25.0), OneEuro(1.0, 25.0)
+        self.filter_x, self.filter_y = OneEuro(0.7, 25.0), OneEuro(0.7, 25.0)
         ease = max(0.5, min(1.6, self.settings.pinch_ease))
         self.pinch_index = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
         self.pinch_middle = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
@@ -193,6 +194,8 @@ class HandController:
         ny = (point[1] - y0) / max(1e-6, y1 - y0)
         gain = max(0.3, min(3.0, self.settings.sensitivity))
         nx, ny = 0.5 + (nx - 0.5) * gain, 0.5 + (ny - 0.5) * gain
+        # The outer 5 % of the zone is the screen's edge: reaching a corner needs less reach.
+        nx, ny = (nx - EDGE) / (1 - 2 * EDGE), (ny - EDGE) / (1 - 2 * EDGE)
         return max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny))
 
     def screen_point(self, point, now: float):
@@ -241,7 +244,10 @@ class HandController:
         self.tip = points[8]
         self.followed = points[8]
         self.motion = [m for m in self.motion if now - m[0] <= 0.3] + [
-            (now, self.raw_point(points[8]))
+            (
+                now,
+                self.raw_point(points[9]),
+            )  # The palm: a pinch moves the fingertip but not the palm
         ]
         if self.paused:
             return self.while_paused(kind, held_for)

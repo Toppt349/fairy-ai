@@ -64,6 +64,11 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
 - Change on the user's request: hand control now moves the REAL mouse by default (rehearsal is an optional switch,
   `hand_dry_run`); it still never starts by itself, always starts paused, and the stop key and the other releases are
   unchanged. Earlier lines here that call rehearsal the default are out of date.
+- Less arm effort ("arm gets tired"): the control zone is now about 44 % x 42 % of the picture (a smaller reach), the
+  outer 5 % of it already counts as the screen edge, and the cursor filter is calmer at rest (0.7) to keep the
+  larger gain from showing tremble. Fix found on the way: the "pinch while sweeping" check now follows the palm, not
+  the fingertip, since a pinch itself moves the fingertip and was delaying and misplacing clicks. Calibrate or the
+  sensitivity setting still override all this; NOT felt by anyone yet.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 
