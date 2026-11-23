@@ -184,11 +184,13 @@ class Service(unittest.TestCase):
         window, hands = self.armed()
         page = window.vision_page
         page.fill_hands()
-        self.assertEqual(page.hand_sensitivity.value(), 20)  # 1.0 times
-        page.hand_sensitivity.setValue(30)  # What the user drags to: 1.5 times
-        self.assertEqual(hands.controller.settings.sensitivity, 1.5)
-        self.assertEqual(window.store.preference("hand_sensitivity"), "1.5")
-        self.assertIn("1.50", page.hand_sensitivity_value.text())
+        self.assertEqual(page.hand_sensitivity.value(), 100)  # The standard distance
+        page.hand_sensitivity.setValue(
+            50
+        )  # The user drags to half the distance: the cursor goes twice as far
+        self.assertEqual(hands.controller.settings.sensitivity, 2.0)
+        self.assertEqual(window.store.preference("hand_sensitivity"), "2.0")
+        self.assertIn("50%", page.hand_sensitivity_value.text())
         page.hand_smooth.setValue(100)
         settings = hands.controller.settings
         self.assertEqual(settings.smooth, 1.0)
@@ -199,7 +201,7 @@ class Service(unittest.TestCase):
         self.assertEqual(page.hand_smooth_value.text(), "นิ่ง")
         window.run_hand_command("faster")  # The voice command moves the slider too
         page.fill_hands()
-        self.assertEqual(page.hand_sensitivity.value(), 35)
+        self.assertEqual(page.hand_sensitivity.value(), 44)  # 100 / 2.25
 
     def test_calibration_fits_the_zone_to_the_reach_of_the_hand(self):
         window, hands = self.armed()

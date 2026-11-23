@@ -496,10 +496,10 @@ class VisionPage(QWidget):
         column.addWidget(self.hand_hud)
         self.hand_sensitivity, self.hand_sensitivity_value = self.slider(
             column,
-            "ความไวการเคลื่อนไหว (มือขยับน้อย-มาก)",
-            6,
-            60,
-            lambda value: self.camera.hands.set_sensitivity(value / 20),
+            "ระยะที่ต้องขยับมือ (น้อย ↔ มาก)",
+            30,
+            200,
+            lambda value: self.camera.hands.set_sensitivity(100 / value),
             "ความไวเมาส์",
         )
         self.hand_smooth, self.hand_smooth_value = self.slider(
@@ -648,8 +648,9 @@ class VisionPage(QWidget):
         self.hand_hud.blockSignals(True)
         self.hand_hud.setChecked(hands.hud_on())
         self.hand_hud.blockSignals(False)
-        self.hand_sensitivity.setValue(round(controller.settings.sensitivity * 20))
-        self.hand_sensitivity_value.setText(f"{controller.settings.sensitivity:.2f} เท่า")
+        reach = round(100 / controller.settings.sensitivity)  # Percent of the standard distance
+        self.hand_sensitivity.setValue(max(30, min(200, reach)))
+        self.hand_sensitivity_value.setText(f"{reach}% ของระยะมาตรฐาน")
         self.hand_smooth.setValue(round(controller.settings.smooth * 100))
         self.hand_smooth_value.setText(self.smooth_name(controller.settings.smooth))
         for key, select in self.hand_maps.items():
