@@ -160,6 +160,10 @@ class BenchPage(QWidget):
         self.detail.setReadOnly(True)
         self.detail.setMaximumHeight(150)
         self.detail.setFrameShape(QFrame.Shape.NoFrame)
+        self.skills_empty = self.empty_note(
+            "ยังไม่มีผลทดสอบ", "กด “ทดสอบทักษะ” ด้านบนเพื่อเริ่ม ผลจะเก็บไว้ในเครื่องนี้"
+        )
+        skills_column.addWidget(self.skills_empty, 1)
         skills_column.addWidget(self.skills_table, 1)
         skills_column.addWidget(self.detail)
         self.tabs.addTab(skills_tab, "ทักษะ")
@@ -171,6 +175,8 @@ class BenchPage(QWidget):
         self.code_table = self.table(
             ["โมเดล", "วันที่", *CASE_SHORT.values(), "ผ่าน", "โกงเทสต์", "วินาที"]
         )
+        self.code_empty = self.empty_note("ยังไม่มีผลทดสอบเขียนโค้ด", "กด “ทดสอบเขียนโค้ด” ด้านบนเพื่อเริ่ม")
+        code_column.addWidget(self.code_empty, 1)
         code_column.addWidget(self.code_table, 1)
         self.tabs.addTab(code_tab, "เขียนโค้ด")
 
@@ -207,6 +213,23 @@ class BenchPage(QWidget):
         self.tabs.addTab(train_tab, "ข้อมูลฝึก")
         self.restyle()
         self.retranslate()
+
+    @staticmethod
+    def empty_note(title: str, hint: str) -> QFrame:
+        """What a table shows before it has any rows: a plain card instead of a header over a blank area."""
+        card = QFrame()
+        card.setObjectName("benchTop")
+        inner = QVBoxLayout(card)
+        inner.setContentsMargins(20, 24, 20, 24)
+        inner.setSpacing(6)
+        inner.addStretch(1)
+        for text, muted in ((title, False), (hint, True)):
+            line = label(text, muted=muted, strong=not muted)
+            line.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            line.setWordWrap(True)
+            inner.addWidget(line)
+        inner.addStretch(1)
+        return card
 
     @staticmethod
     def table(headers) -> QTableWidget:
@@ -320,9 +343,14 @@ class BenchPage(QWidget):
                 cell("-" if total is None else str(round(total * 100)), shade(total)),
             )
             table.setItem(row, len(SHORT) + 3, cell(str(run.get("seconds_per_answer", "-"))))
-        if self.skill_runs and not table.selectedItems():
+        # With no results the header over a blank table is replaced by a short explanation.
+        has = bool(self.skill_runs)
+        self.skills_empty.setVisible(not has)
+        table.setVisible(has)
+        self.detail.setVisible(has)
+        if has and not table.selectedItems():
             table.selectRow(0)
-        elif not self.skill_runs:
+        elif not has:
             self.detail.setPlainText("ยังไม่มีผลทดสอบ กด “ทดสอบทักษะ” ด้านบน")
 
     def show_skill_detail(self) -> None:
@@ -343,6 +371,8 @@ class BenchPage(QWidget):
     def fill_code(self) -> None:
         runs = sorted(evals.load_all(self.results_dir()), key=lambda r: r["date"], reverse=True)
         table = self.code_table
+        self.code_empty.setVisible(not runs)
+        table.setVisible(bool(runs))
         table.setRowCount(len(runs))
         for row, run in enumerate(runs):
             table.setItem(row, 0, cell(run["model"]))

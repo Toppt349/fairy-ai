@@ -229,5 +229,15 @@ class RunTests(BenchCase):
         self.assertEqual(len(evalgen.TEMPLATES) > 0, True)
 
 
+class EmptyStateTests(BenchCase):
+    def test_tables_without_results_show_an_explanation_instead_of_a_blank_header(self):
+        self.page.refresh()
+        self.assertFalse(self.page.skills_empty.isHidden())
+        self.assertTrue(self.page.skills_table.isHidden())
+        self.assertFalse(self.page.code_empty.isHidden())
+        self.assertTrue(self.page.code_table.isHidden())
+        self.assertIn("ยังไม่มีผลทดสอบ", self.page.detail.toPlainText())
+
+
 if __name__ == "__main__":
     unittest.main()

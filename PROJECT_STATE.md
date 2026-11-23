@@ -2,6 +2,14 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Statistics pages (2026-11-24, Claude Code, Sonnet 5.5)
+
+- Checked usage, model tests, hardware and activity in pictures; changed only the model-test empty state
+  (`bench_page.empty_note`; one new test). Verified: bench page (11), desktop (125) and layout suites. Pages with data
+  (a usage chart with real numbers, a filled results table) were not pictured. Not looked at in the running app.
+- This completes the first pass over every page named in `UI_REDESIGN.md`; what is left is the user's own look at the
+  animations, colours, mixed DPI, full screen and Narrator.
+
 ## Code page redesign (2026-11-24, Claude Code, Opus 5.5)
 
 - Code: `code_page.py` (`controls` row, `fit_header`, `fit_side`, `tree_icon`, welcome not followed, empty token label

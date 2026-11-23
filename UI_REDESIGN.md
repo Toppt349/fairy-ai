@@ -126,6 +126,13 @@ speakers and headset, and whether it looks good.
   of being scrolled to its end.
 - Rule for later work: never use emoji or rare symbols as icons in text; check the snapshots for boxes.
 
+## Statistics pages (2026-11-24)
+
+- Looked at with the snapshot tool (usage, model tests, hardware and activity dialogs, both sizes): the usage page, the
+  hardware and activity dialogs already have clear empty states and fit; they were left as they are.
+- Model tests: a table with no results showed a header of 18 columns over a blank area; it now shows a short
+  explanation (what to press) until there are rows, for both the skills and the coding tables.
+
 ## How to work
 
 1. One piece at a time (the island, then one page), never the whole window in one change.

@@ -111,6 +111,18 @@ def main() -> int:
                 window.scroll_to_end()
                 save(window, f"main-chat-waiting-{tag}")
                 window.render_chat()
+                for route in ("usage", "bench"):
+                    window.navigate(route)
+                    save(window, f"main-{route}-{tag}")
+                if tag.endswith("1366x768"):
+                    for route, dialog_name in (("hardware", "Hardware"), ("activity", None)):
+                        from fairy.workspace import Hardware
+
+                        box = Hardware(window) if route == "hardware" else window.activity_dialog()
+                        box.show()
+                        save(box, f"dialog-{route}-{theme}")
+                        box.close()
+                        box.deleteLater()
                 if "code" in window.nav:
                     window.nav["code"].click()
                     save(window, f"main-code-{tag}")

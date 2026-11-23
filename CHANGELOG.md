@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-24 — Statistics pages checked; empty model-test tables explain themselves
+
+- The usage page, the hardware and activity dialogs were checked in pictures and needed no change.
+- The model-test page shows an explanation instead of a blank table header while there are no results.
+- The snapshot tool also draws the usage and model-test pages and the hardware and activity dialogs.
+
 ## 2026-11-24 — Code page: a header that fits, real icons
 
 - On a narrow page the mode buttons, files/history switch and session buttons move to a second row instead of being
