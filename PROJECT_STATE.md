@@ -57,6 +57,10 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   almost nothing, so the cursor trailed by a few tenths of a second. Now, while hand control is on, landmarks use
   4.0/10 and the cursor 2.0/8, the glide is 30 ms, and a test checks the cursor reaches 90 % of a quick move within 8
   pictures. The zone is back to about 58 % of the picture (slower hand-to-cursor speed). NOT verified by eye or feel.
+- Stability round ("follow the finger more steadily"): the cursor filter is now 1.0 / 25 (calm when the hand is slow,
+  quick when it moves), the dead zone 0.5 % of the screen, a single-picture jump over 0.3 of the screen waits for the
+  next picture to be confirmed (a detector slip does not throw the cursor), and with two hands in view the one nearest
+  to where the followed hand just was is kept (the left/right label can flip). Tested with made-up hands; NOT felt.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 

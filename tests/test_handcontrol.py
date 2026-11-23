@@ -426,6 +426,27 @@ class CoordinatorTests(unittest.TestCase):
 
 
 class SteadinessTests(unittest.TestCase):
+    def test_a_single_wild_picture_does_not_throw_the_cursor_but_a_real_jump_does_arrive(self):
+        run = active()
+        run.feed([shape(POINT, at=(0.45, 0.4))], 0.8)
+        steady = run.c.cursor
+        run.clear()
+        run.feed([shape(POINT, at=(0.75, 0.6))], STEP)  # One slip of the detector
+        run.feed([shape(POINT, at=(0.45, 0.4))], 0.3)
+        moved = [a for a in run.actions if a.kind == "move"]
+        self.assertTrue(all(abs(a.x - steady[0]) < 0.08 for a in moved))
+        run.feed([shape(POINT, at=(0.75, 0.6))], 0.4)  # A real jump, seen twice, is followed
+        self.assertGreater(run.c.cursor[0], steady[0] + 0.3)
+
+    def test_two_hands_do_not_swap_when_the_labels_flip(self):
+        run = active()
+        mine, other = (0.4, 0.4), (0.8, 0.4)
+        run.feed([shape(POINT, at=mine, label="Right"), shape(POINT, at=other, label="Left")], 0.6)
+        before = run.c.cursor
+        # The detector now calls my hand "Left" and the other one "Right".
+        run.feed([shape(POINT, at=other, label="Right"), shape(POINT, at=mine, label="Left")], 0.5)
+        self.assertAlmostEqual(run.c.cursor[0], before[0], delta=0.05)
+
     def test_the_cursor_catches_up_with_a_quick_hand_in_a_fraction_of_a_second(self):
         run = active()
         run.feed([shape(POINT, at=(0.4, 0.4))], 0.8)

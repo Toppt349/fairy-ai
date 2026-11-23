@@ -50,10 +50,11 @@ HOLD_TO_DRAG = 0.35  # Seconds a pinch is held before it becomes a drag
 DOUBLE_WINDOW = 0.45  # A second short pinch within this is the second click of a double click
 DOUBLE_NEAR = 0.04  # ... and must be this close to the first (screen share)
 DEAD_ZONE = (
-    0.004  # Share of the screen: a hand that only trembles inside this does not move the cursor
+    0.005  # Share of the screen: a hand that only trembles inside this does not move the cursor
 )
 FAST_MOVE = 0.9  # Screens a second: a pinch begun while the hand sweeps faster than this is not taken as a click
 REGAIN_HOLD = 0.3  # Seconds after the hand comes back before it may click
+SPIKE = 0.3  # Screens: a single-picture jump this big waits for the next picture to confirm it
 LOST_AFTER = 0.35  # Seconds without a hand before a held button is let go
 PAUSE_HOLD = 0.5  # Seconds a fist is held to pause
 RESUME_HOLD = 0.7  # Seconds an open palm is held to resume
@@ -124,11 +125,13 @@ class HandController:
     # -- housekeeping ------------------------------------------------------------------------------------------
 
     def reset_tracking(self):
-        self.filter_x, self.filter_y = OneEuro(2.0, 8.0), OneEuro(2.0, 8.0)
+        self.filter_x, self.filter_y = OneEuro(1.0, 25.0), OneEuro(1.0, 25.0)
         ease = max(0.5, min(1.6, self.settings.pinch_ease))
         self.pinch_index = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
         self.pinch_middle = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
         self.motion = []  # (time, fingertip on the screen) of the last moments, for the sweep check
+        self.spike_seen = False
+        self.followed = None  # Where the followed hand's index tip was, to keep to the same hand
         self.last_out = None  # The cursor position last handed out, for the dead zone
         self.settle_until = 0.0  # No clicking before this time (just after the hand came back)
         self.shape = "none"
@@ -195,6 +198,13 @@ class HandController:
     def screen_point(self, point, now: float):
         """The fingertip in the picture to a smoothed cursor position on the screen (0..1)."""
         nx, ny = self.raw_point(point)
+        # One picture that jumps far from where the cursor was, and is not confirmed by the next, is a detection slip.
+        if self.last_out is not None and self.filter_x.value is not None:
+            jump = dist((nx, ny), (self.filter_x.value, self.filter_y.value))
+            if jump > SPIKE and not self.spike_seen:
+                self.spike_seen = True
+                return self.last_out
+        self.spike_seen = False
         point = (self.filter_x(nx, now), self.filter_y(ny, now))
         if self.last_out is not None and dist(point, self.last_out) < DEAD_ZONE:
             point = self.last_out  # Only trembling: the cursor stays
@@ -204,9 +214,14 @@ class HandController:
         return point
 
     def pick(self, hands):
-        """The hand to follow: the right hand when seen, else the first."""
+        """The hand to follow: the one nearest to where the followed hand just was (the left/right label can flip
+        between pictures), else the right hand when seen, else the first."""
+        if not hands:
+            return None
+        if self.followed is not None and len(hands) > 1:
+            return min(hands, key=lambda h: dist(h.points[8], self.followed))
         right = [h for h in hands if getattr(h, "label", "") == "Right"]
-        return (right or list(hands))[0] if hands else None
+        return (right or list(hands))[0]
 
     def update(self, hands, now: float) -> list[Action]:
         hand = self.pick(hands)
@@ -224,6 +239,7 @@ class HandController:
             self.shape, self.shape_since = kind, now
         held_for = now - self.shape_since
         self.tip = points[8]
+        self.followed = points[8]
         self.motion = [m for m in self.motion if now - m[0] <= 0.3] + [
             (now, self.raw_point(points[8]))
         ]
