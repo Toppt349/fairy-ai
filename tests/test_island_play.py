@@ -11,66 +11,12 @@ from tests import test_desktop as desktop
 until = desktop.until
 
 
-class FakeMeter:
-    available = True
-
-    def __init__(self, *levels):
-        self.levels = list(levels)
-
-    def peak(self):
-        return self.levels.pop(0) if len(self.levels) > 1 else self.levels[0]
-
-    def close(self):
-        pass
-
-
 class Play(unittest.TestCase):
     """The island's playful behaviour, with the window harness of the desktop tests."""
 
     setUpClass = desktop.DesktopTests.setUpClass
     setUp = desktop.DesktopTests.setUp
     window = desktop.DesktopTests.window
-
-    def playing(self, window, on=True):
-        track = type("Track", (), {"line": lambda self: "เพลงทดสอบ"})()
-        window.playing_track = lambda: track if on else None
-
-    def test_island_sways_with_the_music_only_while_it_plays_and_the_eye_bounces_on_beats(self):
-        window = self.window()
-        island = window.island
-        window.motion_enabled = True
-        island.meter = FakeMeter(0.0, 0.7, 0.2, 0.0)
-        self.playing(window)
-        island.sync()
-        self.assertTrue(island.beat_timer.isActive())
-        island.read_beat()  # Silence
-        self.assertEqual(island.beat.target, 0.0)
-        before = island.eye.pop.velocity
-        island.read_beat()  # A loud jump: a beat
-        self.assertGreater(island.beat.target, 0.6)
-        self.assertGreater(island.eye.pop.velocity, before)
-        island.beat.snap(island.beat.target)
-        island.place(island.phase)
-        wide = island.width()
-        island.beat.snap(0)
-        island.place(island.phase)
-        self.assertGreater(wide, island.width())  # The pill swells with the loudness
-        self.assertFalse(island.grab().isNull())  # And paints with its glow
-        # The music stops: the reading stops and the pill relaxes.
-        self.playing(window, False)
-        island.sync()
-        self.assertFalse(island.beat_timer.isActive())
-        self.assertEqual(island.beat.target, 0.0)
-        # Reduced motion: it never starts.
-        self.playing(window)
-        window.motion_enabled = False
-        island.sync()
-        self.assertFalse(island.beat_timer.isActive())
-        # No meter (Windows offered none): it does not start either.
-        window.motion_enabled = True
-        island.meter = type("NoMeter", (), {"available": False, "peak": lambda self: None})()
-        island.sync()
-        self.assertFalse(island.beat_timer.isActive())
 
     def test_island_stretches_along_a_fast_drag_and_wobbles_back(self):
         window = self.window()

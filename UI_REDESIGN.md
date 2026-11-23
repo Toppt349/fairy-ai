@@ -135,10 +135,6 @@ speakers and headset, and whether it looks good.
 
 ## Island play (2026-11-24)
 
-- Sways with the music: while a track plays and the island is shown, Windows' own output level meter
-  (`audio_peak.py`, the number a volume mixer's bar shows: no audio is recorded or heard) is read every 40 ms; the pill
-  swells a little and its rim glows with the loudness, and the eye bounces on a sudden rise (a beat). Nothing runs when
-  no music plays, with reduced motion, in Eco, or when Windows offers no meter.
 - Stretches along a fast drag (longer along it, thinner across it) and wobbles back with an underdamped spring.
 - The eye looks at what happens: at a file being carried over the island, at the new words of a notice (down), at the
   small camera when it appears (to its side); it never leaves the pointer while it is following it; a slight squint

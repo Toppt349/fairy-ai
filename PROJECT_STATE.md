@@ -4,14 +4,13 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
 
 ## Island play (2026-11-24, Claude Code, Sonnet 5.5)
 
-- Code: `audio_peak.py` (ctypes access to Windows' IAudioMeterInformation), `island.py` (`beat`, `stretch`, `drowsy`
-  springs, `read_beat`, `pull_on_drag`, `check_drowsy`, `eye_follows_state`, glances), `eye_motion.py` (`lid` spring,
-  `glance`). Verified: the level meter against a real 440 Hz system beep (0 in silence, about 0.64 while it sounded),
-  four new tests (`tests/test_island_play.py`) with a fake meter and patched idle time, the whole desktop suite (125),
-  mascot, sounds, layout and camera suites. NOT verified: how it looks and feels (nobody saw the animation: sway
-  strength, stretch amount and the drowsy look are first guesses), whether the meter follows a real music player, and
-  battery cost of the 40 ms reading. Constants to tune are at the top of `island.py` (DROWSY_AFTER, STRETCH_SPEED,
-  BEAT_KICK).
+- Code: `island.py` (`stretch` and `drowsy` springs, `pull_on_drag`, `check_drowsy`, `eye_follows_state`, glances) and
+  `eye_motion.py` (`lid` spring, `glance`). Verified: three tests (`tests/test_island_play.py`) with patched idle time,
+  the whole desktop suite, mascot, sounds, layout and camera suites. NOT verified: how it looks and feels (nobody saw the
+  animation: stretch amount and the drowsy look are first guesses). Constants to tune are at the top of `island.py`
+  (DROWSY_AFTER, STRETCH_SPEED).
+- A first version also made the island sway with the music (Windows' output level meter); the user asked for it to be
+  removed, and it was (no meter code is left).
 
 ## Statistics pages (2026-11-24, Claude Code, Sonnet 5.5)
 

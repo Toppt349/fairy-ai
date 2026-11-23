@@ -48,7 +48,6 @@ from . import desktop_control as control
 from . import loader25d
 from .appearance import stylesheet
 from .attachments import chip_text
-from .audio_peak import OutputMeter
 from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
@@ -84,7 +83,6 @@ AURA_LIGHT = {"listening": "#0E9C74", "camera": "#C27F00", "complete": "#2B9A4C"
 SHINE_MS = 950
 DROWSY_AFTER = 180  # Seconds without the user touching the PC before the island gets sleepy
 STRETCH_SPEED = 1800  # Pointer speed (pixels a second) at which the island is stretched the most
-BEAT_KICK = 0.14  # A rise in loudness this big between two readings counts as a beat
 ANSWER_HEIGHT = 28  # One answer button of a question
 QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
 HEADER_TEXT_CUT = (
@@ -371,7 +369,6 @@ class FairyIsland(QWidget):
         self.drop = Spring(420, 24, tolerance=0.003)
         self.files_open = Spring(380, 30, tolerance=0.003)
         self.bud = Spring(330, 19, tolerance=0.003)
-        self.beat = Spring(560, 17, tolerance=0.004)  # Swells with the loudness of the music
         self.stretch = Spring(330, 13, tolerance=0.004)  # Pulled along the drag, then wobbles back
         self.drowsy = Spring(120, 22, tolerance=0.004)  # 0 awake, 1 sleepy
         self.stretch_dir = (1.0, 0.0)
@@ -379,10 +376,6 @@ class FairyIsland(QWidget):
         self.stretch_from = None
         self.stretch_rest = QTimer(self, singleShot=True, interval=70)
         self.stretch_rest.timeout.connect(self.relax_stretch)
-        self.meter = None
-        self.last_peak = 0.0
-        self.beat_timer = QTimer(self, interval=40, timerType=Qt.TimerType.PreciseTimer)
-        self.beat_timer.timeout.connect(self.read_beat)
         self.sleep_timer = QTimer(self, interval=2000)
         self.sleep_timer.timeout.connect(self.check_drowsy)
         self.tint = Spring(
@@ -400,7 +393,6 @@ class FairyIsland(QWidget):
             self.drop,
             self.files_open,
             self.tint,
-            self.beat,
             self.stretch,
             self.drowsy,
         )
@@ -725,7 +717,6 @@ class FairyIsland(QWidget):
         else:
             self.mic_tick.stop()
         self.set_aura(self.aura_for(voice))
-        self.set_swaying(music and self.isVisible())
         self.eye_follows_state()
         shows_song = music and self.state in ("idle", "complete") and not self.live
         shows_more = (self.main.worker and self.live) or self.attention or self.notice or shows_song
@@ -1232,34 +1223,6 @@ class FairyIsland(QWidget):
             )
         )
 
-    # -- the island moves with the music ------------------------------------------------------------
-
-    def set_swaying(self, on):
-        """Read the speakers' level while music plays and the island is shown; nothing runs otherwise."""
-        on = bool(on and self.main.motion_enabled and self.main.quality != "Eco")
-        if on and not self.beat_timer.isActive():
-            if self.meter is None:
-                self.meter = OutputMeter()
-            if self.meter.available:
-                self.beat_timer.start()
-        elif not on and self.beat_timer.isActive():
-            self.beat_timer.stop()
-            self.beat.target = 0.0
-            self.drive_motion()
-
-    def read_beat(self):
-        peak = self.meter.peak() if self.meter is not None else None
-        if peak is None:
-            self.set_swaying(False)
-            return
-        # A louder moment than the last reading is a beat: the eye gives a small bounce with it.
-        if peak - self.last_peak > BEAT_KICK and peak > 0.12:
-            self.eye.pop.velocity += 1.0 + 1.6 * peak
-            self.eye.drive_reactions()
-        self.last_peak = peak
-        self.beat.target = min(1.0, peak**0.8)
-        self.drive_motion()
-
     # -- drowsy after a long quiet while --------------------------------------------------------------
 
     def idle_seconds(self):
@@ -1278,7 +1241,6 @@ class FairyIsland(QWidget):
             self.main.worker is None
             and not self.expanded
             and self.state in ("idle", "complete", "cancelled")
-            and not self.beat_timer.isActive()
             and getattr(getattr(self.main, "voice", None), "state", "off")
             in ("off", "armed", "paused")
             and not self.camera_live()
@@ -1548,7 +1510,6 @@ class FairyIsland(QWidget):
         self.glow.snap(0)
         self.bud.snap(self.bud.target)
         self.tint.snap(self.tint.target)
-        self.beat.snap(0)
         self.stretch.snap(0)
         self.drowsy.snap(self.drowsy.target)
         self.shine.stop()
@@ -1624,9 +1585,8 @@ class FairyIsland(QWidget):
         press = self.squish.value
         pull_x = abs(self.stretch_dir[0]) * self.stretch.value
         pull_y = abs(self.stretch_dir[1]) * self.stretch.value
-        # Along the drag it lengthens, across it it thins (the volume stays about the same); music makes it swell
+        # Along the drag it lengthens, across it it thins (the volume stays about the same);
         # a little; sleepiness makes it a little smaller.
-        swell = self.beat.value
         width = round(
             (
                 COLLAPSED_WIDTH
@@ -1638,12 +1598,9 @@ class FairyIsland(QWidget):
             - SQUISH_WIDTH * press
             + 40 * pull_x
             - 14 * pull_y
-            + 7 * swell * (1 - phase)
             - 12 * self.drowsy.value * (1 - phase)
         )
-        height = round(
-            base_height - SQUISH_HEIGHT * press - 7 * pull_x + 14 * pull_y + 3 * swell * (1 - phase)
-        )
+        height = round(base_height - SQUISH_HEIGHT * press - 7 * pull_x + 14 * pull_y)
         # The stop bubble buds from the capsule end that faces the open screen side.
         side = -1 if self.align == 2 else 1
         r1 = min(CORNER_RADIUS, height / 2)
@@ -1924,7 +1881,6 @@ class FairyIsland(QWidget):
 
     def hideEvent(self, event):
         self.sleep_timer.stop()
-        self.set_swaying(False)
         self.magnet.stop()
         self.drop_hint = self.drop_over = False
         self.press_origin = None
@@ -1993,14 +1949,6 @@ class FairyIsland(QWidget):
                 p.setPen(QPen(rim, 4))
                 p.drawPath(shape)
                 p.restore()
-        if self.beat.value > 0.02 and self.main.quality != "Eco":
-            glow = QColor(colors.accent)
-            glow.setAlphaF(min(0.5, 0.5 * self.beat.value))
-            p.save()
-            p.setClipPath(shape)
-            p.setPen(QPen(glow, 3.0))
-            p.drawPath(shape)
-            p.restore()
         if tint > 0.01 and self.main.quality != "Eco":
             # The state's colour also lights a soft inner rim, so it reads at a glance.
             rim = QColor(self.aura_color)

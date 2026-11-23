@@ -1,9 +1,7 @@
 # Changelog
 
-## 2026-11-24 — Fairy Island plays: music, stretch, a watchful eye, drowsiness
+## 2026-11-24 — Fairy Island plays: stretch, a watchful eye, drowsiness
 
-- The island sways with music that is playing (level meter of the default speakers; no audio is captured), swells and
-  glows with the loudness, and the eye bounces on beats.
 - Dragging stretches the island along the drag and it wobbles back.
 - The eye looks at dropped files, new notices and the camera when it opens, and squints a little while thinking.
 - After 3 minutes of no use the island gets drowsy (half-closed eye, a smaller pill); the pointer or any input wakes it
