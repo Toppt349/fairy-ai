@@ -2,6 +2,16 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Chat page redesign (2026-11-24, Claude Code, Opus 5.5)
+
+- Code: `window.py` (`READING_WIDTH`, `fit_reading_column`, the message box's row, `show_typing`/`hide_typing`, old rows
+  hidden before deletion), `widgets.TypingDots`, the snapshot tool's waiting state. Verified: two new tests (column
+  width at 1920x1080, full width at home and in a narrow window, dots shown while waiting and gone after, old rows hidden
+  at once), the desktop suite (122), layout, code page, nav order and camera-question suites, and pictures at 1366x768
+  and 1920x1080 in both themes. The dots test caught a real bug while writing it: a widget added to a bubble already on
+  screen is not shown by itself, so the dots would never have appeared; fixed. Not looked at in the running app; the
+  dots' motion was not judged by eye.
+
 ## Sidebar fix (2026-11-24, Claude Code, Opus 5.5)
 
 - Code: `window.py` (`CONVERSATION_ROWS`, `SHORT_WINDOW`, `folded_sections`, `fold_section`, `label_sections`,

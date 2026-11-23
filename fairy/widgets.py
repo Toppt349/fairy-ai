@@ -995,3 +995,49 @@ class ClickToggle(QObject):
             self.action()
             return True
         return False
+
+
+class TypingDots(QWidget):
+    """Three dots that rise and fall in turn, shown in Fairy's reply until its first words arrive.
+    The animation runs only while the dots are shown, and not at all with reduced motion."""
+
+    def __init__(self, color, *, moving=True, parent=None):
+        super().__init__(parent)
+        self.color = QColor(color)
+        self.setFixedSize(44, 18)
+        self.setAccessibleName("Fairy กำลังคิด")
+        self.phase = 0.0
+        self.wave = QVariantAnimation(self, duration=1100, loopCount=-1)
+        self.wave.setStartValue(0.0)
+        self.wave.setEndValue(1.0)
+        self.wave.valueChanged.connect(self.step)
+        self.moving = moving
+
+    def step(self, value):
+        self.phase = float(value)
+        self.update()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.moving:
+            self.wave.start()
+
+    def hideEvent(self, event):
+        self.wave.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        for index in range(3):
+            # Each dot lifts a little later than the one before it.
+            lift = (
+                max(0.0, sin(pi * ((self.phase * 1.5 - index * 0.18) % 1.5) / 0.75))
+                if self.moving
+                else 0.0
+            )
+            tone = QColor(self.color)
+            tone.setAlphaF(0.45 + 0.55 * lift)
+            painter.setBrush(tone)
+            painter.drawEllipse(QPointF(8 + index * 14, 11 - 4 * lift), 3.6, 3.6)

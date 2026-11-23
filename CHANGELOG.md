@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-24 — Chat page: a reading column, typing dots
+
+- On wide windows the chat's messages and the message box sit in one centred column about 920 px wide (larger with
+  larger text), so lines stay easy to read on a 1920-wide screen; narrow windows use the full width, and the home page's
+  message box stays full width.
+- Until Fairy's first words arrive its reply shows three bouncing dots (still with reduced motion).
+- Switching or re-drawing a chat no longer leaves the old messages visible under the new ones for a moment.
+
 ## 2026-11-24 — A sidebar that keeps room for the conversations
 
 - The conversation list always has room for four conversations; when the window is short the menu scrolls instead of

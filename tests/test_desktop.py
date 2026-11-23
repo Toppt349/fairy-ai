@@ -235,6 +235,66 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(island.isVisible())
         self.assertEqual(self.store.preference("island"), "0")
 
+    def test_chat_messages_and_message_box_share_a_readable_column_on_wide_windows(self):
+        from fairy import window as window_module
+
+        self.chat_model()
+        _, response = self.store.begin_turn(None, "สวัสดี")
+        self.store.finish_turn(response, "สวัสดีค่ะ", "complete")
+        window = self.window()
+        window.open_recent()
+        window.resize(1920, 1080)
+        until(lambda: window.feed.contentsMargins().left() > 100)
+        QApplication.processEvents()
+        column = window_module.READING_WIDTH * max(1.0, window.text_scale)
+        margins = window.feed.contentsMargins()
+        feed_width = window.scroll.viewport().width() - margins.left() - margins.right()
+        self.assertLessEqual(feed_width, column + 20)
+        self.assertLessEqual(abs(window.composer.width() - column), 40)
+        # The home page's cards use the full width, and so does the message box there.
+        window.switch_page(0)
+        QApplication.processEvents()
+        self.assertGreater(window.composer.width(), column + 100)
+        # A narrow window uses all of its width.
+        window.switch_page(1)
+        window.resize(1000, 700)
+        until(lambda: window.feed.contentsMargins().left() < 20)
+
+    def test_fairy_shows_typing_dots_until_its_first_words_and_old_messages_go_at_once(self):
+        import asyncio
+        import threading
+
+        from fairy.providers import ChatProvider
+        from fairy.widgets import TypingDots
+
+        self.chat_model()
+        window = self.window()
+        release = threading.Event()
+
+        async def stream(provider, messages, *, system=None):
+            while not release.is_set():
+                await asyncio.sleep(0.02)
+            yield "ตอบแล้วค่ะ"
+
+        with patch.object(ChatProvider, "stream", stream):
+            window.input.setPlainText("สวัสดี")
+            self.assertTrue(window.send())
+            dots = window.active_message.typing
+            self.assertIsInstance(dots, TypingDots)
+            self.assertTrue(dots.isVisible())
+            self.assertTrue(window.active_message.isHidden())  # No blank line under the dots
+            release.set()
+            until(lambda: window.worker is None)
+        self.assertIsNone(
+            getattr(window.feed.itemAt(1).widget().findChild(TypingDots), "typing", None)
+        )
+        self.assertFalse(any(d.isVisible() for d in window.findChildren(TypingDots)))
+        self.assertIn("ตอบแล้วค่ะ", self.store.messages(window.conversation)[-1].content)
+        # Re-drawing the chat hides the old messages straight away (no frame with both).
+        old = [window.feed.itemAt(i).widget() for i in range(window.feed.count() - 1)]
+        window.render_chat()
+        self.assertTrue(all(widget.isHidden() for widget in old))
+
     def test_sidebar_folds_groups_so_the_conversation_list_has_room(self):
         from fairy import window as window_module
 

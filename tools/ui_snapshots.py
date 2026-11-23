@@ -54,7 +54,7 @@ def main() -> int:
 
     from PySide6.QtWidgets import QApplication
 
-    from fairy.core import Profile, Provider
+    from fairy.core import Message, Profile, Provider
     from fairy.credentials import Credentials
     from fairy.storage import Storage
     from fairy.window import MainWindow
@@ -106,6 +106,11 @@ def main() -> int:
                 window.render_chat()
                 window.switch_page(1)
                 save(window, f"main-chat-{tag}")
+                window.add_message(Message("user", "แล้วควรพักนานแค่ไหน"))
+                window.show_typing(window.add_message(Message("assistant", "", "active")))
+                window.scroll_to_end()
+                save(window, f"main-chat-waiting-{tag}")
+                window.render_chat()
                 if "vision" in window.nav:
                     window.nav["vision"].click()
                     save(window, f"main-vision-{tag}")

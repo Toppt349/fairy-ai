@@ -88,6 +88,15 @@ speakers and headset, and whether it looks good.
 - The camera being on is also said in words on the idle pill (“กล้องเปิดอยู่”), not only by colour.
 - Nothing new runs while idle: the colour fade is a spring that stops when settled, the shine is one animation.
 
+## Chat page (2026-11-24)
+
+- On a wide window the messages and the message box share one centred reading column (`READING_WIDTH`, 920 logical
+  pixels, growing with the text scale); a narrow window uses its whole width; the home page keeps the message box at
+  full width under its cards.
+- Fairy's reply shows three bouncing dots until its first words (no blank line under them; still dots with reduced
+  motion), removed when the words arrive or the turn ends.
+- Re-drawing the chat hides the old messages at once (they could show under the new ones for a frame).
+
 ## How to work
 
 1. One piece at a time (the island, then one page), never the whole window in one change.

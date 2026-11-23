@@ -134,6 +134,7 @@ from .widgets import (
     RenderedMessage,
     StatusCard,
     TitleBar,
+    TypingDots,
     append_sources,
     button,
     dialog_header,
@@ -148,6 +149,9 @@ from .workspace import Hardware, memory
 
 CONVERSATION_ROWS = 4  # Conversations the sidebar list always has room for
 SHORT_WINDOW = 820  # Window height under which the menu starts with the system group folded
+READING_WIDTH = (
+    920  # Widest the column of messages and the message box get, so lines stay easy to read
+)
 
 
 class MainWindow(QWidget):
@@ -475,7 +479,13 @@ class MainWindow(QWidget):
         self.vision_page = VisionPage(self)
         self.stack.addWidget(self.vision_page)
         self.composer = self.composer_card()
-        pane.addWidget(self.composer)
+        # The message box sits in a row whose side margins match the reading column above it.
+        self.composer_row = QWidget()
+        self.composer_row.setObjectName("feed")
+        row_layout = QHBoxLayout(self.composer_row)
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.addWidget(self.composer)
+        pane.addWidget(self.composer_row)
         footer = QHBoxLayout()
         self.hint = label("", muted=True)
         self.mic_status = button("", flat=True)
@@ -676,9 +686,11 @@ class MainWindow(QWidget):
         )
         self.nav_layout.invalidate()
         self.arrange_nav()  # The open page's entry shows even inside a folded group
-        self.composer.setVisible(
-            index not in (2, 3, 4, 5, 6)
-        )  # A statistics page has no use for the message box
+        talks = index not in (2, 3, 4, 5, 6)  # A statistics page has no use for the message box
+        self.composer.setVisible(talks)
+        self.composer_row.setVisible(talks)
+        if hasattr(self, "reading_room"):
+            self.fit_reading_column(self.reading_room)
         page = self.stack.currentWidget()
         if not self.motion_enabled or not self.isVisible():
             return
@@ -770,6 +782,7 @@ class MainWindow(QWidget):
         if hasattr(self, "vision_page"):
             self.fit_text(scale_for(self.width()))
         self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
+        self.fit_reading_column(usable - 2 * gutter)
         self.pane.setSpacing(7 if compact else 12 if short else 14)
         vertical = 10 if compact else 22 if short else 34
         margins = self.hero.layout().contentsMargins()
@@ -1882,9 +1895,25 @@ class MainWindow(QWidget):
             return
         self.new_chat()
 
+    def fit_reading_column(self, width: int) -> None:
+        """On a wide window the messages and the message box share one centred column of READING_WIDTH."""
+        if not hasattr(self, "feed"):
+            return
+        self.reading_room = width
+        column = round(READING_WIDTH * max(1.0, getattr(self, "text_scale", 1.0)))
+        side = max(0, (width - column) // 2)
+        self.feed.setContentsMargins(4 + side, 12, 14 + side, 12)
+        # Only the chat narrows the message box; the home page's cards above it use the full width.
+        chatting = self.stack.currentIndex() == 1
+        self.composer_row.layout().setContentsMargins(
+            *((side, 0, side, 0) if chatting else (0, 0, 0, 0))
+        )
+
     def render_chat(self) -> None:
         while self.feed.count() > 1:
-            self.feed.takeAt(0).widget().deleteLater()
+            old = self.feed.takeAt(0).widget()
+            old.hide()  # Hidden now; deleted later. Otherwise it can show under the new messages for a frame.
+            old.deleteLater()
         self.last_feed_stop = self.scroll
         self.heading.setText(self.t("chat"))
         self.switch_page(int(self.conversation is not None))
@@ -2484,6 +2513,7 @@ class MainWindow(QWidget):
         self.switch_page(1)
         self.add_message(Message("user", prompt), animate=True)
         self.active_message = self.add_message(Message("assistant", "", "active"), animate=True)
+        self.show_typing(self.active_message)
         if quick_prompt is None:
             self.input.clear()
         ram = memory()
@@ -2759,8 +2789,26 @@ class MainWindow(QWidget):
         if not self.update_stream.isActive():
             self.update_stream.start()
 
+    def show_typing(self, text) -> None:
+        """Bouncing dots in Fairy's empty reply until the first words arrive."""
+        bubble = text.parentWidget()
+        dots = TypingDots(self.colors.accent, moving=self.motion_enabled, parent=bubble)
+        bubble.layout().insertWidget(1, dots)
+        dots.show()  # A widget added to a bubble already on screen is not shown by itself
+        text.typing = dots
+        text.hide()  # An empty text box would add a blank line under the dots
+
+    def hide_typing(self, text) -> None:
+        dots = getattr(text, "typing", None)
+        if dots is not None:
+            text.typing = None
+            dots.hide()
+            dots.deleteLater()
+            text.show()
+
     def flush_stream(self) -> None:
         if self.active_message is not None:
+            self.hide_typing(self.active_message)
             scroll = self.scroll.verticalScrollBar()
             follow = scroll.maximum() - scroll.value() < 42
             chunk = "".join(self.parts)
@@ -2780,6 +2828,8 @@ class MainWindow(QWidget):
             return
         assert self.response_id is not None and self.worker is not None
         self.update_stream.stop()
+        if self.active_message is not None:
+            self.hide_typing(self.active_message)
         previous = self.scroll.verticalScrollBar()
         follow = previous.maximum() - previous.value() < 42
         content = self.worker.answer()
