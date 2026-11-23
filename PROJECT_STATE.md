@@ -2,6 +2,17 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Island play (2026-11-24, Claude Code, Sonnet 5.5)
+
+- Code: `audio_peak.py` (ctypes access to Windows' IAudioMeterInformation), `island.py` (`beat`, `stretch`, `drowsy`
+  springs, `read_beat`, `pull_on_drag`, `check_drowsy`, `eye_follows_state`, glances), `eye_motion.py` (`lid` spring,
+  `glance`). Verified: the level meter against a real 440 Hz system beep (0 in silence, about 0.64 while it sounded),
+  four new tests (`tests/test_island_play.py`) with a fake meter and patched idle time, the whole desktop suite (125),
+  mascot, sounds, layout and camera suites. NOT verified: how it looks and feels (nobody saw the animation: sway
+  strength, stretch amount and the drowsy look are first guesses), whether the meter follows a real music player, and
+  battery cost of the 40 ms reading. Constants to tune are at the top of `island.py` (DROWSY_AFTER, STRETCH_SPEED,
+  BEAT_KICK).
+
 ## Statistics pages (2026-11-24, Claude Code, Sonnet 5.5)
 
 - Checked usage, model tests, hardware and activity in pictures; changed only the model-test empty state

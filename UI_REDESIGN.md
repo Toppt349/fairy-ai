@@ -133,6 +133,20 @@ speakers and headset, and whether it looks good.
 - Model tests: a table with no results showed a header of 18 columns over a blank area; it now shows a short
   explanation (what to press) until there are rows, for both the skills and the coding tables.
 
+## Island play (2026-11-24)
+
+- Sways with the music: while a track plays and the island is shown, Windows' own output level meter
+  (`audio_peak.py`, the number a volume mixer's bar shows: no audio is recorded or heard) is read every 40 ms; the pill
+  swells a little and its rim glows with the loudness, and the eye bounces on a sudden rise (a beat). Nothing runs when
+  no music plays, with reduced motion, in Eco, or when Windows offers no meter.
+- Stretches along a fast drag (longer along it, thinner across it) and wobbles back with an underdamped spring.
+- The eye looks at what happens: at a file being carried over the island, at the new words of a notice (down), at the
+  small camera when it appears (to its side); it never leaves the pointer while it is following it; a slight squint
+  while Fairy thinks.
+- Drowsy after 3 minutes with no keyboard or mouse use, only when nothing is going on (no task, no listening, no camera,
+  not open): the eyelid half closes, the pill shrinks a little and the dot dims; the pointer arriving, input, or the
+  camera opening wakes it with a startled bounce. Never with reduced motion.
+
 ## How to work
 
 1. One piece at a time (the island, then one page), never the whole window in one change.

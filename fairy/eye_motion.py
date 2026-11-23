@@ -152,7 +152,11 @@ class AnimatedEye(QWidget):
         self.pop = Spring(520, 11, tolerance=0.0015)
         self.shake = Spring(900, 12, tolerance=0.0015)
         self.dilate = Spring(300, 30, tolerance=0.004)
-        self.reactions = (self.gaze_x, self.gaze_y, self.pop, self.shake, self.dilate)
+        # How far the eyelid is down: a squint while thinking, half closed when drowsy.
+        self.lid = Spring(260, 30, tolerance=0.004)
+        self.reactions = (self.gaze_x, self.gaze_y, self.pop, self.shake, self.dilate, self.lid)
+        self.glance_timer = QTimer(self, singleShot=True)
+        self.glance_timer.timeout.connect(self.end_glance)
         self.gaze_clock = QElapsedTimer()
         self.gaze_timer = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self.gaze_timer.timeout.connect(self.advance_gaze)
@@ -232,6 +236,29 @@ class AnimatedEye(QWidget):
             self.pop.velocity += 2.2
             self.dilate.velocity += 1.4
         self.drive_reactions()
+
+    def glance(self, dx, dy, seconds=1.1):
+        """Look toward something that just happened for a moment, then go back. Not while following the pointer."""
+        if not self.allowed() or self.tracking:
+            return
+        self.gaze_x.target = max(-1.0, min(1.0, float(dx)))
+        self.gaze_y.target = max(-1.0, min(1.0, float(dy)))
+        self.glance_timer.start(round(seconds * 1000))
+        self.drive_reactions()
+
+    def end_glance(self):
+        if not self.tracking:
+            self.gaze_x.target = self.gaze_y.target = 0.0
+            self.drive_reactions()
+
+    def set_lid(self, amount):
+        """Lower the eyelid (0 open, 1 mostly closed); no change when motion is reduced."""
+        if not self.allowed():
+            self.lid.snap(0)
+            return
+        if self.lid.target != float(amount):
+            self.lid.target = float(amount)
+            self.drive_reactions()
 
     def drive_reactions(self):
         if not self.gaze_timer.isActive() and not all(s.settled for s in self.reactions):
@@ -358,6 +385,8 @@ class AnimatedEye(QWidget):
         elif working and self.main.worker is not None:
             orbit = -360 * smootherstep(t)
         pupil_scale = 1 + 0.17 * self.dilate.value
+        closed = max(0.0, min(0.85, self.lid.value))
+        glow_strength *= 1 - 0.5 * closed
         if voice and voice.state == "listening":
             dy -= h * 0.012 * envelope
             glow_strength = 0.65
@@ -401,7 +430,7 @@ class AnimatedEye(QWidget):
             p.drawArc(span, round(-degrees(2 * pi * t) * 16), 70 * 16)
         p.save()
         p.translate(cx + dx, cy + dy)
-        p.scale(pupil_scale, pupil_scale * (1 - blink))
+        p.scale(pupil_scale, pupil_scale * max(0.12, 1 - blink - 0.62 * closed))
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, pupil)
         p.restore()

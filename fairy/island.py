@@ -48,6 +48,7 @@ from . import desktop_control as control
 from . import loader25d
 from .appearance import stylesheet
 from .attachments import chip_text
+from .audio_peak import OutputMeter
 from .core import FairyError
 from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
@@ -81,6 +82,9 @@ AURA = {
 # Deeper tones for the light theme, where the bright ones would barely show on a pale pill.
 AURA_LIGHT = {"listening": "#0E9C74", "camera": "#C27F00", "complete": "#2B9A4C"}
 SHINE_MS = 950
+DROWSY_AFTER = 180  # Seconds without the user touching the PC before the island gets sleepy
+STRETCH_SPEED = 1800  # Pointer speed (pixels a second) at which the island is stretched the most
+BEAT_KICK = 0.14  # A rise in loudness this big between two readings counts as a beat
 ANSWER_HEIGHT = 28  # One answer button of a question
 QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
 HEADER_TEXT_CUT = (
@@ -367,6 +371,20 @@ class FairyIsland(QWidget):
         self.drop = Spring(420, 24, tolerance=0.003)
         self.files_open = Spring(380, 30, tolerance=0.003)
         self.bud = Spring(330, 19, tolerance=0.003)
+        self.beat = Spring(560, 17, tolerance=0.004)  # Swells with the loudness of the music
+        self.stretch = Spring(330, 13, tolerance=0.004)  # Pulled along the drag, then wobbles back
+        self.drowsy = Spring(120, 22, tolerance=0.004)  # 0 awake, 1 sleepy
+        self.stretch_dir = (1.0, 0.0)
+        self.stretch_clock = QElapsedTimer()
+        self.stretch_from = None
+        self.stretch_rest = QTimer(self, singleShot=True, interval=70)
+        self.stretch_rest.timeout.connect(self.relax_stretch)
+        self.meter = None
+        self.last_peak = 0.0
+        self.beat_timer = QTimer(self, interval=40, timerType=Qt.TimerType.PreciseTimer)
+        self.beat_timer.timeout.connect(self.read_beat)
+        self.sleep_timer = QTimer(self, interval=2000)
+        self.sleep_timer.timeout.connect(self.check_drowsy)
         self.tint = Spring(
             240, 26, tolerance=0.004
         )  # How strongly the rim shows the state's colour
@@ -382,6 +400,9 @@ class FairyIsland(QWidget):
             self.drop,
             self.files_open,
             self.tint,
+            self.beat,
+            self.stretch,
+            self.drowsy,
         )
         self.align = 1
         self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
@@ -704,6 +725,8 @@ class FairyIsland(QWidget):
         else:
             self.mic_tick.stop()
         self.set_aura(self.aura_for(voice))
+        self.set_swaying(music and self.isVisible())
+        self.eye_follows_state()
         shows_song = music and self.state in ("idle", "complete") and not self.live
         shows_more = (self.main.worker and self.live) or self.attention or self.notice or shows_song
         self.set_wide(LIVE_EXTRA if shows_more else 0)
@@ -946,6 +969,13 @@ class FairyIsland(QWidget):
     def dragMoveEvent(self, event):
         if self.dropped_files(event.mimeData()):
             event.acceptProposedAction()
+            # The eye follows the file being carried.
+            self.eye.glance(
+                *(lambda v: (v.x() / 40.0, v.y() / 40.0))(
+                    event.position() - QPointF(self.width() / 2, self.height() / 2)
+                ),
+                seconds=0.6,
+            )
 
     def dragLeaveEvent(self, event):
         self.drop_over = False
@@ -1029,6 +1059,7 @@ class FairyIsland(QWidget):
         """A short message on the pill for a moment (for example, that something was remembered)."""
         self.notice = text
         self.eye.react("success")
+        self.eye.glance(0, 0.9, 1.4)  # A glance down at the words that appeared
         self.notice_timer.start()
         self.sync()
 
@@ -1201,6 +1232,91 @@ class FairyIsland(QWidget):
             )
         )
 
+    # -- the island moves with the music ------------------------------------------------------------
+
+    def set_swaying(self, on):
+        """Read the speakers' level while music plays and the island is shown; nothing runs otherwise."""
+        on = bool(on and self.main.motion_enabled and self.main.quality != "Eco")
+        if on and not self.beat_timer.isActive():
+            if self.meter is None:
+                self.meter = OutputMeter()
+            if self.meter.available:
+                self.beat_timer.start()
+        elif not on and self.beat_timer.isActive():
+            self.beat_timer.stop()
+            self.beat.target = 0.0
+            self.drive_motion()
+
+    def read_beat(self):
+        peak = self.meter.peak() if self.meter is not None else None
+        if peak is None:
+            self.set_swaying(False)
+            return
+        # A louder moment than the last reading is a beat: the eye gives a small bounce with it.
+        if peak - self.last_peak > BEAT_KICK and peak > 0.12:
+            self.eye.pop.velocity += 1.0 + 1.6 * peak
+            self.eye.drive_reactions()
+        self.last_peak = peak
+        self.beat.target = min(1.0, peak**0.8)
+        self.drive_motion()
+
+    # -- drowsy after a long quiet while --------------------------------------------------------------
+
+    def idle_seconds(self):
+        """Seconds since the user last touched the keyboard or mouse."""
+
+        class LastInput(ctypes.Structure):
+            _fields_ = [("size", wintypes.UINT), ("time", wintypes.DWORD)]
+
+        info = LastInput(ctypes.sizeof(LastInput), 0)
+        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
+            return 0.0
+        return max(0.0, (ctypes.windll.kernel32.GetTickCount() - info.time) / 1000)
+
+    def check_drowsy(self):
+        quiet = (
+            self.main.worker is None
+            and not self.expanded
+            and self.state in ("idle", "complete", "cancelled")
+            and not self.beat_timer.isActive()
+            and getattr(getattr(self.main, "voice", None), "state", "off")
+            in ("off", "armed", "paused")
+            and not self.camera_live()
+        )
+        asleep = bool(
+            quiet
+            and self.main.motion_enabled
+            and self.isVisible()
+            and self.idle_seconds() >= DROWSY_AFTER
+        )
+        self.set_drowsy(asleep)
+
+    def set_drowsy(self, asleep):
+        target = 1.0 if asleep else 0.0
+        if self.drowsy.target == target:
+            return
+        self.drowsy.target = target
+        self.eye.set_lid(0.7 if asleep else 0.0)
+        if not asleep and self.main.motion_enabled and self.isVisible():
+            # Woken: a startled bounce and wide eyes.
+            self.eye.pop.velocity += 2.4
+            self.eye.dilate.velocity += 1.6
+            self.eye.drive_reactions()
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            self.drowsy.snap(target)
+            self.place(self.phase)
+
+    # -- the eye follows what happens ---------------------------------------------------------------
+
+    def eye_follows_state(self):
+        """A squint while Fairy thinks; wide eyes otherwise. (The pointer, drops and notices glance separately.)"""
+        if self.drowsy.target > 0:
+            return
+        thinking = self.state == "waiting" and self.main.worker is not None
+        self.eye.set_lid(0.22 if thinking else 0.0)
+
     def aura_for(self, voice):
         """The colour the rim should take now, or None for the normal accent rim."""
         tones = AURA_LIGHT if QColor(self.main.colors.shell).lightness() > 128 else AURA
@@ -1216,7 +1332,14 @@ class FairyIsland(QWidget):
 
     def camera_live(self):
         camera = getattr(self.main, "camera", None)
-        return camera is not None and getattr(camera, "state", "") == "live"
+        live = camera is not None and getattr(camera, "state", "") == "live"
+        if live != getattr(self, "camera_was_live", False):
+            self.camera_was_live = live
+            if live:
+                # The small camera appears at the island's side: the eye looks at it, wide awake.
+                self.set_drowsy(False)
+                self.eye.glance(-0.9 if self.align == 2 else 0.9, 0.0, 1.3)
+        return live
 
     def set_aura(self, color):
         if color is not None:
@@ -1425,6 +1548,9 @@ class FairyIsland(QWidget):
         self.glow.snap(0)
         self.bud.snap(self.bud.target)
         self.tint.snap(self.tint.target)
+        self.beat.snap(0)
+        self.stretch.snap(0)
+        self.drowsy.snap(self.drowsy.target)
         self.shine.stop()
         self.place(self.opening.value)
 
@@ -1496,6 +1622,11 @@ class FairyIsland(QWidget):
             + pull * 0.20
         )
         press = self.squish.value
+        pull_x = abs(self.stretch_dir[0]) * self.stretch.value
+        pull_y = abs(self.stretch_dir[1]) * self.stretch.value
+        # Along the drag it lengthens, across it it thins (the volume stays about the same); music makes it swell
+        # a little; sleepiness makes it a little smaller.
+        swell = self.beat.value
         width = round(
             (
                 COLLAPSED_WIDTH
@@ -1505,8 +1636,14 @@ class FairyIsland(QWidget):
             * self.scale
             + stretch
             - SQUISH_WIDTH * press
+            + 40 * pull_x
+            - 14 * pull_y
+            + 7 * swell * (1 - phase)
+            - 12 * self.drowsy.value * (1 - phase)
         )
-        height = round(base_height - SQUISH_HEIGHT * press)
+        height = round(
+            base_height - SQUISH_HEIGHT * press - 7 * pull_x + 14 * pull_y + 3 * swell * (1 - phase)
+        )
         # The stop bubble buds from the capsule end that faces the open screen side.
         side = -1 if self.align == 2 else 1
         r1 = min(CORNER_RADIUS, height / 2)
@@ -1622,12 +1759,37 @@ class FairyIsland(QWidget):
         self.dragging = True
         self.hover_timer.stop()
         self.collapse_timer.stop()
+        self.pull_on_drag(pos)
         if delta.y() >= 36 and not self.expanded:
             self.expand(True)
         if self.main.motion_enabled:
             self.offset_x.target = 60 * tanh(delta.x() / 92)
             self.offset_y.target = 46 * tanh(delta.y() / 76)
             self.drive_motion()
+
+    def pull_on_drag(self, pos):
+        """The faster the island is dragged, the more it stretches along the drag; it wobbles back when it slows."""
+        if not self.main.motion_enabled or self.main.quality == "Eco":
+            return
+        if self.stretch_from is not None:
+            moved = pos - self.stretch_from
+            seconds = max(0.008, self.stretch_clock.restart() / 1000)
+            speed = hypot(moved.x(), moved.y()) / seconds
+            if speed > 1:
+                self.stretch_dir = (
+                    moved.x() / hypot(moved.x(), moved.y()),
+                    moved.y() / hypot(moved.x(), moved.y()),
+                )
+                self.stretch.target = min(1.0, speed / STRETCH_SPEED)
+        else:
+            self.stretch_clock.start()
+        self.stretch_from = pos
+        self.stretch_rest.start()
+        self.drive_motion()
+
+    def relax_stretch(self):
+        self.stretch.target = 0.0
+        self.drive_motion()
 
     def handle_pointer(self, event):
         kind = event.type()
@@ -1648,6 +1810,8 @@ class FairyIsland(QWidget):
         dragged = self.dragging
         self.press_at = None
         self.dragging = False
+        self.stretch_from = None
+        self.stretch.target = 0.0
         self.offset_x.target = self.offset_y.target = 0
         self.drive_motion()
         if dragged:
@@ -1696,6 +1860,7 @@ class FairyIsland(QWidget):
         return self.mask().contains(self.mapFromGlobal(cursor))
 
     def enterEvent(self, event):
+        self.set_drowsy(False)  # The pointer arriving wakes it at once
         self.hover_feedback(True)
         if self.press_at is None and (self.expanded or self.state != "waiting"):
             self.eye.look_at(event.globalPosition().toPoint())
@@ -1758,6 +1923,8 @@ class FairyIsland(QWidget):
         self.expand(False)
 
     def hideEvent(self, event):
+        self.sleep_timer.stop()
+        self.set_swaying(False)
         self.magnet.stop()
         self.drop_hint = self.drop_over = False
         self.press_origin = None
@@ -1778,6 +1945,7 @@ class FairyIsland(QWidget):
 
     def showEvent(self, event):
         self.magnet.start()
+        self.sleep_timer.start()
         super().showEvent(event)
         self.sync()
 
@@ -1825,6 +1993,14 @@ class FairyIsland(QWidget):
                 p.setPen(QPen(rim, 4))
                 p.drawPath(shape)
                 p.restore()
+        if self.beat.value > 0.02 and self.main.quality != "Eco":
+            glow = QColor(colors.accent)
+            glow.setAlphaF(min(0.5, 0.5 * self.beat.value))
+            p.save()
+            p.setClipPath(shape)
+            p.setPen(QPen(glow, 3.0))
+            p.drawPath(shape)
+            p.restore()
         if tint > 0.01 and self.main.quality != "Eco":
             # The state's colour also lights a soft inner rim, so it reads at a glance.
             rim = QColor(self.aura_color)
@@ -1866,7 +2042,7 @@ class FairyIsland(QWidget):
                 p.setBrush(halo)
                 p.drawEllipse(centre, 7.5, 7.5)
             dot = mix(QColor(colors.muted), self.aura_color, tint)
-            dot.setAlpha(round(170 + 85 * tint))
+            dot.setAlpha(round((170 + 85 * tint) * (1 - 0.55 * self.drowsy.value)))
             p.setBrush(dot)
             p.drawEllipse(centre, 3.4, 3.4)
             p.setBrush(Qt.BrushStyle.NoBrush)
