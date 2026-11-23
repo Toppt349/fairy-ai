@@ -66,8 +66,11 @@ speakers and headset, and whether it looks good.
   only the settings column scrolling (the camera button was below the fold at 1920x1080 150 %). The long switch label
   of the vision model was what pushed the column wider than its room; its explanation is now a wrapped note.
   `test_the_page_fits_any_window_stacking_the_settings_under_the_picture_when_narrow` keeps it so.
-- Sidebar at 1366x768 (100 % and 150 %): the conversation list at the bottom is squeezed to a sliver behind the
-  “Fairy Island” and Settings buttons, and at 150 % the last menu items are cut.
+- Fixed: sidebar at 1366x768 squeezed the conversation list to a sliver. The list now always has room for four
+  conversations (the menu scrolls instead), a window under 820 px tall starts with the “ระบบ” group folded until the
+  user folds or unfolds a group themselves (click or Enter on a group title, remembered), the open page's entry stays
+  visible inside a folded group, the narrow icon bar shows every entry, and soft fades at the top and bottom of the
+  menu say when there is more to scroll to (at 150 % the last entry fades out instead of looking cut).
 - (Not a problem after all: the island's reply card looked scrolled in the first pictures only because the tool had not
   finished the reply; a finished reply starts at its first line. The tool now finishes it.)
 - Fixed: the status line kept the length that fitted the open pill after the pill closed, so long words were cut at the

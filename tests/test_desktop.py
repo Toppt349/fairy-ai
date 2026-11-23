@@ -235,6 +235,66 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(island.isVisible())
         self.assertEqual(self.store.preference("island"), "0")
 
+    def test_sidebar_folds_groups_so_the_conversation_list_has_room(self):
+        from fairy import window as window_module
+
+        for number in range(6):
+            _, response = self.store.begin_turn(None, f"บทสนทนาที่ {number}")
+            self.store.finish_turn(response, "ตอบ", "complete")
+        window = self.window()
+        window.switch_page(1)
+        system = dict(window.nav_groups())["nav_system"]
+        # A short window starts with the system group folded (until the user chooses).
+        window.resize(1366, 768)
+        until(lambda: window.folded_sections() == {"nav_system"})
+        QApplication.processEvents()
+        self.assertTrue(all(window.nav[route].isHidden() for route in system))
+        self.assertGreaterEqual(window.conversations.height(), window_module.CONVERSATION_ROWS * 34)
+        section = window.nav_sections["nav_system"]
+        self.assertTrue(section.text().endswith("+"))
+        # A tall window shows everything.
+        window.resize(1600, 1000)
+        until(lambda: not window.folded_sections())
+        self.assertFalse(any(window.nav[route].isHidden() for route in system))
+        # Clicking a group title folds it and the choice is remembered, whatever the height.
+        center = section.rect().center()
+        QTest.mouseClick(section, Qt.MouseButton.LeftButton, pos=center)
+        self.assertEqual(self.store.preference("nav_folded"), "nav_system")
+        self.assertTrue(all(window.nav[route].isHidden() for route in system))
+        self.assertTrue(section.text().endswith("+"))
+        QTest.keyClick(section, Qt.Key.Key_Return)  # Keyboard too
+        self.assertEqual(self.store.preference("nav_folded"), "")
+        self.assertTrue(section.text().endswith("−"))
+        window.resize(1366, 768)
+        QApplication.processEvents()
+        self.assertFalse(
+            any(window.nav[route].isHidden() for route in system)
+        )  # The user's choice wins
+        # The open page's entry stays visible inside a folded group.
+        window.fold_section("nav_system")
+        window.switch_page(5)  # The model tests page
+        self.assertFalse(window.nav["bench"].isHidden())
+        # The narrow icon bar shows every entry.
+        window.switch_page(1)
+        window.toggle_sidebar()
+        until(lambda: window.sidebar_narrow)
+        self.assertFalse(any(window.nav[route].isHidden() for route in system))
+
+    def test_sidebar_fades_say_there_is_more_to_scroll(self):
+        window = self.window()
+        window.resize(1000, 560)
+        window.store.set_preference("nav_folded", "")  # Everything open: the menu must scroll
+        window.arrange_nav()
+        QApplication.processEvents()
+        bar = window.nav_scroll.verticalScrollBar()
+        until(lambda: bar.maximum() > 0)
+        top, bottom = window.nav_fades
+        bar.setValue(0)
+        self.assertTrue(bottom.isVisible() and not top.isVisible())
+        bar.setValue(bar.maximum())
+        self.assertTrue(top.isVisible() and not bottom.isVisible())
+        self.assertFalse(window.nav_scroll.grab().isNull())
+
     def test_island_rim_takes_the_colour_of_what_matters_and_says_the_camera_is_on(self):
         from fairy import island as island_module
 

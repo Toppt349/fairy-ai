@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-24 — A sidebar that keeps room for the conversations
+
+- The conversation list always has room for four conversations; when the window is short the menu scrolls instead of
+  squeezing the list to a sliver.
+- Menu groups fold: click a group title (or press Enter on it) to fold or unfold it; the choice is remembered. Until the
+  user chooses, a window under 820 px tall starts with “ระบบ” folded, so the conversations show at 1366x768. The page
+  that is open keeps its entry visible inside a folded group, and the narrow icon bar always shows every entry.
+- Soft fades at the top and bottom of the menu show when there is more to scroll to.
+
 ## 2026-11-24 — The camera page fits small screens and large scales
 
 - Below 860 logical pixels of width (for example 1366x768 at 150 %) the Vision page puts the settings under the

@@ -2,6 +2,15 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Sidebar fix (2026-11-24, Claude Code, Opus 5.5)
+
+- Code: `window.py` (`CONVERSATION_ROWS`, `SHORT_WINDOW`, `folded_sections`, `fold_section`, `label_sections`,
+  `arrange_nav` hiding folded entries, fades), `widgets.EdgeFade`, `widgets.ClickToggle`, strings `nav_fold/nav_unfold`.
+  Verified: two new tests (default fold by height, click and keyboard folding remembered, the user's choice winning,
+  open page visible, narrow bar, fades top and bottom), the whole desktop suite (120), nav order, layout, wheel,
+  model-test and code pages; pictures at 1366x768 before and after folding and at 150 %. The ▸/▾ marks did not exist in
+  the app's font (they drew as boxes), so the titles end with + and −. Not checked on the user's screen.
+
 ## Camera page layout fix (2026-11-24, Claude Code, Opus 5.5)
 
 - Code: `fairy/camera/page.py` (`VisionPage.arrange`, page-wide scroll area, `SIDE_MIN/SIDE_MAX/STACK_BELOW/PREVIEW_MIN`,

@@ -729,6 +729,8 @@ STRINGS = {
     "voice_high": ("สูง", "High"),
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
     "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
+    "nav_fold": ("คลิกเพื่อพับกลุ่มนี้", "Click to fold this group"),
+    "nav_unfold": ("คลิกเพื่อกางกลุ่มนี้", "Click to unfold this group"),
     "island_camera_live": ("กล้องเปิดอยู่", "Camera on"),
     "voice_end": (
         "ได้ค่ะ ไว้เรียกชื่อใหม่ได้เลยนะคะ",

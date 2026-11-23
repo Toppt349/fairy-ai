@@ -926,3 +926,72 @@ class RenderedMessage(QTextBrowser):
         else:
             self.setPlainText(word_breaks(content))
             self.drawings, self.shown = [], None
+
+
+class EdgeFade(QWidget):
+    """A soft fade at the top or bottom edge of a scroll area, shown only when there is more to scroll to,
+    so a cut-off item reads as "more below" instead of as a mistake. It lets the mouse through."""
+
+    HEIGHT = 22
+
+    def __init__(self, area, edge: str, color_of):
+        super().__init__(area.viewport())
+        self.area, self.edge, self.color_of = area, edge, color_of
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        area.verticalScrollBar().valueChanged.connect(self.refresh)
+        area.verticalScrollBar().rangeChanged.connect(self.refresh)
+        area.viewport().installEventFilter(self)
+        self.refresh()
+
+    def eventFilter(self, watched, event):
+        if event.type() == QEvent.Type.Resize:
+            self.refresh()
+        return False
+
+    def refresh(self, *_):
+        viewport = self.area.viewport()
+        bar = self.area.verticalScrollBar()
+        more = bar.value() > bar.minimum() if self.edge == "top" else bar.value() < bar.maximum()
+        top = 0 if self.edge == "top" else viewport.height() - self.HEIGHT
+        self.setGeometry(0, top, viewport.width(), self.HEIGHT)
+        self.setVisible(more)
+        if more:
+            self.raise_()
+            self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        solid = QColor(self.color_of())
+        clear = QColor(solid)
+        clear.setAlpha(0)
+        solid.setAlpha(235)
+        shade = QLinearGradient(0, 0, 0, self.height())
+        shade.setColorAt(0, solid if self.edge == "top" else clear)
+        shade.setColorAt(1, clear if self.edge == "top" else solid)
+        painter.fillRect(self.rect(), shade)
+
+
+class ClickToggle(QObject):
+    """Turns a label into a fold switch: a left click (or Enter/Space when it has focus) calls `action`."""
+
+    def __init__(self, widget, action):
+        super().__init__(widget)
+        self.action = action
+        widget.setCursor(Qt.CursorShape.PointingHandCursor)
+        widget.setFocusPolicy(Qt.FocusPolicy.TabFocus)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            self.action()
+            return True
+        if kind == QEvent.Type.KeyPress and event.key() in (
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+            Qt.Key.Key_Space,
+        ):
+            self.action()
+            return True
+        return False

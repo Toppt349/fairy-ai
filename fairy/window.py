@@ -127,6 +127,8 @@ from .usage_page import UsagePage
 from .voice_ui import Voice
 from .widgets import (
     ChatInput,
+    ClickToggle,
+    EdgeFade,
     Hero,
     NavButton,
     RenderedMessage,
@@ -143,6 +145,9 @@ from .widgets import (
 )
 from .worker import ChatWorker, Files, RequestWorker
 from .workspace import Hardware, memory
+
+CONVERSATION_ROWS = 4  # Conversations the sidebar list always has room for
+SHORT_WINDOW = 820  # Window height under which the menu starts with the system group folded
 
 
 class MainWindow(QWidget):
@@ -373,6 +378,10 @@ class MainWindow(QWidget):
         self.nav_scroll.setWidget(nav_area)
         self.nav_scroll.viewport().setAutoFillBackground(False)
         side.addWidget(self.nav_scroll, 1)
+        self.nav_fades = (
+            EdgeFade(self.nav_scroll, "top", lambda: self.colors.sidebar),
+            EdgeFade(self.nav_scroll, "bottom", lambda: self.colors.sidebar),
+        )
         self.workspace = label("", section=True)
         self.nav_box = QVBoxLayout()  # The entries live here so that they can be put in a new order
         self.nav_box.setContentsMargins(0, 0, 0, 0)
@@ -386,6 +395,8 @@ class MainWindow(QWidget):
             section.setProperty("key", group)
             self.nav_sections[group] = section
             self.section_labels.append(section)
+            # A group title folds its entries away (remembered), to make room in a short window.
+            ClickToggle(section, lambda key=group: self.fold_section(key))
             for route in routes:
                 item = NavButton(
                     nav_order.ICONS[route],
@@ -409,7 +420,8 @@ class MainWindow(QWidget):
         self.conversations = QListWidget()
         self.conversations.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.conversations.setTextElideMode(Qt.TextElideMode.ElideRight)
-        self.conversations.setMinimumHeight(40)
+        # Enough for a few conversations; a short window scrolls the whole menu instead of squeezing the list.
+        self.conversations.setMinimumHeight(CONVERSATION_ROWS * 34 + 12)
         self.conversations.currentItemChanged.connect(self.select_chat)
         nav_layout.addWidget(self.conversations, 1)
         self.nav_spacer = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -546,6 +558,7 @@ class MainWindow(QWidget):
             item.set_narrow(narrow)
         for widget in (*self.section_labels, self.history, self.search, self.conversations):
             widget.setVisible(not narrow)
+        self.arrange_nav()
         self.history_spacer.setVisible(narrow)
         self.sidebar_top.setDirection(
             QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
@@ -576,13 +589,42 @@ class MainWindow(QWidget):
             nav_order.GROUPS, nav_order.parse(self.store.preference("nav_order", ""))
         )
 
+    def folded_sections(self) -> set[str]:
+        chosen = self.store.preference("nav_folded", "auto")
+        if chosen == "auto":
+            # Until the user folds or unfolds something, a short window starts with the system group folded,
+            # so the conversation list has room; a tall one shows everything.
+            return {"nav_system"} if self.height() < SHORT_WINDOW else set()
+        return {k for k in chosen.split(",") if k}
+
+    def fold_section(self, key: str) -> None:
+        folded = self.folded_sections() ^ {key}
+        self.store.set_preference("nav_folded", ",".join(sorted(folded)))
+        self.arrange_nav()
+        self.label_sections()
+
+    def label_sections(self) -> None:
+        folded = self.folded_sections()
+        for section in self.section_labels:
+            key = section.property("key")
+            name = self.t(key).upper()
+            section.setText(f"{name}  {'+' if key in folded else '−'}")
+            section.setToolTip(self.t("nav_unfold" if key in folded else "nav_fold"))
+            section.setAccessibleName(f"{self.t(key)} · {section.toolTip()}")
+
     def arrange_nav(self) -> None:
         while self.nav_box.count():
             self.nav_box.takeAt(0)  # The widgets stay; they are put back in the new order
+        folded = self.folded_sections()
+        narrow = getattr(self, "sidebar_narrow", False)
         for key, routes in self.nav_groups():
             self.nav_box.addWidget(self.nav_sections[key])
             for route in routes:
                 self.nav_box.addWidget(self.nav[route])
+                # Folded entries hide, except the page that is open and in the narrow icon bar.
+                self.nav[route].setVisible(
+                    narrow or key not in folded or self.nav[route].isChecked()
+                )
 
     def move_nav(self, route: str, delta: int) -> None:
         groups = self.nav_groups()
@@ -633,6 +675,7 @@ class MainWindow(QWidget):
             QSizePolicy.Policy.Fixed if talking else QSizePolicy.Policy.Expanding,
         )
         self.nav_layout.invalidate()
+        self.arrange_nav()  # The open page's entry shows even inside a folded group
         self.composer.setVisible(
             index not in (2, 3, 4, 5, 6)
         )  # A statistics page has no use for the message box
@@ -716,7 +759,10 @@ class MainWindow(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         compact = self.height() < 620
-        short = self.height() < 820
+        short = self.height() < SHORT_WINDOW
+        if self.store.preference("nav_folded", "auto") == "auto" and hasattr(self, "nav_box"):
+            self.arrange_nav()
+            self.label_sections()
         usable = self.width() - self.sidebar.width()
         gutter = max(
             18, int(usable * 0.025)
@@ -1665,8 +1711,7 @@ class MainWindow(QWidget):
             (self.stop, "stop"),
         ):
             item.setText(self.t(key))
-        for section in self.section_labels:
-            section.setText(self.t(section.property("key")).upper())
+        self.label_sections()
         self.history.setText(self.t("history").upper())
         for route, key in (
             ("home", "home"),
