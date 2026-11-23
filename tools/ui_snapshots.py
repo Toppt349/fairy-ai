@@ -111,6 +111,9 @@ def main() -> int:
                 window.scroll_to_end()
                 save(window, f"main-chat-waiting-{tag}")
                 window.render_chat()
+                if "code" in window.nav:
+                    window.nav["code"].click()
+                    save(window, f"main-code-{tag}")
                 if "vision" in window.nav:
                     window.nav["vision"].click()
                     save(window, f"main-vision-{tag}")

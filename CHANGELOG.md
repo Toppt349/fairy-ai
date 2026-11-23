@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-24 — Code page: a header that fits, real icons
+
+- On a narrow page the mode buttons, files/history switch and session buttons move to a second row instead of being
+  cut off.
+- The folder, new-session and file-tree marks are drawn icons; the emoji and symbols used before showed as empty boxes.
+- With no project chosen the empty file panel is hidden, and the welcome is shown from its top.
+
 ## 2026-11-24 — Settings: clearer index, focus, save button and search keys
 
 - The section names are no longer cut (“โมเดลและผู้ให้บริการ”), and only the chosen section is highlighted: the dialog

@@ -116,6 +116,16 @@ speakers and headset, and whether it looks good.
   and the words overlapped. Switches keep their one-line width.
 - The snapshot tool draws Settings at the size it has on a 1366x768 screen (the offscreen screen is only 800x600).
 
+## Code page (2026-11-24)
+
+- The header keeps the project and the controls on one row when they fit and puts the controls on a second row when
+  they do not (at 1366x768 150 % the mode buttons were cut to “มก่”, “ได้”).
+- The 📁, ＋ and ⎇ marks were not in the app's font (they drew as boxes): the folder button, the new-session button
+  and the file tree use drawn icons (`icons.py`: folder, file, branch) instead.
+- Without a project the empty file panel is hidden (the history still opens), and the welcome stays at its top instead
+  of being scrolled to its end.
+- Rule for later work: never use emoji or rare symbols as icons in text; check the snapshots for boxes.
+
 ## How to work
 
 1. One piece at a time (the island, then one page), never the whole window in one change.

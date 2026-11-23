@@ -53,6 +53,7 @@ from .code_tools import Workspace, WorkspaceError
 from .code_widgets import Segmented, Welcome, join_style
 from .coder import CodeAgent, CodeError
 from .core import FairyError, Profile
+from .icons import icon
 from .providers import ChatProvider
 from .widgets import ChatInput, RenderedMessage, Select, button, label
 from .worker import RequestWorker
@@ -353,7 +354,8 @@ class CodePage(QWidget):
         self.mode_seg.set(self.session["mode"])
         self.mode_seg.chosen.connect(lambda key: self.mode.setCurrentIndex(self.mode.findData(key)))
         self.usage = label("", muted=True)
-        self.fresh = button("＋ เซสชันใหม่", quick=True)
+        self.fresh = button("เซสชันใหม่", quick=True)
+        main.icon_roles.append((self.fresh, "plus", "muted"))
         self.fresh.clicked.connect(self.start_over)
         self.undo_button = button("ย้อนกลับ", quick=True)
         self.undo_button.clicked.connect(self.undo)
@@ -371,13 +373,25 @@ class CodePage(QWidget):
         side_row.setSpacing(0)
         side_row.addWidget(self.files_button)
         side_row.addWidget(self.history_button)
+        main.icon_roles.append((self.folder_button, "folder", "accent"))
         for widget in (self.folder_button, self.branch):
             header.addWidget(widget)
         header.addStretch(1)
+        # The controls sit beside the project on a wide page and on a row of their own on a narrow one.
+        self.controls = QWidget()
+        controls = QHBoxLayout(self.controls)
+        controls.setContentsMargins(0, 0, 0, 0)
+        controls.setSpacing(10)
         for widget in (self.usage, self.mode, self.mode_seg, sides, self.undo_button, self.fresh):
-            header.addWidget(widget)
+            controls.addWidget(widget)
+        header.addWidget(self.controls)
         header.setSpacing(10)
+        self.header = header
         column.addLayout(header)
+        self.controls_row = QHBoxLayout()
+        self.controls_row.setContentsMargins(0, 0, 0, 0)
+        column.addLayout(self.controls_row)
+        self.two_rows = False
 
         # Body: the file tree and the transcript.
         self.split = QSplitter(Qt.Orientation.Horizontal)
@@ -405,7 +419,12 @@ class CodePage(QWidget):
         self.scroll.viewport().setAutoFillBackground(False)
         self.following = True  # Whether the feed keeps scrolling to the newest card
         bar = self.scroll.verticalScrollBar()
-        bar.rangeChanged.connect(lambda _a, high: bar.setValue(high) if self.following else None)
+        # Follow the newest card; the welcome (no cards yet) stays at its top.
+        bar.rangeChanged.connect(
+            lambda _a, high: (
+                bar.setValue(high) if self.following and self.empty.isHidden() else None
+            )
+        )
         bar.valueChanged.connect(
             lambda value: setattr(self, "following", bar.maximum() - value < 60)
         )
@@ -589,20 +608,59 @@ class CodePage(QWidget):
 
     def refresh_header(self) -> None:
         folder = self.folder()
-        self.folder_button.setText(
-            "📁  " + (Path(folder).name if folder else "เลือกโฟลเดอร์โปรเจกต์…")
-        )
+        self.folder_button.setText(" " + (Path(folder).name if folder else "เลือกโฟลเดอร์โปรเจกต์…"))
         self.folder_button.setToolTip(folder)
         self.folder_button.setAccessibleName("โฟลเดอร์โปรเจกต์: " + (folder or "ยังไม่ได้เลือก"))
         git = code_tools.git_summary(folder) if folder else None
         self.branch.setVisible(git is not None)
         if git:
-            self.branch.setText(f"⎇ {git[0]}" + (f" · แก้ {git[1]}" if git[1] else " · สะอาด"))
+            self.branch.setText(f"{git[0]}" + (f" · แก้ {git[1]}" if git[1] else " · สะอาด"))
         self.usage.setText(f"โทเค็น {self.tokens:,}" if self.tokens else "")
+        self.usage.setVisible(
+            bool(self.tokens)
+        )  # An empty label would still take room in the header
         self.empty.show_for(Path(folder).name if folder else "")
         self.fill_tree(folder)
+        self.fit_side()
         self.refresh_history()
         self.undo_button.setEnabled(self.runner is None and self.has_undo())
+
+    def tree_icon(self, name):
+        colors = self.main.colors
+        return icon(
+            name, colors.accent if name == "folder" else colors.muted, 16, self.devicePixelRatioF()
+        )
+
+    def fit_side(self) -> None:
+        """The side panel shows when it has something to show: the project's files, or the session history."""
+        files = self.files_button.isChecked() and bool(self.folder())
+        self.side.setVisible(files or self.history_button.isChecked())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit_header()
+
+    def fit_header(self) -> None:
+        """One row when the project and the controls fit side by side, two rows when they do not."""
+        need = (
+            self.folder_button.sizeHint().width()
+            + (self.branch.sizeHint().width() + 10 if not self.branch.isHidden() else 0)
+            + self.controls.sizeHint().width()
+            + 30
+        )
+        two = need > self.width()
+        if two == self.two_rows:
+            return
+        self.two_rows = two
+        if two:
+            self.header.removeWidget(self.controls)
+            self.controls_row.addWidget(self.controls)
+            self.controls_row.addStretch(1)
+        else:
+            self.controls_row.removeWidget(self.controls)
+            while self.controls_row.count():
+                self.controls_row.takeAt(0)
+            self.header.addWidget(self.controls)
 
     def has_undo(self) -> bool:
         workspace = self.main.code_workspace
@@ -621,7 +679,8 @@ class CodePage(QWidget):
 
     def add_entries(self, parent, relative: str) -> None:
         for name, is_folder in code_tools.tree_entries(self.tree_root, relative):
-            item = QTreeWidgetItem([("📁 " if is_folder else "   ") + name])
+            item = QTreeWidgetItem([name])
+            item.setIcon(0, self.tree_icon("folder" if is_folder else "file"))
             path = name if relative == "." else f"{relative}/{name}"
             item.setData(0, Qt.ItemDataRole.UserRole, (path, is_folder))
             if is_folder:
@@ -1174,11 +1233,11 @@ class CodePage(QWidget):
             other.setChecked(False)
             other.blockSignals(False)
             self.side.setCurrentWidget(self.tree if which == "files" else self.history_panel)
-            self.side.show()
+            self.fit_side()
             if which == "history":
                 self.history_panel.refresh()
-        elif not other.isChecked():
-            self.side.hide()
+        else:
+            self.fit_side()
 
     def refresh_history(self) -> None:
         self.history_panel.refresh()

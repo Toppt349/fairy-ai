@@ -738,6 +738,50 @@ class DesignTests(PageCase):
         self.assertEqual(self.page.feed.parentWidget().objectName(), "feed")
 
 
+class LayoutTests(PageCase):
+    def test_the_header_wraps_onto_two_rows_when_it_does_not_fit_and_back(self):
+        page = self.page
+        self.window.resize(1600, 900)
+        until(lambda: not page.two_rows)
+        self.assertIs(page.controls.parentWidget(), page)
+        self.window.resize(900, 700)
+        until(lambda: page.two_rows)
+        QApplication.processEvents()
+        # Nothing of the controls runs past the page's right edge.
+        right = page.controls.mapTo(page, page.controls.rect().topRight()).x()
+        self.assertLessEqual(right, page.width())
+        self.assertGreater(page.controls.y(), page.folder_button.y())
+        self.window.resize(1600, 900)
+        until(lambda: not page.two_rows)
+
+    def test_no_missing_glyphs_icons_for_folders_and_files_instead(self):
+        page = self.page
+        for text in (page.folder_button.text(), page.fresh.text(), page.branch.text()):
+            for glyph in ("📁", "＋", "⎇"):
+                self.assertNotIn(glyph, text)
+        self.assertFalse(page.folder_button.icon().isNull())
+        top = page.tree.topLevelItem(0)
+        self.assertIsNotNone(top)
+        self.assertFalse(top.icon(0).isNull())
+        self.assertNotIn("📁", top.text(0))
+
+    def test_the_side_panel_hides_without_a_project_and_the_welcome_stays_at_its_top(self):
+        page = self.page
+        self.assertTrue(page.side.isVisible())  # A project is chosen in these tests
+        self.store.set_preference("code_root", "")
+        page.session["folder"] = ""
+        page.refresh_header()
+        QApplication.processEvents()
+        if not page.folder():
+            self.assertFalse(page.side.isVisible())
+            page.history_button.click()  # The history can still be shown
+            self.assertTrue(page.side.isVisible())
+            page.history_button.click()
+            self.assertFalse(page.side.isVisible())
+        self.assertFalse(page.empty.isHidden())
+        self.assertEqual(page.scroll.verticalScrollBar().value(), 0)
+
+
 class ChromeTests(PageCase):
     def test_the_page_is_in_the_sidebar_and_hides_the_chat_box(self):
         self.window.nav["code"].click()
@@ -752,16 +796,16 @@ class ChromeTests(PageCase):
     def test_the_header_shows_the_folder_the_branch_and_the_file_tree_opens_folders_on_demand(self):
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         self.page.refresh_header()
-        self.assertEqual(self.page.folder_button.text(), "📁  demo-app")
+        self.assertEqual(
+            self.page.folder_button.text().strip(), "demo-app"
+        )  # The folder is an icon now
         self.assertTrue(self.page.branch.isVisibleTo(self.page))
         self.assertIn("แก้", self.page.branch.text())
         names = [
             self.page.tree.topLevelItem(i).text(0).strip()
             for i in range(self.page.tree.topLevelItemCount())
         ]
-        self.assertEqual(
-            names, ["📁 tests".strip(), "calc.py"]
-        )  # Folders first; .env is not listed
+        self.assertEqual(names, ["tests", "calc.py"])  # Folders first; .env is not listed
         folder = self.page.tree.topLevelItem(0)
         self.assertEqual(folder.child(0).text(0), "…")
         self.page.tree.expandItem(folder)
