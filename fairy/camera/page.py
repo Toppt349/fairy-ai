@@ -266,6 +266,7 @@ def row(text: str, widget) -> QHBoxLayout:
     line = QHBoxLayout()
     line.setSpacing(10)
     name = label(text, muted=True)
+    name.setWordWrap(True)  # A long name wraps instead of widening the column
     name.setMinimumWidth(96)
     line.addWidget(name)
     line.addWidget(widget, 1)
@@ -706,6 +707,7 @@ class VisionPage(QWidget):
         """A labelled slider with its value written beside it; returns (slider, value label)."""
         head = QHBoxLayout()
         title = label(text, muted=True)
+        title.setWordWrap(True)
         value = label("", note=True)
         head.addWidget(title, 1)
         head.addWidget(value)
