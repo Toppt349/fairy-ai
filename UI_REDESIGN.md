@@ -61,8 +61,11 @@ speakers and headset, and whether it looks good.
 
 ## Problems the snapshots already show (2026-11-24)
 
-- Vision page at 1366x768 with 150 % scale: the settings card runs past the right edge and is cut off, it overlaps the
-  preview card, and the “ถ่ายภาพ…” button is clipped. The page needs a layout that stacks at narrow widths.
+- Fixed: Vision page at 1366x768 with 150 % scale ran past the right edge. It now stacks the settings under the
+  picture below 860 logical pixels (the page scrolls as a whole), and side by side the page always fits the window with
+  only the settings column scrolling (the camera button was below the fold at 1920x1080 150 %). The long switch label
+  of the vision model was what pushed the column wider than its room; its explanation is now a wrapped note.
+  `test_the_page_fits_any_window_stacking_the_settings_under_the_picture_when_narrow` keeps it so.
 - Sidebar at 1366x768 (100 % and 150 %): the conversation list at the bottom is squeezed to a sliver behind the
   “Fairy Island” and Settings buttons, and at 150 % the last menu items are cut.
 - (Not a problem after all: the island's reply card looked scrolled in the first pictures only because the tool had not

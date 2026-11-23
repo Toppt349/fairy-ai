@@ -109,6 +109,13 @@ def main() -> int:
                 if "vision" in window.nav:
                     window.nav["vision"].click()
                     save(window, f"main-vision-{tag}")
+                    page = getattr(window, "vision_page", None)
+                    bar = page.page_scroll.verticalScrollBar() if page is not None else None
+                    if bar is not None and bar.maximum() > 0:  # Stacked: also show the lower part
+                        settle(app)
+                        bar.setValue(bar.maximum())
+                        save(window, f"main-vision-lower-{tag}")
+                        bar.setValue(0)
             island.expand(False)
             save(island, f"island-idle-{theme}")
             island.expand(True)

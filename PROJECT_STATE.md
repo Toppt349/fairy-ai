@@ -2,6 +2,14 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Camera page layout fix (2026-11-24, Claude Code, Opus 5.5)
+
+- Code: `fairy/camera/page.py` (`VisionPage.arrange`, page-wide scroll area, `SIDE_MIN/SIDE_MAX/STACK_BELOW/PREVIEW_MIN`,
+  the settings column's height wish ignored side by side, short vision-model label plus note). Verified with the
+  snapshot tool (1366x768 and 1920x1080 at 100 % and 150 %: nothing past the right edge, the camera button in view,
+  the stacked page's lower part) and a new page test that checks both layouts and the switch between them. Not
+  checked on the user's screen.
+
 ## Fairy Island redesign, first pass (2026-11-24, Claude Code, Opus 5.5)
 
 - Code: `fairy/island.py` (`AURA`, `AURA_LIGHT`, `mix`, `aura_for`, `set_aura`, `camera_live`, `tint` spring, `shine`

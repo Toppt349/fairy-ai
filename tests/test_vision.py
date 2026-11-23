@@ -1010,6 +1010,37 @@ class VisionPageTests(WindowCase):
         self.camera.set_option("mirror", False)
         self.assertFalse(self.page.preview.grab().isNull())
 
+    def test_the_page_fits_any_window_stacking_the_settings_under_the_picture_when_narrow(self):
+        page = self.page
+
+        def check(width, height, stacked):
+            self.window.resize(width, height)
+            until(lambda: page.stacked is stacked)
+            QApplication.processEvents()
+            viewport = page.page_scroll.viewport()
+            content = page.page_scroll.widget()
+            # Nothing runs past the right edge: the page is never wider than its window...
+            self.assertLessEqual(content.width(), viewport.width())
+            # ...and the settings column is never wider than the room it is given.
+            self.assertLessEqual(page.side_holder.width(), page.side_scroll.viewport().width() + 1)
+            return viewport, content
+
+        # Wide: side by side, the page fits the window and the camera button is in view.
+        viewport, content = check(1366, 768, False)
+        self.assertEqual(content.height(), viewport.height())
+        bottom = page.toggle.mapTo(content, page.toggle.rect().bottomLeft()).y()
+        self.assertLessEqual(bottom, viewport.height())
+        # Narrow (1366x768 at 150 %: about 911x512): stacked, the page scrolls to reach the settings.
+        viewport, content = check(911, 512, True)
+        self.assertGreater(content.height(), viewport.height())
+        self.assertGreaterEqual(page.preview.height(), 200)
+        self.assertGreater(
+            page.side_scroll.mapTo(content, page.side_scroll.rect().topLeft()).y(),
+            page.preview.mapTo(content, page.preview.rect().bottomLeft()).y(),
+        )
+        # And back.
+        check(1366, 768, False)
+
     def test_the_local_vision_model_switch_asks_naming_its_files_source_and_limits(self):
         with patch.object(self.window, "confirm", return_value=False) as ask:
             self.page.vlm_toggle.setChecked(True)

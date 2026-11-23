@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-24 — The camera page fits small screens and large scales
+
+- Below 860 logical pixels of width (for example 1366x768 at 150 %) the Vision page puts the settings under the
+  picture and scrolls as a whole, instead of running past the right edge and covering the picture.
+- Side by side, the page always fits the window and only the settings column scrolls, so the “เปิดกล้อง” button is
+  never below the fold (it was at 1920x1080 at 150 %).
+- The vision-model switch has a short label with its explanation as a wrapped note under it (the long label made the
+  settings column wider than its room, which cut the camera list and its “ค้นหา” button).
+- The snapshot tool also captures the lower part of a stacked Vision page.
+
 ## 2026-11-24 — Fairy Island redesign, first pass: state colours, presence dot, completion shine
 
 - The island's rim now takes the colour of what matters: green just after a reply, red after an error, mint while the

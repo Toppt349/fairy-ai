@@ -5,6 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QComboBox,
     QFileDialog,
     QFrame,
@@ -257,20 +258,79 @@ def row(text: str, widget) -> QHBoxLayout:
     return line
 
 
+SIDE_MIN, SIDE_MAX = 400, 480
+STACK_BELOW = 860  # Page width (logical pixels) under which the settings go under the picture
+PREVIEW_MIN = 220  # Height the picture keeps when the page is stacked
+
+
 class VisionPage(QWidget):
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.arrange()
+
+    def arrange(self) -> None:
+        """Side by side when there is room; otherwise the picture on top and the settings under it."""
+        stacked = self.width() < STACK_BELOW
+        if stacked == self.stacked:
+            if stacked:
+                self.side_scroll.setMinimumHeight(self.side_holder.sizeHint().height())
+            return
+        self.stacked = stacked
+        side = self.side_scroll
+        if stacked:
+            self.body.setDirection(QBoxLayout.Direction.TopToBottom)
+            side.setMinimumWidth(0)
+            side.setMaximumWidth(16777215)
+            # The page scrolls as a whole, so the settings show at their full height.
+            side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+            side.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+            side.setMinimumHeight(self.side_holder.sizeHint().height())
+            self.preview.setMinimumHeight(PREVIEW_MIN)
+            self.page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        else:
+            self.body.setDirection(QBoxLayout.Direction.LeftToRight)
+            side.setMinimumWidth(SIDE_MIN)
+            side.setMaximumWidth(SIDE_MAX)
+            side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+            # Its own height wish is ignored, so the page fits the window and only the column scrolls.
+            side.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+            side.setMinimumHeight(0)
+            self.preview.setMinimumHeight(0)
+            # Side by side the settings column scrolls on its own; the page scrolls only if the picture and its
+            # buttons do not fit (so the buttons are never cut off).
+            self.page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+
     def __init__(self, main):
         super().__init__()
         self.main, self.camera = main, main.camera
         self.setObjectName("visionPage")
-        outer = QVBoxLayout(self)
+        # The whole page scrolls when it is too small to show everything (a small screen, or a large scale):
+        # then the settings stack under the picture instead of running past the right edge.
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        self.page_scroll = QScrollArea()
+        self.page_scroll.setWidgetResizable(True)
+        self.page_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.page_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        content = QWidget()
+        content.setObjectName("feed")
+        self.page_scroll.setWidget(content)
+        root.addWidget(self.page_scroll)
+        outer = QVBoxLayout(content)
         outer.setContentsMargins(0, 0, 8, 8)
         outer.setSpacing(10)
         self.intro = label("", muted=True)
         self.intro.setWordWrap(True)
         outer.addWidget(self.intro)
-        body = QHBoxLayout()
+        body = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         body.setSpacing(14)
         outer.addLayout(body, 1)
+        self.body = body
+        self.stacked = None  # True when the settings sit under the picture
 
         # Left: the picture and what to do with it.
         left = QVBoxLayout()
@@ -302,14 +362,16 @@ class VisionPage(QWidget):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        scroll.setMinimumWidth(400)
-        scroll.setMaximumWidth(480)
+        scroll.setMinimumWidth(SIDE_MIN)
+        scroll.setMaximumWidth(SIDE_MAX)
+        self.side_scroll = scroll
         holder = QWidget()
         holder.setObjectName("feed")
         side = QVBoxLayout(holder)
         side.setContentsMargins(0, 0, 8, 0)
         side.setSpacing(10)
         scroll.setWidget(holder)
+        self.side_holder = holder
         body.addWidget(scroll)
 
         settings, column = card("กล้องและภาพ")
@@ -351,11 +413,13 @@ class VisionPage(QWidget):
             toggle.toggled.connect(lambda on, name=layer: self.layer_toggled(name, on))
             self.layer_toggles[layer] = toggle
             column.addWidget(toggle)
-        self.vlm_toggle = Toggle(
-            "โมเดลมองภาพในเครื่อง (ตอบเรื่องภาพ ส่งให้โมเดลแชตเป็นข้อความ ภาพไม่ออกนอกเครื่อง)"
-        )
+        # A switch's words do not wrap, so the long explanation sits under it where it can.
+        self.vlm_toggle = Toggle("โมเดลมองภาพในเครื่อง")
         self.vlm_toggle.toggled.connect(self.vlm_toggled)
         column.addWidget(self.vlm_toggle)
+        vlm_note = label("ตอบเรื่องภาพแล้วส่งให้โมเดลแชตเป็นข้อความ ภาพไม่ออกนอกเครื่อง", note=True)
+        vlm_note.setWordWrap(True)
+        column.addWidget(vlm_note)
         self.overlay_toggle = Toggle("แสดงเส้นและจุดบนภาพ")
         self.overlay_toggle.toggled.connect(self.camera.vision.set_overlay)
         column.addWidget(self.overlay_toggle)
