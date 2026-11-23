@@ -147,6 +147,7 @@ class Analyzer:
         self.problems: dict[str, str] = {}
         self.last_ms = 0
         self.smoothers: dict[str, Smoother] = {}
+        self.light = False
         self.pinch: dict[str, Hysteresis] = {}
         self.waves: dict[str, WaveDetector] = {}
         self.wave_until: dict[str, float] = {}
@@ -208,6 +209,10 @@ class Analyzer:
         height, width = rgb.shape[:2]
         result = Analysis(now, width, height, tuple(sorted(settings.layers)))
         self.last_ms = max(self.last_ms + 1, int(now * 1000))
+        light = settings.profile.startswith("control")
+        if light != self.light:
+            self.light = light
+            self.smoothers.clear()  # Hand control wants the landmarks quick, not smooth
         for layer in LAYERS:
             if layer not in settings.layers:
                 continue
@@ -245,7 +250,9 @@ class Analyzer:
             number = taken.get(raw.label, 0)
             taken[raw.label] = number + 1
             key = raw.label if number == 0 else f"{raw.label}{number + 1}"
-            smoother = self.smoothers.setdefault(key, Smoother())
+            smoother = self.smoothers.setdefault(
+                key, Smoother(min_cutoff=4.0, beta=10.0) if self.light else Smoother()
+            )
             points = smoother(raw.points, now)
             shape = fingers(points)
             count = sum(shape.values())

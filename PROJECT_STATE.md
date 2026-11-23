@@ -52,6 +52,11 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   0.35 s (was 0.25) keeps a drag. Measured with the real webcam in dry-run: 18 pictures a second (was 13), 22 ms a
   picture while searching with no hand, 65 % of a core. NOT verified: that the skeleton now looks smooth and that a hand
   is found more easily (nobody looked); the real limit is probably the camera's delivery rate.
+- Lag round (user: "still sluggish, should follow the finger, and a bit slower"): three filters were stacked (landmark
+  One-Euro 1.2/0.08, cursor One-Euro 1.0/0.12 and a 45 ms glide) and with coordinates in 0..1 the "beta" terms did
+  almost nothing, so the cursor trailed by a few tenths of a second. Now, while hand control is on, landmarks use
+  4.0/10 and the cursor 2.0/8, the glide is 30 ms, and a test checks the cursor reaches 90 % of a quick move within 8
+  pictures. The zone is back to about 58 % of the picture (slower hand-to-cursor speed). NOT verified by eye or feel.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 

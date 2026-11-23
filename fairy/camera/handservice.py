@@ -26,7 +26,9 @@ CALIBRATE_SECONDS = 6.0
 STALE = 0.4  # A picture older than this (seconds) is dropped, never acted on
 
 
-GLIDE_TAU = 0.045  # Seconds: how quickly the real cursor follows the hand's newest position between pictures
+GLIDE_TAU = (
+    0.03  # Seconds: how quickly the real cursor follows the hand's newest position between pictures
+)
 GLIDE_MS = 12
 TRIAL_STEPS = (
     ("resume", "แบมือค้างไว้เพื่อเริ่ม"),

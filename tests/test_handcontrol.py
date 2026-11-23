@@ -426,6 +426,17 @@ class CoordinatorTests(unittest.TestCase):
 
 
 class SteadinessTests(unittest.TestCase):
+    def test_the_cursor_catches_up_with_a_quick_hand_in_a_fraction_of_a_second(self):
+        run = active()
+        run.feed([shape(POINT, at=(0.4, 0.4))], 0.8)
+        start = run.c.cursor[0]
+        goal = start + 0.3  # The hand moves a third of the screen's width at once
+        frames = 0
+        while run.c.cursor[0] < start + 0.9 * (goal - start) and frames < 60:
+            run.feed([shape(POINT, at=(0.4 + 0.3 * (0.58), 0.4))], STEP)
+            frames += 1
+        self.assertLess(frames, 8, "about a quarter of a second at 30 pictures a second")
+
     def test_a_trembling_hand_inside_the_dead_zone_leaves_the_cursor_alone(self):
         run = active()
         mid = (0.5, 0.4)

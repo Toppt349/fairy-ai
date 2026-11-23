@@ -79,10 +79,10 @@ class Action:
 class ControlSettings:
     sensitivity: float = 1.0  # 1 maps the active zone to the screen; more moves the cursor further for the same hand move
     zone: tuple = (
-        0.26,
-        0.2,
-        0.74,
-        0.64,
+        0.21,
+        0.16,
+        0.79,
+        0.68,
     )  # The part of the picture (x0, y0, x1, y1) that covers the whole screen
     mapping: dict = field(default_factory=lambda: dict(DEFAULT_MAPPING))
     pinch_ease: float = (
@@ -124,7 +124,7 @@ class HandController:
     # -- housekeeping ------------------------------------------------------------------------------------------
 
     def reset_tracking(self):
-        self.filter_x, self.filter_y = OneEuro(1.0, 0.12), OneEuro(1.0, 0.12)
+        self.filter_x, self.filter_y = OneEuro(2.0, 8.0), OneEuro(2.0, 8.0)
         ease = max(0.5, min(1.6, self.settings.pinch_ease))
         self.pinch_index = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
         self.pinch_middle = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
