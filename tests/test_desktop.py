@@ -295,6 +295,43 @@ class DesktopTests(unittest.TestCase):
         window.render_chat()
         self.assertTrue(all(widget.isHidden() for widget in old))
 
+    def test_home_suggests_fairys_tools_wraps_them_and_shows_the_camera(self):
+        window = self.window()
+        window.switch_page(0)
+        for key in ("try_search", "try_youtube", "try_screen", "try_fingers"):
+            self.assertIn(key, window.suggestions)
+            self.assertEqual(window.suggestions[key].accessibleName(), window.t(key))
+        # A click only fills in the words: nothing is sent until the user sends it.
+        window.suggestions["try_fingers"].click()
+        self.assertEqual(window.input.toPlainText(), window.t("try_fingers_prompt"))
+        self.assertIsNone(window.worker)
+        # The chips wrap onto a second line in a narrow window instead of running off the edge.
+        window.resize(900, 900)
+        QApplication.processEvents()
+        chips = list(window.suggestions.values())
+        until(lambda: len({chip.y() for chip in chips}) > 1)
+        right = max(chip.geometry().right() for chip in chips)
+        self.assertLessEqual(right, chips[0].parentWidget().width())
+        # The camera card follows the camera's real state.
+        self.assertEqual(window.camera_card.value, window.t("camera_card_off"))
+        window.camera.state = "live"  # Only the card is checked; no camera is opened
+        window.camera.state_changed.emit("live", "")
+        self.assertEqual(window.camera_card.value, window.t("camera_card_on"))
+        window.camera.state = "closed"
+        window.camera.state_changed.emit("closed", "")
+        self.assertEqual(window.camera_card.value, window.t("camera_card_off"))
+
+    def test_a_very_short_window_shows_every_menu_entry_because_group_titles_are_hidden(self):
+        self.store.set_preference("nav_folded", "nav_system")
+        window = self.window()
+        system = dict(window.nav_groups())["nav_system"]
+        window.resize(1100, 560)  # Under 620 px the group titles are hidden
+        until(lambda: window.sections_hidden)
+        self.assertFalse(any(window.nav[route].isHidden() for route in system))
+        window.resize(1100, 900)
+        until(lambda: not window.sections_hidden)
+        self.assertTrue(all(window.nav[route].isHidden() for route in system))
+
     def test_sidebar_folds_groups_so_the_conversation_list_has_room(self):
         from fairy import window as window_module
 

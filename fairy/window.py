@@ -129,6 +129,7 @@ from .widgets import (
     ChatInput,
     ClickToggle,
     EdgeFade,
+    FlowLayout,
     Hero,
     NavButton,
     RenderedMessage,
@@ -149,6 +150,15 @@ from .workspace import Hardware, memory
 
 CONVERSATION_ROWS = 4  # Conversations the sidebar list always has room for
 SHORT_WINDOW = 820  # Window height under which the menu starts with the system group folded
+SUGGESTIONS = (
+    ("draft", "spark"),
+    ("explain", "spark"),
+    ("ideas", "spark"),
+    ("try_search", "web"),
+    ("try_youtube", "desktop"),
+    ("try_screen", "desktop"),
+    ("try_fingers", "camera"),
+)
 READING_WIDTH = (
     920  # Widest the column of messages and the message box get, so lines stay easy to read
 )
@@ -228,6 +238,7 @@ class MainWindow(QWidget):
         )
         self.camera.ask_permission = self.ask_camera_permission
         self.camera.state_changed.connect(self.island.sync)  # The rim shows when the camera is live
+        self.camera.state_changed.connect(self.camera_state_shown)
         self.island_camera = IslandCamera(
             self.island, self.camera
         )  # The small camera beside the island
@@ -623,10 +634,12 @@ class MainWindow(QWidget):
             section.setAccessibleName(f"{self.t(key)} · {section.toolTip()}")
 
     def arrange_nav(self) -> None:
+        if getattr(self, "closing", False):
+            return
         while self.nav_box.count():
             self.nav_box.takeAt(0)  # The widgets stay; they are put back in the new order
         folded = self.folded_sections()
-        narrow = getattr(self, "sidebar_narrow", False)
+        narrow = getattr(self, "sidebar_narrow", False) or getattr(self, "sections_hidden", False)
         for key, routes in self.nav_groups():
             self.nav_box.addWidget(self.nav_sections[key])
             for route in routes:
@@ -770,6 +783,8 @@ class MainWindow(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        if self.closing:
+            return  # A closed window is not laid out again (its parts may already be going away)
         compact = self.height() < 620
         short = self.height() < SHORT_WINDOW
         if self.store.preference("nav_folded", "auto") == "auto" and hasattr(self, "nav_box"):
@@ -796,6 +811,10 @@ class MainWindow(QWidget):
         )
         for section in self.section_labels:
             section.setVisible(not compact and not self.sidebar_narrow)
+        if getattr(self, "sections_hidden", None) != compact:
+            # Without their titles the groups cannot be unfolded, so every entry shows.
+            self.sections_hidden = compact
+            self.arrange_nav()
         self.input.setFixedHeight(40 if compact else 46 if short else 58)
 
     def fit_text(self, factor: float) -> None:
@@ -878,18 +897,20 @@ class MainWindow(QWidget):
         content.addWidget(self.intro)
         content.addStretch()
         layout.addWidget(hero)
-        shortcuts = QHBoxLayout()
-        shortcuts.setSpacing(10)
+        # Things to try: writing help, and Fairy's own tools (the web, the screen, the camera).
+        # A click puts the words in the message box; nothing is sent until the user sends it.
+        chips = QWidget()
+        chips.setObjectName("feed")
+        shortcuts = FlowLayout(chips, spacing=10)
         self.suggestions = {}
-        for key in ("draft", "explain", "ideas"):
+        for key, symbol in SUGGESTIONS:
             item = button("", chip=True)
             item.setIconSize(QSize(16, 16))
-            self.icon_roles.append((item, "spark", "accent"))
+            self.icon_roles.append((item, symbol, "accent"))
             item.clicked.connect(lambda checked=False, name=key: self.suggest(name))
             self.suggestions[key] = item
             shortcuts.addWidget(item)
-        shortcuts.addStretch()
-        layout.addLayout(shortcuts)
+        layout.addWidget(chips)
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
         grid.setVerticalSpacing(12)
@@ -913,7 +934,9 @@ class MainWindow(QWidget):
         self.web_card.clicked.connect(lambda: self.navigate("web"))
         self.voice_card = StatusCard("voice")
         self.voice_card.clicked.connect(lambda: self.navigate("voice"))
-        for card in (self.desktop_card, self.web_card, self.voice_card):
+        self.camera_card = StatusCard("camera")
+        self.camera_card.clicked.connect(lambda: self.navigate("vision"))
+        for card in (self.desktop_card, self.web_card, self.voice_card, self.camera_card):
             detail.addWidget(card, 1)
         layout.addWidget(self.detail_panel)
         layout.addStretch()
@@ -925,6 +948,10 @@ class MainWindow(QWidget):
         page.setAutoFillBackground(False)
         scroll.viewport().setAutoFillBackground(False)
         return scroll
+
+    def camera_state_shown(self, *_):
+        if hasattr(self, "camera_card"):
+            self.refresh_dashboard()
 
     def refresh_dashboard(self):
         t = self.t
@@ -971,6 +998,14 @@ class MainWindow(QWidget):
             t("web_" + mode),
             t("search_allowed" if consent else "search_blocked"),
             state=consent and mode != "offline",
+        )
+        camera = getattr(self, "camera", None)
+        live = camera is not None and camera.state == "live"
+        self.camera_card.set_content(
+            t("nav_vision"),
+            t("camera_card_on" if live else "camera_card_off"),
+            t("camera_card_detail"),
+            state=live,
         )
         voice = getattr(self, "voice", None)
         state = voice.state if voice else "off"

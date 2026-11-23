@@ -97,6 +97,13 @@ speakers and headset, and whether it looks good.
   motion), removed when the words arrive or the turn ends.
 - Re-drawing the chat hides the old messages at once (they could show under the new ones for a frame).
 
+## Home page (2026-11-24)
+
+- Things to try include Fairy's own tools (today's news, music on YouTube, explaining the screen, counting fingers with
+  the camera) next to the writing help; a click only fills in the message box. The chips wrap onto new lines
+  (`widgets.FlowLayout`) instead of running off a narrow page.
+- A camera card joins the status cards and follows the camera's real state (on/off; pictures stay on the PC).
+
 ## How to work
 
 1. One piece at a time (the island, then one page), never the whole window in one change.

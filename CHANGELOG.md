@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-24 — Home page: Fairy's tools to try, a camera card; two sidebar fixes
+
+- “Things to try” now also offers Fairy's tools: today's news (web search), music on YouTube (screen control), explain
+  my screen, and counting fingers with the camera. A click fills in the words; nothing is sent until you send it. The
+  chips wrap onto a new line on narrow pages instead of running off the edge.
+- A camera card shows whether the camera is on, next to the screen-control, web and voice cards; it opens the camera page.
+- Fixed (from the sidebar work): in a window under 620 px tall the group titles are hidden, so a folded group could not
+  be opened again and its pages were unreachable; now every entry shows while the titles are hidden.
+- Fixed: a closed window could still re-arrange its menu while it was being taken apart, which crashed the test run
+  (and could have crashed the app on exit); layout work stops once the window is closing.
+
 ## 2026-11-24 — Chat page: a reading column, typing dots
 
 - On wide windows the chat's messages and the message box sit in one centred column about 920 px wide (larger with
