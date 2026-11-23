@@ -2,6 +2,51 @@
 
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
+## Hand control of the Windows desktop (2026-11-23, Claude Code, Sonnet 5.5)
+
+- Code: `fairy/camera/handcontrol.py` (gesture state machine, no Qt/Windows), `mouse.py` (SendInput `WindowsMouse`,
+  `DryRunMouse`, `InputCoordinator`), `handservice.py` (`HandControl`: opt-in, global stop key Ctrl+Alt+H, calibration,
+  mappings, camera loss, Windows-MCP hand-off), `hud.py` (click-through cyan HUD with springs), Vision page card,
+  Island chip (on = stop, plus pause chip, gesture in the status line, cyan rim, eye reactions), voice/chat commands in
+  `routing.hand_command` and `window.run_hand_command`, `analysis.py` quick "control" profile (30 Hz, only while on).
+- Safety: starts paused and never starts by itself or after a restart; rehearsal (dry run, no real mouse) is the
+  default; a held button is released on tracking loss (0.25 s), fist/pause, camera loss, Windows-MCP starting, mode
+  change, emergency stop and app close; only the owner (`none`/`hand`/`mcp`) of `InputCoordinator` may act, so hand and
+  Windows-MCP never move the mouse together, and the hand does not come back by itself after Windows-MCP.
+- Verified (tests, fake and dry-run mouse only, the real cursor is never moved): `tests/test_handcontrol.py` (29: move,
+  smoothing, zone, sensitivity, click, double click, drag/drop, right click, scroll, zoom, pause/resume, tracking loss,
+  mapping, SendInput numbers, coordinator) and `tests/test_handservice.py` (11: window, camera loss, emergency stop,
+  Windows-MCP hand-off, settings, calibration, voice commands, island chip, HUD, page); vision, camera, routing, voice,
+  island and the whole desktop suites.
+- Measured on this PC with the real webcam in dry-run (no picture was saved or looked at; a real hand was in view in
+  some runs): the controller step is 7-35 us (benchmark median 18 us, p99 25 us); the hand model 11-13 ms a picture; the
+  analysis ran only 6-13 pictures a second, not 30, because this webcam delivered about 10-15 frames a second (auto
+  exposure indoors is a likely cause, NOT confirmed; asking the driver for 30 was tried and made it no better, so it
+  was reverted); the whole process used about 20-37 % of one core and +114 MB memory.
+- NOT verified: moving the real cursor and clicking real windows (never done: only the user's own hand and a live-mode
+  trial can show it), the global stop key in use, the HUD over real windows and several monitors/DPI, the lag a user
+  feels, and fast hand motion at 10-15 pictures a second (it may feel steppy; try 30 fps in the Vision page and good
+  light). Next acceptance: user turns it on (dry run), checks the HUD follows the hand, then turns the rehearsal off and
+  tries pointing, a pinch click, a drag and Ctrl+Alt+H.
+- Steadiness round (same day): active zone widened to about 48 % of the picture after "too fast"; a dead zone
+  (0.4 % of the screen) against hand tremble; the real cursor glides toward the newest position every 12 ms
+  (`HandControl.glide_step`, 45 ms time constant) so 10-15 pictures a second still look smooth; a pinch begun while
+  the hand sweeps fast (over 0.9 screens a second) or within 0.3 s after the hand came back is dropped without a click;
+  a "pinch ease" setting (strict/normal/easy); the pinch is not taken from a fist or a curled middle finger. NOT done:
+  learning the pinch distance by itself (a setting was made instead), and nothing was physically tried.
+- Guided check: the Vision page button "ทดสอบท่าทางทีละท่า" shows each instruction on a pill at the top of the screen
+  and ticks it when the controller really produces that action (resume, move, click, double, drag, drop, right click,
+  scroll, pause; 20 s per step, then skipped). The result (steps, seconds, stray clicks, pictures a second, controller
+  time, camera fps, settings) is appended to `%LOCALAPPDATA%\Fairy AIision\hand_trials.jsonl`. Real results only
+  appear after the user has done it (use the rehearsal mode); none exist yet.
+- Cameras from other apps: the camera list now also reads DirectShow virtual sources (it now shows "OBS Virtual
+  Camera", which was missing), a "scan" button opens each camera number for a moment (permission asked, audited, no
+  picture kept) and lists the ones that work with their size, and a network camera address (http/https/rtsp, for
+  phone "IP camera" apps) can be used in place of a number. Verified: tests with fake cameras; the listing on this PC
+  (webcam + OBS Virtual Camera). NOT verified: the scan on real hardware, a phone-app camera, a network stream.
+- Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
+  code was copied.
+
 ## Island play (2026-11-24, Claude Code, Sonnet 5.5)
 
 - Code: `island.py` (`stretch` and `drowsy` springs, `pull_on_drag`, `check_drowsy`, `eye_follows_state`, glances) and

@@ -89,6 +89,8 @@ from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, tot
 from .bench_page import BenchPage
 from .camera import router as vision_router
 from .camera.camera import to_image
+from .camera.handservice import SENSITIVITY_STEP
+from .camera.hud import HandHud
 from .camera.island_camera import IslandCamera
 from .camera.page import VisionPage
 from .camera.service import CameraService
@@ -239,6 +241,10 @@ class MainWindow(QWidget):
         self.camera.ask_permission = self.ask_camera_permission
         self.camera.state_changed.connect(self.island.sync)  # The rim shows when the camera is live
         self.camera.state_changed.connect(self.camera_state_shown)
+        self.camera.hands.changed.connect(self.island.sync)
+        self.camera.hands.gesture.connect(self.island.hand_gesture)
+        self.camera.hands.note.connect(self.island.say_notice)
+        self.hand_hud = HandHud(self, self.camera.hands)
         self.island_camera = IslandCamera(
             self.island, self.camera
         )  # The small camera beside the island
@@ -2251,10 +2257,16 @@ class MainWindow(QWidget):
             and code_task is None
             and not self.attachments
         ):
-            self.last_route = routing.route(prompt, self.routing_context(prompt, code_task))
+            hand_action = routing.hand_command(prompt)
+            if hand_action:
+                # Hand control and the mouse are Fairy's own business: answered here, never sent to a model.
+                plan, looked = None, True
+                local_text = self.run_hand_command(hand_action)
+            else:
+                self.last_route = routing.route(prompt, self.routing_context(prompt, code_task))
             camera_intent = (
                 routing.camera_intent(prompt, self.camera.state == "live")
-                if self.last_route.kind == "camera"
+                if not hand_action and self.last_route.kind == "camera"
                 else None
             )
             if camera_intent:
@@ -2544,6 +2556,8 @@ class MainWindow(QWidget):
         self.worker.research_step.connect(self.show_research_step)
         self.worker.outcome.connect(self.finalize)
         self.worker.finished.connect(self.request_finished)
+        if self.worker.desktop:
+            self.camera.hands.mcp_begin()  # Only one of Fairy's screen controllers moves the mouse at a time
         self.heading.setText(self.t("chat"))
         self.switch_page(1)
         self.add_message(Message("user", prompt), animate=True)
@@ -2934,6 +2948,7 @@ class MainWindow(QWidget):
     def request_finished(self) -> None:
         if self.closing:
             return
+        self.camera.hands.mcp_end()
         alert = ""
         if self.worker is not None:
             alert = getattr(self.worker, "alert", "")
@@ -2997,6 +3012,48 @@ class MainWindow(QWidget):
         if self.worker is not None:
             self.worker.cancel()
 
+    def toggle_hand_control(self) -> None:
+        """Quick action on the island: switch hand control on (paused), or stop it at once."""
+        hands = self.camera.hands
+        if hands.enabled:
+            hands.emergency_stop()
+        elif self.camera.state != "live" and self.camera.open_and_wait("Fairy Island") != "live":
+            self.island.say_notice("เปิดกล้องไม่ได้")
+        else:
+            hands.enable("Fairy Island")
+
+    def run_hand_command(self, action: str) -> str:
+        """A spoken or typed hand-control command. Returns what to tell the user."""
+        hands = self.camera.hands
+        if action == "on":
+            if hands.enabled:
+                return "โหมดควบคุมด้วยมือเปิดอยู่แล้ว"
+            if self.camera.state != "live" and self.camera.open_and_wait("คำสั่งเสียง") != "live":
+                return "เปิดกล้องไม่ได้ จึงเปิดโหมดควบคุมด้วยมือไม่ได้"
+            if not hands.enable("คำสั่งเสียง"):
+                return "ยังเปิดโหมดควบคุมด้วยมือไม่ได้ (ดูข้อความในหน้ากล้อง)"
+            return (
+                "เปิดโหมดควบคุมด้วยมือแล้ว เริ่มแบบหยุดชั่วคราว แบมือค้างไว้เพื่อเริ่ม "
+                + ("(โหมดซ้อม เมาส์จริงยังไม่ขยับ)" if hands.dry_run else "")
+            ).strip()
+        if action in ("off", "stop_screen"):
+            was = hands.enabled
+            if was:
+                hands.emergency_stop()
+            stopped = False
+            if action == "stop_screen" and self.worker is not None and self.worker.desktop:
+                self.stop_response()
+                stopped = True
+            if stopped:
+                return "หยุดควบคุมหน้าจอแล้ว"
+            return "ปิดโหมดควบคุมด้วยมือแล้ว" if was else "โหมดควบคุมด้วยมือปิดอยู่"
+        if not hands.enabled:
+            return "ต้องเปิดโหมดควบคุมด้วยมือก่อน"
+        value = hands.adjust_sensitivity(
+            SENSITIVITY_STEP if action == "faster" else -SENSITIVITY_STEP
+        )
+        return f"ปรับความไวเมาส์เป็น {value:g} เท่า"
+
     def stop_desktop_control(self) -> None:
         """The global stop key: end a running screen-control turn, whatever has the focus."""
         if self.worker is not None and self.worker.desktop:
@@ -3012,6 +3069,7 @@ class MainWindow(QWidget):
 
     def closeEvent(self, event) -> None:
         self.camera.shutdown()  # The camera is given back before anything else
+        self.hand_hud.close_hud()
         if self.deck_worker is not None:
             self.deck_worker.cancel()
             self.deck_worker.wait(2000)

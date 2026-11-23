@@ -2,7 +2,7 @@
 
 Every picture the analyser finishes gives `HandController.update(hands, now)` the 21 landmarks of each hand (in the mirror
 view, so moving the hand right moves the cursor right). It returns the mouse `Action`s for that moment; something else
-(`mouse.py`, through `coordinator.py`) carries them out. The design follows what works for webcam mice in general (a
+(`mouse.py`, through its `InputCoordinator`) carries them out. The design follows what works for webcam mice in general (a
 One-Euro filter on the cursor, an active zone, a cursor that freezes while a click is made, pinch distances measured in
 hand sizes, gestures that must hold for a few moments, cooldowns), informed by the MIT-licensed project
 https://github.com/Khansuhai/hand-gesture-control; the code here is Fairy's own.
@@ -49,6 +49,11 @@ PINCH_ON, PINCH_OFF = (
 HOLD_TO_DRAG = 0.35  # Seconds a pinch is held before it becomes a drag
 DOUBLE_WINDOW = 0.45  # A second short pinch within this is the second click of a double click
 DOUBLE_NEAR = 0.04  # ... and must be this close to the first (screen share)
+DEAD_ZONE = (
+    0.004  # Share of the screen: a hand that only trembles inside this does not move the cursor
+)
+FAST_MOVE = 0.9  # Screens a second: a pinch begun while the hand sweeps faster than this is not taken as a click
+REGAIN_HOLD = 0.3  # Seconds after the hand comes back before it may click
 LOST_AFTER = 0.25  # Seconds without a hand before a held button is let go
 PAUSE_HOLD = 0.5  # Seconds a fist is held to pause
 RESUME_HOLD = 0.7  # Seconds an open palm is held to resume
@@ -74,12 +79,15 @@ class Action:
 class ControlSettings:
     sensitivity: float = 1.0  # 1 maps the active zone to the screen; more moves the cursor further for the same hand move
     zone: tuple = (
-        0.18,
-        0.12,
-        0.82,
-        0.72,
+        0.26,
+        0.2,
+        0.74,
+        0.64,
     )  # The part of the picture (x0, y0, x1, y1) that covers the whole screen
     mapping: dict = field(default_factory=lambda: dict(DEFAULT_MAPPING))
+    pinch_ease: float = (
+        1.0  # 0.7 strict (fingers must be closer) .. 1.4 easy (a looser pinch counts)
+    )
 
     def action_for(self, gesture: str) -> str:
         chosen = self.mapping.get(gesture, DEFAULT_MAPPING[gesture])
@@ -117,8 +125,12 @@ class HandController:
 
     def reset_tracking(self):
         self.filter_x, self.filter_y = OneEuro(1.0, 0.12), OneEuro(1.0, 0.12)
-        self.pinch_index = Hysteresis(PINCH_ON, PINCH_OFF)
-        self.pinch_middle = Hysteresis(PINCH_ON, PINCH_OFF)
+        ease = max(0.5, min(1.6, self.settings.pinch_ease))
+        self.pinch_index = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
+        self.pinch_middle = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
+        self.motion = []  # (time, fingertip on the screen) of the last moments, for the sweep check
+        self.last_out = None  # The cursor position last handed out, for the dead zone
+        self.settle_until = 0.0  # No clicking before this time (just after the hand came back)
         self.shape = "none"
         self.shape_since = 0.0
         self.pinch_since = None
@@ -171,15 +183,23 @@ class HandController:
 
     # -- one picture ----------------------------------------------------------------------------------------------
 
-    def screen_point(self, point, now: float):
-        """The fingertip in the picture to a smoothed cursor position on the screen (0..1)."""
+    def raw_point(self, point):
+        """The fingertip in the picture mapped through the active zone and sensitivity to the screen (0..1), unfiltered."""
         x0, y0, x1, y1 = self.settings.zone
         nx = (point[0] - x0) / max(1e-6, x1 - x0)
         ny = (point[1] - y0) / max(1e-6, y1 - y0)
         gain = max(0.3, min(3.0, self.settings.sensitivity))
         nx, ny = 0.5 + (nx - 0.5) * gain, 0.5 + (ny - 0.5) * gain
-        nx, ny = max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny))
+        return max(0.0, min(1.0, nx)), max(0.0, min(1.0, ny))
+
+    def screen_point(self, point, now: float):
+        """The fingertip in the picture to a smoothed cursor position on the screen (0..1)."""
+        nx, ny = self.raw_point(point)
         point = (self.filter_x(nx, now), self.filter_y(ny, now))
+        if self.last_out is not None and dist(point, self.last_out) < DEAD_ZONE:
+            point = self.last_out  # Only trembling: the cursor stays
+        else:
+            self.last_out = point
         self.trail = [t for t in self.trail if now - t[0] < 0.4] + [(now, point)]
         return point
 
@@ -192,6 +212,11 @@ class HandController:
         hand = self.pick(hands)
         if hand is None:
             return self.no_hand(now)
+        if self.state == "lost":
+            self.state, self.label = "idle", "พร้อมควบคุม"
+            self.settle_until = (
+                now + REGAIN_HOLD
+            )  # A hand that just came back may not click at once
         self.last_seen = now
         points = hand.points
         kind = posture(points)
@@ -199,6 +224,9 @@ class HandController:
             self.shape, self.shape_since = kind, now
         held_for = now - self.shape_since
         self.tip = points[8]
+        self.motion = [m for m in self.motion if now - m[0] <= 0.3] + [
+            (now, self.raw_point(points[8]))
+        ]
         if self.paused:
             return self.while_paused(kind, held_for)
         out = self.maybe_pause(kind, held_for)
@@ -262,6 +290,7 @@ class HandController:
         size = hand_size(points)
         ratio_index = dist(points[4], points[8]) / size
         ratio_middle = dist(points[4], points[12]) / size
+        ease = max(0.5, min(1.6, self.settings.pinch_ease))
         # A curled finger rests near the thumb by nature: a fist is never a pinch, and the middle finger
         # must be out to count as a right-click pinch.
         pinching = (
@@ -272,7 +301,13 @@ class HandController:
             self.pinch_middle.update(ratio_middle if kind in ("two", "other") else 9.0)
             and not pinching
         )
-        self.pinch_amount = max(0.0, min(1.0, (PINCH_OFF - ratio_index) / (PINCH_OFF - 0.1)))
+        self.pinch_amount = max(
+            0.0, min(1.0, (PINCH_OFF * ease - ratio_index) / (PINCH_OFF * ease - 0.1))
+        )
+        # A pinch begun while the hand is just regaining or sweeping across is not a click.
+        if pinching and not self.held and (now < self.settle_until or self.sweeping(now)):
+            pinching = False
+            self.pinch_since = None  # Not a click: dropped without one
         # Pinch (left button): short is a click, held is a drag.
         if pinching:
             out += self.pinching(points, now)
@@ -328,6 +363,14 @@ class HandController:
             out.append(Action("down", *self.pinch_at))
             self.state, self.label = "drag", "จับลาก"
         return out
+
+    def sweeping(self, now: float) -> bool:
+        """The cursor has been travelling fast in the last moments."""
+        recent = [(t, p) for t, p in self.motion if now - t <= 0.15]
+        if len(recent) < 2:
+            return False
+        (t0, a), (t1, b) = recent[0], recent[-1]
+        return t1 > t0 and dist(a, b) / (t1 - t0) > FAST_MOVE
 
     def aimed(self, now: float):
         """Where the cursor was a moment before the pinch (reaching for the thumb moves the fingertip a little)."""

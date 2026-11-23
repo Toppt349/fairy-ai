@@ -1511,7 +1511,10 @@ class DesktopTests(unittest.TestCase):
         window.worker = SimpleNamespace(desktop=None, desktop_paused=False, cancel=Mock())
         self.addCleanup(setattr, window, "worker", None)
         island.sync()
-        self.assertFalse(any(chip.isEnabled() for chip in island.quick_buttons))
+        stoppable = (island.q_hand, island.q_hand_pause)  # Stopping hand control is never blocked
+        self.assertFalse(
+            any(chip.isEnabled() for chip in island.quick_buttons if chip not in stoppable)
+        )
 
     def test_island_shows_the_microphone_wait_level_and_a_wake_pulse(self):
         window = self.window()

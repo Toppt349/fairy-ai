@@ -425,5 +425,59 @@ class CoordinatorTests(unittest.TestCase):
         self.assertIn("emergency_stop", self.events)
 
 
+class SteadinessTests(unittest.TestCase):
+    def test_a_trembling_hand_inside_the_dead_zone_leaves_the_cursor_alone(self):
+        run = active()
+        mid = (0.5, 0.4)
+        run.feed([shape(POINT, at=mid)], 0.6)
+        run.clear()
+        for i in range(30):
+            run.feed([shape(POINT, at=(mid[0] + (0.0008 if i % 2 else -0.0008), mid[1]))], STEP)
+        xs = {round(a.x, 5) for a in run.actions if a.kind == "move"}
+        self.assertLessEqual(len(xs), 2)  # Almost no movement came out of the tremble
+
+    def test_a_pinch_while_the_hand_sweeps_across_is_not_a_click(self):
+        run = active()
+        run.feed([shape(POINT, at=(0.35, 0.4))], 0.3)
+        run.clear()
+        for i in range(8):  # A fast sweep, pinching on the way
+            run.feed([shape(POINT, at=(0.35 + i * 0.04, 0.4), pinch="index")], STEP)
+        run.feed([shape(POINT, at=(0.65, 0.4))], 0.3)
+        self.assertNotIn("click", run.kinds())
+        self.assertNotIn("down", run.kinds())
+
+    def test_a_hand_that_just_came_back_cannot_click_at_once(self):
+        run = active()
+        run.feed([shape(POINT)], 0.5)
+        run.feed([], hc.LOST_AFTER + 0.2)
+        self.assertEqual(run.c.state, "lost")
+        run.clear()
+        run.feed([shape(POINT, pinch="index")], 0.15)  # Back, and pinching straight away
+        run.feed([shape(POINT)], 0.2)
+        self.assertNotIn("click", run.kinds())
+        run.feed([shape(POINT)], 0.4)  # Settled: now a pinch counts
+        run.feed([shape(POINT, pinch="index")], 0.15)
+        run.feed([shape(POINT)], 0.2)
+        self.assertEqual(run.kinds().count("click"), 1)
+
+    def test_the_pinch_ease_decides_how_loose_a_pinch_still_counts(self):
+        def loose(ease):
+            run = active(HandController(ControlSettings(pinch_ease=ease)))
+            run.feed([shape(POINT)], 0.6)
+            run.clear()
+            wide = shape(POINT, pinch="index")
+            ratio_gap = (
+                0.30  # Fingertips 0.3 hand sizes apart: between the strict and the easy limit
+            )
+            size = hc.hand_size(wide.points)
+            wide.points[4] = (wide.points[8][0] + ratio_gap * size, wide.points[8][1])
+            run.feed([wide], 0.15)
+            run.feed([shape(POINT)], 0.2)
+            return run.kinds().count("click")
+
+        self.assertEqual(loose(0.7), 0)
+        self.assertEqual(loose(1.25), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

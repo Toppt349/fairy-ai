@@ -97,6 +97,55 @@ class Route:
         return text
 
 
+HAND = (
+    r"(?:โหมด)?\s*ควบคุม\s*(?:(?:คอม|เมาส์|จอ|หน้าจอ)\s*)?(?:ด้วย)?\s*มือ"
+    r"|ใช้\s*มือ\s*ควบคุม|hand\s*(?:control|mode)"
+)
+HAND_COMMANDS = (
+    (
+        "off",
+        re.compile(rf"(?:(?<!เ)ปิด|เลิก|หยุด|disable|stop|turn off)\s*(?:the\s*)?(?:{HAND})", re.I),
+    ),
+    ("on", re.compile(rf"(?:เปิด|เริ่ม|enable|start|turn on)\s*(?:the\s*)?(?:{HAND})", re.I)),
+    (
+        "faster",
+        re.compile(
+            r"(?:เพิ่ม|ปรับเพิ่ม|increase|raise)\s*(?:ความ)?ไว\s*(?:เมาส์|mouse|มือ)?|more sensitive", re.I
+        ),
+    ),
+    (
+        "slower",
+        re.compile(
+            r"(?:ลด|ปรับลด|decrease|lower)\s*(?:ความ)?ไว\s*(?:เมาส์|mouse|มือ)?|less sensitive", re.I
+        ),
+    ),
+    (
+        "stop_screen",
+        re.compile(
+            r"หยุด\s*ควบคุม\s*(?:หน้า)?จอ|stop\s*(?:the\s*)?(?:screen|desktop)\s*control", re.I
+        ),
+    ),
+)
+
+
+def hand_command(text: str) -> str:
+    """ "on", "off", "faster", "slower" or "stop_screen" when a short message is a hand-control command, else "".
+
+    Switching on only arms hand control (it starts paused); "stop_screen" stops hand control and Fairy's own screen control.
+    """
+    clean = (text or "").strip()
+    if not clean or len(clean) > 60:
+        return ""
+    for name, pattern in HAND_COMMANDS:
+        if pattern.search(clean):
+            return name
+    # Just the name of the mode ("ควบคุมด้วยมือ", "hand control"): in context that means switching it on.
+    bare = re.sub(r"^(?:fairy|แฟรี่|เฟรี่)[\s,]*|(?:หน่อย|ครับ|ค่ะ|คะ|นะ)$", "", clean, flags=re.I).strip()
+    if re.fullmatch(HAND, bare, re.I):
+        return "on"
+    return ""
+
+
 def voice_command(text: str) -> str:
     """ "end" or "stop" when a spoken message is only a request to end the conversation or to stop talking, else ""."""
     clean = (text or "").strip()

@@ -56,7 +56,11 @@ PROFILES = {
     "eco": Profile("eco", "ประหยัด", 4.0, 1),
     "balanced": Profile("balanced", "สมดุล", 8.0, 2),
     "premium": Profile("premium", "เต็มที่", 14.0, 2),
+    # Used only while hand control is on (never chosen by the user): the mouse needs a steady, quick stream.
+    "control": Profile("control", "ควบคุมด้วยมือ", 30.0, 1),
+    "control2": Profile("control2", "ควบคุมด้วยสองมือ", 30.0, 2),
 }
+CHOOSABLE = ("eco", "balanced", "premium")
 DEFAULT_PROFILE = "balanced"
 FACING_LIMIT = 20.0  # Degrees of turn up to which a face counts as looking at the camera
 WAVE_HOLD = 1.0  # Seconds a wave keeps being reported, so the stability check can see it
@@ -374,6 +378,9 @@ class VisionAnalysis(QObject):
         self.service, self.store, self.models = service, store, models
         self.worker: AnalysisWorker | None = None
         self.last: Analysis | None = None
+        self.override: str | None = (
+            None  # A profile that something else needs for a while (hand control)
+        )
         self.factory = default_factory(models)  # Replaced in tests
         self.current = (
             Settings()
@@ -389,8 +396,10 @@ class VisionAnalysis(QObject):
 
     @property
     def profile(self) -> str:
+        if self.override in PROFILES:
+            return self.override
         value = self.store.preference("vision_profile", DEFAULT_PROFILE)
-        return value if value in PROFILES else DEFAULT_PROFILE
+        return value if value in CHOOSABLE else DEFAULT_PROFILE
 
     @property
     def overlay(self) -> bool:
@@ -415,7 +424,7 @@ class VisionAnalysis(QObject):
         self.refresh()
 
     def set_profile(self, key: str) -> None:
-        if key in PROFILES and key != self.profile:
+        if key in CHOOSABLE and key != self.profile:
             self.store.set_preference("vision_profile", key)
             self.current = self.settings()
             self.worker_restart_if_hands()

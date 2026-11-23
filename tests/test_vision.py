@@ -838,7 +838,10 @@ class VisionControllerTests(WindowCase):
         self.vision.set_profile("nonsense")
         self.assertEqual(self.vision.profile, "eco")
         self.assertEqual(
-            [(p.key, p.hertz, p.hands) for p in analysis_module.PROFILES.values()],
+            [
+                (p.key, p.hertz, p.hands)
+                for p in (analysis_module.PROFILES[k] for k in analysis_module.CHOOSABLE)
+            ],
             [("eco", 4.0, 1), ("balanced", 8.0, 2), ("premium", 14.0, 2)],
         )
 

@@ -117,6 +117,17 @@ def _path(name):
             s.arcMoveTo(wave, -42)
             s.arcTo(wave, -42, 84)
         f.addEllipse(QPointF(4.5, 10), 1.4, 1.4)
+    elif name == "hand":
+        # A hand with a pointing finger: the palm, and the finger and thumb drawn as strokes.
+        s.addRoundedRect(QRectF(5.6, 9.6, 8.8, 7.4), 3, 3)
+        s.moveTo(8, 9.8)
+        s.lineTo(8, 3.8)
+        s.moveTo(11, 9.8)
+        s.lineTo(11, 6.6)
+        s.moveTo(14, 10.4)
+        s.lineTo(14, 8.2)
+        s.moveTo(5.8, 12)
+        s.lineTo(3.6, 9.6)
     elif name == "memory":
         s.addRoundedRect(QRectF(4, 3.5, 12, 13), 2.5, 2.5)
         s.moveTo(7.2, 8)

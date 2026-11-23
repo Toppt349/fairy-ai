@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QLineEdit,
     QListWidget,
     QScrollArea,
     QSizePolicy,
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (
 
 from ..appearance import rgba, scaled
 from ..widgets import Select, Toggle, button, label
-from .analysis import LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
+from .analysis import CHOOSABLE, LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
 from .gestures import gesture_name
 from .models import MODELS, VLM_KEYS, Downloader, total_megabytes
@@ -36,6 +37,14 @@ PERMISSION_NAMES = {
     "ask": "ถามทุกครั้งก่อนเปิดกล้อง (แนะนำ)",
     "always": "อนุญาตเสมอ",
     "never": "ไม่อนุญาตเลย",
+}
+HAND_MAPPINGS = {
+    "pinch": ("จีบนิ้วโป้ง+นิ้วชี้", {"left": "คลิกซ้าย / ลาก", "right": "คลิกขวา", "none": "ไม่ทำอะไร"}),
+    "pinch_middle": ("จีบนิ้วโป้ง+นิ้วกลาง", {"right": "คลิกขวา", "left": "คลิกซ้าย", "none": "ไม่ทำอะไร"}),
+    "two_fingers": ("ชูสองนิ้วแล้วขยับขึ้นลง", {"scroll": "เลื่อนหน้า", "none": "ไม่ทำอะไร"}),
+    "fist": ("กำมือค้างไว้", {"pause": "หยุดชั่วคราว", "none": "ไม่ทำอะไร"}),
+    "palm": ("แบมือค้างไว้", {"resume": "เริ่มต่อ", "none": "ไม่ทำอะไร"}),
+    "two_hands": ("สองมือแยก/เข้าหากัน", {"none": "ไม่ทำอะไร", "zoom": "ซูม (Ctrl + ล้อเมาส์)"}),
 }
 ACTIONS = {
     "open": "เปิดกล้อง",
@@ -387,6 +396,28 @@ class VisionPage(QWidget):
         pick.addWidget(self.camera_select, 1)
         pick.addWidget(self.refresh_button)
         column.addLayout(pick)
+        scan_row = QHBoxLayout()
+        scan_row.setSpacing(6)
+        self.scan_button = button("ไล่หากล้องทุกตัว", quick=True)
+        self.scan_button.setToolTip(
+            "ลองเปิดกล้องทีละหมายเลขชั่วครู่เพื่อหาตัวที่ใช้ได้ รวมกล้องจากแอปอื่น เช่น กล้องมือถือหรือ OBS (ไม่เก็บภาพ)"
+        )
+        self.scan_button.clicked.connect(self.start_scan)
+        self.scan_note = label("", note=True)
+        self.scan_note.setWordWrap(True)
+        scan_row.addWidget(self.scan_button)
+        scan_row.addWidget(self.scan_note, 1)
+        column.addLayout(scan_row)
+        url_row = QHBoxLayout()
+        url_row.setSpacing(6)
+        self.url_input = QLineEdit()
+        self.url_input.setPlaceholderText("กล้องจากแอปอื่นผ่านเครือข่าย: http://192.168.1.5:8080/video")
+        self.url_input.setAccessibleName("ที่อยู่กล้องเครือข่าย")
+        self.url_button = button("ใช้ที่อยู่นี้", quick=True)
+        self.url_button.clicked.connect(self.use_url)
+        url_row.addWidget(self.url_input, 1)
+        url_row.addWidget(self.url_button)
+        column.addLayout(url_row)
         self.resolution = narrow(Select())
         for key in RESOLUTIONS:
             self.resolution.addItem(RESOLUTION_NAMES[key], key)
@@ -424,7 +455,7 @@ class VisionPage(QWidget):
         self.overlay_toggle.toggled.connect(self.camera.vision.set_overlay)
         column.addWidget(self.overlay_toggle)
         self.profile = narrow(Select())
-        for key, item in PROFILES.items():
+        for key, item in ((k, PROFILES[k]) for k in CHOOSABLE):
             self.profile.addItem(f"{item.name} ({item.hertz:g} รอบ/วินาที)", key)
         self.profile.setAccessibleName("ความเร็วการตรวจจับ")
         self.profile.activated.connect(
@@ -441,6 +472,76 @@ class VisionPage(QWidget):
         self.detect_note.setWordWrap(True)
         column.addWidget(self.detect_note)
         side.addWidget(detect)
+
+        hand_card, column = card("ควบคุมเดสก์ท็อปด้วยมือ (ทำงานในเครื่อง)")
+        self.hand_toggle = Toggle("เปิดโหมดควบคุมด้วยมือ")
+        self.hand_toggle.toggled.connect(self.hand_toggled)
+        column.addWidget(self.hand_toggle)
+        self.hand_status = label("", note=True)
+        self.hand_status.setWordWrap(True)
+        self.hand_status.setAccessibleName("สถานะการควบคุมด้วยมือ")
+        column.addWidget(self.hand_status)
+        hand_buttons = QHBoxLayout()
+        self.hand_pause = button("หยุดชั่วคราว", quick=True)
+        self.hand_pause.clicked.connect(self.camera.hands.toggle_pause)
+        self.hand_stop = button("หยุดฉุกเฉิน", quick=True)
+        self.hand_stop.setAccessibleName("หยุดควบคุมด้วยมือทันที")
+        self.hand_stop.clicked.connect(self.camera.hands.emergency_stop)
+        hand_buttons.addWidget(self.hand_pause)
+        hand_buttons.addWidget(self.hand_stop)
+        column.addLayout(hand_buttons)
+        self.hand_dry = Toggle("โหมดซ้อม (ไม่ขยับเมาส์จริง)")
+        self.hand_dry.toggled.connect(self.camera.hands.set_dry_run)
+        column.addWidget(self.hand_dry)
+        self.hand_hud = Toggle("แสดง HUD (วงแหวนปลายนิ้วและโครงมือบนจอ)")
+        self.hand_hud.toggled.connect(self.camera.hands.set_hud)
+        column.addWidget(self.hand_hud)
+        self.hand_sensitivity = narrow(Select())
+        for value in (0.5, 0.75, 1.0, 1.25, 1.5, 2.0, 2.5):
+            self.hand_sensitivity.addItem(f"{value:g} เท่า", value)
+        self.hand_sensitivity.setAccessibleName("ความไวเมาส์")
+        self.hand_sensitivity.activated.connect(self.sensitivity_chosen)
+        column.addLayout(row("ความไว", self.hand_sensitivity))
+        self.hand_ease = narrow(Select())
+        for value, name in ((0.8, "เข้มงวด (ต้องจีบชิด)"), (1.0, "ปกติ"), (1.25, "ง่าย (จีบหลวมก็นับ)")):
+            self.hand_ease.addItem(name, value)
+        self.hand_ease.setAccessibleName("ความง่ายของการจีบ")
+        self.hand_ease.activated.connect(
+            lambda _i: self.camera.hands.set_pinch_ease(self.hand_ease.currentData())
+        )
+        column.addLayout(row("การจีบ", self.hand_ease))
+        trial_row = QHBoxLayout()
+        self.hand_trial = button("ทดสอบท่าทางทีละท่า", quick=True)
+        self.hand_trial.clicked.connect(self.camera.hands.start_trial)
+        trial_row.addWidget(self.hand_trial)
+        column.addLayout(trial_row)
+        calibrate_row = QHBoxLayout()
+        self.hand_calibrate = button("ปรับพื้นที่ควบคุม", quick=True)
+        self.hand_calibrate.clicked.connect(self.camera.hands.calibrate)
+        self.hand_reset = button("ใช้พื้นที่เริ่มต้น", quick=True)
+        self.hand_reset.clicked.connect(self.camera.hands.reset_zone)
+        calibrate_row.addWidget(self.hand_calibrate)
+        calibrate_row.addWidget(self.hand_reset)
+        column.addLayout(calibrate_row)
+        self.hand_maps = {}
+        for key, (text, choices) in HAND_MAPPINGS.items():
+            select = narrow(Select())
+            for choice, name in choices.items():
+                select.addItem(name, choice)
+            select.setAccessibleName(text)
+            select.activated.connect(
+                lambda _i, k=key, s=select: self.camera.hands.set_mapping(k, s.currentData())
+            )
+            self.hand_maps[key] = select
+            column.addLayout(row(text, select))
+        hand_note = label(
+            "เริ่มแบบหยุดชั่วคราวเสมอ แบมือค้างไว้เพื่อเริ่ม กำมือค้างไว้เพื่อหยุด "
+            "ปุ่มลัดหยุดฉุกเฉิน Ctrl + Alt + H ใช้ได้ทุกที่ ภาพจากกล้องไม่ออกนอกเครื่อง",
+            note=True,
+        )
+        hand_note.setWordWrap(True)
+        column.addWidget(hand_note)
+        side.addWidget(hand_card)
 
         privacy, column = card("ความเป็นส่วนตัว")
         self.permission = narrow(Select())
@@ -476,9 +577,12 @@ class VisionPage(QWidget):
         self.camera.frame.connect(self.preview.show_image)
         self.camera.stats_changed.connect(lambda _s: self.refresh_status())
         self.camera.cameras_changed.connect(self.fill_cameras)
+        self.camera.scanning_changed.connect(self.fill_cameras)
         self.camera.audit_changed.connect(self.fill_audit)
         self.camera.vision.result.connect(self.on_analysis)
         self.camera.vision.changed.connect(self.fill_detection)
+        self.camera.hands.changed.connect(self.fill_hands)
+        self.camera.hands.note.connect(self.hand_note)
         self.downloader = None
         self.download_result = ""  # The outcome of the last download, shown for a few seconds
         self.restyle()
@@ -517,7 +621,76 @@ class VisionPage(QWidget):
         self.permission.setCurrentIndex(max(0, self.permission.findData(self.camera.privacy.mode)))
         self.fill_audit()
         self.fill_detection()
+        self.fill_hands()
         self.on_state(self.camera.state, self.camera.detail)
+
+    def fill_hands(self) -> None:
+        hands = self.camera.hands
+        controller = hands.controller
+        for widget in (
+            self.hand_toggle,
+            self.hand_dry,
+            self.hand_sensitivity,
+            *self.hand_maps.values(),
+        ):
+            widget.blockSignals(True)
+        self.hand_toggle.setChecked(hands.enabled)
+        self.hand_dry.setChecked(hands.dry_run)
+        self.hand_hud.blockSignals(True)
+        self.hand_hud.setChecked(hands.hud_on())
+        self.hand_hud.blockSignals(False)
+        self.hand_sensitivity.setCurrentIndex(
+            max(0, self.hand_sensitivity.findData(round(controller.settings.sensitivity * 4) / 4))
+        )
+        for key, select in self.hand_maps.items():
+            select.setCurrentIndex(max(0, select.findData(controller.settings.mapping[key])))
+        for widget in (
+            self.hand_toggle,
+            self.hand_dry,
+            self.hand_sensitivity,
+            *self.hand_maps.values(),
+        ):
+            widget.blockSignals(False)
+        self.hand_ease.blockSignals(True)
+        self.hand_ease.setCurrentIndex(
+            max(
+                0,
+                min(
+                    range(self.hand_ease.count()),
+                    key=lambda i: abs(self.hand_ease.itemData(i) - controller.settings.pinch_ease),
+                ),
+            )
+        )
+        self.hand_ease.blockSignals(False)
+        for widget in (self.hand_pause, self.hand_stop, self.hand_calibrate, self.hand_trial):
+            widget.setEnabled(hands.enabled)
+        self.hand_pause.setText("เริ่มต่อ" if controller.paused else "หยุดชั่วคราว")
+        if not hands.enabled:
+            text = "ปิดอยู่ เมาส์ใช้ตามปกติ"
+        elif hands.calibrating_until:
+            text = "กำลังวัดระยะ: ชี้นิ้วไปที่มุมทั้งสี่ของจอช้า ๆ (ไม่คลิก)"
+        else:
+            mode = "โหมดซ้อม" if hands.dry_run else "ควบคุมเมาส์จริง"
+            text = f"{mode} · " + (controller.label or "พร้อม")
+            if hands.prompt:
+                text += " · " + hands.prompt
+            if hands.coordinator.owner == "mcp":
+                text += " · Fairy กำลังควบคุมหน้าจอ"
+        self.hand_status.setText(text)
+
+    def hand_toggled(self, on: bool) -> None:
+        hands = self.camera.hands
+        if on:
+            if not hands.enable():
+                self.fill_hands()
+        else:
+            hands.disable()
+
+    def sensitivity_chosen(self, _index: int) -> None:
+        self.camera.hands.set_sensitivity(self.hand_sensitivity.currentData())
+
+    def hand_note(self, text: str) -> None:
+        self.detect_note.setText(text)
 
     def fill_cameras(self) -> None:
         self.camera_select.blockSignals(True)
@@ -529,8 +702,20 @@ class VisionPage(QWidget):
                 max(0, self.camera_select.findData(self.camera.camera_index))
             )
         else:
-            self.camera_select.addItem("กด “ค้นหา” เพื่อดูกล้อง", 0)
+            self.camera_select.addItem("กด “ค้นหา” หรือ “ไล่หากล้องทุกตัว”", 0)
+        if self.camera.camera_url:
+            self.camera_select.addItem("กล้องจากเครือข่าย (URL)", "url")
+            if self.camera.uses_url:
+                self.camera_select.setCurrentIndex(self.camera_select.count() - 1)
         self.camera_select.blockSignals(False)
+        scanning = self.camera.scanner is not None
+        self.scan_button.setEnabled(not scanning and not self.camera.active)
+        if scanning:
+            self.scan_note.setText("กำลังไล่ดูกล้อง… ใช้เวลาไม่กี่วินาที")
+        elif self.camera.active:
+            self.scan_note.setText("ปิดกล้องก่อนจึงไล่หากล้องได้")
+        else:
+            self.scan_note.setText("")
 
     def fill_audit(self) -> None:
         self.audit_list.clear()
@@ -756,6 +941,18 @@ class VisionPage(QWidget):
             self.camera.close("ผู้ใช้ (หน้ากล้อง)")
         else:
             self.camera.open("ผู้ใช้ (หน้ากล้อง)")
+
+    def start_scan(self) -> None:
+        if not self.camera.scan_cameras("ผู้ใช้ (หน้ากล้อง)"):
+            self.scan_note.setText("ไล่หากล้องไม่ได้ (ปิดกล้องก่อน หรือไม่ได้รับอนุญาต)")
+        self.fill_cameras()
+
+    def use_url(self) -> None:
+        if self.camera.set_url(self.url_input.text(), "ผู้ใช้ (หน้ากล้อง)"):
+            self.scan_note.setText("ตั้งกล้องเครือข่ายแล้ว กดเปิดกล้องเพื่อใช้")
+        else:
+            self.scan_note.setText("ที่อยู่ต้องขึ้นต้นด้วย http://, https:// หรือ rtsp://")
+        self.fill_cameras()
 
     def camera_chosen(self, _index: int) -> None:
         self.camera.set_option("camera", self.camera_select.currentData(), "ผู้ใช้ (หน้ากล้อง)")

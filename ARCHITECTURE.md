@@ -145,3 +145,14 @@ Only state and recognized text cross the local pipe. The UI protects edited draf
 ## Fairy personality
 
 `persona.py` defines the shared identity, communication, humor, and verified status reporting rules. SQLite stores the three explicit style preferences separately from chat history. Each new chat request reads the current personality through the same ChatProvider entry point. The adapters use a system message for compatible chat and Ollama and the top-level system field for Anthropic Messages. Voice uses the same conversation path and applies the preferred form of address to the local wake greeting.
+
+## Hand control
+
+`camera/handcontrol.py` turns the hands that Fairy Vision already tracks into mouse `Action`s (a pure state machine: One-Euro
+smoothing, an active zone, a cursor frozen where it was aimed while a click is made, short pinch = click, held = drag, a
+hysteresis band and cooldowns). `camera/mouse.py` carries them out through SendInput (`WindowsMouse`) or only remembers them
+(`DryRunMouse`), always behind `InputCoordinator`, whose owner is `none`, `hand` or `mcp`: Windows-MCP's screen control and
+hand control can never move the mouse together, a held button is released whenever the owner changes, and only the user's
+open palm (or the page/Island button) gives the mouse back to the hand. `camera/handservice.py` is the opt-in switch: it
+starts paused, listens to `vision.result`, asks the analyser for a quick profile while on, registers the global stop key,
+and switches off with the camera. `camera/hud.py` is a click-through overlay that paints only what the controller knows.

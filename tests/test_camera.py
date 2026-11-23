@@ -295,6 +295,80 @@ class RefusalTests(ServiceCase):
         self.assertEqual(self.asked, [])
         self.assertIn("OpenCV", service.status_text())
 
+    def test_cameras_from_other_apps_are_listed_and_found_by_a_scan(self):
+        listed = camera_module.list_cameras(
+            runner=lambda command: (
+                "USB2.0 HD UVC WebCam"
+                + chr(10)
+                + "OBS Virtual Camera"
+                + chr(10)
+                + "OBS Virtual Camera"
+                + chr(10)
+            )
+        )
+        self.assertEqual([c.name for c in listed], ["USB2.0 HD UVC WebCam", "OBS Virtual Camera"])
+        service = self.service(lister=lambda: listed)
+        service.probe = lambda: [
+            (0, 640, 480),
+            (2, 1280, 720),
+        ]  # Camera 1 does not open; 2 is a phone app
+        self.asked.clear()
+        self.assertTrue(service.scan_cameras("test"))
+        self.assertTrue(self.asked, "the scan asks permission like opening does")
+        self.assertTrue(until(lambda: service.scanner is None))
+        self.assertEqual([c.index for c in service.cameras], [0, 2])
+        self.assertIn("กล้องหมายเลข 2", service.cameras[1].name)
+        self.assertIn("1280×720", service.cameras[1].name)
+        self.assertTrue(any(e["action"] == "scan" for e in service.audit.entries()))
+        service.cameras = []
+        # No scan while the camera is on.
+        service.state = "live"
+        self.assertFalse(service.scan_cameras("test"))
+        service.state = "closed"
+
+    def test_probing_opens_each_number_briefly_and_keeps_nothing(self):
+        released = []
+
+        class Fake:
+            def __init__(self, index):
+                self.index = index
+
+            def isOpened(self):
+                return self.index != 1
+
+            def read(self):
+                import numpy as np
+
+                return True, np.zeros((480, 640, 3), np.uint8)
+
+            def release(self):
+                released.append(self.index)
+
+        found = camera_module.probe_cameras(limit=3, opener=Fake)
+        self.assertEqual(found, [(0, 640, 480), (2, 640, 480)])
+        self.assertEqual(sorted(released), [0, 1, 2])  # Every one was given back
+
+    def test_a_network_camera_address_is_checked_and_used_in_place_of_a_number(self):
+        for good in (
+            "http://192.168.1.5:8080/video",
+            "rtsp://10.0.0.2/stream",
+            "https://phone.local/v",
+        ):
+            self.assertTrue(camera_module.valid_url(good), good)
+        for bad in ("", "192.168.1.5", "file:///c:/x.mp4", "http://a b", "ftp://host/x"):
+            self.assertFalse(camera_module.valid_url(bad), bad)
+        service = self.service()
+        self.assertEqual(service.target(), 0)
+        self.assertFalse(service.set_url("not an address"))
+        self.assertTrue(service.set_url("http://192.168.1.5:8080/video"))
+        self.assertTrue(service.uses_url)
+        self.assertEqual(service.target(), "http://192.168.1.5:8080/video")
+        service.set_option("camera", 0)
+        self.assertEqual(
+            service.target(), 0
+        )  # Choosing a number again leaves the address saved but unused
+        self.assertEqual(service.camera_url, "http://192.168.1.5:8080/video")
+
     def test_no_camera_in_the_machine_is_reported(self):
         service = CameraService(self.store, self.folder, lister=lambda: [])
         service.ask_permission = self.ask

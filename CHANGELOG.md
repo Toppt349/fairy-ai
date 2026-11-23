@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-23 — Steadier hand control, a guided gesture check, cameras from other apps
+
+- The cursor glides smoothly between pictures, ignores tremble, and a pinch made while sweeping across (or right after the
+  hand returns) is not a click; the pinch can be set strict, normal or easy; the control area is a little smaller.
+- "ทดสอบท่าทางทีละท่า" walks through every gesture with on-screen instructions and saves the result to `hand_trials.jsonl`.
+- The camera list includes virtual cameras of other apps (OBS and phone-as-webcam apps); "ไล่หากล้องทุกตัว" finds the
+  ones that really work; a network camera address can be used.
+
+## 2026-11-23 — Hand control of the desktop
+
+- New opt-in mode: move the cursor with the index finger, click with a quick thumb-index pinch, double-click with two,
+  drag by holding the pinch, right-click with thumb and middle finger, scroll with two fingers, zoom with two hands
+  (off by default), pause with a fist and resume with an open palm. The mapping can be changed on the Vision page.
+- Safe by design: starts paused, rehearsal (no real mouse) is the default, Ctrl+Alt+H or the Island chip stops it at
+  once, held buttons are released on any loss, and it never moves the mouse while Windows-MCP is working.
+- A cyan HUD shows the hand skeleton, a fingertip ring, the pinch, clicks, drags and the gesture; the Island shows the
+  state and its eye reacts to real gestures.
+- Voice/chat: "เปิดโหมดควบคุมด้วยมือ", "ปิดโหมดควบคุมมือ", "เพิ่ม/ลดความไวเมาส์", "หยุดควบคุมหน้าจอ".
+
 ## 2026-11-24 — Fairy Island plays: stretch, a watchful eye, drowsiness
 
 - Dragging stretches the island along the drag and it wobbles back.

@@ -3,6 +3,7 @@
 import ctypes
 from ctypes import wintypes
 from math import acos, atan2, ceil, cos, hypot, pi, sin, tanh, tau
+from types import SimpleNamespace
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -77,16 +78,34 @@ AURA = {
     "listening": "#5EE6B0",  # The microphone takes requests without the name
     "camera": "#FFC457",  # The camera is live (a privacy signal, with the small camera beside the island)
     "complete": "#7CE38B",  # A reply just finished (fades back after a few seconds)
+    "hand": "#3DE0FF",  # Hand control is on and following the hand
+    "hand_paused": "#8FA3B8",  # Hand control is on but paused
 }
 # Deeper tones for the light theme, where the bright ones would barely show on a pale pill.
-AURA_LIGHT = {"listening": "#0E9C74", "camera": "#C27F00", "complete": "#2B9A4C"}
+AURA_LIGHT = {
+    "listening": "#0E9C74",
+    "camera": "#C27F00",
+    "complete": "#2B9A4C",
+    "hand": "#0A8FB0",
+    "hand_paused": "#5E7186",
+}
+
+
+class NoHands:
+    """What the island sees of hand control before the camera service exists."""
+
+    enabled = False
+    controller = SimpleNamespace(paused=True, label="", cursor=(0.5, 0.5))
+
+
+NO_HANDS = NoHands()
 SHINE_MS = 950
 DROWSY_AFTER = 180  # Seconds without the user touching the PC before the island gets sleepy
 STRETCH_SPEED = 1800  # Pointer speed (pixels a second) at which the island is stretched the most
 ANSWER_HEIGHT = 28  # One answer button of a question
 QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
 HEADER_TEXT_CUT = (
-    50 + 6 + 3 * (QUICK_ICON + 4) + 14 + 7
+    50 + 6 + 4 * (QUICK_ICON + 4) + 14 + 7
 )  # Width the header text leaves for the switches
 # Press compression in logical pixels, and the companion bubble that buds off the capsule.
 SQUISH_WIDTH = 14
@@ -532,6 +551,8 @@ class FairyIsland(QWidget):
             ("q_mic", "listen", lambda: self.main.toggle_mic()),
             ("q_control", "desktop", lambda: self.main.toggle_desktop_control()),
             ("q_web", "web", lambda: self.main.toggle_web()),
+            ("q_hand", "hand", lambda: self.main.toggle_hand_control()),
+            ("q_hand_pause", "pause", lambda: self.hand_control().toggle_pause()),
         ):
             chip = button("", qbtn=True)
             chip.setCheckable(True)
@@ -703,6 +724,14 @@ class FairyIsland(QWidget):
             status = "♪ " + track.line()
         elif self.state == "idle" and self.camera_live() and status == t("idle"):
             status = t("island_camera_live")  # Said in words too, not only by the rim's colour
+        hands = self.hand_control()
+        if (
+            hands.enabled
+            and self.state == "idle"
+            and not self.main.worker
+            and status in (t("idle"), t("island_camera_live"))
+        ):
+            status = t("island_hand_on", gesture=hands.controller.label or "…")
         if self.main.worker and self.live:
             done, total = self.step
             # The count comes first so a long step name is the part that gets shortened.
@@ -765,17 +794,30 @@ class FairyIsland(QWidget):
         self.mic.setAccessibleName(t("voice_talk") + " · " + mic_state)
         self.mic.setEnabled(self.main.worker is None)
         idle = self.main.worker is None
+        hands = self.hand_control()
         colors, dpr = self.main.colors, self.devicePixelRatioF()
         for chip, text, checked in (
             (self.q_mic, "island_q_mic", mic_on),
             (self.q_control, "island_q_control", self.pref("desktop_control") == "1"),
             (self.q_web, "island_q_web", self.pref("web_mode", "auto") != "offline"),
+            (
+                self.q_hand,
+                "island_q_hand_stop" if hands.enabled else "island_q_hand",
+                hands.enabled,
+            ),
+            (
+                self.q_hand_pause,
+                "island_q_hand_resume" if hands.controller.paused else "island_q_hand_pause",
+                hands.enabled and hands.controller.paused,
+            ),
         ):
             chip.setToolTip(t(text))
             chip.setAccessibleName(t(text))
             chip.setChecked(checked)
             chip.setIcon(icon(chip.glyph, colors.accent if checked else colors.muted, 16, dpr))
-            chip.setEnabled(idle)
+            chip.setEnabled(
+                idle or chip in (self.q_hand, self.q_hand_pause)
+            )  # Stopping is never blocked
         self.q_models.setToolTip(t("island_q_models"))
         self.q_models.setAccessibleName(t("island_q_models"))
         self.q_models.setEnabled(idle)
@@ -1286,11 +1328,34 @@ class FairyIsland(QWidget):
             return QColor(self.main.colors.danger)
         if voice is not None and voice.state in ("listening", "transcribing"):
             return QColor(tones["listening"])
+        if self.hand_control().enabled:
+            hands = self.hand_control()
+            return QColor(tones["hand_paused" if hands.controller.paused else "hand"])
         if self.camera_live():
             return QColor(tones["camera"])
         if self.state == "complete":
             return QColor(tones["complete"])
         return None
+
+    def hand_control(self):
+        """The hand-control service, or an inert stand-in while the window is still being built."""
+        camera = getattr(self.main, "camera", None)
+        return camera.hands if camera is not None else NO_HANDS
+
+    def hand_gesture(self, state, text):
+        """The eye answers what the hand really did (a click presses it, a drag looks along, a stop closes it)."""
+        if state in ("click", "right", "drop"):
+            self.eye.react("press")
+        elif state in ("drag", "scroll", "zoom"):
+            self.eye.react("wake")
+        elif state == "lost":
+            self.eye.react("error")
+        elif state == "paused":
+            self.eye.glance(0, 0.6, 0.8)
+        cursor = self.hand_control().controller.cursor
+        if self.hand_control().enabled and state in ("point", "drag"):
+            self.eye.glance((cursor[0] - 0.5) * 2, (cursor[1] - 0.5) * 2, 0.4)
+        self.sync()
 
     def camera_live(self):
         camera = getattr(self.main, "camera", None)
@@ -1627,7 +1692,13 @@ class FairyIsland(QWidget):
             self.setGeometry(x, y, total, height)
         header_open = phase >= 0.78
         # Open, the header button ends before the switches, so nothing of it runs under them.
-        self.summary.setGeometry(left + 7, 3, width - (HEADER_TEXT_CUT if header_open else 14), 32)
+        hands_on = self.hand_control().enabled
+        self.summary.setGeometry(
+            left + 7,
+            3,
+            width - (HEADER_TEXT_CUT + (QUICK_ICON + 4 if hands_on else 0) if header_open else 14),
+            32,
+        )
         centered = not header_open  # Collapsed, the text sits in the middle of the pill
         if self.summary.property("centered") != centered:
             self.summary.setProperty("centered", centered)
@@ -1646,10 +1717,14 @@ class FairyIsland(QWidget):
         self.mic.setGeometry(left + width - 50, 10, 34, 34)
         self.mic.setVisible(header_open and self.expanded)
         # The three switches sit left of the microphone, nearest the mic first: web, screen, mic.
-        for step, chip in enumerate((self.q_web, self.q_control, self.q_mic)):
+        for step, chip in enumerate(
+            (self.q_web, self.q_control, self.q_mic, self.q_hand, self.q_hand_pause)
+        ):
             chip.move(left + width - 50 - 6 - (QUICK_ICON + 4) * (step + 1) + 4, 13)
-            chip.setVisible(header_open and self.expanded)
-        dots_x = width - 50 - 6 - (QUICK_ICON + 4) * 3 - self.activity_dots.width() - 2
+            chip.setVisible(
+                header_open and self.expanded and (hands_on or chip is not self.q_hand_pause)
+            )
+        dots_x = width - 50 - 6 - (QUICK_ICON + 4) * 4 - self.activity_dots.width() - 2
         self.activity_dots.move(left + (dots_x if header_open else width - 52), 8)
         self.eye.move(left + 12, 4 + round(5 * phase))
         size = round(2 * r2)

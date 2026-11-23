@@ -48,8 +48,12 @@ def list_cameras(runner: Callable | None = None) -> list[CameraInfo]:
         "-NoProfile",
         "-NonInteractive",
         "-Command",
-        "Get-PnpDevice -Class Camera -Status OK -ErrorAction SilentlyContinue | "
-        "ForEach-Object { $_.FriendlyName }",
+        # Real cameras (class Camera or Image) and the virtual ones other apps install (phone-as-webcam apps, OBS
+        # Virtual Camera and the like register themselves as DirectShow video sources).
+        "Get-PnpDevice -PresentOnly -Status OK -ErrorAction SilentlyContinue | "
+        "Where-Object { $_.Class -in 'Camera','Image' } | ForEach-Object { $_.FriendlyName }; "
+        "Get-ChildItem 'HKLM:\\SOFTWARE\\Classes\\CLSID\\{860BB310-5D01-11d0-BD3B-00A0C911CE86}\\Instance' "
+        "-ErrorAction SilentlyContinue | ForEach-Object { (Get-ItemProperty $_.PSPath).FriendlyName }",
     ]
     try:
         if runner is not None:
@@ -70,7 +74,43 @@ def list_cameras(runner: Callable | None = None) -> list[CameraInfo]:
     return [CameraInfo(index, name) for index, name in enumerate(names)]
 
 
-def open_capture(index: int, width: int, height: int, fps: int, factory: Callable | None = None):
+URL_SCHEMES = ("http://", "https://", "rtsp://", "rtmp://")
+
+
+def valid_url(text: str) -> bool:
+    """A network camera address (a phone app's "IP camera" page, for example)."""
+    clean = (text or "").strip().lower()
+    return clean.startswith(URL_SCHEMES) and len(clean) > 10 and " " not in clean
+
+
+def probe_cameras(limit: int = 8, opener: Callable | None = None) -> list[tuple[int, int, int]]:
+    """(index, width, height) of every camera number that really opens and gives a picture.
+
+    Each is opened for a moment and given back at once; no picture is kept. Windows names do not say which number is
+    which camera, so this is the only sure way to see what can be used."""
+    cv2 = opencv()
+    found = []
+    for index in range(limit):
+        capture = None
+        try:
+            if opener is not None:
+                capture = opener(index)
+            elif cv2 is not None:
+                capture = cv2.VideoCapture(index, getattr(cv2, "CAP_DSHOW", 0))
+            if capture is None or not capture.isOpened():
+                continue
+            ok, image = capture.read()
+            if ok and image is not None:
+                found.append((index, int(image.shape[1]), int(image.shape[0])))
+        except Exception:  # noqa: BLE001 - a broken driver must not stop the scan
+            continue
+        finally:
+            if capture is not None:
+                capture.release()
+    return found
+
+
+def open_capture(index, width: int, height: int, fps: int, factory: Callable | None = None):
     """An opened capture object, or None. Tries DirectShow, then Media Foundation, then whatever OpenCV picks."""
     if factory is not None:
         capture = factory(index, width, height, fps)
@@ -78,6 +118,9 @@ def open_capture(index: int, width: int, height: int, fps: int, factory: Callabl
     cv2 = opencv()
     if cv2 is None:
         return None
+    if isinstance(index, str):  # A network camera
+        capture = cv2.VideoCapture(index)
+        return capture if capture.isOpened() else None
     for backend in (getattr(cv2, "CAP_DSHOW", 0), getattr(cv2, "CAP_MSMF", 0), 0):
         capture = cv2.VideoCapture(index, backend) if backend else cv2.VideoCapture(index)
         if not capture.isOpened():

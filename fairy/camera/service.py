@@ -8,7 +8,7 @@ the worker has handed the device back.
 from collections.abc import Callable
 from pathlib import Path
 
-from PySide6.QtCore import QEventLoop, QObject, QTimer, Signal
+from PySide6.QtCore import QEventLoop, QObject, QThread, QTimer, Signal
 from PySide6.QtGui import QImage
 
 from .analysis import VisionAnalysis
@@ -21,8 +21,11 @@ from .camera import (
     CameraWorker,
     list_cameras,
     opencv,
+    probe_cameras,
     to_image,
+    valid_url,
 )
+from .handservice import HandControl
 from .models import ModelStore
 from .privacy import AuditLog, Privacy
 
@@ -36,12 +39,24 @@ ERRORS = {
 }
 
 
+class Scan(QThread):
+    done = Signal(list)
+
+    def __init__(self, probe, parent=None):
+        super().__init__(parent)
+        self.probe = probe
+
+    def run(self) -> None:
+        self.done.emit(self.probe())
+
+
 class CameraService(QObject):
     state_changed = Signal(str, str)  # state, detail
     frame = Signal(object)  # A QImage of the newest preview
     stats_changed = Signal(dict)
     cameras_changed = Signal()
     audit_changed = Signal()
+    scanning_changed = Signal()
 
     def __init__(
         self,
@@ -57,6 +72,8 @@ class CameraService(QObject):
         self.folder = Path(folder)
         self.factory = factory  # A stand-in for the real camera in automated tests
         self.lister = lister
+        self.probe = probe_cameras  # Replaced in tests
+        self.scanner = None
         self.ask_permission: Callable[[], str] | None = (
             None  # Set by the window: returns once, always or no
         )
@@ -72,6 +89,7 @@ class CameraService(QObject):
         self.vision = VisionAnalysis(
             self, store, self.models, parent=self
         )  # Hands, pose and face, when asked for
+        self.hands = HandControl(self, store, parent=self)  # Off until the user switches it on
         self.ticker = QTimer(self, interval=1000)
         self.ticker.timeout.connect(self.publish_stats)
 
@@ -99,6 +117,28 @@ class CameraService(QObject):
     @property
     def mirror(self) -> bool:
         return self.store.preference("camera_mirror", "1") == "1"
+
+    @property
+    def camera_url(self) -> str:
+        return self.store.preference("camera_url", "")
+
+    @property
+    def uses_url(self) -> bool:
+        return self.store.preference("camera_index", "0") == "url" and valid_url(self.camera_url)
+
+    def target(self):
+        """What to open: a camera number, or the address of a network camera."""
+        return self.camera_url if self.uses_url else self.camera_index
+
+    def set_url(self, text: str, source: str = "ผู้ใช้") -> bool:
+        """Remember a network camera's address and select it. False when it is not an address."""
+        if not valid_url(text):
+            return False
+        self.store.set_preference("camera_url", text.strip())
+        self.log("switch", source, "ตั้งกล้องจากเครือข่าย (URL)")
+        self.cameras_changed.emit()
+        self.set_option("camera", "url", source)
+        return True
 
     @property
     def camera_index(self) -> int:
@@ -170,6 +210,44 @@ class CameraService(QObject):
         self.cameras_changed.emit()
         return self.cameras
 
+    def scan_cameras(self, source: str = "ผู้ใช้") -> bool:
+        """Open every camera number for a moment to see which really work (asks permission like opening does).
+
+        Runs in its own thread; `cameras_changed` fires when it is done. False when it could not start."""
+        if self.active or self.scanner is not None:
+            return False
+        allowed, _reason = self.privacy.decide(source, self.ask_permission)
+        self.audit_changed.emit()
+        if not allowed:
+            return False
+        self.log("scan", source, "ไล่เปิดกล้องทีละหมายเลขเพื่อหาว่าตัวไหนใช้ได้ (ไม่เก็บภาพ)")
+        self.scanner = Scan(self.probe, parent=self)
+        self.scanner.done.connect(self.scan_finished)
+        self.scanner.start()
+        self.scanning_changed.emit()
+        return True
+
+    def scan_finished(self, found: list) -> None:
+        names = [info.name for info in (self.lister() if self.lister else list_cameras())]
+        self.cameras = [
+            CameraInfo(
+                index,
+                (
+                    names[index]
+                    if index < len(names) and len(names) == len(found)
+                    else f"กล้องหมายเลข {index}"
+                )
+                + f" · {width}×{height}",
+            )
+            for index, width, height in found
+        ]
+        scanner, self.scanner = self.scanner, None
+        if scanner is not None:
+            scanner.deleteLater()
+        self.log("scan", "ระบบ", f"พบกล้องที่ใช้ได้ {len(found)} ตัว")
+        self.cameras_changed.emit()
+        self.scanning_changed.emit()
+
     # -- open and close ------------------------------------------------------------------------------
 
     def open(self, source: str = "ผู้ใช้", index: int | None = None) -> bool:
@@ -192,10 +270,10 @@ class CameraService(QObject):
         if not allowed:
             self.set_state("closed", "denied")
             return False
-        self.begin(source, self.camera_index if index is None else index, reason)
+        self.begin(source, self.target() if index is None else index, reason)
         return True
 
-    def begin(self, source: str, index: int, reason: str, announce: bool = True) -> None:
+    def begin(self, source: str, index, reason: str, announce: bool = True) -> None:
         width, height = RESOLUTIONS[self.resolution]
         worker = CameraWorker(
             index, width, height, self.fps, mirror=self.mirror, factory=self.factory, parent=self
@@ -212,7 +290,7 @@ class CameraService(QObject):
             self.log(
                 "open",
                 source,
-                f"กล้อง {index} · {width}×{height} · {self.fps} fps · {self.permission_note(reason)}",
+                f"{'กล้องจากเครือข่าย' if isinstance(index, str) else f'กล้อง {index}'} · {width}×{height} · {self.fps} fps · {self.permission_note(reason)}",
             )
         self.set_state("opening")
         worker.start()
@@ -223,7 +301,7 @@ class CameraService(QObject):
 
     def restart(self, source: str) -> None:
         self.stop_worker()
-        self.begin(source, self.camera_index, "once", announce=False)
+        self.begin(source, self.target(), "once", announce=False)
 
     def stop_worker(self) -> None:
         worker, self.worker = self.worker, None
@@ -242,6 +320,7 @@ class CameraService(QObject):
 
     def shutdown(self) -> None:
         """The app is closing: the camera is given back."""
+        self.hands.shutdown()  # Any held mouse button is let go first
         self.vision.shutdown()
         if self.active:
             self.close("ปิดโปรแกรม")
