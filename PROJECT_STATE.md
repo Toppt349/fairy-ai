@@ -1,5 +1,11 @@
 # Project state
 
+## Hand drag release when settings change (2026-11-23)
+
+Disabling drag or changing steadiness or pinch ease while dragging now releases the held mouse button before resetting tracking. Gesture control pauses until the user holds an open palm or presses Resume. The test feeds a continuing pinch and confirms that it cannot click or grab again while paused.
+
+All 54 hand-control and hand-service tests passed with a simulated mouse, including all three settings changes in the current working tree. Ruff lint and format checks passed for the changed Python files. The existing MediaPipe installation still reports its optional OpenCV package mismatch in `pip check` as documented below. Next, reproduce the same three changes in rehearsal with a real webcam, then verify release on a test window with the real mouse enabled.
+
 Updated 2026-11-22. The native chat app, Island and mascot support optional on-device voice conversation. Fairy opens any installed Start menu app by Thai or English name. Notepad typing through Windows-MCP is verified on the real desktop.
 
 ## Hand control of the Windows desktop (2026-11-23, Claude Code, Sonnet 5.5)

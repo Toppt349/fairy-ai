@@ -192,12 +192,16 @@ class HandControl(QObject):
 
     def reload(self) -> None:
         was = self.controller.settings
-        self.controller.settings = self.settings()
-        if (was.pinch_ease, was.smooth) != (
-            self.controller.settings.pinch_ease,
-            self.controller.settings.smooth,
-        ):
-            self.controller.reset_tracking()  # The pinch distances are rebuilt for the new ease
+        current = self.controller.settings = self.settings()
+        tracking_changed = (was.pinch_ease, was.smooth) != (current.pinch_ease, current.smooth)
+        drag_disabled = was.mapping.get("drag") != "off" and current.mapping.get("drag") == "off"
+        if self.controller.held and (tracking_changed or drag_disabled):
+            # Pause releases the button before rebuilding the pinch tracker.
+            self.pause()
+            self.note.emit("ปล่อยปุ่มเมาส์แล้ว แบมือค้างไว้หรือกดเริ่มต่อ")
+            return
+        if tracking_changed:
+            self.controller.reset_tracking()
         self.changed.emit()
 
     @property

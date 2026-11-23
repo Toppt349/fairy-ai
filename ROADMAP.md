@@ -1,5 +1,7 @@
 # Roadmap
 
+Hand control now releases a held drag on tracking setting changes. Next, verify the three setting changes using the webcam in rehearsal and then on a disposable window with real input.
+
 | Phase | Milestone | Status |
 | --- | --- | --- |
 | 0 | Initialize Git, document architecture and security, provide quality checks and handoff files | Complete |

@@ -120,6 +120,33 @@ class Service(unittest.TestCase):
         self.assertFalse(hands.enabled)
         self.assertEqual(hands.coordinator.owner, "none")
 
+    def test_drag_setting_changes_release_the_mouse_and_require_resume(self):
+        _, hands = self.armed()
+        self.steady(hands)
+        pinch = shape(POINT, pinch="index")
+        changes = [
+            ("steadiness", lambda: hands.set_smooth(0.9)),
+            ("pinch ease", lambda: hands.set_pinch_ease(0.8)),
+        ]
+        if "drag" in hc.MAPPING_CHOICES:
+            changes.append(("disable drag", lambda: hands.set_mapping("drag", "off")))
+        for setting, change in changes:
+            with self.subTest(setting=setting):
+                hands.set_mapping("drag", "on")
+                self.feed(hands, [shape(PALM)], 1.0)
+                self.feed(hands, [pinch], hc.HOLD_TO_DRAG + 0.3)
+                self.assertTrue(self.mouse.left_down)
+                self.mouse.log.clear()
+
+                change()
+
+                self.assertFalse(self.mouse.left_down)
+                self.assertTrue(hands.controller.paused)
+                self.assertEqual([a.kind for a in self.mouse.log], ["up", "pause"])
+                self.feed(hands, [pinch], hc.HOLD_TO_DRAG + 0.3)
+                self.feed(hands, [shape(POINT)], 0.2)
+                self.assertEqual([a.kind for a in self.mouse.log], ["up", "pause"])
+
     def test_the_emergency_stop_releases_and_switches_everything_off(self):
         window, hands = self.armed()
         self.steady(hands)

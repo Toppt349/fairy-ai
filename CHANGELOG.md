@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-11-23 — hand drag release
+
+- Release the mouse button immediately when drag is disabled or gesture tracking settings change during a drag. Pause until the user deliberately resumes.
+
 ## 2026-11-23 — Steadier hand control, a guided gesture check, cameras from other apps
 
 - The cursor glides smoothly between pictures, ignores tremble, and a pinch made while sweeping across (or right after the
