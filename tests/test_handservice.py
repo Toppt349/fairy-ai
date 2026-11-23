@@ -82,7 +82,9 @@ class Service(unittest.TestCase):
         window, hands = self.armed()
         self.assertTrue(hands.enabled)
         self.assertTrue(hands.controller.paused)
-        self.assertTrue(hands.dry_run)  # Rehearsal is the default
+        self.assertFalse(
+            hands.dry_run
+        )  # It controls the real mouse once the user switched it on (still starts paused)
         self.assertEqual(hands.coordinator.owner, "hand")
         self.assertEqual(window.camera.vision.profile, "control")
         self.assertEqual(hands.hotkey.spec, "Ctrl+Alt+H")
@@ -174,8 +176,8 @@ class Service(unittest.TestCase):
         hands.set_mapping("pinch", "bogus")  # Not one of the choices: ignored
         self.assertEqual(hands.controller.settings.action_for("pinch"), "right")
         self.assertEqual(self.window().store.preference("hand_sensitivity"), "1.5")
-        hands.set_dry_run(False)
-        self.assertFalse(hands.dry_run)
+        hands.set_dry_run(True)
+        self.assertTrue(hands.dry_run)
         self.assertTrue(hands.controller.paused)  # Changing the mode pauses first
 
     def test_calibration_fits_the_zone_to_the_reach_of_the_hand(self):
@@ -287,7 +289,7 @@ class Service(unittest.TestCase):
             self.assertTrue(outcomes["click"] and outcomes["double"] and outcomes["scroll"])
             self.assertFalse(outcomes["right"])
             self.assertEqual(record["stray_clicks"], 1)
-            self.assertTrue(record["dry_run"])
+            self.assertFalse(record["dry_run"])
 
     def test_the_island_chip_the_hud_and_the_page_follow_it(self):
         window, hands = self.armed()

@@ -61,6 +61,9 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   quick when it moves), the dead zone 0.5 % of the screen, a single-picture jump over 0.3 of the screen waits for the
   next picture to be confirmed (a detector slip does not throw the cursor), and with two hands in view the one nearest
   to where the followed hand just was is kept (the left/right label can flip). Tested with made-up hands; NOT felt.
+- Change on the user's request: hand control now moves the REAL mouse by default (rehearsal is an optional switch,
+  `hand_dry_run`); it still never starts by itself, always starts paused, and the stop key and the other releases are
+  unchanged. Earlier lines here that call rehearsal the default are out of date.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 

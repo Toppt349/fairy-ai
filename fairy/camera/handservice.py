@@ -188,7 +188,9 @@ class HandControl(QObject):
 
     @property
     def dry_run(self) -> bool:
-        return self.store.preference("hand_dry_run", "1") == "1"  # Rehearsal is the default
+        return (
+            self.store.preference("hand_dry_run", "0") == "1"
+        )  # Real by default: switching it on is the opt-in
 
     def hud_on(self) -> bool:
         return self.store.preference("hand_hud", "1") == "1"
