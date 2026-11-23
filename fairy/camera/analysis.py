@@ -57,8 +57,8 @@ PROFILES = {
     "balanced": Profile("balanced", "สมดุล", 8.0, 2),
     "premium": Profile("premium", "เต็มที่", 14.0, 2),
     # Used only while hand control is on (never chosen by the user): the mouse needs a steady, quick stream.
-    "control": Profile("control", "ควบคุมด้วยมือ", 30.0, 1),
-    "control2": Profile("control2", "ควบคุมด้วยสองมือ", 30.0, 2),
+    "control": Profile("control", "ควบคุมด้วยมือ", 60.0, 1),
+    "control2": Profile("control2", "ควบคุมด้วยสองมือ", 60.0, 2),
 }
 CHOOSABLE = ("eco", "balanced", "premium")
 DEFAULT_PROFILE = "balanced"
@@ -406,6 +406,10 @@ class VisionAnalysis(QObject):
         return self.store.preference("vision_overlay", "1") == "1"
 
     def settings(self) -> Settings:
+        if self.override in PROFILES:
+            # Hand control needs only the landmarks (no gesture model, which costs time), and it should rather
+            # find a hand it is not sure of than lose it: a lower confidence bar.
+            return Settings(self.layers(), self.profile, False, 0.3)
         return Settings(
             self.layers(), self.profile, self.store.preference("vision_gestures", "1") == "1"
         )

@@ -7,7 +7,7 @@ motion the springs jump instead of swinging.
 """
 
 import time
-from math import pi
+from math import exp, pi
 
 from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
@@ -43,7 +43,7 @@ BONES = (
     (0, 17),
 )
 TIPS = (4, 8, 12, 16, 20)
-FRAME = 1 / 30
+FRAME = 1 / 60
 SKELETON_SIZE = 85  # Pixels: the small hand drawn at the cursor
 
 
@@ -67,6 +67,8 @@ class HandHud(QWidget):
         self.fade = Spring(180, 26)  # The whole display fades in and out
         self.spin = 0.0
         self.prompt_was = False
+        self.shown_view = None  # The hand's landmarks as drawn: they glide to the newest ones
+        self.shown_cursor = None
         self.last_state = ""
         self.press_at = None  # Where a drag began, for the tether
         self.dirty = QRect()
@@ -106,6 +108,7 @@ class HandHud(QWidget):
         seconds = min(0.1, now - self.clock)
         self.clock = now
         controller = self.hands.controller
+        self.glide_view(seconds)
         state = controller.state
         if state != self.last_state:
             if state == "click":
@@ -143,26 +146,51 @@ class HandHud(QWidget):
 
     # -- geometry ---------------------------------------------------------------------------------
 
+    def glide_view(self, seconds: float) -> None:
+        """The pictures come 10-60 times a second; the drawing follows them smoothly at the screen's own pace."""
+        view = self.hands.view
+        share = 1.0 - exp(-seconds / 0.035) if self.motion() else 1.0
+        if not view:
+            self.shown_view = None
+        elif self.shown_view is None or len(self.shown_view) != len(view):
+            self.shown_view = [tuple(p) for p in view]
+        else:
+            self.shown_view = [
+                (a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share)
+                for a, b in zip(self.shown_view, view, strict=True)
+            ]
+        cursor = getattr(self.hands, "shown", None) or self.hands.controller.cursor
+        if self.shown_cursor is None or not self.motion():
+            self.shown_cursor = cursor
+        else:
+            self.shown_cursor = (
+                self.shown_cursor[0] + (cursor[0] - self.shown_cursor[0]) * share,
+                self.shown_cursor[1] + (cursor[1] - self.shown_cursor[1]) * share,
+            )
+
     def to_screen(self, x: float, y: float) -> QPointF:
         return QPointF(x * self.width(), y * self.height())
 
     def skeleton(self):
         """A small copy of the hand drawn around the cursor (its index tip is the cursor), or None."""
-        points = self.hands.view
+        points = self.shown_view
         if not points:
             return None
         size = max(1e-4, hand_size(points))
         scale = (
             SKELETON_SIZE / size
         )  # The hand is drawn about this many pixels across, wherever it is
-        tip, centre = points[8], self.to_screen(*self.hands.controller.cursor)
+        tip, centre = (
+            points[8],
+            self.to_screen(*(self.shown_cursor or self.hands.controller.cursor)),
+        )
         return [
             QPointF(centre.x() + (x - tip[0]) * scale, centre.y() + (y - tip[1]) * scale)
             for x, y in points
         ]
 
     def bounds(self) -> QRect:
-        centre = self.to_screen(*self.hands.controller.cursor)
+        centre = self.to_screen(*(self.shown_cursor or self.hands.controller.cursor))
         left, top, right, bottom = centre.x(), centre.y(), centre.x(), centre.y()
         bones = self.skeleton()
         if bones:
@@ -194,7 +222,7 @@ class HandHud(QWidget):
         bones = self.skeleton()
         if bones:
             self.draw_skeleton(painter, bones, colour, paused)
-        centre = self.to_screen(*controller.cursor)
+        centre = self.to_screen(*(self.shown_cursor or controller.cursor))
         if not paused and controller.state != "lost":
             self.draw_cursor(painter, centre, colour, controller)
         self.draw_label(painter, centre, colour, controller)

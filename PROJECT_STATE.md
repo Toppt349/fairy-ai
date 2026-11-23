@@ -44,6 +44,14 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   picture kept) and lists the ones that work with their size, and a network camera address (http/https/rtsp, for
   phone "IP camera" apps) can be used in place of a number. Verified: tests with fake cameras; the listing on this PC
   (webcam + OBS Virtual Camera). NOT verified: the scan on real hardware, a phone-app camera, a network stream.
+- Detection and smoothness round (user: "hand hard to detect, skeleton jerky even at 60 fps"): while hand control is on
+  the tracker is rebuilt without the gesture model and with confidence 0.3 (finds and keeps a hand more easily, less
+  work per picture); the "control" profile asks for up to 60 pictures a second; 60 was added to the camera speeds (it was
+  missing, so a 60 choice fell back to 15) and the driver is asked for it from 30 up; the HUD hand and ring now glide
+  at 60 drawings a second toward the newest landmarks instead of jumping at the picture rate; a hand lost for less than
+  0.35 s (was 0.25) keeps a drag. Measured with the real webcam in dry-run: 18 pictures a second (was 13), 22 ms a
+  picture while searching with no hand, 65 % of a core. NOT verified: that the skeleton now looks smooth and that a hand
+  is found more easily (nobody looked); the real limit is probably the camera's delivery rate.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 

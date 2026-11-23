@@ -301,6 +301,7 @@ class Service(unittest.TestCase):
         window.hand_hud.fade.snap(1.0)
         hands.view = shape(POINT).points
         self.assertFalse(window.hand_hud.grab().isNull())
+        window.hand_hud.glide_view(0.1)  # What the display timer does each tick
         self.assertIsNotNone(window.hand_hud.skeleton())
         window.vision_page.fill_hands()
         self.assertTrue(window.vision_page.hand_toggle.isChecked())

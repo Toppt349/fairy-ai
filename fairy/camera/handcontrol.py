@@ -54,7 +54,7 @@ DEAD_ZONE = (
 )
 FAST_MOVE = 0.9  # Screens a second: a pinch begun while the hand sweeps faster than this is not taken as a click
 REGAIN_HOLD = 0.3  # Seconds after the hand comes back before it may click
-LOST_AFTER = 0.25  # Seconds without a hand before a held button is let go
+LOST_AFTER = 0.35  # Seconds without a hand before a held button is let go
 PAUSE_HOLD = 0.5  # Seconds a fist is held to pause
 RESUME_HOLD = 0.7  # Seconds an open palm is held to resume
 POSTURE_HOLD = 0.1  # Seconds a hand shape must stay before it counts

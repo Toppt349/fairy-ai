@@ -16,7 +16,7 @@ from PySide6.QtCore import QThread, Signal
 from PySide6.QtGui import QImage
 
 RESOLUTIONS = {"320x240": (320, 240), "640x480": (640, 480), "1280x720": (1280, 720)}
-FRAME_RATES = (10, 15, 30)
+FRAME_RATES = (10, 15, 30, 60)
 DEFAULT_RESOLUTION = "640x480"
 DEFAULT_FPS = 15
 MAX_READ_FAILURES = 20  # Failed reads in a row before the camera is treated as gone
@@ -136,6 +136,10 @@ def open_capture(index, width: int, height: int, fps: int, factory: Callable | N
                 capture.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, width)
             capture.set(cv2.CAP_PROP_FRAME_HEIGHT, height)
+        if fps >= 30:
+            capture.set(
+                cv2.CAP_PROP_FPS, fps
+            )  # Only asked for when wanted: it slows opening a little
         return capture
     return None
 

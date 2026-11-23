@@ -250,6 +250,7 @@ class HandControl(QObject):
         vision.override = (
             "control2" if self.controller.settings.action_for("two_hands") == "zoom" else "control"
         )
+        vision.worker_restart_if_hands()  # The tracker is made again for the new settings
         vision.refresh()
         self.hotkey.register(self.store.preference("hand_stop_key", HAND_KEYS[0]))
         self.stats, self.pictures, self.started_at = {}, 0, time.monotonic()
@@ -284,6 +285,7 @@ class HandControl(QObject):
         self.hotkey.unregister()
         vision = self.camera.vision
         vision.override = None
+        vision.worker_restart_if_hands()  # The tracker is made again for the new settings
         vision.refresh()
         self.camera.log("analysis", source, "ปิดโหมดควบคุมด้วยมือ" + (f" ({reason})" if reason else ""))
         self.last_state = ""
@@ -304,6 +306,7 @@ class HandControl(QObject):
         self.hotkey.unregister()
         vision = self.camera.vision
         vision.override = None
+        vision.worker_restart_if_hands()  # The tracker is made again for the new settings
         vision.refresh()
         if was:
             self.camera.log("analysis", "ปุ่มหยุดฉุกเฉิน", "หยุดโหมดควบคุมด้วยมือทันที")
