@@ -43,6 +43,17 @@ def list_cameras(runner: Callable | None = None) -> list[CameraInfo]:
     """The names of the cameras Windows knows about. Reading this list does not open any camera."""
     if sys.platform != "win32" and runner is None:
         return []
+    if runner is None:
+        # DirectShow's own list: the names in the order OpenCV numbers the cameras, virtual cameras of other apps
+        # included. Windows' device list is only the fallback (its order and names can differ).
+        try:
+            from .dshow import video_sources
+
+            sources = video_sources()
+        except Exception:  # noqa: BLE001 - never let the name list stop the camera page
+            sources = []
+        if sources:
+            return [CameraInfo(index, name) for index, name in enumerate(sources)]
     command = [
         "powershell",
         "-NoProfile",

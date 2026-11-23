@@ -69,6 +69,13 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   larger gain from showing tremble. Fix found on the way: the "pinch while sweeping" check now follows the palm, not
   the fingertip, since a pinch itself moves the fingertip and was delaying and misplacing clicks. Calibrate or the
   sensitivity setting still override all this; NOT felt by anyone yet.
+- Cameras of other apps, root cause found ("cannot connect to other cameras"): the camera list came from Windows'
+  device list, which on this PC named only 2 of the 3 DirectShow cameras (webcam, Camo, OBS Virtual Camera) in a
+  different order, so choosing "OBS Virtual Camera" opened number 1 (Camo). `camera/dshow.py` now asks DirectShow for
+  the names in OpenCV's own order (ctypes, nothing opened). Verified on this PC: the list is webcam/Camo/OBS, and the
+  real service opens OBS (640x480, 57 brightness, 14.7 fps) and Camo (1280x720, 129, 14.7 fps). A black or frozen
+  picture from an open camera is now reported in the status line and the audit log. Not verified: Phone Link's
+  Media-Foundation-only camera (neither backend found it here), a phone-app camera that is really streaming, URLs.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 

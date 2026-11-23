@@ -39,6 +39,12 @@ ERRORS = {
 }
 
 
+SIGNAL_NOTES = {
+    "blank": " · ภาพมืด/ว่าง: ตรวจว่าแอปต้นทางเปิดและส่งภาพอยู่ หรือลองเลือกกล้องตัวอื่น",
+    "stalled": " · ภาพไม่ขยับหรือช้ามาก: แอปต้นทางอาจยังไม่ส่งภาพ",
+}
+
+
 class Scan(QThread):
     done = Signal(list)
 
@@ -74,6 +80,8 @@ class CameraService(QObject):
         self.lister = lister
         self.probe = probe_cameras  # Replaced in tests
         self.scanner = None
+        self.signal = ""  # "blank" or "stalled" while the open camera gives nothing useful
+        self.dark_ticks = self.stall_ticks = 0
         self.ask_permission: Callable[[], str] | None = (
             None  # Set by the window: returns once, always or no
         )
@@ -190,7 +198,8 @@ class CameraService(QObject):
     def status_text(self) -> str:
         if self.state == "live":
             stats = self.worker.stats() if self.worker is not None else {}
-            return f"กล้องเปิดอยู่ · {self.size[0]}×{self.size[1]} · {stats.get('fps', 0):.0f} fps"
+            text = f"กล้องเปิดอยู่ · {self.size[0]}×{self.size[1]} · {stats.get('fps', 0):.0f} fps"
+            return text + SIGNAL_NOTES.get(self.signal, "")
         return {
             "opening": "กำลังเปิดกล้อง…",
             "reconnecting": "กล้องหลุด กำลังเชื่อมต่อใหม่…",
@@ -232,11 +241,7 @@ class CameraService(QObject):
         self.cameras = [
             CameraInfo(
                 index,
-                (
-                    names[index]
-                    if index < len(names) and len(names) == len(found)
-                    else f"กล้องหมายเลข {index}"
-                )
+                (names[index] if index < len(names) else f"กล้องหมายเลข {index}")
                 + f" · {width}×{height}",
             )
             for index, width, height in found
@@ -369,7 +374,38 @@ class CameraService(QObject):
 
     def publish_stats(self) -> None:
         if self.worker is not None:
-            self.stats_changed.emit(self.worker.stats())
+            stats = self.worker.stats()
+            self.check_signal(stats)
+            self.stats_changed.emit(stats)
+
+    def brightness(self) -> float | None:
+        """The average brightness (0-255) of the newest picture, from a tiny copy of it."""
+        image = self.last_frame
+        if image is None or image.isNull():
+            return None
+        small = image.scaled(16, 12)
+        total = sum(small.pixelColor(x, y).lightness() for x in range(16) for y in range(12))
+        return total / 192
+
+    def check_signal(self, stats: dict) -> None:
+        """A camera that is open but gives a black or a frozen picture (a phone app that is not connected, a virtual
+        camera that is not started) is said so, instead of looking like a working camera."""
+        if self.state != "live":
+            self.dark_ticks = self.stall_ticks = 0
+            self.signal = ""
+            return
+        level = self.brightness()
+        self.dark_ticks = self.dark_ticks + 1 if level is not None and level < 3 else 0
+        self.stall_ticks = self.stall_ticks + 1 if stats.get("fps", 0) < 0.5 else 0
+        signal = "blank" if self.dark_ticks >= 3 else "stalled" if self.stall_ticks >= 3 else ""
+        if signal != self.signal:
+            self.signal = signal
+            if signal:
+                self.log(
+                    "signal",
+                    "กล้อง",
+                    "ภาพมืดหรือว่าง" if signal == "blank" else "ภาพไม่เคลื่อนไหวหรือช้ามาก",
+                )
 
     # -- a frame for others ---------------------------------------------------------------------------
 

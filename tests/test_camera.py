@@ -369,6 +369,47 @@ class RefusalTests(ServiceCase):
         )  # Choosing a number again leaves the address saved but unused
         self.assertEqual(service.camera_url, "http://192.168.1.5:8080/video")
 
+    def test_a_black_or_frozen_picture_is_said_so_instead_of_looking_like_a_working_camera(self):
+        from PySide6.QtGui import QImage
+
+        service = self.service()
+        service.state = "live"
+        picture = QImage(64, 48, QImage.Format.Format_RGB32)
+        picture.fill(0xFF000000)
+        service.last_frame = picture
+        for _ in range(2):
+            service.check_signal({"fps": 15})
+        self.assertEqual(
+            service.signal, ""
+        )  # Not yet: a dark picture for two seconds can be a dark room
+        service.check_signal({"fps": 15})
+        self.assertEqual(service.signal, "blank")
+        self.assertIn("ภาพมืด", service.status_text())
+        self.assertTrue(any(e["action"] == "signal" for e in service.audit.entries()))
+        picture.fill(0xFF808080)
+        service.check_signal({"fps": 15})
+        self.assertEqual(service.signal, "")
+        for _ in range(3):
+            service.check_signal({"fps": 0})  # Pictures stopped coming
+        self.assertEqual(service.signal, "stalled")
+        service.state = "closed"
+        service.check_signal({"fps": 0})
+        self.assertEqual(service.signal, "")
+
+    def test_each_camera_number_gets_its_own_name_from_the_lister(self):
+        names = [
+            camera_module.CameraInfo(i, n)
+            for i, n in enumerate(["Webcam", "Phone app", "OBS Virtual Camera"])
+        ]
+        service = self.service(lister=lambda: names)
+        service.probe = lambda: [(1, 1280, 720), (2, 640, 480)]
+        self.assertTrue(service.scan_cameras("test"))
+        self.assertTrue(until(lambda: service.scanner is None))
+        self.assertEqual(
+            [c.name for c in service.cameras],
+            ["Phone app · 1280×720", "OBS Virtual Camera · 640×480"],
+        )
+
     def test_no_camera_in_the_machine_is_reported(self):
         service = CameraService(self.store, self.folder, lister=lambda: [])
         service.ask_permission = self.ask
