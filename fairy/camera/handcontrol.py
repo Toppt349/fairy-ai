@@ -32,6 +32,7 @@ MAPPING_CHOICES = {
     "fist": ("pause", "none"),
     "palm": ("resume", "none"),
     "two_hands": ("none", "zoom"),
+    "move": ("any", "point"),
 }
 DEFAULT_MAPPING = {
     "pinch": "left",
@@ -40,6 +41,7 @@ DEFAULT_MAPPING = {
     "fist": "pause",
     "palm": "resume",
     "two_hands": "none",
+    "move": "any",  # The cursor follows the index fingertip whenever a hand is seen (not only when pointing)
 }
 
 PINCH_ON, PINCH_OFF = (
@@ -334,7 +336,7 @@ class HandController:
             and self.settings.action_for("pinch") != "none"
         )
         middle = (
-            self.pinch_middle.update(ratio_middle if kind in ("two", "other") else 9.0)
+            self.pinch_middle.update(ratio_middle if fingers(points)["middle"] else 9.0)
             and not pinching
         )
         self.pinch_amount = max(
@@ -367,12 +369,15 @@ class HandController:
             return out
         self.scroll_from = None
         self.zoom_from = None
-        if kind in ("point", "two") or (kind == "other" and self.state in ("point", "drag")):
-            if kind == "point" or self.state == "drag":
-                x, y = self.screen_point(points[8], now)
-                self.cursor = (x, y)
-                self.state, self.label = "point", "ชี้"
-                out.append(Action("move", x, y))
+        follows = self.settings.action_for("move") == "any"
+        # A fist is the pause and two fingers the scroll; any other hand shape follows when "any" is chosen.
+        if kind == "point" or self.state == "drag" or (follows and kind in ("other", "palm")):
+            x, y = self.screen_point(points[8], now)
+            self.cursor = (x, y)
+            self.state, self.label = "point", "ชี้" if kind == "point" else "ตามมือ"
+            out.append(Action("move", x, y))
+        elif kind == "two":
+            pass  # Waiting to see whether it becomes a scroll
         elif kind == "fist":
             self.state, self.label = "idle", "กำมือค้างไว้เพื่อหยุด"
         elif kind == "palm":

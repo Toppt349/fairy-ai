@@ -74,7 +74,7 @@ class StartAndPauseTests(unittest.TestCase):
         self.assertTrue(run.c.paused)  # Not held long enough
         run.feed([shape(("index", "middle", "ring", "pinky"))], 0.5)
         self.assertFalse(run.c.paused)
-        self.assertEqual(run.kinds(), ["resume"])
+        self.assertEqual(run.kinds()[0], "resume")  # (and then the open hand follows its fingertip)
 
     def test_a_fist_held_pauses_and_a_short_fist_does_not(self):
         run = active()
@@ -143,10 +143,35 @@ class CursorTests(unittest.TestCase):
         self.assertGreater(high.c.cursor[0], low.c.cursor[0] + 0.1)
         self.assertLessEqual(high.c.cursor[0], 1.0)
 
-    def test_other_hand_shapes_do_not_move_the_cursor(self):
-        run = active()
+    def test_with_the_pointing_only_setting_other_hand_shapes_do_not_move_the_cursor(self):
+        run = active(
+            HandController(ControlSettings(mapping={**hc.DEFAULT_MAPPING, "move": "point"}))
+        )
         run.feed([shape(("index", "ring"))], 0.5)
         run.feed([shape(("index", "middle", "ring", "pinky"))], 0.5)
+        self.assertNotIn("move", run.kinds())
+
+
+class AnyHandTests(unittest.TestCase):
+    def test_by_default_the_cursor_follows_the_fingertip_of_any_open_hand_shape(self):
+        run = active()
+        for out in (("index", "middle", "ring", "pinky"), ("index", "ring"), ("index",), ()):
+            run.clear()
+            run.feed([shape(out, at=(0.45, 0.4))], 0.3)
+            run.feed([shape(out, at=(0.6, 0.45))], 0.4)
+            moved = [a for a in run.actions if a.kind == "move"]
+            if out == ():
+                self.assertEqual(moved, [], "a fist is the pause: it never moves the cursor")
+            else:
+                self.assertTrue(moved, out)
+                self.assertGreater(run.c.cursor[0], 0.5, out)
+
+    def test_two_fingers_still_scroll_instead_of_moving(self):
+        run = active()
+        run.feed([shape(TWO, at=(0.5, 0.5))], 0.4)
+        for i in range(12):
+            run.feed([shape(TWO, at=(0.5, 0.5 - i * 0.01))], STEP)
+        self.assertIn("scroll", run.kinds())
         self.assertNotIn("move", run.kinds())
 
 

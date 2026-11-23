@@ -799,6 +799,32 @@ class VisionControllerTests(WindowCase):
         self.assertIsNone(self.vision.last)
         self.assertTrue(self.trackers["hands"].closed)
 
+    def test_a_thread_that_is_slow_to_stop_is_never_destroyed_while_it_runs(self):
+        import shiboken6
+
+        release = threading.Event()
+        tracker = self.trackers["hands"]
+        real_close = tracker.close
+
+        def slow_close():  # A model that is slow to give back
+            release.wait(5)
+            real_close()
+
+        tracker.close = slow_close
+        self.vision.set_layer("hands", True)
+        self.go_live()
+        self.assertTrue(until(lambda: self.vision.last is not None))
+        slow = self.vision.worker
+        began = time.monotonic()
+        self.vision.stop(wait=False)  # The window must not wait for it
+        self.assertLess(time.monotonic() - began, 0.5)
+        self.assertTrue(shiboken6.isValid(slow))
+        self.assertTrue(
+            slow.isRunning()
+        )  # Still giving the model back: not deleted under its own feet
+        release.set()
+        self.assertTrue(until(lambda: not shiboken6.isValid(slow)))  # Deleted once it is done
+
     def test_layers_can_be_switched_while_the_camera_runs_and_the_model_is_returned(self):
         self.go_live()
         self.assertIsNone(self.vision.worker)

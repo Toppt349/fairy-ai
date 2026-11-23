@@ -397,6 +397,10 @@ class VisionAnalysis(QObject):
     # -- settings ---------------------------------------------------------------------------------
 
     def layers(self) -> frozenset:
+        if self.override in PROFILES:
+            return frozenset(
+                {"hands"}
+            )  # Hand control needs the hands alone: the other layers would only slow it
         return frozenset(
             layer for layer in LAYERS if self.store.preference(f"vision_{layer}", "0") == "1"
         )
@@ -448,7 +452,7 @@ class VisionAnalysis(QObject):
     def worker_restart_if_hands(self) -> None:
         """The number of hands follows the profile, so a running hand tracker is made again."""
         if self.worker is not None and "hands" in self.layers():
-            self.stop()
+            self.stop(wait=False)  # Never block the window on the old thread: it ends by itself
             self.refresh()
 
     # -- the models -------------------------------------------------------------------------------
@@ -501,11 +505,16 @@ class VisionAnalysis(QObject):
                 self.last = None
         self.changed.emit()
 
-    def stop(self) -> None:
+    def stop(self, wait: bool = True) -> None:
+        """Ends the analysing thread. With `wait` False it is only asked to finish (the window does not freeze)."""
         worker, self.worker = self.worker, None
         if worker is not None:
-            worker.stop()
-            worker.deleteLater()
+            worker.stop(4000 if wait else 0)
+            if worker.isRunning():
+                # It is still finishing a picture: it must not be destroyed while it runs (that closes the program).
+                worker.finished.connect(worker.deleteLater)
+            else:
+                worker.deleteLater()
 
     def on_result(self, analysis: Analysis) -> None:
         self.last = analysis

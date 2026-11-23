@@ -251,6 +251,7 @@ class Service(unittest.TestCase):
         self.steady(hands)
         self.feed(hands, [shape(PALM)], 1.0)
         self.mouse.log.clear()
+        hands.shown = hands.target = None  # (the open palm already moved it)
         self.feed(hands, [shape(POINT, at=(0.4, 0.4))], 0.4)
         before = len(self.mouse.log)
         self.assertGreaterEqual(before, 1)  # The first position goes out at once

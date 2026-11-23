@@ -314,7 +314,12 @@ class CameraService(QObject):
         worker, self.worker = self.worker, None
         if worker is not None:
             worker.stop()
-            worker.deleteLater()
+            if worker.isRunning():
+                # A camera that is slow to give back (a phone app's virtual camera) must not be destroyed while its
+                # thread still runs: that is a fatal error of Qt and closes the whole program.
+                worker.finished.connect(worker.deleteLater)
+            else:
+                worker.deleteLater()
 
     def close(self, source: str = "ผู้ใช้") -> None:
         was_active = self.active or self.state == "error"

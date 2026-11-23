@@ -87,6 +87,16 @@ Updated 2026-11-22. The native chat app, Island and mascot support optional on-d
   filter cutoff, the dead zone and the glide time; default 0.5 equals the previous fixed values). The camera card was
   re-laid out (the search buttons and the address button were cut off in a picture at 1366x768 and 1920x1080).
   The hand card itself (below the fold) was not pictured.
+- Crash found in the Windows event log (Qt6Core.dll, 0xc0000409, five times at 20:00-20:04 while enabling hand control):
+  a QThread destroyed while running. Enabling hand control restarted the analysing thread and waited up to 4 s for
+  the old one (the window froze), then deleted it even if it was still running. Now the restart does not wait, a
+  running worker (analysis or camera) is deleted only after it finishes, and hand control analyses the hands alone.
+  The cause is inferred from the crash code and timing; the crash itself was not reproduced here. A test covers the
+  slow-to-stop thread. Known: running tests.test_desktop with tests.test_camera in ONE process hangs in setUpClass
+  (setStyle after windows exist); each runs fine alone.
+- Hand follow option (user request): `move` mapping "any" (default: the cursor follows the index fingertip whenever a
+  hand is seen, except a fist = pause and two fingers = scroll) or "point" (only the pointing hand); the right-click
+  pinch now needs the middle finger extended.
 - Idea reference: the MIT-licensed https://github.com/Khansuhai/hand-gesture-control (see THIRD_PARTY_NOTICES.md); no
   code was copied.
 
