@@ -1,6 +1,22 @@
 # Roadmap
 
-Hand control now releases a held drag on tracking setting changes. Next, verify the three setting changes using the webcam in rehearsal and then on a disposable window with real input.
+### Fairy assistant priorities
+
+1. **Verified cross-app workflows.** The first workflow requests Explorer, checks the local Python dependency against PyPI, and saves a cited report after confirmation. Cancel from Island during the check or save prompt. Next, match the actual Explorer window to the selected path and retrieve version-specific release notes.
+2. **Continuous voice with screen context.** A spoken screen question can select one window for follow-ups, and push-to-talk can interrupt a pending voice answer. Next, exercise a Thai question and follow-up with a physical microphone and a vision-capable model, then check a covered window and an interruption while speech is playing.
+3. **Project memory and web search.** The app saves the latest confirmed dependency check, its sources and one editable work note for each workspace. Search verification gives official and dated evidence more weight. Next, run a fixed set of Thai and mixed-language queries and record whether the top three citations answer the question or the follow-up.
+4. **Smart home.** The first milestone reads a configured Home Assistant temperature sensor or light. Next, connect a real Home Assistant instance, verify both readings and the unavailable case, then design explicit permission and actual state verification for one reversible light command.
+5. **Language understanding on small local models.** Reuse user-taught shortcuts in chat, Island and voice and provide matching definitions to local models. Next, run a held-out set of Thai and Thai–English requests, including noisy real microphone transcriptions and quoted commands. Compare routing, glossary recall and latency on two local models before selecting data for any weight tuning.
+
+For continuous confirmations, try “ให้เปิด Chrome ใช่ไหม” with spoken “ใช่” and “ไม่”, then repeat after switching conversations. Verify that the current chat provides context and that a pending action never follows the user to another chat.
+
+Next for the Island header, test the model link, hand pause/resume and push-to-talk while moving between physical monitors at different DPI settings.
+
+Next for live hand diagnostics, rehearse angled index pinch, ring right-click and fist drag on the physical webcam at 15 and 30 fps, with brief occlusion. Use the observed losses and unintended actions to decide which gesture thresholds need tuning.
+
+Next for the portable launcher, run first and second launch on a clean Windows x64 machine with no Python, including the WinGet prompt, then make and verify one edit in the copied checkout.
+
+Next, measure adaptive desktop timing with a reversible task in a real Windows app. Include a fast screen change, a loading screen and cancellation during loading. Record input count, snapshot time and model time separately. Then add held-out layouts and benchmark at least two local models before deciding whether a reviewed fine-tuning dataset is warranted. Physical webcam tilt and latency verification remain pending.
 
 | Phase | Milestone | Status |
 | --- | --- | --- |
@@ -12,7 +28,7 @@ Hand control now releases a held drag on tracking setting changes. Next, verify 
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |
 | 6 | Optional Thai voice, notification and overlay accessibility improvements | Local wake, dictation, readback and voice controls implemented. Native-speaker wake/false-alarm trials, broader technical vocabulary and room echo tests remain open. |
 | 7 | Capability-aware routing, memory pressure management and model benchmarks | Planned |
-| 8 | Plugins, MCP, shared workflows, installer, updates and backup/migration | Planned |
+| 8 | Plugins, MCP, shared workflows, installer, updates and backup/migration | Editable Windows checkout launcher implemented. Fresh-machine WinGet, packaged installer, updates and data migration remain open. |
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 

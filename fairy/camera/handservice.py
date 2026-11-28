@@ -7,17 +7,23 @@ import math
 import time
 from datetime import datetime
 
-from PySide6.QtCore import QObject, QTimer, Signal
+from PySide6.QtCore import QObject, Qt, QTimer, Signal
+from PySide6.QtGui import QGuiApplication
 
 from ..hotkey import StopHotkey
+from .hand_diagnostics import HandDiagnostics
 from .handcontrol import (
+    CLICK_GUIDE_TH,
     DEFAULT_MAPPING,
+    DWELL_DOUBLE_TH,
+    LOST_AFTER,
     MAPPING_CHOICES,
+    SIDE_SWIPE_TH,
     Action,
     ControlSettings,
     HandController,
 )
-from .mouse import DryRunMouse, InputCoordinator, WindowsMouse
+from .mouse import DesktopArea, DryRunMouse, InputCoordinator, WindowsMouse
 
 HAND_ID = 0x46414954
 HAND_KEYS = ("Ctrl+Alt+H", "Ctrl+Alt+Q", "Ctrl+Alt+F10")
@@ -35,7 +41,7 @@ TRIAL_STEPS = (
     ("double", "จีบสั้น ๆ สองครั้งติดกันเพื่อดับเบิลคลิก"),
     ("drag", "จีบค้างไว้เพื่อจับ"),
     ("drop", "ปล่อยนิ้วเพื่อวาง"),
-    ("right", "ชูนิ้วกลางแล้วจีบโป้งกับนิ้วกลางเพื่อคลิกขวา"),
+    ("right", "แตะปลายนิ้วโป้งกับนิ้วกลางเพื่อคลิกขวา"),
     ("scroll", "ชูสองนิ้วแล้วขยับมือขึ้นลงเพื่อเลื่อน"),
     ("pause", "กำมือค้างไว้เพื่อหยุด"),
 )
@@ -44,7 +50,7 @@ TRIAL_STEP_SECONDS = 20.0
 
 class Trial:
     """A guided check of every gesture. Each step is passed by the controller's real actions, or skipped after a while;
-    nothing is clicked unless the user turned the rehearsal off."""
+    the trial always uses simulated mouse output."""
 
     def __init__(self, now: float, steps=TRIAL_STEPS):
         self.steps = list(steps)
@@ -84,7 +90,7 @@ class Trial:
         hit = {
             "resume": kind == "resume",
             "click": kind == "click" and action.count == 1,
-            "double": kind == "click" and action.count == 2,
+            "double": kind == "double_click" or (kind == "click" and action.count == 2),
             "drag": kind == "down",
             "drop": kind == "up",
             "right": kind == "right",
@@ -98,7 +104,7 @@ class Trial:
             hit = self.travel >= 0.25
         if hit:
             self.advance(now, True)
-        elif kind in ("click", "right", "down") and key not in ("drop", "drag"):
+        elif kind in ("click", "double_click", "right", "down") and key not in ("drop", "drag"):
             self.stray += 1  # Something clicked that the step did not ask for
 
     def tick(self, now: float) -> None:
@@ -111,6 +117,7 @@ class HandControl(QObject):
     gesture = Signal(str, str)  # (state, Thai label) when what the hand is doing changes
     note = Signal(str)  # Something the user should be told
     prompt_changed = Signal(str)  # The guided check's instruction (empty when none)
+    inspection_changed = Signal()
 
     def __init__(self, camera, store, parent=None, mouse_factory=None):
         super().__init__(parent)
@@ -118,6 +125,7 @@ class HandControl(QObject):
         self.enabled = False
         self.mouse_factory = mouse_factory or self.make_mouse
         self.coordinator = InputCoordinator(DryRunMouse(), self.coordinator_event)
+        self.desktop = DesktopArea.current()
         self.controller = HandController(self.settings())
         self.hotkey = StopHotkey(self.emergency_stop, HAND_ID)
         self.calibrating_until = 0.0
@@ -128,8 +136,10 @@ class HandControl(QObject):
         self.target = self.shown = None
         self.glide_clock = time.monotonic()
         self.glide_timer = QTimer(self, interval=GLIDE_MS)
+        self.glide_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.glide_timer.timeout.connect(self.glide_step)
         self.stats = {}
+        self.inspection: HandDiagnostics | None = None
         self.trial: Trial | None = None
         self.trial_summary = None
         self.prompt = ""
@@ -141,6 +151,12 @@ class HandControl(QObject):
         self.worst_step = 0.0
         camera.vision.result.connect(self.on_result)
         camera.state_changed.connect(self.on_camera)
+        app = QGuiApplication.instance()
+        if isinstance(app, QGuiApplication):
+            for screen in app.screens():
+                screen.geometryChanged.connect(self.refresh_desktop)
+            app.screenAdded.connect(self.watch_screen)
+            app.screenRemoved.connect(self.refresh_desktop)
 
     # -- settings ---------------------------------------------------------------------------------
 
@@ -193,14 +209,34 @@ class HandControl(QObject):
     def reload(self) -> None:
         was = self.controller.settings
         current = self.controller.settings = self.settings()
+        if was.action_for("two_fingers") != current.action_for("two_fingers"):
+            self.controller.reset_swipe()
+        if was.action_for("pinch_middle") != current.action_for("pinch_middle"):
+            self.controller.pinch_middle.state = False
+            self.controller.middle_down = False
         tracking_changed = (was.pinch_ease, was.smooth) != (current.pinch_ease, current.smooth)
-        drag_disabled = was.mapping.get("drag") != "off" and current.mapping.get("drag") == "off"
-        if self.controller.held and (tracking_changed or drag_disabled):
+        click_changed = was.action_for("left_click") != current.action_for("left_click")
+        aim_changed = was.action_for("aim_point") != current.action_for("aim_point")
+        drag_changed = was.action_for("drag") != current.action_for("drag")
+        profile_changed = self.enabled and self.camera.vision.override != self.control_profile()
+        if self.enabled and (click_changed or aim_changed or profile_changed):
+            self.pause()
+            if aim_changed and self.calibrating_until:
+                self.calibration.clear()
+                self.calibrating_until = 0.0
+            if profile_changed:
+                self.refresh_control_profile()
+            if click_changed:
+                self.note.emit("เปลี่ยนท่าคลิกซ้ายแล้ว แบมือค้างไว้หรือกดเริ่มต่อ")
+            elif aim_changed:
+                self.note.emit("เปลี่ยนจุดเลื่อนเมาส์แล้ว แบมือค้างไว้หรือกดเริ่มต่อ")
+            return
+        if self.controller.held and (tracking_changed or drag_changed):
             # Pause releases the button before rebuilding the pinch tracker.
             self.pause()
             self.note.emit("ปล่อยปุ่มเมาส์แล้ว แบมือค้างไว้หรือกดเริ่มต่อ")
             return
-        if tracking_changed:
+        if tracking_changed or click_changed or aim_changed or drag_changed:
             self.controller.reset_tracking()
         self.changed.emit()
 
@@ -218,6 +254,8 @@ class HandControl(QObject):
         self.changed.emit()
 
     def set_dry_run(self, on: bool) -> None:
+        if self.inspection is not None:
+            return
         self.store.set_preference("hand_dry_run", "1" if on else "0")
         if self.enabled:
             self.pause("เปลี่ยนโหมด")
@@ -226,7 +264,35 @@ class HandControl(QObject):
         self.changed.emit()
 
     def make_mouse(self, dry: bool):
-        return DryRunMouse() if dry else WindowsMouse()
+        return DryRunMouse() if dry else WindowsMouse(self.desktop)
+
+    def island_can_resume(self) -> bool:
+        return (
+            self.enabled
+            and self.controller.paused
+            and self.controller.settings.action_for("palm") == "none"
+            and not self.calibrating_until
+        )
+
+    def watch_screen(self, screen) -> None:
+        screen.geometryChanged.connect(self.refresh_desktop)
+        self.refresh_desktop()
+
+    def refresh_desktop(self, *_args) -> None:
+        desktop = DesktopArea.current()
+        if self.desktop.displays == desktop.displays:
+            return
+        self.desktop = desktop
+        mouse = self.coordinator.mouse
+        if isinstance(mouse, WindowsMouse):
+            mouse.desktop = desktop
+        if self.enabled:
+            if self.controller.held and self.coordinator.owner == "hand":
+                # Drop at the current position: old coordinates no longer describe the same screen.
+                mouse.release_all()
+                self.controller.release()
+            self.pause("การจัดวางจอเปลี่ยน")
+            self.note.emit("การจัดวางจอเปลี่ยนแล้ว แบมือค้างไว้หรือกดเริ่มต่อ")
 
     def set_mapping(self, key: str, value: str) -> None:
         if key not in MAPPING_CHOICES or value not in MAPPING_CHOICES[key]:
@@ -251,6 +317,21 @@ class HandControl(QObject):
 
     # -- switching on and off ---------------------------------------------------------------------
 
+    def control_profile(self) -> str:
+        settings = self.controller.settings
+        mode = settings.action_for("left_click")
+        two_hands = mode == "offhand" or (
+            mode == "pinch" and settings.action_for("two_hands") == "zoom"
+        )
+        return "control2" if two_hands else "control"
+
+    def refresh_control_profile(self) -> None:
+        vision = self.camera.vision
+        vision.override = self.control_profile()
+        self.last_hands = []
+        vision.worker_restart_if_hands()
+        vision.refresh()
+
     def enable(self, source: str = "ผู้ใช้") -> bool:
         """Arms hand control. It is paused until the user opens a palm (or presses resume)."""
         if self.enabled:
@@ -265,15 +346,17 @@ class HandControl(QObject):
         if not self.coordinator.claim_hand():
             self.note.emit("Fairy กำลังควบคุมหน้าจออยู่ รอให้เสร็จหรือสั่งหยุดก่อน")
             return False
-        self.coordinator.mouse = self.mouse_factory(self.dry_run)
+        self.refresh_desktop()
+        self.coordinator.mouse = (
+            DryRunMouse(record=False)
+            if self.inspection is not None
+            else self.mouse_factory(self.dry_run)
+        )
         self.controller = HandController(self.settings())  # Starts paused
         self.enabled = True
-        vision.set_layer("hands", True, source)
-        vision.override = (
-            "control2" if self.controller.settings.action_for("two_hands") == "zoom" else "control"
-        )
-        vision.worker_restart_if_hands()  # The tracker is made again for the new settings
-        vision.refresh()
+        if self.inspection is None:
+            vision.set_layer("hands", True, source)
+        self.refresh_control_profile()
         self.hotkey.register(self.store.preference("hand_stop_key", HAND_KEYS[0]))
         self.stats, self.pictures, self.started_at = {}, 0, time.monotonic()
         self.target = self.shown = None
@@ -283,7 +366,11 @@ class HandControl(QObject):
             "analysis",
             source,
             "เปิดโหมดควบคุมด้วยมือ ("
-            + ("ซ้อมโดยไม่ขยับเมาส์จริง" if self.dry_run else "ควบคุมเมาส์จริง")
+            + (
+                "ซ้อมโดยไม่ขยับเมาส์จริง"
+                if self.inspection is not None or self.dry_run
+                else "ควบคุมเมาส์จริง"
+            )
             + ") เริ่มแบบหยุดชั่วคราว",
         )
         self.last_state = ""
@@ -301,6 +388,7 @@ class HandControl(QObject):
         self.coordinator.release_hand()
         self.enabled = False
         self.stop_trial(finished=False)
+        self.clear_inspection()
         self.glide_timer.stop()
         self.target = self.shown = None
         self.view = None
@@ -322,6 +410,7 @@ class HandControl(QObject):
         was = self.enabled
         self.enabled = False
         self.stop_trial(finished=False)
+        self.clear_inspection()
         self.glide_timer.stop()
         self.target = self.shown = None
         self.view = None
@@ -426,18 +515,35 @@ class HandControl(QObject):
         if self.calibrating_until:
             hands = analysis.hands
             if hands:
-                self.calibration.append(hands[0].points[8])
+                self.calibration.append(self.controller.aim_point(hands[0].points))
             if now >= self.calibrating_until:
                 self.finish_calibration()
             return
         began = time.perf_counter()
         hands = analysis.hands
+        tracked = hands
         if hands:
             self.last_hands, self.last_hands_at = hands, now
         elif self.last_hands and now - self.last_hands_at < COAST:
             hands = self.last_hands  # One or two missed pictures: keep following where the hand was
+            settings = self.controller.settings
+            if (
+                settings.action_for("left_click") == "pinch"
+                and settings.action_for("two_fingers") != "side_swipe"
+                and settings.action_for("drag") != "fist"
+                and self.controller.pinch_since is None
+            ):
+                tracked = hands
         self.view = list(hands[0].points) if hands else None
-        actions = self.controller.update(hands, now)
+        actions = self.controller.update(tracked, now)
+        if self.inspection is not None:
+            selected = self.controller.active_hand
+            self.inspection.observe(
+                selected if any(hand is selected for hand in analysis.hands) else None,
+                len(analysis.hands),
+                now,
+                problem="hands" in getattr(analysis, "problems", {}),
+            )
         self.apply(actions)
         spent = time.perf_counter() - began
         self.pictures += 1
@@ -462,13 +568,34 @@ class HandControl(QObject):
                 self.target = (action.x, action.y)
                 continue
             # Any other action ends the glide where it is.
-            positioned = action.kind in ("down", "up", "click", "right", "scroll", "zoom")
+            positioned = action.kind in (
+                "down",
+                "up",
+                "click",
+                "double_click",
+                "right",
+                "scroll",
+                "zoom",
+            )
             self.shown, self.target = ((action.x, action.y) if positioned else None), None
             self.coordinator.apply(action)
 
     def count(self, action) -> None:
-        name = "double" if action.kind == "click" and action.count == 2 else action.kind
+        kind = action.kind
+        name = (
+            "double" if kind == "double_click" or (kind == "click" and action.count == 2) else kind
+        )
         self.stats[name] = self.stats.get(name, 0) + 1
+        if self.inspection is not None and name in {
+            "click",
+            "double",
+            "right",
+            "down",
+            "up",
+            "scroll",
+            "zoom",
+        }:
+            self.inspection.last_action = name
         if self.trial is not None:
             self.trial.observe(action, time.monotonic())
             self.trial_progress()
@@ -481,9 +608,18 @@ class HandControl(QObject):
         if self.trial is not None:
             self.trial.tick(now)
             self.trial_progress()
+        if self.enabled and self.controller.held and now - self.last_hands_at >= LOST_AFTER:
+            self.apply(self.controller.no_hand(now))
+            self.announce()
+        if self.inspection is not None:
+            if self.inspection.refresh(now, self.controller, self.camera.mirror):
+                self.inspection_changed.emit()
+            return  # Diagnostics do not glide a desktop cursor.
         if not self.enabled or self.target is None or self.shown is None:
             return
-        share = 1.0 - math.exp(-seconds / self.controller.settings.glide())
+        distance = math.dist(self.shown, self.target)
+        catch_up = 1.0 + min(distance * 18.0, 2.5)
+        share = 1.0 - math.exp(-seconds * catch_up / self.controller.settings.glide())
         x = self.shown[0] + (self.target[0] - self.shown[0]) * share
         y = self.shown[1] + (self.target[1] - self.shown[1]) * share
         if math.dist((x, y), self.target) < 0.0008:
@@ -492,15 +628,82 @@ class HandControl(QObject):
         self.shown = (x, y)
         self.coordinator.apply(Action("move", x, y))
 
-    # -- the guided check -------------------------------------------------------------------------
+    # -- diagnostics and the guided check ---------------------------------------------------------
+
+    def start_inspection(self) -> bool:
+        if self.inspection is not None:
+            return True
+        if self.coordinator.owner == "mcp":
+            self.note.emit("Fairy กำลังควบคุมหน้าจออยู่ รอให้เสร็จหรือสั่งหยุดก่อน")
+            return False
+        self.inspection = HandDiagnostics()
+        if self.enabled:
+            self.pause()
+            self.coordinator.release_hand()
+            self.coordinator.mouse = DryRunMouse(record=False)
+            self.target = self.shown = self.view = None
+            self.last_hands = None
+            self.calibrating_until = 0.0
+            self.calibration.clear()
+        elif not self.enable("ตรวจมือสด"):
+            self.clear_inspection()
+            return False
+        self.resume()
+        self.inspection_changed.emit()
+        return True
+
+    def clear_inspection(self) -> None:
+        if self.inspection is not None:
+            self.inspection = None
+            self.inspection_changed.emit()
 
     def start_trial(self) -> None:
-        if not self.enabled:
-            self.note.emit("เปิดโหมดควบคุมด้วยมือก่อน")
+        if not self.start_inspection():
             return
         self.pause()  # The first step is the open palm
+        self.inspection.last_action = ""
         self.stats = {}
-        self.trial = Trial(time.monotonic())
+        self.pictures = self.steps = 0
+        self.step_time = self.worst_step = 0.0
+        self.started_at = time.monotonic()
+        mode = self.controller.settings.action_for("left_click")
+        scroll = self.controller.settings.action_for("two_fingers")
+        aim = self.controller.settings.action_for("aim_point")
+        steps = TRIAL_STEPS
+        if self.controller.settings.action_for("palm") != "resume":
+            steps = (("resume", "กดเริ่มต่อในแผงควบคุมด้วยมือ"), *steps[1:])
+        if self.controller.settings.action_for("pinch_middle") == "ring_right":
+            steps = tuple(
+                (key, "แตะปลายนิ้วโป้งกับนิ้วนางเพื่อคลิกขวา" if key == "right" else prompt)
+                for key, prompt in steps
+            )
+        if self.controller.settings.action_for("drag") == "fist":
+            instructions = {"drag": "กำมือค้างเพื่อจับลาก", "drop": "คลายมือเพื่อวาง"}
+            steps = tuple(
+                (key, instructions.get(key, prompt)) for key, prompt in steps if key != "pause"
+            )
+        if aim != "index":
+            steps = tuple(
+                (key, "ใช้จุดที่เลือกขยับเคอร์เซอร์ไปรอบ ๆ" if key == "move" else prompt)
+                for key, prompt in steps
+            )
+        if mode in CLICK_GUIDE_TH:
+            instructions = {
+                "click": CLICK_GUIDE_TH[mode],
+                "double": "ขยับไปจุดใหม่ " + DWELL_DOUBLE_TH,
+            }
+            steps = tuple(
+                (key, instructions.get(key, prompt))
+                for key, prompt in steps
+                if key != "double" or mode == "dwell"
+            )
+        if scroll != "scroll":
+            steps = tuple(
+                (key, SIDE_SWIPE_TH if key == "scroll" else prompt)
+                for key, prompt in steps
+                if key != "scroll" or scroll == "side_swipe"
+            )
+        self.trial = Trial(time.monotonic(), steps)
         self.trial_progress()
 
     def trial_progress(self) -> None:
@@ -523,7 +726,7 @@ class HandControl(QObject):
         seconds = max(1e-6, time.monotonic() - self.started_at)
         record = {
             "when": datetime.now().isoformat(timespec="seconds"),
-            "dry_run": self.dry_run,
+            "dry_run": True,
             "sensitivity": self.controller.settings.sensitivity,
             "zone": list(self.controller.settings.zone),
             "pinch_ease": self.controller.settings.pinch_ease,

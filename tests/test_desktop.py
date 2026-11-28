@@ -1814,6 +1814,67 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(say("จำไว้ว่าฉันนอนดึก"), window.t("memory_off"))
         self.assertEqual(len(self.store.memories()), 1)
 
+    def test_recall_reads_storage_directly_and_its_reply_stays_out_of_cloud_history(self):
+        from fairy import memory as remembered
+        from fairy.providers import ChatProvider
+
+        self.chat_model()
+        window = self.window()
+        self.store.add_memory("ใช้ไมค์ USB รุ่น Private Example")
+        window.input.setPlainText("จำได้ไหมว่าเราใช้ไมโครโฟนรุ่นอะไร")
+        with patch.object(
+            ChatProvider, "stream", side_effect=AssertionError("recall must stay local")
+        ):
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        reply = self.store.messages(window.conversation)[-1]
+        self.assertEqual(reply.status, remembered.LOCAL_RECALL)
+        self.assertIn("Private Example", reply.content)
+        window.profile = Profile.checked(Provider.OPENAI, "https://api.openai.com/v1", "tiny")
+        window.cloud_consents.add((window.conversation, window.profile.endpoint))
+        with patch.object(window.credentials, "read", return_value="test-only-token"):
+            _, api, context, _ = window.prepare_chat("สวัสดี", "auto", None)
+        self.assertFalse(api.memory_context)
+        self.assertNotIn("Private Example", "\n".join(message.content for message in context))
+
+    def test_follow_up_memory_uses_the_last_topic_when_budget_is_tight(self):
+        self.chat_model()
+        window = self.window()
+        for i in range(65):
+            self.store.add_memory(f"รายการทั่วไปหมายเลข {i} ที่ไม่เกี่ยวกับอุปกรณ์เสียง", "user", "other", 1)
+        self.store.add_memory("ใช้ไมค์ USB รุ่น Example", "user", "tech", 1)
+        window.conversation, response = self.store.begin_turn(None, "ไมโครโฟนรุ่นอะไร")
+        self.store.finish_turn(response, "กำลังตรวจค่ะ", "complete")
+        self.assertIn("ใช้ไมค์ USB รุ่น Example", window.memory_context("แล้วอันนั้นล่ะ", window.profile))
+
+    def test_local_desktop_learning_is_reused_and_honors_the_learning_switch(self):
+        self.chat_model()
+        self.store.set_preference("desktop_control", "1")
+        self.store.add_memory("งานค้นหาใช้แอปตัวอย่าง")
+        window = self.window()
+        seen = []
+
+        async def fake_agent(goal, provider, notify, **kwargs):
+            seen.append((kwargs["previous_lessons"], provider.memory_context))
+            if kwargs["outcome"] is not None:
+                kwargs["outcome"](("search", "repeat_blocked"))
+            return "desktop_agent_done", "checked"
+
+        with patch("fairy.worker.run_agent", side_effect=fake_agent):
+            for _ in range(2):
+                window.input.setPlainText("คุมจอ: ค้นหาในแอปตัวอย่าง")
+                self.assertTrue(window.send())
+                until(lambda: window.worker is None)
+            self.store.set_preference("memory_auto", "0")
+            window.input.setPlainText("คุมจอ: ค้นหาข้อมูลอื่น")
+            self.assertTrue(window.send())
+            until(lambda: window.worker is None)
+        self.assertEqual(seen[0][0], ())
+        self.assertEqual(seen[1][0], [("search", "repeat_blocked", 1)])
+        self.assertEqual(seen[2][0], ())
+        self.assertIn("งานค้นหาใช้แอปตัวอย่าง", seen[0][1])
+        self.assertEqual(self.store.desktop_lessons(), [("search", "repeat_blocked", 2)])
+
     def test_memories_reach_a_local_model_only_by_default_and_as_background_data(self):
         from fairy.providers import ChatProvider
 
@@ -2130,7 +2191,7 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(80)
         self.assertLessEqual(island.height(), 120)  # It was 147 before the switches moved up
         switches = [island.q_mic, island.q_control, island.q_web]
-        boxes = [QRect(b.pos(), b.size()) for b in (*switches, island.mic)]
+        boxes = [QRect(b.mapTo(island, QPoint()), b.size()) for b in (*switches, island.mic)]
         for box in boxes:
             self.assertTrue(island.rect().contains(box), box)
         for first in range(len(boxes)):
@@ -2170,6 +2231,86 @@ class DesktopTests(unittest.TestCase):
         self.assertLess(first.y(), second.y())
         self.assertEqual(first.width(), second.width())
         self.assertLessEqual(island.reply_card.height(), island.height())
+
+    def test_island_tools_do_not_cover_the_model_or_hand_controls_at_any_scale(self):
+        from itertools import combinations
+
+        from PySide6.QtCore import QRect
+
+        window = self.window()
+        window.motion_enabled = False
+        island = window.island
+        island.expand(True)
+        hands = SimpleNamespace(
+            enabled=True,
+            controller=SimpleNamespace(paused=False, label="ชี้ทดสอบ"),
+            island_can_resume=lambda: False,
+        )
+        with patch.object(island, "hand_control", return_value=hands):
+            island.sync()
+            for scale in (0.90, 1.0, 1.25):
+                island.scale = scale
+                for phase in (0.78, 0.87, 1.0):
+                    with self.subTest(scale=scale, phase=phase):
+                        island.place(phase)
+                        QApplication.processEvents()
+                        targets = (
+                            island.summary,
+                            island.q_models,
+                            *island.tool_buttons,
+                            island.mic,
+                        )
+                        visible = [button for button in targets if button.isVisibleTo(island)]
+                        if phase == 1.0:
+                            self.assertEqual(visible, list(targets))
+                        bounds = [QRect(b.mapTo(island, QPoint()), b.size()) for b in visible]
+                        for a, b in combinations(bounds, 2):
+                            self.assertFalse(a.intersects(b), (a, b))
+                        for button, bounds in zip(visible, bounds, strict=True):
+                            self.assertTrue(island.rect().contains(bounds), bounds)
+                            self.assertIs(island.childAt(bounds.center()), button)
+            self.assertEqual(island.height(), 112)
+            QTest.mouseClick(island.tool_strip, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
+            self.assertTrue(island.expanded)
+
+    def test_island_mic_still_receives_press_and_release_under_the_listening_animation(self):
+        window = self.window()
+        window.motion_enabled = False
+        island = window.island
+        island.expand(True)
+        window.voice.set_state("listening")
+        self.assertTrue(island.activity_dots.isVisibleTo(island))
+        self.assertTrue(island.mic.icon().isNull())
+        hit = island.childAt(island.mic.geometry().center())
+        self.assertIs(hit, island.mic)
+        with (
+            patch.object(window.voice, "press") as press,
+            patch.object(window.voice, "release") as release,
+        ):
+            QTest.mouseClick(hit, Qt.MouseButton.LeftButton)
+            press.assert_called_once_with(island=True)
+            release.assert_called_once()
+        window.voice.set_state("off")
+        self.assertFalse(island.activity_dots.isVisibleTo(island))
+        self.assertFalse(island.mic.icon().isNull())
+
+    def test_island_tab_traverses_the_tool_strip_and_keeps_it_open(self):
+        window = self.window()
+        window.motion_enabled = False
+        window.focus_island()
+        island = window.island
+        until(island.entry.hasFocus)
+        QTest.keyClick(island.entry, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        self.assertTrue(island.mic.hasFocus())
+        QTest.keyClick(island.mic, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        self.assertTrue(island.q_web.hasFocus())
+        outside = island.mapToGlobal(QPoint(island.width() + 40, island.height() + 40))
+        with patch("fairy.island.QCursor") as pointer:
+            pointer.pos.return_value = outside
+            island.collapse_if_outside()
+        self.assertTrue(island.expanded)
+        QTest.keyClick(island.q_web, Qt.Key.Key_Escape)
+        self.assertFalse(island.expanded)
 
     def test_clicking_in_the_island_leaves_no_blue_frame_inside_it(self):
         from fairy import asking

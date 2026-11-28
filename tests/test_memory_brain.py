@@ -137,6 +137,21 @@ class FilterTests(unittest.TestCase):
 
 
 class RecallTests(unittest.TestCase):
+    def test_explicit_recall_uses_thai_device_alias_and_does_not_guess(self):
+        items = [
+            item(1, "ฉันใช้ไมค์ USB รุ่น Example", "tech"),
+            item(2, "ชอบกาแฟดำ", "likes"),
+        ]
+        topic = memory.recall_request("จำได้ไหมว่าเราใช้ไมโครโฟนรุ่นอะไร")
+        self.assertEqual(memory.lookup(items, topic), items[:1])
+        self.assertEqual(memory.lookup(items, "ดินสอรุ่นอะไร"), [])
+        self.assertEqual(memory.recall_request("จำอะไรเกี่ยวกับฉันได้บ้าง"), "")
+        self.assertIsNone(memory.recall_request("จำไว้ว่าฉันใช้ไมค์ USB"))
+
+    def test_own_name_is_not_confused_with_pet_name(self):
+        items = [item(1, "ชื่อเล่นคือท็อป", "profile"), item(2, "แมวชื่อโม", "people")]
+        self.assertEqual(memory.lookup(items, memory.recall_request("ฉันชื่ออะไร")), items[:1])
+
     def test_all_memories_go_to_the_model_when_they_fit(self):
         items = [item(i, f"ชอบอย่างที่ {i}") for i in range(1, 5)]
         self.assertEqual(memory.recall(items, "อะไรก็ได้", 10_000), items)

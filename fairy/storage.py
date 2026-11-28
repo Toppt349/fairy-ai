@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
+from .desktop_learning import HINTS, TASK_HINTS
 from .memory import MAX_COUNT, MAX_LENGTH, Memory, clean_category
 from .persona import Persona
 from .tolerant import MAX_ALIASES, MAX_HEARD, MAX_MEANT
@@ -49,6 +50,15 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS memories (
                     id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL,
                     source TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS desktop_lessons (
+                    task TEXT NOT NULL, outcome TEXT NOT NULL, count INTEGER NOT NULL,
+                    PRIMARY KEY (task, outcome)
+                );
+                CREATE TABLE IF NOT EXISTS project_tasks (
+                    folder TEXT PRIMARY KEY, report TEXT NOT NULL DEFAULT '',
+                    sources TEXT NOT NULL DEFAULT '[]', checked TEXT NOT NULL DEFAULT '',
+                    note TEXT NOT NULL DEFAULT ''
                 );
                 """)
             with self.db:
@@ -260,6 +270,22 @@ class Storage:
                 [(stamp, row_id) for row_id in ids],
             )
 
+    def desktop_lessons(self) -> list[tuple[str, str, int]]:
+        with self.transaction() as db:
+            return db.execute("SELECT task, outcome, count FROM desktop_lessons").fetchall()
+
+    def record_desktop_lessons(self, events) -> None:
+        valid = {
+            (task, outcome) for task, outcome in events if task in TASK_HINTS and outcome in HINTS
+        }
+        if valid:
+            with self.transaction() as db:
+                db.executemany(
+                    "INSERT INTO desktop_lessons VALUES (?, ?, 1) "
+                    "ON CONFLICT(task, outcome) DO UPDATE SET count = MIN(count + 1, 10000)",
+                    sorted(valid),
+                )
+
     def set_memory_category(self, row_id: int, category: str) -> None:
         with self.transaction() as db:
             row = db.execute("SELECT text FROM memories WHERE id = ?", (row_id,)).fetchone()
@@ -337,7 +363,9 @@ class Storage:
         with self.transaction() as db:
             db.execute("DELETE FROM usage")
 
-    def begin_turn(self, conversation: int | None, prompt: str) -> tuple[int, int]:
+    def begin_turn(
+        self, conversation: int | None, prompt: str, *, user_status="complete"
+    ) -> tuple[int, int]:
         with self.transaction() as db:
             if conversation is None:
                 title = " ".join(prompt.split())
@@ -347,7 +375,7 @@ class Storage:
                 assert conversation is not None
             db.execute(
                 "INSERT INTO messages(conversation, role, content, status) VALUES (?, ?, ?, ?)",
-                (conversation, "user", prompt, "complete"),
+                (conversation, "user", prompt, user_status),
             )
             response = db.execute(
                 "INSERT INTO messages(conversation, role, content, status) VALUES (?, ?, ?, ?)",
@@ -371,11 +399,45 @@ class Storage:
             )
         return conversation
 
-    def finish_turn(self, response: int, content: str, status: str, *, sources=()) -> None:
+    def finish_turn(
+        self, response: int, content: str, status: str, *, sources=(), project_record=None
+    ) -> None:
         with self.transaction() as db:
-            db.execute(
+            saved = db.execute(
                 "UPDATE messages SET content = ?, status = ?, sources = ? WHERE id = ? AND status = 'active'",
                 (content, status, json.dumps(sources, ensure_ascii=False), response),
+            )
+            if saved.rowcount and project_record is not None:
+                folder, report = project_record
+                db.execute(
+                    """INSERT INTO project_tasks (folder, report, sources, checked) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(folder) DO UPDATE SET report=excluded.report,
+                    sources=excluded.sources, checked=excluded.checked""",
+                    (
+                        folder,
+                        report,
+                        json.dumps(sources, ensure_ascii=False),
+                        datetime.now().isoformat(timespec="minutes"),
+                    ),
+                )
+
+    def project_task(self, folder: str):
+        with self.transaction() as db:
+            row = db.execute(
+                "SELECT report, sources, checked, note FROM project_tasks WHERE folder = ?",
+                (folder,),
+            ).fetchone()
+        if row is None:
+            return "", (), "", ""
+        report, sources, checked, note = row
+        return report, tuple(map(tuple, json.loads(sources))), checked, note
+
+    def set_project_note(self, folder: str, note: str) -> None:
+        with self.transaction() as db:
+            db.execute(
+                """INSERT INTO project_tasks (folder, note) VALUES (?, ?)
+                ON CONFLICT(folder) DO UPDATE SET note=excluded.note""",
+                (folder, note),
             )
 
     def delete(self, conversation: int) -> None:

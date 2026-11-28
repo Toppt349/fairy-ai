@@ -638,7 +638,7 @@ class ControlIntentTests(unittest.IsolatedAsyncioTestCase):
         from fairy.core import Failure, FairyError
         from fairy.worker import INTENT_SYSTEM, ChatWorker
 
-        model = self.model("CON", "TROL — plays music")
+        model = self.model("CON", "TROL")
         self.assertTrue(await ChatWorker.control_intent(model, "อยากฟังเพลงเศร้า ๆ หน่อย"))
         self.assertIn("อยากฟังเพลงเศร้า", model.seen[0][0])
         self.assertIs(model.seen[0][1], INTENT_SYSTEM)

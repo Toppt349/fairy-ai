@@ -1,5 +1,191 @@
 # Project state
 
+## "What Fairy is told" map (2026-11-28, Claude Code)
+
+- A new read-only page (sidebar, main group): `fairy/teach_page.py`. Boxes joined by curves follow a message through
+  taught words, tool routing, persona, memories, screen-control rules, permissions, model and answer; a click shows the
+  real text or setting behind the box (aliases, `routing` order, `Persona.instructions()`, memories, `agent.SYSTEM`,
+  permission preferences, model without any key). No editing, and no model is asked.
+- Verified: `tests/test_teach_page.py`, `tests/test_nav_order.py` (updated for the new entry), ruff, and offscreen
+  pictures at 1366x768 in both themes. Not looked at in the running app. The map is a fixed summary: it does not show
+  the live path of a message, and prompts of other tools (coding, deck, research) are not in it.
+
+## Taught Thai commands and local vocabulary (2026-11-24)
+
+The existing taught phrases now share a resolver in chat, Island and voice. Whole-phrase shortcuts can reach existing app, camera, home status, project and hand routes. Courtesy words and extra spacing in Thai transcriptions are handled locally, with ambiguous matches left as written. App and site aliases apply to the destination only, so text dictated into an app and search queries remain verbatim. Permissions and the user's saved message are preserved. Ordinary local-model chat sends at most three matching definitions without sharing the glossary with online model providers. The desktop intent classifier has a shorter prompt and routes to control only on its complete label.
+
+On the local Gemma 4 E2B, four controlled desktop-intent examples were correct before and after the prompt edit. In a separate Thai case, the model answered “ไม่ทราบ” before receiving the saved nickname definition and “Notepad” with the glossary. The sample checks recall and routing while using the existing model weights.
+
+The targeted Windows run completed 97 cases with three configured skips and three additional Qt desktop regressions passed. Ruff lint and formatting passed. Rendered the updated taught-words card at 1366×768 and 1920×1080 with 100% and 125% Qt scaling and inspected the compact result. Full discovery exceeded the 55-second test limit without a whole-suite result.
+
+Next, compare two local models on a fixed set of Thai and mixed-language transcripts covering known commands, quoted instructions, follow-ups and unfamiliar vocabulary. Collect user-approved corrected transcripts before any weight training.
+
+## Smart home readings and conversation confirmations (2026-11-24)
+
+Home Assistant settings let the user opt in and select one temperature sensor and one desk light. Fairy reads the requested entity on demand through the normal cancellable worker and shows the result in chat and Island without a chat model. The token is scoped to the configured origin in Windows Credential Manager. Home results stay out of model context, and the client blocks redirects and system proxies. The first milestone provides read access.
+
+Brief Thai and English answers attach to the latest eligible question in the selected chat. The model sees that question and the preceding user request after an ordinary chat is reopened. An active screen confirmation can continue with a typed or voice-transcribed “ใช่” through the existing desktop permissions. A matching “ไม่” ends that action, and switching chats clears pending actions.
+
+Verified an actual loopback HTTP session against the Home Assistant API shape, both read types, Windows Credential Manager, and saved chat context and active-task yes/no behavior with controlled data. The targeted run completed 70 cases with three configured skips, and three separate Qt desktop regressions passed. Rendered the Thai settings panel at 1366×768 and 1920×1080 at 100% and 125% Qt scaling and inspected the screenshot. Ruff lint and formatting passed. Full discovery exceeded the 55-second test limit and did not produce a whole-suite result.
+
+Next, verify both device reads and the unavailable case against a physical Home Assistant installation, then run a spoken yes/no confirmation using the physical microphone before designing the first light-control command.
+
+## Project checks and window-scoped voice (2026-11-24)
+
+The first cross-tool workflow can open the coding workspace in Explorer, read the installed package version from its selected Windows `.venv`, and compare it with the official PyPI release. Island shows progress and can stop the check or dismiss the pending save. The report includes a source link. Project memory keeps the last confirmed report and one editable open-task note per workspace. The Thai follow-up “เช็กอีกที” repeats the preceding check in the same chat and workspace. Online lookup sends just the approved package name to PyPI.
+
+Spoken questions about the screen can use a single chosen Windows window. Continuous voice retains that window and up to four recent exchanges for related follow-ups. Push-to-talk can interrupt a running voice request. Windows paints the authorized window into a private bitmap in a time-limited helper. If the window cannot render, Fairy reports the failure. Cloud use asks before sending window contents and context.
+
+Web verification now gives official sources, package releases and valid publication dates priority when ranking available results. A live check read PySide6-Essentials 6.11.3 in this checkout and retrieved the 6.12.0 release page from PyPI. Two overlapping fixture windows in a second Windows process verified that only the selected pixels were returned and that a mismatched process ID was rejected. Checked the save and window-picker dialogs at 1366×768 and 1920×1080 at 100% and 125% Qt scaling and inspected the rendered Thai UI.
+
+The targeted Windows run completed 131 tests with three configured skips. Five separate Qt desktop regressions passed, along with Ruff lint and formatting. The repository-wide discovery run did not finish and was stopped after its existing delayed camera-page callbacks reported closed test storage.
+
+Next, run the voice scenario with a physical microphone, a vision-capable model and a second window covering the chosen target. Verify that the follow-up keeps the selected window across two turns and try a push-to-talk interruption. Then extend the checked workflow to verify the Explorer window and read version-specific release notes, and measure web result quality on Thai and mixed-language questions.
+
+## Island tool header layout (2026-11-24)
+
+Reproduced the model button covering the lower edge of both hand controls at 90% Island size. The expanded header now sizes a single model button and the status to their own column, then lays out the switches together beside the mic. The listening and work animations share the right-hand mic slot and the existing pointer target. Clicking empty strip padding keeps the Island open. The keyboard follows the order on screen, with Escape to collapse. The base expanded height stays 112 logical pixels.
+
+Checked 48 rendered Qt configurations with a synthetic profile and hand state, covering 1366×768 and 1920×1080, 100%, 125% and 150% Qt scaling, both themes, two Island sizes and idle and activity states. Inspected light and dark screenshots. All checked buttons were visible and hit their own target. The 36 Island and hand-service tests and six mascot and sound tests passed, along with Ruff lint and formatting. Physical mixed-DPI movement remains to be tested.
+
+Next, move the app between physical monitors at different scaling and check the model link, hand pause and resume, and push-to-talk on the Island. The assistant roadmap also records the three priorities for cross-app workflows, voice with screen context, and project memory with better web research.
+
+## Live hand diagnostics (2026-11-24)
+
+Fairy Vision has a live hand inspection control beside the camera controls. It reuses the selected hand and MediaPipe landmarks from the existing controller. The readout shows normalized thumb gaps for all four fingers, the estimated palm plane angle when 3D points are present, hand lean in the preview, the current gesture state and latest action, and the number of tracking gaps that lasted at least 350 ms. Missing and stale frames clear the measurements without collapsing the panel. The panel refreshes at most about eight times per second, with no extra detector or dependency.
+
+Live inspection and guided practice temporarily route actions through a simulated mouse. A real held button is released before the switch, the rehearsal emits no physical mouse actions, and stopping leaves control off. The saved control settings are preserved. Live readings stay in memory and the guided test retains its existing summary format.
+
+Verified 164 hand diagnostics, controller, service and Vision tests on Windows. The Vision suite passed while emitting existing delayed camera-page callbacks against closed test storage. Ruff lint and formatting passed. Inspected the rendered dark page at 1366×768 and 1920×1080 at 100% and 125% scale using a controlled frame and hand landmarks. Reduced the stacked preview height while inspecting so the complete readout remained visible at 1366×768 and 125%. No new physical webcam gesture or independent depth sensor was tested.
+
+Next, open Fairy Vision on the physical webcam, start live inspection, and rehearse angled index pinches, ring-finger right-click and fist drag, with and without briefly covering the hand. Record unintended actions and loss counts at 15 fps and 30 fps before changing recognition thresholds.
+
+## Portable Windows development launcher (2026-11-24)
+
+`Start Fairy.cmd` runs the bootstrap in `tools/start_fairy.ps1` relative to the checkout. It finds a compatible 64-bit Python, creates a local `.venv`, and installs the checkout in editable mode. It can offer a per-user Python 3.12 installation through WinGet. An incompatible or moved `.venv` is retained as `.venv.previous-*`. The bootstrap serializes setup per checkout and checks that the real Qt entry point imports after installing. `-Check` runs the setup and validates imports without opening Fairy. NumPy is now declared because the existing screen translation overlay imports it during startup.
+
+On Windows x64 with Python 3.12, installed the actual project and its base dependencies in a scratch directory with Thai characters, spaces and brackets. A separate copy with the old environment's launcher files and configuration preserved the old environment, rebuilt it and passed `-Check` twice. The regular launcher opened the real Fairy window offscreen with an isolated database in the relocated checkout, and `pip check` passed in that new environment. Verified 89 launcher and desktop controller tests plus one Qt setup and chat test. Ruff lint and formatting passed. The existing development environment still reports MediaPipe's OpenCV-contrib requirement because its documented setup deliberately uses headless OpenCV. The WinGet install path and a second physical machine remain unverified.
+
+Next, copy the source to a clean Windows x64 machine with no Python and run `Start Fairy.cmd` through the optional WinGet setup. Check first and second launch, and verify that an edit in the copied checkout appears after restart. Follow the README when enabling machine-local models, voice or desktop control.
+
+## Adaptive desktop action timing (2026-11-24)
+
+The desktop agent reads the UI immediately after a successful input and proceeds when it sees a changed, ready screen. When the tree looks unchanged, it rechecks with increasing intervals during a 0.9-second grace period (1.5 seconds after opening a URL). If the snapshot exposes an explicit loading title, status or busy marker, the agent waits and rechecks for up to four seconds from the first busy result, plus the time for the current snapshot to return. A fresh snapshot that shows loading also prevents a stale named click from firing. The optional AI pointer preview before input is 65 ms instead of 350 ms.
+
+The same five scripted synthetic tasks took 6.36 seconds before and 0.93 seconds after. A run with local Gemma 3 4B took 7.48 seconds after the change. Both after runs passed 5/5 with zero wrong or repeated inputs. The scripted figures isolate controller timing. The live-model run still uses a synthetic screen. Real application latency depends on Windows-MCP snapshot time and on the state exposed by the application.
+
+Verified 86 desktop agent, persistence, desktop control and evaluation tests on Windows. Regression coverage includes immediate changes, transient and persistent loading, Thai status text, a stale target that becomes busy and cancellation during verification. Ruff lint and formatting passed. Real-app multi-step timing and physical cursor testing remain to be done.
+
+Three focused Windows UI tests also passed, covering live steps and the stop shortcut on Fairy Island, status events from the agent, and routing free-form screen requests. Full discovery was stopped while camera tests were progressing slowly. The partial run emitted storage teardown traces from camera callbacks.
+
+Next, restart Fairy and measure a reversible real-app navigation task with fast and slow screens. Count clicks, record snapshot and model times separately, and confirm the stop shortcut while a screen is loading. Then run held-out fixtures with at least two available local models.
+
+## Desktop control evaluation and targeted training examples (2026-11-24)
+
+`python -m fairy.desktop_evals` runs five contained desktop cases through the real desktop controller against a synthetic UI tree. It checks the fixture result and counts wrong or repeated inputs, model turns, and time. The optional `--model` mode connects only to a loopback LM Studio endpoint. The fixture intercepts direct application and website launches, and no test uses the real mouse or keyboard.
+
+The scripted controller baseline passed 3/5. It clicked a selected tab addressed by coordinates and sent the same text to an editor twice. The final scripted result passed 5/5 with zero wrong or repeated inputs. A first Gemma 3 4B run after those initial guard fixes passed 2/5 (about 44 s), with misses on an already-open tab, duplicate Details buttons, and an unsolicited Enter. After adding selected-tab recognition, exact button-and-row matching, and the typing-only Enter guard, Gemma 3 4B plus the controller passed 5/5 (about 11 s) with zero wrong or repeated inputs. Two cases were resolved without model calls. Results cover synthetic screens and prompt/controller behavior. Model weights were unchanged.
+
+Verified 79 desktop agent, persistence, desktop control, and evaluation tests. Ruff lint and formatting passed. LM Studio loaded the already-installed Gemma model with a 180-second idle unload timer. No private desktop snapshots or real applications were used in the evaluation.
+
+Next: add holdout fixtures that expose different UI-tree layouts and compare two available local models before considering a fine-tune dataset.
+
+## Memory recall and local desktop learning (2026-11-24)
+
+Explicit recall questions read saved facts locally, including selected hardware terms and names. When the question points back to an earlier topic, the current conversation supplies a short topic hint to retrieval. Device aliases and two-way lexical coverage improve ranking when memories exceed the context budget. The desktop agent now receives the same consent-gated memo context without treating it as authorization. Direct recall replies have a persistent local-memory status and stay out of cloud history with memory sharing off.
+
+Desktop control classifies the task as search, text, navigation, or general. The local agent observes such outcomes as unchanged pages, blocked repeat clicks, stale targets and tool errors. It stores only a bounded counter per task and outcome, at most once per run, and brings the top relevant guidance into later runs. Collection and reuse honor the existing memory and automatic learning switches. This does not fine-tune model weights or run extra desktop actions in the background.
+
+Verified 109 memory, desktop agent, persistence and desktop control tests, plus six focused Windows chat tests. Regressions cover direct recall through chat, no unauthorized cloud history, follow-up memory selection, and reusing desktop feedback across jobs and restarts. Ruff lint and formatting passed. Live model and desktop accuracy on the user's actual work remain unmeasured.
+
+Next: restart Fairy, save a test preference, ask a recall question and a follow-up, then run two reversible local desktop tasks in the same family. Check that the second task receives the observed lesson and does not repeat the same click.
+
+## Hand control resume, tilted gestures, and cursor response (2026-11-23)
+
+The running app had palm-to-resume switched off. The Island enable button armed hand control in a paused state and a second press stopped it. With palm resume off, that second press now resumes explicitly, and pressing the hand button while running stops immediately. The camera page shows the resume instruction appropriate to the saved setting.
+
+Gesture classification uses MediaPipe's existing 3D world landmarks for fingers and contact, retaining 2D camera coordinates for cursor aim and as the gesture fallback when world coordinates are unavailable. Hand analysis waits for the camera's newest frame without the former polling loop, timestamps it at capture, and ignores queued results from replaced workers. The cursor glide speeds up over larger distances and keeps the steadiness setting for fine motion.
+
+Verified 93 hand-controller and service tests, 47 camera tests, and 29 vision tests including MediaPipe model loading. The standalone camera suite passed with existing storage teardown traces. Rendered the resume controls at 1366×768 and 1920×1080 with Qt scaling at 100% and 125%. In a synthetic test moving the target by 30% of the desktop at maximum steadiness, time for the output cursor to reach 90% of the move fell from 120 ms to 48 ms. This timing covers cursor glide only. Physical webcam accuracy and end-to-end latency remain unverified.
+
+Next: restart from `Start Fairy.cmd`, press the hand button on the Island again if the controller is paused with the palm gesture off, and rehearse left and right tilts across both displays. Test at 15 fps and at 30 fps if supported by the webcam.
+
+## Dual-monitor hand control (2026-11-23)
+
+The hand controller's normalized position now maps to the full Windows extended desktop. WindowsMouse uses virtual desktop input and constrains points between staggered monitors to the nearest visible pixel. The click-through HUD moves to the current monitor and converts physical pixels using that monitor's Qt scale. A display layout change pauses control and releases a held button without remapping its old position.
+
+Verified 90 hand-controller and service tests, including a staggered monitor on the left, mixed-DPI HUD coordinates, cross-monitor drag packets and monitor-disconnect release. On the connected dual 1920×1080 desktop, a native Windows movement probe reached (960, 540) and (2879, 540) as expected and restored the original cursor position. The HUD was captured on both monitors at 100% and 125% Qt scaling. No physical webcam gesture or drag was performed.
+
+Next: restart from `Start Fairy.cmd`, enable hand control, and move and drag a disposable window across the monitor boundary with the webcam. Confirm the HUD follows and that disconnecting a display during a drag releases the button.
+
+## Ring-finger right-click, fist drag, and desktop click verification (2026-11-23)
+
+Fairy Vision offers thumb-to-ring right-click and fist drag as opt-in choices. Fist drag keeps the original cursor position when grabbing and maps later palm displacement to the cursor. It shares the existing loss timeout and release confirmation. While this mode is selected, fist-to-pause is suspended and its saved preference is kept.
+
+The desktop agent now describes whether the visible UI changed after a click, blocks duplicate actual click targets on the same visible page, and skips an already selected tab if the snapshot marks it selected. It accepts matching visible evidence when the goal is already open, and resolves stale named targets against a fresh snapshot. These are prompt and runtime changes. No model was fine-tuned.
+
+Verified 86 hand-controller and service tests and 69 desktop agent and control tests on Windows. The hand test includes simulated 15 fps right-click and fist grab/release through the mouse adapter. The native camera page was rendered and inspected at 1366×768 and 1920×1080 at 100% and 125% Qt scaling. Ruff lint and formatting passed. The new behavior still needs a physical webcam trial and a live model desktop trial.
+
+Next: restart from `Start Fairy.cmd`, select ring-finger right-click and fist drag in Fairy Vision, try a 70% movement range, and rehearse on a disposable window. Then test a reversible navigation task while its target page is already open and confirm the desktop agent finishes without sending a click.
+
+## Right-click with a bent middle finger (2026-11-23)
+
+Right-click no longer requires the middle finger to stay straight. When the finger is bent, the controller looks for close thumb-to-middle contact that is distinct from the adjacent fingertips. Clear middle contact takes priority over a pending short index pinch while an already-held drag retains control. The guided rehearsal now says to touch the two fingertips without asking the user to straighten the middle finger.
+
+Verified 82 hand-controller and service tests, including the saved palm-aim pattern at simulated 15 fps, resting fingers, and drag priority. The Windows mouse sink test also verifies right-button down/up events. Ruff lint and format checks passed. Physical webcam and desktop input are still unverified.
+
+Next: restart Fairy and open a context menu on an empty desktop area using a relaxed thumb–middle pinch with palm aim. Verify that holding the gesture produces one menu and that a thumb–index drag cannot fire a right click.
+
+## Curled-hand pinches and persistent drag tracking (2026-11-23)
+
+Thumb–index contact can now start from a curled pose. For curled fingers, the controller checks for closer index contact than middle-finger overlap. With palm aiming and fist pause turned off, the cursor can follow a relaxed closed hand. A held drag prefers the initiating hand, survives brief tracking loss or a single apparent release, and needs roughly 105 ms of observed separation before dropping. The service releases if hands disappear for the existing 350 ms timeout, including when new camera results stop arriving.
+
+Verified 79 hand-controller and service tests and 13 analyzer tests. Regressions cover curled-hand double-click, fast drag with a bad frame and another hand visible, actual release and a stalled stream. Ruff lint and formatting passed. Physical webcam and desktop delivery remain unverified.
+
+Next: restart Fairy and test quick thumb–index contacts with relaxed fingers, then drag a disposable item across the screen, briefly occlude the hand, and confirm the mouse releases on opening the fingers or leaving the camera.
+
+## Thumb–index double-click with palm aiming (2026-11-23)
+
+The saved setup used original thumb–index clicks, palm aiming, and two-hand zoom. The controller could recognize two short pinches as a double-click but send them to different pixel positions. The second click now goes to the previous click's position when the two pinches match. Zoom requires both hands to point with open index pinches, and a pending pinch or held drag takes priority.
+
+Verified 76 hand-controller and service tests. The regression feeds two quick pinches at 15 fps, with palm drift and another hand visible, and verifies that both clicks reach the mouse adapter at identical coordinates. Windows reports a 500 ms double-click interval on this machine. Ruff passes. Live input with the physical webcam remains unverified.
+
+Next: restart from `Start Fairy.cmd`, aim with the palm, and pinch thumb-to-index twice over a disposable File Explorer folder. Repeat with a second hand visible and verify that holding one pinch still drags.
+
+## Side-palm swipe and selectable aim point (2026-11-23)
+
+Fairy Vision's scroll selector now includes a side-palm swipe. It checks the projected palm shape, confirms vertical motion across two frames, sends one three-notch wheel burst, and waits for the hand to settle before repeating. While the palm is sideways, dwell and cursor movement are suspended. The existing two-finger scroll remains the default.
+
+The cursor selector saves any fingertip or the palm center as the point for movement, dwell, dragging and reach calibration. Selecting a new point pauses hand control to prevent a sudden cursor jump or an unfinished drag. With the existing pointing-only option, extending the chosen finger or opening the palm activates aiming.
+
+Verified 74 hand-controller and service tests on Windows, including an emulated 15 fps swipe through the dry-run mouse and all five fingertip locations, and 13 analyzer tests. Ruff lint and formatting passed. The native camera page was rendered at 1366×768 and 1920×1080 with 100% and 125% Qt scaling. Physical webcam acceptance is still open.
+
+Next: restart Fairy, select side-palm swipe and palm aiming, and try both hands in rehearsal. Verify one scroll burst per swipe, return to normal posture to aim, then select a different fingertip and confirm dwell still targets the selected point.
+
+## Dwell double-click and scroll stability (2026-11-23)
+
+In dwell mode, aim and touch thumb to pinky before the 750 ms countdown finishes. This consumes the countdown and sends two left-button down/up pairs at the same position. The original index-pinch double-click remains two separate user-triggered clicks. The camera page and guided rehearsal explain the dwell shortcut. Two-finger scroll now measures palm travel instead of fingertip travel, filters small movement with a dead zone, and exits on lowering the middle finger. The existing steadiness slider also adjusts dwell tolerance. Brief tracking gaps do not confirm a pinch without a subsequent visible frame.
+
+Verified 66 hand-controller and service tests, including the Windows input event order, scroll exit, jitter suppression and normal dwell after scrolling. The double-click service test also passed with 15 fps simulated input and a missing frame. Ruff lint and formatting passed. Captured the camera page at 1366×768 and 1920×1080 at 100% and 125% Qt scaling, with zero horizontal scroll range after adjusting the help label. Live gestures with the physical webcam and File Explorer remain unverified.
+
+Next: restart from `Start Fairy.cmd`. In rehearsal, hold to click once, then move to a new target and touch thumb to pinky before the countdown completes. Confirm the scroll gesture stops after lowering the middle finger. Repeat on a disposable File Explorer folder with real mouse output.
+
+## Dwell click at the user's 15 fps camera setting (2026-11-23)
+
+The active setup had dwell click and two-hand zoom saved together. Zoom previously took priority when the detector saw two hands, and one missing frame reset the dwell. Alternative click modes now reserve the hand input for clicking while preserving the saved zoom preference for the original pinch mode. Dwell uses a filtered aim, confirms only on a frame with a visible aiming hand, tolerates short gaps, and rearms after deliberate repositioning. The camera page explicitly shows when control is paused.
+
+Verified on Windows with 62 hand-controller and service tests, including simulated 15 fps landmarks with jitter and missing frames delivered to the dry-run mouse. Three installed MediaPipe model smoke tests passed. Verified camera page layout at 1366×768 and 1920×1080 at 100% and 125%. The existing live Fairy process was left open so unfinished work would stay intact. Physical webcam gesture accuracy and physical mouse delivery remain to be checked after restarting.
+
+Next: restart Fairy from `Start Fairy.cmd`, resume hand control, and confirm one click after dwelling on a harmless target. Then repeat the other modes and exercise the zoom preference by returning to the original pinch mode.
+
+## Alternative hand gestures for left click (2026-11-23)
+
+Fairy Vision saves one left-click mode in the existing hand mapping. The original short index pinch remains the default. The four extra modes use thumb-to-pinky contact, a 750 ms dwell with HUD progress, an offhand index pinch while the aiming hand points, or a short index curl followed by straightening. The two-hand mode switches the running tracker to its existing two-hand profile and suspends two-hand zoom. Click mode changes pause the controller and release a held drag. The guided rehearsal shows the matching instruction.
+
+Verification on Windows: 60 hand-controller and hand-service tests passed, including the selection and profile switch. The updated selection test also passed with a click delivered through the dry-run mouse. All 46 camera tests passed separately. Ruff lint and format checks passed. The camera layout was rendered at 1366×768 and 1920×1080 at 100% and 125% Qt scaling. Width overflow seen during the first screenshot pass was fixed and the final layout had no horizontal scroll range. The full test discovery run stalled after the camera frame tests. The physical webcam and real mouse are still unverified for the new gestures.
+
+Next: open Fairy Vision, enable rehearsal, and test each mode ten times with a physical webcam, including hand occlusion and varying distance. Record missed and unintended clicks, then repeat a drag and mode switch with real input in a disposable window.
+
 ## Hand drag release when settings change (2026-11-23)
 
 Disabling drag or changing steadiness or pinch ease while dragging now releases the held mouse button before resetting tracking. Gesture control pauses until the user holds an open palm or presses Resume. The test feeds a continuing pinch and confirms that it cannot click or grab again while paused.

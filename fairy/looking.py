@@ -51,6 +51,11 @@ ENGLISH = [
 RULES = [re.compile(rule.translate(TONES)) for rule in THAI]
 RULES += [re.compile(rule, re.I) for rule in ENGLISH]
 NOT_A_REQUEST = re.compile(r"https?://|```|\n\n")
+FOLLOW_UP = re.compile(
+    r"(?:แล้ว)?(?:ต้อง)?(?:กดตรงไหน|แก้ตรงไหน|ทำยังไงต่อ|ทำไงต่อ|อธิบายเพิ่ม|คืออะไรอีก)|"
+    r"(?:and\s+)?(?:what next|where do i click|how do i fix it)[?.!]?$",
+    re.I,
+)
 
 
 def folded(text: str) -> str:
@@ -64,3 +69,7 @@ def wants_screen(text: str) -> bool:
         return False
     seen = folded(text)
     return any(rule.search(seen) for rule in RULES)
+
+
+def wants_window_follow_up(text: str) -> bool:
+    return FOLLOW_UP.fullmatch(tolerant.clean(text).strip(" ?.!").lower()) is not None

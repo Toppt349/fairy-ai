@@ -80,6 +80,7 @@ class HandInfo:
     stable: str | None = None  # The gesture that has held for several pictures
     pinching: bool = False
     moving: str = "still"
+    world_points: tuple = ()
 
 
 @dataclass
@@ -297,6 +298,7 @@ class Analyzer:
                     self.gesture_filter.stable(key),
                     pinching,
                     moving,
+                    raw.world_points,
                 )
             )
 
@@ -328,10 +330,17 @@ class AnalysisWorker(QThread):
     analysis = Signal(object)
 
     def __init__(
-        self, newest: Callable, make_analyzer: Callable, get_settings: Callable, parent=None
+        self,
+        newest: Callable,
+        make_analyzer: Callable,
+        get_settings: Callable,
+        parent=None,
+        *,
+        newest_control: Callable | None = None,
     ):
         super().__init__(parent)
         self.newest, self.make_analyzer, self.get_settings = newest, make_analyzer, get_settings
+        self.newest_control = newest_control
         self.stopping = False
         self.counted = 0
         self.skipped = 0
@@ -353,18 +362,25 @@ class AnalysisWorker(QThread):
                     continue
                 profile = PROFILES.get(settings.profile, PROFILES[DEFAULT_PROFILE])
                 started = time.monotonic()
-                found = self.newest()
+                immediate = self.newest_control if settings.profile.startswith("control") else None
+                found = immediate(last_stamp) if immediate else self.newest()
                 if found is None or found[1] == last_stamp:
                     self.msleep(20)
                     continue
                 frame, last_stamp = found
-                self.analysis.emit(analyzer.process(self.prepare(frame), settings))
+                if self.stopping:
+                    return
+                result = analyzer.process(self.prepare(frame), settings)
+                if immediate:
+                    result.stamp = last_stamp
+                self.analysis.emit(result)
                 self.counted += 1
-                spare = 1.0 / profile.hertz - (time.monotonic() - started)
-                if spare > 0:
-                    self.msleep(int(spare * 1000))
-                else:
-                    self.skipped += 1  # Slower than the rate asked for: the next picture is the newest, none are queued
+                if not immediate:
+                    spare = 1.0 / profile.hertz - (time.monotonic() - started)
+                    if spare > 0:
+                        self.msleep(int(spare * 1000))
+                    else:
+                        self.skipped += 1  # The next picture is the newest, none are queued
         finally:
             analyzer.close()
 
@@ -487,6 +503,12 @@ class VisionAnalysis(QObject):
         found = worker.latest_stamped(0.6)
         return found
 
+    def newest_control(self, last_stamp):
+        worker = self.service.worker
+        if worker is None or self.service.state != "live":
+            return None
+        return worker.latest_stamped(0.6, after=last_stamp, wait=0.08)
+
     def on_camera(self, state: str, _detail: str = "") -> None:
         self.refresh()
 
@@ -495,7 +517,11 @@ class VisionAnalysis(QObject):
         wanted = bool(self.layers()) and self.service.state == "live"
         if wanted and self.worker is None:
             self.worker = AnalysisWorker(
-                self.newest, lambda: Analyzer(self.factory), lambda: self.current, parent=self
+                self.newest,
+                lambda: Analyzer(self.factory),
+                lambda: self.current,
+                parent=self,
+                newest_control=self.newest_control,
             )
             self.worker.analysis.connect(self.on_result)
             self.worker.start()
@@ -517,6 +543,9 @@ class VisionAnalysis(QObject):
                 worker.deleteLater()
 
     def on_result(self, analysis: Analysis) -> None:
+        source = self.sender()
+        if source is not None and source is not self.worker:
+            return  # The replaced worker may still have a queued frame.
         self.last = analysis
         self.result.emit(analysis)
 

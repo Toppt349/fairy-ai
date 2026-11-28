@@ -6,6 +6,7 @@ the wrist, 1-4 the thumb, 5-8 the index finger, 9-12 the middle, 13-16 the ring 
 """
 
 from math import atan2, hypot, pi, sqrt
+from math import dist as landmark_dist
 
 WRIST = 0
 FINGERS = {
@@ -30,27 +31,27 @@ def dist(a, b) -> float:
 
 def hand_size(points) -> float:
     """The wrist to the middle finger's base: a length that grows and shrinks with the hand's distance."""
-    return max(dist(points[WRIST], points[9]), 1e-6)
+    return max(landmark_dist(points[WRIST], points[9]), 1e-6)
 
 
 def aligned(a, b, c) -> float:
     """Cosine of the turn at b going from a to b to c: 1 is straight on, 0 is a right angle, negative is folded back."""
-    first = (b[0] - a[0], b[1] - a[1])
-    second = (c[0] - b[0], c[1] - b[1])
+    first = tuple(v - u for u, v in zip(a, b))
+    second = tuple(v - u for u, v in zip(b, c))
     length = hypot(*first) * hypot(*second)
-    return (first[0] * second[0] + first[1] * second[1]) / length if length > 1e-9 else 1.0
+    return sum(u * v for u, v in zip(first, second)) / length if length > 1e-9 else 1.0
 
 
 def finger_out(points, name: str) -> bool:
     base, middle, upper, tip = (points[i] for i in FINGERS[name])
     if name == "thumb":
-        reach = dist(tip, points[5]) / hand_size(points)
+        reach = landmark_dist(tip, points[5]) / hand_size(points)
         return (
             aligned(base, middle, upper) > STRAIGHT
             and aligned(middle, upper, tip) > STRAIGHT
             and reach > THUMB_REACH
         )
-    farther = dist(tip, points[WRIST]) > dist(middle, points[WRIST]) * 1.05
+    farther = landmark_dist(tip, points[WRIST]) > landmark_dist(middle, points[WRIST]) * 1.05
     return (
         aligned(base, middle, tip) > STRAIGHT and aligned(middle, upper, tip) > STRAIGHT and farther
     )
@@ -80,7 +81,7 @@ def palm_faces_camera(points, label: str) -> bool:
 
 
 def pinch_ratio(points) -> float:
-    return dist(points[4], points[8]) / hand_size(points)
+    return landmark_dist(points[4], points[8]) / hand_size(points)
 
 
 class Hysteresis:

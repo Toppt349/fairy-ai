@@ -91,6 +91,20 @@ class Source:
     date_kind: str = ""
 
 
+def source_rank(source: Source, fresh: bool) -> tuple[int, int]:
+    host = urlsplit(source.url).hostname or ""
+    official = source.date_kind == "release" or host.endswith((".gov", ".go.th", ".edu", ".ac.th"))
+    published = 0
+    if fresh and source.date_kind in {"published", "release"}:
+        try:
+            day = date.fromisoformat(source.date[:10])
+            if day <= date.today():
+                published = day.toordinal()
+        except ValueError:
+            pass
+    return int(official), published
+
+
 def public_url(raw):
     try:
         if not isinstance(raw, str) or len(raw) > 2000 or re.search(r"[\s\\\x00-\x1f]", raw):
@@ -949,7 +963,11 @@ class Research:
                                 detail(f"{finished}/{len(selected)} · {urlsplit(url).hostname}")
                             return item
 
-                        for item in await asyncio.gather(*(read_one(url) for url in selected)):
+                        batch = await asyncio.gather(*(read_one(url) for url in selected))
+                        readable = [item for item in batch if item is not None]
+                        if asked and (fresh or mode in {"verify", "deep"}):
+                            readable.sort(key=lambda item: source_rank(item, fresh), reverse=True)
+                        for item in readable:
                             add(item, asked)
 
                 await open_pages(urls)

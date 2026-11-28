@@ -4,7 +4,7 @@ Use [AGENTS.md](AGENTS.md) as the shared project instructions. Start with [PROJE
 
 ## Continue the Fairy AI project
 
-Work in `D:\FAIRY_AI`. Start with `git status --short --branch` and `git log -8 --oneline`, then read AGENTS.md, PROJECT_STATE.md, ARCHITECTURE.md, ROADMAP.md, README.md and CHANGELOG.md. Preserve the existing Python 3.12 Qt desktop app, the user's local configuration and conversations, original Fairy eye artwork, Island and Thai-first interface. Windows-MCP runs separately with Python 3.14. The separately installed `D:\FAIRY` supplies optional Qwen3-ASR assets.
+Work from the project folder containing this file. On a new Windows machine, use `Start Fairy.cmd` to prepare the local environment and launch the app. Start with `git status --short --branch` and `git log -8 --oneline`, then read AGENTS.md, PROJECT_STATE.md, ARCHITECTURE.md, ROADMAP.md, README.md and CHANGELOG.md. Preserve the existing Python 3.12 Qt desktop app, the user's local configuration and conversations, original Fairy eye artwork, Island and Thai-first interface. Windows-MCP runs separately with Python 3.14. Set `FAIRY_ASR_ROOT` to the optional Qwen3-ASR assets on that machine when needed.
 
 ### First milestone — verified 2026-11-21
 

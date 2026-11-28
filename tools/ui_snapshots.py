@@ -123,6 +123,10 @@ def main() -> int:
                         save(box, f"dialog-{route}-{theme}")
                         box.close()
                         box.deleteLater()
+                if "teach" in window.nav:
+                    window.nav["teach"].click()
+                    window.teach_page.map.boxes["persona"].click()
+                    save(window, f"main-teach-{tag}")
                 if "code" in window.nav:
                     window.nav["code"].click()
                     save(window, f"main-code-{tag}")

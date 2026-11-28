@@ -320,6 +320,12 @@ def foreground():
     return int(user32.GetForegroundWindow() or 0)
 
 
+def window_pid(hwnd: int) -> int:
+    pid = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
 def belongs(app, title, path):
     """Whether a window looks like the app: its title or program file shares the app's name."""
     stem = key(Path(path).stem) if path else ""

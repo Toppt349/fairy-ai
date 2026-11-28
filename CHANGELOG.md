@@ -1,5 +1,112 @@
 # Changelog
 
+## 2026-11-28 — "What Fairy is told" page
+
+- A new page shows, as a map of connected boxes, the words and settings Fairy really uses. View only.
+
+## 2026-11-24 — Taught Thai commands and local vocabulary
+
+- Applied taught short commands consistently in chat, Island and voice. Kept app and website aliases scoped to the target, preserving search and typing text.
+- Passed relevant taught vocabulary to the local chat model while preserving the original message.
+- Shortened the desktop-intent instructions and required one valid classifier label before routing an ambiguous request to screen control.
+
+## 2026-11-24 — Smart home readings and conversation confirmations
+
+- Added opt-in Home Assistant temperature and light-status reads through chat or Island. Store the token in Windows Credential Manager.
+- Tied short Thai and English confirmation replies to the preceding question and request in the current chat, including ordinary conversations reopened from history.
+- Kept pending desktop and coding actions scoped to the originating chat. A negative reply to a pending confirmation stops that task.
+
+## 2026-11-24 — Project checks and window-scoped voice
+
+- Added a cancellable project dependency check with a PyPI source link and a confirmation before saving the result to project memory.
+- Added workspace-specific recall and an editable open-task note. “เช็กอีกที” repeats the preceding check in the same project and chat.
+- Scoped spoken screen questions and follow-ups to the selected Windows window, with consent for online models and push-to-talk interruption for active voice requests.
+- Prioritized official sources and valid publication dates when ranking candidate web results for verification or recent questions.
+
+## 2026-11-24 — Island tool header layout
+
+- Gave the status and model link their own column beside a grouped tool strip. Hand pause and resume use distinct icons, and the model tooltip shows the full name.
+- Kept the microphone press and release working while listening or task activity is drawn in its slot. Tab follows the visible tools and Escape closes the Island.
+- Fixed overlapping hit targets and accidental collapse when clicking the padding between tools. The expanded height stays at 112 logical pixels before replies or attachments.
+
+## 2026-11-24 — Live hand diagnostics
+
+- Fairy Vision shows the tracked hand, all four thumb-to-finger gaps, the estimated palm angle, the base pinch thresholds, the most recent gesture action and tracking losses.
+- Live inspection and guided practice always use simulated mouse output. Switching to inspection releases a held real button and keeps the saved mouse preference.
+- Updated the compact Vision layout so the complete readout fits at 1366×768 with 125% scaling.
+
+## 2026-11-24 — Portable Windows development launcher
+
+- `Start Fairy.cmd` prepares an editable checkout from any writable project location, checks dependencies, and preserves stale environments before rebuilding.
+- Added a setup check mode and an optional WinGet prompt when Python is missing.
+- Declared the NumPy dependency used during desktop startup and documented moving the project to another PC.
+
+## 2026-11-24 — Adaptive desktop action timing
+
+- Read the UI immediately after successful input and continue when the screen is ready. Recheck unchanged or visibly loading screens before acting again.
+- Shortened the AI pointer preview to 65 ms and kept stale click verification when a fresh snapshot shows loading.
+- The five scripted synthetic tasks dropped from 6.36 s to 0.93 s. The local Gemma 3 4B run took 7.48 s, with all five tasks passing and zero wrong or repeated inputs.
+
+## 2026-11-24 — Desktop control evaluation and targeted training examples
+
+- Added five repeatable synthetic desktop tasks with scripted and local-model runs, scored from actual fixture state and input.
+- Recognize an already active requested tab, resolve unique button-and-row pairs, and avoid duplicate typing or unsolicited Enter for typing-only tasks.
+- Added a short demonstration for navigation, search and text workflows.
+
+## 2026-11-24 — Reliable memory recall and local desktop feedback
+
+- Answer supported memory recall questions directly from saved facts, recognize Thai device aliases, and use the previous topic for short follow-ups.
+- Pass consent-eligible memory into desktop tasks and keep direct recall replies out of cloud history unless explicitly allowed.
+- Save bounded task and outcome counters for local desktop control. New runs reuse the most frequent relevant lessons with task-specific tool guidance.
+
+## 2026-11-23 — Hand control resume, tilted gestures, and faster cursor response
+
+- When palm resume is disabled, pressing the paused Island hand button explicitly resumes control. Pause messages show the available instruction.
+- Use the existing model's 3D hand landmarks for finger posture and contact while keeping image coordinates for cursor aim. Hand analysis waits on fresh camera frames and the cursor catches up faster on large moves.
+
+## 2026-11-23 — Hand control across Windows monitors
+
+- Hand movement, clicks, scrolling and dragging span the Windows extended desktop. The HUD follows the cursor using the active monitor's scaling.
+- Monitor layout changes pause control and release a held drag. Points between offset monitors snap to a visible screen edge.
+
+## 2026-11-23 — Ring-finger right-click, fist drag, and screen click verification
+
+- Added thumb-to-ring right-click and fist drag as saved choices. Fist drag follows palm displacement from the aimed spot and temporarily reserves the fist gesture for dragging.
+- The desktop agent records successful input per visible page and skips repeat clicks on the same target, including when element numbering changes. It can finish on an already visible destination, and refreshes stale named targets before clicking.
+
+## 2026-11-23 — Right-click with a bent middle finger
+
+- Accept thumb-to-middle contact while the middle finger is curled and favor it over incidental index proximity. Keep a held drag in control of the mouse.
+
+## 2026-11-23 — Curled-hand pinches and drag tracking
+
+- Recognize thumb–index contact with a relaxed, curled hand and avoid treating resting fingers as a pinch.
+- Keep a drag attached to the initiating hand. A brief apparent release no longer drops it. Confirmed release, prolonged hand loss, and stalled camera results still release the mouse.
+
+## 2026-11-23 — Reliable thumb–index double-click with palm aiming
+
+- Send a matched second pinch to the first click's coordinates. Two-hand zoom requires both index fingers to be pointing and yields to an active pinch or drag.
+
+## 2026-11-23 — Side-palm scrolling and selectable cursor tracking
+
+- Added a side-palm swipe that sends one wheel burst per confirmed vertical swipe and pauses dwell clicking.
+- Added a saved choice of five fingertips or the palm center for cursor movement, dwell targeting, dragging, and reach calibration.
+
+## 2026-11-23 — Dwell double-click and steadier scrolling
+
+- Aim and touch thumb to pinky before the dwell countdown finishes to send two Windows clicks at the aimed point. The guided rehearsal includes the gesture.
+- Use vertical palm travel for two-finger scrolling with a dead zone tied to steadiness. Lower the middle finger to leave scrolling and restart dwell aiming.
+
+## 2026-11-23 — Dwell click reliability
+
+- Pause two-hand zoom while an alternative click mode is selected, and restore the saved zoom setting when switching back to the original pinch.
+- Smooth dwell aim, preserve progress through short detection gaps, and show when hand control is paused or waiting for a new target.
+
+## 2026-11-23 — Four alternative hand gestures for left click
+
+- Added thumb-to-pinky, dwell with a HUD countdown, two-hand aim and pinch, and index curl and release to the camera settings and guided rehearsal.
+- Switching gestures pauses mouse control and releases any held button. The two-hand click mode enables two-hand tracking and reserves the second hand for clicking.
+
 ## 2026-11-23 — hand drag release
 
 - Release the mouse button immediately when drag is disabled or gesture tracking settings change during a drag. Pause until the user deliberately resumes.

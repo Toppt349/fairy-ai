@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from . import tolerant
+from . import home_iot, project_tasks, tolerant
 from .agent import run_agent
 from .attachments import AttachError
 from .code_tools import WorkspaceError
@@ -67,35 +67,18 @@ class RequestWorker(QThread):
         self.outcome.emit(self.state, result)
 
 
-INTENT_SYSTEM = """You decide what a user wants from a desktop assistant. The user's message is in Thai or English.
-Answer with exactly one word.
-CONTROL = the user asks the assistant to DO something on their own Windows PC right now: open or close an app or website, search in a browser, play or find a video or song, click, type, scroll, switch windows, change the volume or a setting on screen, save or create something in an open app, skip, go back, take a screenshot. A long message with several steps is CONTROL when its main wish is to have things done on the PC.
-The message may have typing slips, missing tone marks, stretched letters or mis-heard words, and may refer to the earlier turns ("it", "that one", "again", "อันนั้น", "อีกที", "ทำต่อ", "เอาอันที่สอง"): read it as the user most likely meant it. If the earlier turns were about doing something on the PC, a short follow-up like these is CONTROL.
-CHAT = anything else: questions, explanations, advice, writing, code help, opinions, small talk, or asking how to do something. Asking for information, prices, news or facts is CHAT even when the user says "search" or "look up": the assistant looks it up on the web itself and answers in the chat. It is CONTROL only when the user wants a window opened or something done in an app or browser they can see.
-Examples:
-"อยากฟังเพลงเศร้า ๆ หน่อย" -> CONTROL
-"ขอดูคลิปแมวใน youtube ให้หน่อย" -> CONTROL
-"ช่วยเพิ่มเสียงหน่อย" -> CONTROL
-"ช่วยอธิบายว่า API คืออะไร" -> CHAT
-"ช่วยดูโค้ดนี้ให้หน่อยว่าผิดตรงไหน" -> CHAT
-"can you play some lofi on youtube" -> CONTROL
-"how do I open the task manager" -> CHAT
-"ช่วยหาข้อมูลราคา RTX 5090 หน่อย" -> CHAT
-"ค้นหาข่าววันนี้ให้หน่อย" -> CHAT
-"เปิด google แล้วค้นหาราคา RTX 5090" -> CONTROL
-"ค้นหา lofi ใน youtube ให้หน่อย" -> CONTROL
-"เปดยูทูปใหหนอย" -> CONTROL
-"ชวยเพิ่มเสียงหนอยครับ" -> CONTROL
-"อธิบายเรื่อง api หนอย" -> CHAT
-"ช่วยเปิดเพลงที่ฟังเมื่อวานให้หน่อย แล้วปรับเสียงให้พอดี" -> CONTROL
-"ข้ามโฆษณาให้หน่อย" -> CONTROL
-"ทำให้หน้าจอสว่างขึ้นหน่อย" -> CONTROL
-"ช่วยบันทึกไฟล์นี้" -> CONTROL
-"เปิดเอกสารใหม่ ตั้งชื่อว่ารายงาน แล้วพิมพ์หัวข้อสามข้อ" -> CONTROL
-"ทำต่อเลย" (after a PC task) -> CONTROL
-"เอาอันที่สอง" (after a list of results on screen) -> CONTROL
-"ทำไมคอมช้า" -> CHAT
-"สรุปบทความนี้ให้หน่อย" -> CHAT"""
+INTENT_SYSTEM = """Classify the current Thai or English message. Output exactly CONTROL or CHAT.
+CONTROL: The user asks Fairy to act on their Windows PC now, such as open an app or website, play audio, click, type, scroll, adjust settings or save in an open app.
+CHAT: The user asks for information, web research, instructions, an explanation, code help, translation or a written answer. Use CHAT when intent is unclear.
+Allow spelling and speech transcription slips. Use earlier turns only to resolve short references to a specific ongoing PC task. Classify the user's request, even if a quoted phrase contains a command.
+เปดยูทูปใหหนอย → CONTROL
+เปิด browser แล้วค้นหาเพลงใน YouTube → CONTROL
+เพิ่มเสียงคอมหน่อย → CONTROL
+เอาอันที่สอง (after seeing choices on screen) → CONTROL
+ค้นหาว่าพรุ่งนี้ฝนจะตกไหม → CHAT
+อธิบายวิธีเปิด Settings → CHAT
+แปลคำว่า "เปิด Notepad" เป็นอังกฤษ → CHAT
+สรุปบทความนี้ให้หน่อย → CHAT"""
 
 
 ALERTS = {
@@ -145,10 +128,17 @@ class ChatWorker(RequestWorker):
         screen_ok=True,
         files=None,
         local_reply=None,
+        home_query: tuple[home_iot.Query, object] | None = None,
         recent=(),
         can_ask=True,
         code=None,
         control_marker=None,
+        desktop_learning=None,
+        private_recall=False,
+        project=None,
+        project_sources=(),
+        local_project=False,
+        scoped_window=False,
     ) -> None:
         # control_marker: the app's translator, when the model may start screen control with [[CONTROL: goal]]
         self.control_marker = control_marker
@@ -158,6 +148,12 @@ class ChatWorker(RequestWorker):
         self.pending = None
         self.files = files
         self.local_reply = local_reply  # Text to show as is, with no model involved
+        self.home_query = home_query
+        self.private_recall = private_recall
+        self.project = project
+        self.local_project = local_project
+        self.scoped_window = scoped_window
+        self.project_record = None
         self.recap = tolerant.recap(recent)  # The last few turns, for "that one" and "again"
         self.provider = provider  # Its `calls` say what this turn cost in tokens
         self.screen_ok = screen_ok
@@ -167,19 +163,30 @@ class ChatWorker(RequestWorker):
         self.displays = displays
         self.pointer = pointer
         self.parts: list[str] = []
-        self.sources = ()
+        self.sources = project_sources
         self.research_failed = False
         self.research = research
         self.desktop = desktop
+        self.previous_desktop_lessons = desktop_learning
+        self.desktop_outcomes = set()
         self.desktop_image = b""
         self.desktop_paused = False
         self.resume_signal = None
         super().__init__(self.collect(provider, context), parent)
 
     async def collect(self, provider: ChatProvider, context: list[Message]) -> None:
+        if self.home_query is not None:
+            query, strings = self.home_query
+            reply = await query.reply(strings)
+            self.parts.append(reply)
+            self.delta.emit(reply)
+            return
         if self.local_reply is not None:
             self.parts.append(self.local_reply)
             self.delta.emit(self.local_reply)
+            return
+        if self.project is not None:
+            await self.run_project_check()
             return
         if self.code is not None:
             await self.run_code(provider)
@@ -261,6 +268,10 @@ class ChatWorker(RequestWorker):
                     progress=self.progress.emit,
                     background=self.recap,
                     can_ask=self.can_ask,
+                    previous_lessons=self.previous_desktop_lessons or (),
+                    outcome=self.desktop_outcomes.add
+                    if self.previous_desktop_lessons is not None
+                    else None,
                 )
             else:
                 key, value = await execute(
@@ -297,6 +308,41 @@ class ChatWorker(RequestWorker):
             text = strings("code_folder", value=error.detail)
         self.parts.append(text)
         self.delta.emit(text)
+
+    async def run_project_check(self):
+        root, folder_key, package, allow_web, budget, t, opened, _ = self.project
+        result = await project_tasks.check(
+            root,
+            package,
+            allow_web,
+            lambda key, n, total: self.progress.emit(t(key), n, total),
+            budget,
+        )
+        self.progress.emit(t("project_report_step"), 3, 3)
+        caption = t("project_package", package=result.package)
+        lines = [
+            caption,
+            t("project_installed", version=result.installed)
+            if result.installed
+            else t("project_missing"),
+        ]
+        if opened is not None:
+            lines.append(t("project_opened" if opened else "project_open_failed"))
+        if result.latest:
+            self.sources = ((f"PyPI · {package} {result.latest}", result.url, "", ""),)
+            lines.append(t("project_latest", version=result.latest))
+            if result.installed:
+                lines.append(
+                    t("project_same" if result.installed == result.latest else "project_different")
+                )
+        else:
+            lines.append(t("project_web_missing" if allow_web else "project_web_off"))
+        report = "\n\n".join(lines)
+        if result.installed or result.latest:
+            if await self.ask_user("project", t("project_save_title"), report, False):
+                self.project_record = (folder_key, report)
+        self.parts.append(report)
+        self.delta.emit(report)
 
     def code_step(self, key, detail):
         self.research_step.emit("desktop_" + key)
@@ -406,7 +452,7 @@ class ChatWorker(RequestWorker):
                             break
         except (TimeoutError, FairyError, OSError, ValueError):
             return False
-        return "".join(parts).strip().upper().startswith("CONTROL")
+        return "".join(parts).strip().upper() == "CONTROL"
 
     async def gather_evidence(self, provider, context):
         engine, mode, decision, budget, _ = self.research

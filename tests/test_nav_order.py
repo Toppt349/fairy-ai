@@ -17,7 +17,7 @@ from fairy.window import MainWindow
 class OrderTests(unittest.TestCase):
     def test_the_default_puts_the_important_things_first(self):
         groups = dict(nav_order.arrange())
-        self.assertEqual(groups["nav_main"], ["home", "chat", "code", "memory"])
+        self.assertEqual(groups["nav_main"], ["home", "chat", "code", "memory", "teach"])
         self.assertEqual(groups["nav_tools"], ["desktop", "web", "vision", "voice"])
         self.assertEqual(groups["nav_system"][0], "models")
         self.assertEqual(set(nav_order.flat(nav_order.arrange())), set(nav_order.ICONS))
@@ -26,7 +26,7 @@ class OrderTests(unittest.TestCase):
         saved = nav_order.parse("memory, code ,voice,web,activity,home,memory,unknown")
         groups = dict(nav_order.arrange(nav_order.GROUPS, saved))
         self.assertEqual(
-            groups["nav_main"], ["memory", "code", "home", "chat"]
+            groups["nav_main"], ["memory", "code", "home", "chat", "teach"]
         )  # chat was not saved: after the known
         self.assertEqual(groups["nav_tools"], ["voice", "web", "desktop", "vision"])
         self.assertEqual(groups["nav_system"][0], "activity")
@@ -36,12 +36,12 @@ class OrderTests(unittest.TestCase):
     def test_moving_an_entry_swaps_it_with_its_neighbour_and_stops_at_the_ends(self):
         groups = nav_order.arrange()
         self.assertFalse(nav_order.can_move(groups, "home", -1))
-        self.assertFalse(nav_order.can_move(groups, "memory", 1))
+        self.assertFalse(nav_order.can_move(groups, "teach", 1))
         self.assertFalse(nav_order.can_move(groups, "nothing", 1))
         order = nav_order.move(groups, "code", -1)
         self.assertEqual(
             dict(nav_order.arrange(nav_order.GROUPS, order))["nav_main"],
-            ["home", "code", "chat", "memory"],
+            ["home", "code", "chat", "memory", "teach"],
         )
         self.assertEqual(
             nav_order.move(groups, "home", -1), nav_order.flat(groups)
@@ -92,7 +92,7 @@ class WindowTests(unittest.TestCase):
             for i in range(box.count())
             if box.itemAt(i).widget() in self.window.nav_sections.values()
         ]
-        self.assertEqual(headings, [0, 5, 10])
+        self.assertEqual(headings, [0, 6, 11])
 
     def test_an_entry_can_be_moved_and_the_order_is_remembered(self):
         self.window.move_nav("memory", -1)
@@ -104,7 +104,7 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(self.shown()[0], "home")
         self.window.move_nav("voice", -1)
         self.window.move_nav("voice", -1)
-        self.assertEqual(self.shown()[4:7], ["desktop", "voice", "web"])
+        self.assertEqual(self.shown()[5:8], ["desktop", "voice", "web"])
         again = MainWindow(self.store, Credentials(f"FairyAI-Test-{uuid4()}"))
         self.addCleanup(again.close)
         self.assertEqual([r for r in self.shown()], [r for r in self.shown()])

@@ -2,7 +2,7 @@ import unittest
 
 from fairy import memory, tolerant
 from fairy.apps import App
-from fairy.desktop_control import command
+from fairy.desktop_control import command, taught_phrase
 from tests.noisy_corpus import (
     APPS,
     CASES,
@@ -63,15 +63,31 @@ class HelperTests(unittest.TestCase):
         self.assertIn("open spotify", tolerant.variants("opne spotify", ("open",)))
         self.assertEqual(tolerant.variants("ฉันเปดโครม", ("เปิด",)), [])
 
-    def test_taught_words_replace_in_commands_longest_first_and_ignore_case(self):
-        pairs = [("ไลน์", "LINE"), ("เปิดไลน์", "open LINE now")]
-        self.assertEqual(tolerant.apply_aliases("เปิดไลน์", pairs), "open LINE now")
-        self.assertEqual(tolerant.apply_aliases("เปิด ไลน์", pairs), "เปิด LINE")
+    def test_taught_shortcuts_match_one_complete_phrase(self):
+        aliases = tolerant.aliases_by_phrase([("ห้องงาน", "เปิดไลน์"), ("เปิดไลน์", "open LINE now")])
+        self.assertEqual(taught_phrase("แฟรี่ ห้องงานครับ", aliases), "เปิดไลน์")
+        self.assertEqual(taught_phrase("แฟรี่ ห้อง งานครับ", aliases), "เปิดไลน์")
+        self.assertEqual(taught_phrase("อธิบายคำว่า ห้องงาน", aliases), "อธิบายคำว่า ห้องงาน")
+        self.assertEqual(taught_phrase("ห้องงานไหม", aliases), "ห้องงานไหม")
         self.assertEqual(
-            tolerant.apply_aliases("CHROME please", [("chrome", "Google Chrome")]),
-            "Google Chrome please",
+            tolerant.alias_value("  ChROME ", {"chrome": "Google Chrome"}), "Google Chrome"
         )
-        self.assertEqual(tolerant.apply_aliases("hello", []), "hello")
+        self.assertEqual(
+            tolerant.alias_value("โหมด ดู งาน", {"โหมดดูงาน": "first", "โหมด ดูงาน": "second"}),
+            "โหมด ดู งาน",
+        )
+
+    def test_app_word_does_not_change_text_to_type_or_search(self):
+        aliases = tolerant.aliases_by_phrase(
+            [("จดงาน", "Notepad"), ("แมว", "YouTube"), ("ทดสอบ", "secret replacement")]
+        )
+        typed = command("เปิดจดงานแล้วพิมพ์ทดสอบ", apps=APP_LIST, aliases=aliases)
+        self.assertEqual((typed.action, typed.target, typed.value), ("launch", "Notepad", "ทดสอบ"))
+        found = command("เปิดแมวแล้วค้นหาไฟล์ทดสอบ", apps=APP_LIST, aliases=aliases)
+        self.assertEqual((found.action, found.target), ("website", "YouTube"))
+        self.assertNotIn("secret", found.value)
+        self.assertEqual(tolerant.glossary_hint("APIx", {"api": "ศัพท์ทดสอบ"}), "")
+        self.assertIn("ศัพท์ทดสอบ", tolerant.glossary_hint("API คืออะไร", {"api": "ศัพท์ทดสอบ"}))
 
     def test_teaching_phrases(self):
         cases = {

@@ -24,6 +24,7 @@ from ..widgets import Select, Toggle, button, label
 from .analysis import CHOOSABLE, LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
 from .gestures import gesture_name
+from .handcontrol import AIM_POINTS_TH, CLICK_GUIDE_TH, CLICK_MODES_TH, DWELL_DOUBLE_TH
 from .models import MODELS, VLM_KEYS, Downloader, total_megabytes
 from .objects import summary as object_summary
 from .privacy import PERMISSIONS
@@ -40,14 +41,31 @@ PERMISSION_NAMES = {
     "never": "ไม่อนุญาตเลย",
 }
 HAND_MAPPINGS = {
-    "pinch": ("จีบนิ้วโป้ง+นิ้วชี้", {"left": "คลิกซ้าย / ลาก", "right": "คลิกขวา", "none": "ไม่ทำอะไร"}),
-    "pinch_middle": ("จีบนิ้วโป้ง+นิ้วกลาง", {"right": "คลิกขวา", "left": "คลิกซ้าย", "none": "ไม่ทำอะไร"}),
-    "two_fingers": ("ชูสองนิ้วแล้วขยับขึ้นลง", {"scroll": "เลื่อนหน้า", "none": "ไม่ทำอะไร"}),
+    "aim_point": ("จุดที่ใช้เลื่อนเมาส์", AIM_POINTS_TH),
+    "left_click": ("ท่าคลิกซ้าย", CLICK_MODES_TH),
+    "pinch": (
+        "จีบสั้น (โป้ง+ชี้)",
+        {"left": "คลิกซ้าย", "right": "คลิกขวา", "none": "ปิด ไม่ทำอะไร"},
+    ),
+    "drag": ("ท่าจับลาก", {"on": "จีบโป้ง + ชี้ค้าง", "fist": "กำมือค้าง · คลายมือเพื่อวาง", "off": "ปิด"}),
+    "pinch_middle": (
+        "ท่าจีบรอง",
+        {
+            "right": "โป้ง + กลาง · คลิกขวา",
+            "ring_right": "โป้ง + นาง · คลิกขวา",
+            "left": "โป้ง + กลาง · คลิกซ้าย",
+            "none": "ปิด",
+        },
+    ),
+    "two_fingers": (
+        "ท่าเลื่อนขึ้น–ลง",
+        {"scroll": "ชูสองนิ้วแล้วขยับมือ", "side_swipe": "หันฝ่ามือด้านข้างแล้วปัด", "none": "ปิด"},
+    ),
     "fist": ("กำมือค้างไว้", {"pause": "หยุดชั่วคราว", "none": "ไม่ทำอะไร"}),
     "palm": ("แบมือค้างไว้", {"resume": "เริ่มต่อ", "none": "ไม่ทำอะไร"}),
     "move": (
         "เคอร์เซอร์เคลื่อนที่เมื่อ",
-        {"any": "เห็นมือก็เลื่อนตามปลายนิ้วชี้", "point": "ชูนิ้วชี้เท่านั้น"},
+        {"any": "เลื่อนตามจุดที่เลือกเมื่อเห็นมือ", "point": "ชูนิ้วที่เลือกหรือแบมือถ้าเลือกฝ่ามือ"},
     ),
     "two_hands": ("สองมือแยก/เข้าหากัน", {"none": "ไม่ทำอะไร", "zoom": "ซูม (Ctrl + ล้อเมาส์)"}),
 }
@@ -164,7 +182,9 @@ class Preview(QWidget):
         """Hand, body and face points over the picture, only for the layers that are on and only if lines are wanted."""
         vision = self.page.camera.vision
         found = vision.last
-        if found is None or not vision.overlay:
+        inspection = self.page.camera.hands.inspection
+        overlay = vision.overlay
+        if found is None or not (overlay or inspection):
             return
         mirrored = (
             self.page.camera.mirror
@@ -174,18 +194,18 @@ class Preview(QWidget):
             return QPointF(*place(point, mirrored, left, top, width, height))
 
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        if "pose" in found.layers and found.pose is not None:
+        if overlay and "pose" in found.layers and found.pose is not None:
             painter.setPen(QPen(QColor(168, 139, 255, 230), 2.4))
             points = found.pose.points
             for start, end in lines()["pose"]:
                 if min(points[start][2], points[end][2]) > 0.5:
                     painter.drawLine(at(points[start]), at(points[end]))
-        if "face" in found.layers and found.face is not None:
+        if overlay and "face" in found.layers and found.face is not None:
             painter.setPen(QPen(QColor(98, 230, 255, 150), 1.2))
             points = found.face.points
             for start, end in lines()["face"]:
                 painter.drawLine(at(points[start]), at(points[end]))
-        if "objects" in found.layers:
+        if overlay and "objects" in found.layers:
             held = {item.track_id for item, _ in found.holding}
             for item in found.objects:
                 corner_a, corner_b = at((item.box[0], item.box[1])), at((item.box[2], item.box[3]))
@@ -203,7 +223,8 @@ class Preview(QWidget):
                     QPointF(rectangle.center().x(), rectangle.top() + 22),
                     f"{item.label_th} {item.score * 100:.0f}%",
                 )
-        if "hands" in found.layers:
+        reading = inspection.reading if inspection else None
+        if "hands" in found.layers and not (reading and reading.status == "stale"):
             for hand in found.hands:
                 painter.setPen(QPen(QColor(98, 230, 255, 235), 2.6))
                 for start, end in lines()["hand"]:
@@ -276,6 +297,7 @@ def row(text: str, widget) -> QHBoxLayout:
 SIDE_MIN, SIDE_MAX = 400, 480
 STACK_BELOW = 860  # Page width (logical pixels) under which the settings go under the picture
 PREVIEW_MIN = 220  # Height the picture keeps when the page is stacked
+INSPECT_PREVIEW_MIN = 176  # Keep the complete readings visible on a short, stacked page.
 
 
 class VisionPage(QWidget):
@@ -290,6 +312,8 @@ class VisionPage(QWidget):
     def arrange(self) -> None:
         """Side by side when there is room; otherwise the picture on top and the settings under it."""
         stacked = self.width() < STACK_BELOW
+        preview_min = INSPECT_PREVIEW_MIN if self.camera.hands.inspection else PREVIEW_MIN
+        self.preview.setMinimumHeight(preview_min if stacked else 0)
         if stacked == self.stacked:
             if stacked:
                 self.side_scroll.setMinimumHeight(self.side_holder.sizeHint().height())
@@ -304,7 +328,6 @@ class VisionPage(QWidget):
             side.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
             side.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
             side.setMinimumHeight(self.side_holder.sizeHint().height())
-            self.preview.setMinimumHeight(PREVIEW_MIN)
             self.page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         else:
             self.body.setDirection(QBoxLayout.Direction.LeftToRight)
@@ -314,7 +337,6 @@ class VisionPage(QWidget):
             # Its own height wish is ignored, so the page fits the window and only the column scrolls.
             side.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
             side.setMinimumHeight(0)
-            self.preview.setMinimumHeight(0)
             # Side by side the settings column scrolls on its own; the page scrolls only if the picture and its
             # buttons do not fit (so the buttons are never cut off).
             self.page_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
@@ -360,12 +382,39 @@ class VisionPage(QWidget):
         self.snap = button("ถ่ายภาพ…", quick=True)
         self.snap.setToolTip("เก็บภาพปัจจุบันเป็นไฟล์ตามที่คุณเลือก (ถ้าไม่กด จะไม่มีภาพถูกบันทึก)")
         self.snap.clicked.connect(self.take_snapshot)
+        self.inspect_button = button("", quick=True)
+        self.inspect_button.setMinimumHeight(34)
+        self.inspect_button.clicked.connect(self.toggle_inspection)
         self.status = label("", muted=True)
         self.status.setWordWrap(True)
         controls.addWidget(self.toggle)
         controls.addWidget(self.snap)
+        controls.addWidget(self.inspect_button)
         controls.addWidget(self.status, 1)
         left.addLayout(controls)
+        self.inspect_card = QFrame()
+        self.inspect_card.setObjectName("visionCard")
+        inspection = QVBoxLayout(self.inspect_card)
+        inspection.setContentsMargins(12, 8, 12, 8)
+        inspection.setSpacing(3)
+        self.inspect_mode = label("")
+        self.inspect_mode.setObjectName("handInspectionMode")
+        self.inspect_status = label("")
+        self.inspect_orientation = label("", muted=True)
+        self.inspect_metrics = label("")
+        self.inspect_thresholds = label("", muted=True)
+        for item in (
+            self.inspect_mode,
+            self.inspect_status,
+            self.inspect_orientation,
+            self.inspect_metrics,
+            self.inspect_thresholds,
+        ):
+            item.setWordWrap(True)
+            item.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            inspection.addWidget(item)
+        self.inspect_card.hide()
+        left.addWidget(self.inspect_card)
         self.seen = label("", muted=True)  # What the detectors see right now
         self.seen.setWordWrap(True)
         self.seen.setAccessibleName("สิ่งที่ตรวจจับได้ตอนนี้")
@@ -496,7 +545,7 @@ class VisionPage(QWidget):
         self.hand_dry = Toggle("โหมดซ้อม (ไม่ขยับเมาส์จริง)")
         self.hand_dry.toggled.connect(self.camera.hands.set_dry_run)
         column.addWidget(self.hand_dry)
-        self.hand_hud = Toggle("แสดง HUD (วงแหวนปลายนิ้วและโครงมือบนจอ)")
+        self.hand_hud = Toggle("แสดงวงแหวนและโครงมือ (HUD)")
         self.hand_hud.toggled.connect(self.camera.hands.set_hud)
         column.addWidget(self.hand_hud)
         self.hand_sensitivity, self.hand_sensitivity_value = self.slider(
@@ -547,6 +596,13 @@ class VisionPage(QWidget):
             )
             self.hand_maps[key] = select
             column.addLayout(row(text, select))
+            if key == "left_click":
+                self.hand_click_guide = label("", note=True)
+                self.hand_click_guide.setWordWrap(True)
+                self.hand_click_guide.setSizePolicy(
+                    QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred
+                )
+                column.addWidget(self.hand_click_guide)
         hand_note = label(
             "เริ่มแบบหยุดชั่วคราวเสมอ แบมือค้างไว้เพื่อเริ่ม กำมือค้างไว้เพื่อหยุด "
             "ปุ่มลัดหยุดฉุกเฉิน Ctrl + Alt + H ใช้ได้ทุกที่ ภาพจากกล้องไม่ออกนอกเครื่อง",
@@ -596,6 +652,7 @@ class VisionPage(QWidget):
         self.camera.vision.changed.connect(self.fill_detection)
         self.camera.hands.changed.connect(self.fill_hands)
         self.camera.hands.note.connect(self.hand_note)
+        self.camera.hands.inspection_changed.connect(self.fill_inspection)
         self.downloader = None
         self.download_result = ""  # The outcome of the last download, shown for a few seconds
         self.restyle()
@@ -609,6 +666,7 @@ class VisionPage(QWidget):
             scaled(
                 f"""
                 QFrame#visionCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 16px; }}
+                QLabel#handInspectionMode {{ color: {c.accent}; font-weight: 600; }}
                 QListWidget#visionAudit {{ background: {rgba(c.sidebar, 0.6)}; border: 1px solid {c.line}; border-radius: 12px; padding: 4px; outline: 0; }}
                 QListWidget#visionAudit::item {{ padding: 5px 8px; border-radius: 7px; }}
                 QWidget#feed {{ background: transparent; }}
@@ -636,6 +694,7 @@ class VisionPage(QWidget):
         self.fill_detection()
         self.fill_hands()
         self.on_state(self.camera.state, self.camera.detail)
+        self.fill_inspection()
 
     def fill_hands(self) -> None:
         hands = self.camera.hands
@@ -649,7 +708,8 @@ class VisionPage(QWidget):
         ):
             widget.blockSignals(True)
         self.hand_toggle.setChecked(hands.enabled)
-        self.hand_dry.setChecked(hands.dry_run)
+        self.hand_dry.setChecked(hands.inspection is not None or hands.dry_run)
+        self.hand_dry.setEnabled(hands.inspection is None)
         self.hand_hud.blockSignals(True)
         self.hand_hud.setChecked(hands.hud_on())
         self.hand_hud.blockSignals(False)
@@ -660,6 +720,23 @@ class VisionPage(QWidget):
         self.hand_smooth_value.setText(self.smooth_name(controller.settings.smooth))
         for key, select in self.hand_maps.items():
             select.setCurrentIndex(max(0, select.findData(controller.settings.mapping[key])))
+        click_mode = controller.settings.action_for("left_click")
+        guide = CLICK_GUIDE_TH.get(click_mode, "เลือกท่าคลิกซ้ายที่ถนัด")
+        if click_mode == "dwell":
+            guide += "\n" + DWELL_DOUBLE_TH
+        if click_mode != "pinch":
+            guide += " · พักการซูมสองมือขณะใช้ท่านี้"
+        self.hand_click_guide.setText(guide)
+        pinch = self.hand_maps["pinch"]
+        pinch.setItemText(
+            pinch.findData("left"), "คลิกซ้าย" if click_mode == "pinch" else "ใช้ท่าคลิกซ้ายด้านบน"
+        )
+        self.hand_maps["two_hands"].setEnabled(click_mode == "pinch")
+        fist = self.hand_maps["fist"]
+        fist_drag = controller.settings.action_for("drag") == "fist"
+        fist.setEnabled(not fist_drag)
+        fist.setItemText(fist.findData("pause"), "พักการหยุดด้วยกำมือ" if fist_drag else "หยุดชั่วคราว")
+        fist.setToolTip("กำมือใช้จับลากในโหมดนี้" if fist_drag else "")
         for widget in (
             self.hand_toggle,
             self.hand_dry,
@@ -679,21 +756,93 @@ class VisionPage(QWidget):
             )
         )
         self.hand_ease.blockSignals(False)
-        for widget in (self.hand_pause, self.hand_stop, self.hand_calibrate, self.hand_trial):
+        for widget in (self.hand_pause, self.hand_stop, self.hand_calibrate):
             widget.setEnabled(hands.enabled)
+        self.hand_trial.setEnabled(self.camera.state == "live")
         self.hand_pause.setText("เริ่มต่อ" if controller.paused else "หยุดชั่วคราว")
         if not hands.enabled:
             text = "ปิดอยู่ เมาส์ใช้ตามปกติ"
         elif hands.calibrating_until:
-            text = "กำลังวัดระยะ: ชี้นิ้วไปที่มุมทั้งสี่ของจอช้า ๆ (ไม่คลิก)"
+            text = "กำลังวัดระยะ: ขยับจุดที่ใช้เลื่อนเมาส์ไปที่มุมทั้งสี่ของจอช้า ๆ (ไม่คลิก)"
         else:
-            mode = "โหมดซ้อม" if hands.dry_run else "ควบคุมเมาส์จริง"
-            text = f"{mode} · " + (controller.label or "พร้อม")
+            mode = "โหมดซ้อม" if hands.inspection is not None or hands.dry_run else "ควบคุมเมาส์จริง"
+            status = controller.label or "พร้อม"
+            if controller.paused:
+                status = "พักอยู่ กดเริ่มต่อ"
+                if controller.settings.action_for("palm") == "resume":
+                    status += " หรือแบมือค้าง"
+            text = f"{mode} · {status}"
             if hands.prompt:
                 text += " · " + hands.prompt
             if hands.coordinator.owner == "mcp":
                 text += " · Fairy กำลังควบคุมหน้าจอ"
         self.hand_status.setText(text)
+
+    def toggle_inspection(self) -> None:
+        hands = self.camera.hands
+        if hands.inspection is not None:
+            hands.disable("จบการตรวจมือ")
+        elif missing := self.camera.vision.missing_for("hands"):
+            self.ask_download(None, wanted=missing)
+        else:
+            hands.start_inspection()
+
+    def fill_inspection(self) -> None:
+        hands = self.camera.hands
+        inspection = hands.inspection
+        t = self.main.t
+        self.inspect_button.setText(t("hand_inspect_stop" if inspection else "hand_inspect_start"))
+        active = inspection is not None
+        if self.inspect_card.isHidden() == active:
+            self.inspect_card.setVisible(active)
+            self.arrange()
+        if inspection is None:
+            return
+        self.inspect_mode.setText(t("hand_inspect_safe"))
+        reading = inspection.reading
+        status = t("hand_inspect_waiting")
+        if reading is not None:
+            status = (
+                t(
+                    "hand_inspect_status",
+                    status=t(f"hand_inspect_{reading.status}"),
+                    count=reading.visible_hands,
+                    losses=reading.losses,
+                )
+                + " · "
+                + t(f"hand_inspect_state_{reading.controller}")
+            )
+            if reading.last_action:
+                action = t(f"hand_inspect_state_{reading.last_action}")
+                status += " · " + t("hand_inspect_last_action", action=action)
+        self.inspect_status.setText(status)
+        orientation, metrics = t("hand_inspect_no_orientation"), t("hand_inspect_no_gaps")
+        if reading and reading.gaps:
+            side = (
+                t(f"hand_inspect_{reading.side.lower()}")
+                if reading.side in {"Left", "Right"}
+                else reading.side
+            )
+            pose = [side, t(f"hand_inspect_{reading.facing}")]
+            pose.append(
+                t("hand_inspect_2d")
+                if reading.tilt is None
+                else t("hand_inspect_3d", tilt=reading.tilt)
+            )
+            if reading.lean:
+                direction = "right" if reading.lean > 0 else "left"
+                pose.append(t(f"hand_inspect_lean_{direction}", angle=abs(reading.lean)))
+            orientation = " · ".join(pose)
+            index, middle, ring, pinky = reading.gaps
+            metrics = t("hand_inspect_gaps", index=index, middle=middle, ring=ring, pinky=pinky)
+        self.inspect_orientation.setText(orientation)
+        self.inspect_metrics.setText(metrics)
+        pinch = hands.controller.pinch_index
+        close, release = reading.thresholds if reading else (pinch.on, pinch.off)
+        self.inspect_thresholds.setText(t("hand_inspect_threshold", close=close, release=release))
+        if reading and reading.status == "stale":
+            self.seen.clear()
+            self.preview.update()
 
     def hand_toggled(self, on: bool) -> None:
         hands = self.camera.hands
@@ -963,6 +1112,11 @@ class VisionPage(QWidget):
         self.toggle.style().unpolish(self.toggle)
         self.toggle.style().polish(self.toggle)
         self.snap.setEnabled(state == "live")
+        self.inspect_button.setEnabled(state == "live")
+        self.inspect_button.setToolTip(
+            self.main.t("hand_inspect_open_camera") if state != "live" else ""
+        )
+        self.hand_trial.setEnabled(state == "live")
         if state != "live":
             self.preview.show_image(None)
         for widget in (self.camera_select, self.refresh_button):

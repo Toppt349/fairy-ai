@@ -172,8 +172,11 @@ def stylesheet(p: Palette) -> str:
         QPushButton[qbtn="true"]:checked {{ background: {rgba(p.accent, 0.18)}; border-color: {rgba(p.accent, 0.55)}; }}
         QPushButton[qbtn="true"]:disabled {{ background: transparent; }}
         QPushButton[qbtn="true"]:focus {{ border: 1px solid {p.accent}; }}
+        QWidget#islandToolStrip {{ background: {rgba(p.shell, 0.62)};
+            border: 1px solid {rgba(p.line, 0.95)}; border-radius: 17px; }}
         QPushButton[answer="true"] {{ text-align: left; padding: 3px 12px; border-radius: 10px; font-size: 13px; }}
-        QPushButton#islandModelLink {{ background: transparent; border: 0; padding: 0px; min-height: 0px; }}
+        QPushButton#islandModelLink {{ text-align: left; color: {p.muted}; font-size: 12px;
+            background: transparent; border: 1px solid transparent; padding: 0px 1px; min-height: 0px; }}
         QPushButton#islandModelLink:hover {{ background: {rgba(p.accent, 0.12)}; border-radius: 7px; }}
         QPushButton#islandModelLink:focus {{ border: 1px solid {p.accent}; border-radius: 7px; }}
         QLineEdit#islandPrompt {{ background: {p.shell}; border-radius: 12px; }}
@@ -264,12 +267,15 @@ def stylesheet(p: Palette) -> str:
         QPushButton[flat="true"] {{ background: transparent; border-color: transparent; }}
         QPushButton[flat="true"]:hover {{ background: {p.hover}; }}
         QPushButton[flat="true"]:focus {{ border-color: {p.accent}; }}
-        QPushButton#islandHeader {{ text-align: left; padding: 0px 0px 0px 46px;
+        QPushButton#islandHeader {{ text-align: left; padding: 0px 1px;
             background: transparent; font-weight: 600; min-height: 0px; }}
         QPushButton#islandHeader[centered="true"] {{ text-align: center; padding: 0px 46px 0px 46px; }}
-        QLabel#islandModel {{ font-size: 12px; color: {p.muted}; }}
-        QPushButton#islandMic {{ border-radius: 16px; padding: 0px; min-height: 0px; }}
+        QPushButton#islandMic {{ background: {rgba(p.accent, 0.10)}; border-color: {rgba(p.accent, 0.27)};
+            border-radius: 16px; padding: 0px; min-height: 0px; }}
+        QPushButton#islandMic:hover:enabled {{ background: {rgba(p.accent, 0.19)}; }}
+        QPushButton#islandMic:focus {{ border-color: {p.accent}; }}
         QPushButton#islandHeader:focus, QPushButton#islandHeader:hover, QPushButton#islandHeader:pressed {{ border-color: transparent; background: transparent; }}
+        QPushButton#islandHeader[centered="false"]:focus {{ border-color: {p.accent}; border-radius: 7px; }}
         QPushButton#islandBud {{ border-radius: 13px; padding: 0px; min-height: 0px;
             background: transparent; border: 1px solid transparent; }}
         QPushButton#islandBud:hover {{ background: {p.hover}; }}

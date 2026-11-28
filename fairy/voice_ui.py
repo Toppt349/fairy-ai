@@ -18,7 +18,6 @@ from PySide6.QtWidgets import (
 
 from . import routing
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
-from .desktop_control import command as desktop_command
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .widgets import Select, Toggle, button, center_labels, dialog_header
@@ -54,6 +53,10 @@ class Voice(QObject):
         self.target = None  # Another box that takes the words (the Code page), instead of the chat or the island
         self.pending = self.voice_turn = False
         self.turn_result = None
+        self.window_target = None
+        self.window_endpoint = None
+        self.window_turns = []
+        self.interrupt = None
 
     def sync(self):
         t = self.main.t
@@ -170,6 +173,8 @@ class Voice(QObject):
         self.cancel_draft()
         self.pending = self.voice_turn = False
         self.turn_result = None
+        self.interrupt = None
+        self.clear_window()
         self.set_state("off")
 
     def change_chat(self):
@@ -208,6 +213,9 @@ class Voice(QObject):
 
     def press(self, *, island=False, target=None):
         if self.main.worker is not None:
+            if self.voice_turn and target is None:
+                self.interrupt = island
+                self.main.stop_response()
             return
         self.pressed_at = monotonic()
         if target is not self.target:
@@ -229,12 +237,18 @@ class Voice(QObject):
         self.cancel_draft()
         self.original = self.preview = None
         self.pending = False
+        self.clear_window()
         self.restart_count = False
         self.say(self.main.t("voice_end"))
         self.write("arm")
 
     def handle_event(self, event, value):
-        if self.main.worker and event in ("wake", "begin", "partial", "final"):
+        if (self.main.worker or self.main.voice_window_worker) and event in (
+            "wake",
+            "begin",
+            "partial",
+            "final",
+        ):
             return
         if event == "final" and value and self.armed and routing.voice_command(value):
             self.end_talk()
@@ -301,13 +315,13 @@ class Voice(QObject):
                     auto
                     and not QApplication.activeModalWidget()
                     and self.main.worker is None
-                    and (self.main.profile.model or desktop_command(self.draft_text()) is not None)
+                    and (self.main.profile.model or self.main.model_free_prompt(self.draft_text()))
                 ):
                     if self.island_draft:
                         self.main.island.submit()
                     else:
                         self.main.send()
-                if self.main.worker is None:
+                if self.main.worker is None and not self.main.capturing:
                     self.after_phrase(bool(value))
         elif event == "calibration":
             text = self.calibration_text(value)
@@ -318,6 +332,10 @@ class Voice(QObject):
             if value in ("voice_overflow", "voice_long"):
                 self.cancel_draft()
             self.say(self.main.t(value))
+
+    def clear_window(self):
+        self.window_target = self.window_endpoint = None
+        self.window_turns.clear()
 
     def calibration_text(self, value):
         t = self.main.t
@@ -378,6 +396,12 @@ class Voice(QObject):
         return self.voice_turn and self.main.store.preference("voice_follow", "1") == "1"
 
     def finished(self):
+        if self.interrupt is not None:
+            island, self.interrupt = self.interrupt, None
+            self.turn_result = None
+            self.voice_turn = False
+            self.press(island=island)
+            return
         if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
             if self.process and self.armed:
                 spoken = self.speech(self.turn_result)

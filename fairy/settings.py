@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import companion, deck_model, displays, hotkey
+from . import companion, deck_model, displays, home_iot, hotkey
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -47,6 +47,7 @@ class Settings(QDialog):
         ("provider", "models", "settings_models"),
         ("web", "web", "web_settings"),
         ("desktop", "desktop", "nav_desktop"),
+        ("home", "home", "home_settings"),
         ("decks", "edit", "deck_settings"),
         ("companion", "chat", "companion_settings"),
         ("code", "edit", "code_settings"),
@@ -194,6 +195,31 @@ class Settings(QDialog):
             field.setPlaceholderText(t("key_hint") if credentials.read(key_profile) else t("key"))
             self.search_keys[name] = field
             form.addRow(name.title() + " API key", field)
+
+        # Home Assistant is opt-in and queries only the configured entity on request.
+        card, form = section("home")
+        help_text = label(t("home_help"), note=True)
+        help_text.setWordWrap(True)
+        form.addRow(help_text)
+        self.home_enabled = Toggle(t("home_enable"))
+        self.home_enabled.setChecked(store.preference("home_enabled", "0") == "1")
+        form.addRow(self.home_enabled)
+        self.home_endpoint = QLineEdit(store.preference("home_endpoint"))
+        self.home_endpoint.setPlaceholderText("http://homeassistant.local:8123")
+        form.addRow(t("home_endpoint"), self.home_endpoint)
+        self.home_token = QLineEdit()
+        self.home_token.setEchoMode(QLineEdit.EchoMode.Password)
+        self.home_token.setPlaceholderText(t("home_token_hint"))
+        form.addRow(t("home_token"), self.home_token)
+        self.home_entities = {}
+        for kind, placeholder in (
+            ("temperature", "sensor.office_temperature"),
+            ("light", "light.desk"),
+        ):
+            field = QLineEdit(store.preference(f"home_{kind}_entity"))
+            field.setPlaceholderText(placeholder)
+            self.home_entities[kind] = field
+            form.addRow(t(f"home_{kind}_entity"), field)
 
         # Windows control: two separate permissions.
         card, form = section("desktop")
@@ -649,6 +675,26 @@ class Settings(QDialog):
         try:
             profile = self.profile()
             searx = searx_endpoint(self.searx.text())
+            try:
+                home_endpoint = home_iot.endpoint(self.home_endpoint.text())
+                home_entities = {
+                    kind: home_iot.entity(kind, field.text())
+                    for kind, field in self.home_entities.items()
+                }
+            except ValueError as error:
+                self.status.setText(self.t(f"home_invalid_{error.args[0]}"))
+                return
+            home_token = self.home_token.text().strip()
+            if self.home_enabled.isChecked() and (
+                not home_endpoint
+                or not any(home_entities.values())
+                or not (home_token or self.credentials.read(home_iot.token_slot(home_endpoint)))
+            ):
+                self.status.setText(self.t("home_setup"))
+                return
+            if home_token and not home_endpoint:
+                self.status.setText(self.t("home_setup"))
+                return
             secret = self.secret.text().strip()
             saved = secret or self.credentials.read(profile)
             if profile.model or secret:
@@ -658,6 +704,8 @@ class Settings(QDialog):
             for name, field in self.search_keys.items():
                 if field.text().strip():
                     self.credentials.write(KEY_PROFILES[name], field.text().strip())
+            if home_token:
+                self.credentials.write(home_iot.token_slot(home_endpoint), home_token)
             for key, value in (
                 ("quality", self.quality.currentText()),
                 ("reply_sound", int(self.reply_sound.isChecked())),
@@ -674,6 +722,10 @@ class Settings(QDialog):
                 ("image_auto", int(self.image_auto.isChecked())),
                 ("show_sources", int(self.show_sources.isChecked())),
                 ("desktop_control", int(self.desktop_control.isChecked())),
+                ("home_enabled", int(self.home_enabled.isChecked())),
+                ("home_endpoint", home_endpoint),
+                ("home_temperature_entity", home_entities["temperature"]),
+                ("home_light_entity", home_entities["light"]),
                 ("desktop_launch", int(self.desktop_launch.isChecked())),
                 ("desktop_prompt", int(self.desktop_prompt.isChecked())),
                 ("desktop_hotkey", self.desktop_hotkey.currentData()),

@@ -50,13 +50,12 @@ from . import loader25d
 from .appearance import stylesheet
 from .attachments import chip_text
 from .core import FairyError
-from .desktop_control import command as desktop_command
 from .eye_motion import AnimatedEye
 from .icons import icon
 from .rich_text import show_markdown
 from .spring import Spring
 from .thai_text import plain, word_breaks
-from .widgets import append_sources, button, enable_source_links, label
+from .widgets import append_sources, button, enable_source_links
 
 COLLAPSED_WIDTH = 208
 EXPANDED_WIDTH = 384
@@ -103,10 +102,11 @@ SHINE_MS = 950
 DROWSY_AFTER = 180  # Seconds without the user touching the PC before the island gets sleepy
 STRETCH_SPEED = 1800  # Pointer speed (pixels a second) at which the island is stretched the most
 ANSWER_HEIGHT = 28  # One answer button of a question
-QUICK_ICON = 28  # The microphone, screen-control and web switches in the header
-HEADER_TEXT_CUT = (
-    50 + 6 + 4 * (QUICK_ICON + 4) + 14 + 7
-)  # Width the header text leaves for the switches
+QUICK_ICON = 28
+TOOL_GAP = 4
+TOOL_PADDING = 4
+HEADER_LEFT = 54
+HEADER_RIGHT = 12
 # Press compression in logical pixels, and the companion bubble that buds off the capsule.
 SQUISH_WIDTH = 14
 SQUISH_HEIGHT = 5
@@ -425,6 +425,7 @@ class FairyIsland(QWidget):
         self.task_clock = QElapsedTimer()
         self.task_tick = QTimer(self, interval=1000)
         self.task_tick.timeout.connect(self.show_model_line)
+        self.model_title = ""
         self.model_text = ""
         # What Fairy is doing right now, shown on the pill: a step line, progress and alerts.
         self.live = ""
@@ -488,22 +489,18 @@ class FairyIsland(QWidget):
         self.summary = button("", flat=True)
         self.summary.setObjectName("islandHeader")
         self.summary.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.summary.setFixedHeight(32)
         self.summary.clicked.connect(self.toggle)
         self.summary.setParent(self)
         self.summary.setMouseTracking(True)
         self.summary.installEventFilter(self)
-        self.model_name = label("", muted=True)
-        self.model_name.setObjectName("islandModel")
-        self.model_name.setTextFormat(Qt.TextFormat.PlainText)
-        self.model_name.setParent(self)
-        self.model_name.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.mic = button("")
         self.mic.setObjectName("islandMic")
         self.mic.setParent(self)
         self.mic.pressed.connect(lambda: self.main.voice.press(island=True))
         self.mic.released.connect(lambda: self.main.voice.release())
         self.mic_style = None
+        self.talk_icon = QIcon()
+        self.activity_in_mic = None
         self.bud_button = button("", flat=True)
         self.bud_button.setObjectName("islandBud")
         self.bud_button.setParent(self)
@@ -547,12 +544,18 @@ class FairyIsland(QWidget):
         row.addWidget(self.open_main)
         details.addLayout(row)
         self.quick_buttons = []
+        self.tool_strip = QWidget(self)
+        self.tool_strip.setObjectName("islandToolStrip")
+        self.tool_strip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        strip = QHBoxLayout(self.tool_strip)
+        strip.setContentsMargins(TOOL_PADDING, 3, TOOL_PADDING, 3)
+        strip.setSpacing(TOOL_GAP)
         for name, glyph, action in (
+            ("q_hand_pause", "pause", lambda: self.hand_control().toggle_pause()),
+            ("q_hand", "hand", lambda: self.main.toggle_hand_control()),
             ("q_mic", "listen", lambda: self.main.toggle_mic()),
             ("q_control", "desktop", lambda: self.main.toggle_desktop_control()),
             ("q_web", "web", lambda: self.main.toggle_web()),
-            ("q_hand", "hand", lambda: self.main.toggle_hand_control()),
-            ("q_hand_pause", "pause", lambda: self.hand_control().toggle_pause()),
         ):
             chip = button("", qbtn=True)
             chip.setCheckable(True)
@@ -560,8 +563,7 @@ class FairyIsland(QWidget):
             chip.setIconSize(QSize(16, 16))
             chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
             chip.glyph = glyph
-            chip.setParent(self)
-            chip.hide()
+            strip.addWidget(chip)
             chip.clicked.connect(lambda _=False, run=action: run())
             setattr(self, name, chip)
             self.quick_buttons.append(chip)
@@ -573,6 +575,7 @@ class FairyIsland(QWidget):
         self.q_models.clicked.connect(lambda: self.open_models())
         self.q_models.hide()
         self.quick_buttons.append(self.q_models)
+        self.tool_buttons = (self.q_hand_pause, self.q_hand, self.q_mic, self.q_control, self.q_web)
         self.file_bar = QWidget()
         self.file_bar.setObjectName("islandFileBar")
         QHBoxLayout(self.file_bar).setContentsMargins(0, 0, 0, 0)
@@ -619,6 +622,7 @@ class FairyIsland(QWidget):
             self.open_main,
             self.reply_copy,
             self.files_button,
+            self.tool_strip,
             *self.quick_buttons,
             self.reply.viewport(),
         ):
@@ -628,6 +632,19 @@ class FairyIsland(QWidget):
         self.watch = QTimer(self, interval=1200)
         self.watch.timeout.connect(self.check_fullscreen)
         self.tab_only()
+        order = (
+            self.summary,
+            self.q_models,
+            *self.tool_buttons,
+            self.mic,
+            self.entry,
+            self.files_button,
+            self.pause,
+            self.action,
+            self.open_main,
+        )
+        for before, after in zip(order, order[1:]):
+            QWidget.setTabOrder(before, after)
         self.configure()
         self.sync()
         self.eye.raise_()
@@ -755,16 +772,13 @@ class FairyIsland(QWidget):
             mode="music" if music else ("thinking" if self.state == "waiting" else "working"),
         )
         self.status_text = status
-        self.fit_summary()
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
-        model = (
+        self.model_title = (
             "Windows-MCP"
             if self.main.worker and self.main.worker.desktop
             else self.main.profile.model or t("unconfigured")
         )
-        self.model_name.setToolTip(model)
-        self.model_name.setAccessibleName(model)
         worker = self.main.worker
         if worker is not self.task_worker:
             # Time the real request owned by MainWindow, from the moment Fairy starts it.
@@ -779,12 +793,11 @@ class FairyIsland(QWidget):
         mic_style = (self.main.colors, mic_on, self.devicePixelRatioF())
         if mic_style != self.mic_style:
             self.mic_style = mic_style
-            self.mic.setIcon(
-                microphone_icon(
-                    self.main.colors.accent if mic_on else self.main.colors.text,
-                    self.devicePixelRatioF(),
-                )
+            self.talk_icon = microphone_icon(
+                self.main.colors.accent if mic_on else self.main.colors.text,
+                self.devicePixelRatioF(),
             )
+            self.activity_in_mic = None
         mic_state = t(
             "voice_output_only"
             if voice and voice.read_only
@@ -792,9 +805,10 @@ class FairyIsland(QWidget):
         )
         self.mic.setToolTip(t("voice_hold") + " · " + mic_state)
         self.mic.setAccessibleName(t("voice_talk") + " · " + mic_state)
-        self.mic.setEnabled(self.main.worker is None)
+        self.mic.setEnabled(self.main.worker is None or bool(voice and voice.voice_turn))
         idle = self.main.worker is None
         hands = self.hand_control()
+        hand_can_resume = hands.enabled and hands.island_can_resume()
         colors, dpr = self.main.colors, self.devicePixelRatioF()
         for chip, text, checked in (
             (self.q_mic, "island_q_mic", mic_on),
@@ -802,7 +816,11 @@ class FairyIsland(QWidget):
             (self.q_web, "island_q_web", self.pref("web_mode", "auto") != "offline"),
             (
                 self.q_hand,
-                "island_q_hand_stop" if hands.enabled else "island_q_hand",
+                "island_q_hand_resume"
+                if hand_can_resume
+                else "island_q_hand_stop"
+                if hands.enabled
+                else "island_q_hand",
                 hands.enabled,
             ),
             (
@@ -814,12 +832,14 @@ class FairyIsland(QWidget):
             chip.setToolTip(t(text))
             chip.setAccessibleName(t(text))
             chip.setChecked(checked)
-            chip.setIcon(icon(chip.glyph, colors.accent if checked else colors.muted, 16, dpr))
+            glyph, color = chip.glyph, colors.accent if checked else colors.text
+            if chip is self.q_hand_pause and hands.controller.paused:
+                glyph = "play"
+            chip.setIcon(icon(glyph, color, 16, dpr))
             chip.setEnabled(
                 idle or chip in (self.q_hand, self.q_hand_pause)
             )  # Stopping is never blocked
-        self.q_models.setToolTip(t("island_q_models"))
-        self.q_models.setAccessibleName(t("island_q_models"))
+        self.tool_strip.setAccessibleName(t("island_tools"))
         self.q_models.setEnabled(idle)
         if not self.copy_flash.isActive():
             self.reply_copy.setToolTip(t("island_copy"))
@@ -841,6 +861,8 @@ class FairyIsland(QWidget):
             self.bud_style = bud_style
             self.bud_button.setIcon(stop_icon(self.main.colors.danger, self.devicePixelRatioF()))
         action = "island_send" if self.main.profile.model else "connect"
+        if self.main.voice_window_worker is not None:
+            action = "stop"
         if busy:
             action = (
                 "desktop_stop"
@@ -856,6 +878,7 @@ class FairyIsland(QWidget):
         self.open_main.setToolTip(t("chat"))
         self.open_main.setAccessibleName(t("chat"))
         self.reply.setAccessibleName(t("island_latest_reply"))
+        self.place_header(round(self.pill.left()), round(self.pill.width()), self.phase)
         self.update()
 
     def paint_drop(self, p, shape):
@@ -1252,17 +1275,17 @@ class FairyIsland(QWidget):
 
     def fit_summary(self):
         """Shorten the status line to the room the pill has now (it changes when the pill opens or closes)."""
+        centered = self.summary.property("centered")
+        reserve = 100 if centered else 4
+        growth = int((self.wide.target - self.wide.value) * (1 - self.phase)) if centered else 0
         self.summary.setText(
-            self.summary.fontMetrics().elidedText(
+            self.summary.fontMetrics()
+            .elidedText(
                 getattr(self, "status_text", ""),
                 Qt.TextElideMode.ElideRight,
-                max(
-                    40,
-                    self.summary.width()
-                    + int((self.wide.target - self.wide.value) * (1 - self.phase))
-                    - (100 if self.summary.property("centered") else 84),
-                ),
+                max(0, self.summary.width() + growth - reserve),
             )
+            .replace("&", "&&")
         )
 
     # -- drowsy after a long quiet while --------------------------------------------------------------
@@ -1508,14 +1531,15 @@ class FairyIsland(QWidget):
         self.expand(False)
 
     def submit(self):
-        if self.main.worker is not None:
+        if self.main.worker is not None or self.main.voice_window_worker is not None:
             self.main.stop_response()
-        elif not self.main.profile.model and not desktop_command(self.entry.text()):
+        elif not self.main.profile.model and not self.main.model_free_prompt(self.entry.text()):
             self.open_chat()
             self.main.open_settings()
         elif self.entry.text().strip():
             if self.main.send(quick_prompt=self.entry.text().strip()):
-                self.entry.clear()
+                if self.main.voice_window_worker is None:
+                    self.entry.clear()
             elif self.main.status.text():
                 self.open_chat()
 
@@ -1523,22 +1547,27 @@ class FairyIsland(QWidget):
         self.expand(not self.expanded)
 
     def show_model_line(self):
-        text = self.model_name.toolTip()
+        text = self.model_title
         if self.main.worker is not None and self.task_clock.isValid():
             seconds = self.task_clock.elapsed() // 1000
             text = f"{text} · {self.main.t('island_elapsed', seconds=seconds)}"
             if self.main.worker.desktop and control.STOP_KEYS:
                 text += " · " + self.main.t("island_stop_key", keys=control.STOP_KEYS)
         self.model_text = text
+        name = f"{self.main.t('island_q_models')} · {self.model_text}"
+        self.q_models.setToolTip(name)
+        self.q_models.setAccessibleName(name)
         self.fit_model()
 
     def fit_model(self):
-        self.model_name.setText(
-            self.model_name.fontMetrics().elidedText(
-                self.model_text or self.model_name.toolTip(),
+        self.q_models.setText(
+            self.q_models.fontMetrics()
+            .elidedText(
+                self.model_text,
                 Qt.TextElideMode.ElideMiddle,
-                self.model_name.width(),
+                max(0, self.q_models.width() - 4),
             )
+            .replace("&", "&&")
         )
 
     def set_bud(self, shown):
@@ -1690,42 +1719,7 @@ class FairyIsland(QWidget):
         resized = self.width() != total or self.height() != height
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, total, height)
-        header_open = phase >= 0.78
-        # Open, the header button ends before the switches, so nothing of it runs under them.
-        hands_on = self.hand_control().enabled
-        self.summary.setGeometry(
-            left + 7,
-            3,
-            width - (HEADER_TEXT_CUT + (QUICK_ICON + 4 if hands_on else 0) if header_open else 14),
-            32,
-        )
-        centered = not header_open  # Collapsed, the text sits in the middle of the pill
-        if self.summary.property("centered") != centered:
-            self.summary.setProperty("centered", centered)
-            self.summary.style().unpolish(self.summary)
-            self.summary.style().polish(self.summary)
-            self.fit_summary()  # A line that fitted the open pill may not fit the closed one
-        stretching = self.drop.value > 0.35 and not header_open
-        self.summary.setVisible(not stretching)
-        if stretching:
-            self.activity_dots.hide()
-        self.model_name.setGeometry(left + 54, 31, width - 208, 20)
-        self.q_models.setGeometry(left + 54, 31, width - 208, 20)
-        self.fit_model()
-        self.model_name.setVisible(header_open)
-        self.q_models.setVisible(header_open and self.expanded)
-        self.mic.setGeometry(left + width - 50, 10, 34, 34)
-        self.mic.setVisible(header_open and self.expanded)
-        # The three switches sit left of the microphone, nearest the mic first: web, screen, mic.
-        for step, chip in enumerate(
-            (self.q_web, self.q_control, self.q_mic, self.q_hand, self.q_hand_pause)
-        ):
-            chip.move(left + width - 50 - 6 - (QUICK_ICON + 4) * (step + 1) + 4, 13)
-            chip.setVisible(
-                header_open and self.expanded and (hands_on or chip is not self.q_hand_pause)
-            )
-        dots_x = width - 50 - 6 - (QUICK_ICON + 4) * 4 - self.activity_dots.width() - 2
-        self.activity_dots.move(left + (dots_x if header_open else width - 52), 8)
+        self.place_header(left, width, phase)
         self.eye.move(left + 12, 4 + round(5 * phase))
         size = round(2 * r2)
         self.bud_button.setGeometry(
@@ -1759,6 +1753,50 @@ class FairyIsland(QWidget):
         self.setMask(region)
         if not resized:
             self.update()
+
+    def place_header(self, left, width, phase):
+        header_open = phase >= 0.78
+        hands_on = self.hand_control().enabled
+        count = len(self.tool_buttons) - int(not hands_on)
+        strip_width = count * QUICK_ICON + (count - 1) * TOOL_GAP + 2 * TOOL_PADDING
+        mic_left = left + width - HEADER_RIGHT - ActivityDots.WIDTH
+        strip_left = mic_left - 7 - strip_width
+        text_left = left + HEADER_LEFT
+        tools_open = header_open and self.expanded and strip_left - text_left >= 50
+
+        self.q_hand_pause.setVisible(hands_on)
+        self.tool_strip.setGeometry(strip_left, 11, strip_width, QUICK_ICON + 6)
+        self.tool_strip.setVisible(tools_open)
+        self.mic.setGeometry(mic_left, 10, ActivityDots.WIDTH, 36)
+        self.mic.setVisible(tools_open)
+
+        centered = not header_open
+        if self.summary.property("centered") != centered:
+            self.summary.setProperty("centered", centered)
+            self.summary.style().unpolish(self.summary)
+            self.summary.style().polish(self.summary)
+        if header_open:
+            edge = strip_left - 6 if tools_open else mic_left - 6
+            text_width = max(0, edge - text_left)
+            self.summary.setGeometry(text_left, 7, text_width, 22)
+            self.q_models.setGeometry(text_left, 30, text_width, 19)
+            self.fit_model()
+        else:
+            self.summary.setGeometry(left + 7, 3, width - 14, 32)
+        self.q_models.setVisible(header_open and self.expanded)
+        self.fit_summary()
+
+        stretching = self.drop.value > 0.35 and not header_open
+        self.summary.setVisible(not stretching)
+        if stretching:
+            self.activity_dots.hide()
+        use_mic_slot = tools_open and not self.activity_dots.isHidden()
+        if self.activity_in_mic != use_mic_slot:
+            self.activity_in_mic = use_mic_slot
+            self.mic.setIcon(QIcon() if use_mic_slot else self.talk_icon)
+        self.activity_dots.move(
+            mic_left if header_open else left + width - 52, 13 if header_open else 8
+        )
 
     def outline(self, inset=0.0):
         """The glass silhouette: capsule, stop bubble and the gooey neck between them."""
@@ -1854,6 +1892,11 @@ class FairyIsland(QWidget):
     def eventFilter(self, obj, event):
         if obj is self.summary:
             return self.handle_pointer(event)
+        if obj is self.tool_strip and event.type() in (
+            QEvent.Type.MouseButtonPress,
+            QEvent.Type.MouseButtonRelease,
+        ):
+            return True  # Padding inside the toolbar is inert, like the disabled tools.
         if event.type() == QEvent.Type.MouseMove:
             self.eye.look_at(event.globalPosition().toPoint())
         return super().eventFilter(obj, event)
@@ -1867,7 +1910,7 @@ class FairyIsland(QWidget):
                 if child in (
                     None,
                     self.summary,
-                    self.model_name,
+                    self.tool_strip,
                     self.activity_dots,
                     self.eye,
                     self.bud_button,
@@ -1936,7 +1979,8 @@ class FairyIsland(QWidget):
         ):
             self.collapse_timer.start()
             return
-        if self.isActiveWindow() and (self.entry.hasFocus() or self.reply.hasFocus()):
+        focus = QApplication.focusWidget()
+        if self.isActiveWindow() and focus is not None and self.isAncestorOf(focus):
             return
         cursor = QCursor.pos()
         if self.hit(cursor):

@@ -1,7 +1,10 @@
 import asyncio
 import base64
+import tempfile
 import unittest
 from contextlib import asynccontextmanager
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
 
 from PySide6.QtWidgets import QApplication
 
@@ -9,6 +12,7 @@ from fairy import agent
 from fairy.agent import Agent, parse_action, screen_state
 from fairy.core import Failure, FairyError
 from fairy.desktop_control import DesktopError
+from fairy.storage import Storage
 
 QApplication.instance() or QApplication([])  # Grid labels need Qt's font database
 
@@ -141,12 +145,278 @@ class AgentTests(unittest.TestCase):
         self.assertEqual(sum("Window in front:" in turn for turn in last_turn), 1)
         self.assertIn("ONE JSON", system)
 
+    def test_changed_page_is_ready_on_the_first_snapshot(self):
+        desktop = FakeDesktop()
+        runner = Agent("do it", FakeModel(), lambda _: None)
+        sleep = AsyncMock()
+        with patch.object(agent.asyncio, "sleep", sleep):
+            _, front, _, _ = asyncio.run(
+                runner.observe_ready(desktop, ("previous window", frozenset()), grace=30.0)
+            )
+        self.assertEqual(front, "Home - Google Chrome")
+        self.assertEqual(len(desktop.calls), 1)
+        sleep.assert_not_awaited()
+
+    def test_loading_title_and_thai_status_are_distinct_from_an_ordinary_button(self):
+        for front, role, name, expected in (
+            ("Loading… - Google Chrome", "button", "Search", True),
+            ("Home - Google Chrome", "แถบสถานะ", "กำลังโหลดข้อมูล…", True),
+            ("Home - Google Chrome", "button", "Loading", False),
+        ):
+            with self.subTest(front=front, role=role, name=name):
+                self.assertEqual(
+                    agent.page_loading(front, [agent.Element(100, 100, role, name)]), expected
+                )
+
+    def test_screen_verification_can_be_cancelled_during_the_wait(self):
+        desktop = FakeDesktop()
+        front, _, elements = screen_state(SNAPSHOT)
+
+        async def cancel_while_waiting():
+            verifying = asyncio.Event()
+
+            def notify(status):
+                if status == "desktop_verifying":
+                    verifying.set()
+
+            runner = Agent("do it", FakeModel(), notify)
+            task = asyncio.create_task(
+                runner.observe_ready(desktop, agent.page_state(front, elements), grace=30.0)
+            )
+            await asyncio.wait_for(verifying.wait(), timeout=1.0)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(cancel_while_waiting())
+        self.assertEqual(len(desktop.calls), 1)
+
+    def test_loading_page_is_hidden_from_the_model_until_it_is_ready(self):
+        class LoadingDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool != "Snapshot" or not self.actions():
+                    return result
+                if len(self.calls) == 3:
+                    return content(
+                        SNAPSHOT.replace('button "Search button"', 'text "กำลังโหลดข้อมูล…"')
+                    )
+                return content(
+                    SNAPSHOT.replace('button "Search button"', 'heading "Search results"')
+                )
+
+        model = FakeModel('{"do":"click","id":2}', '{"do":"done"}')
+        with patch.object(agent.asyncio, "sleep", AsyncMock()):
+            desktop, (key, _) = drive(model, LoadingDesktop())
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(len(desktop.actions()), 1)
+        self.assertEqual(len(model.seen), 2)
+        self.assertIn("Search results", model.seen[-1][0][-1])
+        self.assertNotIn("กำลังโหลด", model.seen[-1][0][-1])
+
+    def test_busy_marker_can_clear_without_changing_the_page(self):
+        class BusyDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if len(self.calls) == 1:
+                    return content(
+                        SNAPSHOT.replace('[value:"coffee"]', '[value:"coffee"] [busy: true]')
+                    )
+                return result
+
+        desktop = BusyDesktop()
+        runner = Agent("do it", FakeModel(), lambda _: None)
+        front, _, elements = screen_state(SNAPSHOT)
+        sleep = AsyncMock()
+        with patch.object(agent.asyncio, "sleep", sleep):
+            snapshot, _, _, _ = asyncio.run(
+                runner.observe_ready(desktop, agent.page_state(front, elements), grace=0.9)
+            )
+        self.assertEqual(snapshot, SNAPSHOT)
+        self.assertEqual(len(desktop.calls), 2)
+        sleep.assert_awaited_once()
+
+    def test_persistent_loading_stops_before_the_model_can_send_another_input(self):
+        class BusyDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot" and self.actions():
+                    return content(SNAPSHOT.replace('group "​"', 'group "​" [busy]'))
+                return result
+
+        model = FakeModel('{"do":"click","id":2}', '{"do":"click","id":2}')
+        desktop = BusyDesktop()
+        with patch.object(agent, "LOADING_TIMEOUT", 0), self.assertRaises(DesktopError) as error:
+            drive(model, desktop)
+        self.assertEqual(error.exception.reason, "desktop_agent_stuck")
+        self.assertIn("หน้าจอยังโหลดอยู่", error.exception.value)
+        self.assertEqual(len(desktop.actions()), 1)
+        self.assertEqual(len(model.seen), 1)
+
+    def test_stale_click_is_skipped_if_its_fresh_snapshot_shows_loading(self):
+        class BusyDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if len(self.calls) == 2 and tool == "Snapshot":
+                    return content(SNAPSHOT.replace('group "​"', 'status "Loading page…"'))
+                return result
+
+        model = FakeModel(
+            '{"do":"click","id":2}', '{"do":"done","evidence":"Home - Google Chrome"}'
+        )
+        with patch.object(agent, "CLICK_SNAPSHOT_AGE", 0):
+            desktop, (key, _) = drive(model, BusyDesktop())
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [])
+        self.assertTrue(any("current page is loading" in message for message in model.seen[-1][0]))
+
     def test_cannot_claim_success_before_doing_anything(self):
         model = FakeModel('{"do":"done","say":"finished"}', *['{"do":"stuck","say":"no idea"}'] * 3)
         with self.assertRaises(DesktopError) as err:
             drive(model)
         self.assertEqual(err.exception.reason, "desktop_agent_stuck")
         self.assertIn("no idea", err.exception.value)
+
+    def test_can_finish_on_the_initial_page_with_visible_evidence(self):
+        model = FakeModel('{"do":"done","evidence":"Home - Google Chrome","say":"already here"}')
+        desktop, (key, text) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertIn("already here", text)
+        self.assertEqual(desktop.actions(), [])
+
+    def test_already_selected_tab_is_skipped_when_addressed_by_pixels(self):
+        class Selected(FakeDesktop):
+            async def call(self, tool, **args):
+                if tool == "Snapshot":
+                    return content(
+                        SNAPSHOT.replace(
+                            'button "Search button"', 'tab item "Search button" [selected]'
+                        )
+                    )
+                return await super().call(tool, **args)
+
+        model = FakeModel(
+            '{"do":"click","x":1201,"y":116}', '{"do":"done","evidence":"Search button"}'
+        )
+        desktop, (key, _) = drive(model, Selected())
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [])
+
+    def test_duplicate_typing_on_the_same_page_is_skipped(self):
+        model = FakeModel(
+            '{"do":"type","id":1,"text":"Example"}',
+            '{"do":"type","id":1,"text":"Example"}',
+            '{"do":"done"}',
+        )
+        desktop, _ = drive(model)
+        self.assertEqual(desktop.actions(), [("Type", {"text": "Example", "loc": [900, 115]})])
+        self.assertTrue(
+            any("already received the same text" in message for message in model.seen[-1][0])
+        )
+
+    def test_observed_feedback_survives_restart_and_guides_the_next_task(self):
+        desktop = FakeDesktop()
+        observed = set()
+
+        @asynccontextmanager
+        async def connect():
+            yield desktop
+
+        goal = "ค้นหากาแฟ"
+        model = FakeModel('{"do":"click","id":2}', '{"do":"click","id":2}', '{"do":"done"}')
+        asyncio.run(Agent(goal, model, lambda _: None, connect=connect, outcome=observed.add).run())
+        self.assertEqual(observed, {("search", "unchanged"), ("search", "repeat_blocked")})
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "test.sqlite3"
+            store = Storage(path)
+            store.record_desktop_lessons([*observed, *observed, ("search", "private screen text")])
+            store.close()
+            reopened = Storage(path)
+            rows = reopened.desktop_lessons()
+            reopened.close()
+        self.assertEqual(sorted(rows), sorted([(*event, 1) for event in observed]))
+        next_model = FakeModel('{"do":"done","evidence":"Home - Google Chrome"}')
+        next_model.memory_context = "Saved task context from the local user."
+        asyncio.run(
+            Agent(goal, next_model, lambda _: None, connect=connect, previous_lessons=rows).run()
+        )
+        prompt = next_model.seen[0][0][0]
+        self.assertIn("Re-numbered controls", prompt)
+        self.assertIn("Saved task context", prompt)
+
+    def test_repeated_click_uses_page_and_actual_target_instead_of_id_number(self):
+        class ReorderedDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot" and self.actions():
+                    rows = SNAPSHOT.splitlines()
+                    first = next(i for i, row in enumerate(rows) if 'combo box "Search"' in row)
+                    rows[first], rows[first + 1] = (
+                        rows[first + 1].replace("(1200,115)", "(1202,116)"),
+                        rows[first],
+                    )
+                    return content("\n".join(rows))
+                return result
+
+        model = FakeModel(
+            '{"do":"click","id":2}',
+            '{"do":"click","id":1}',
+            '{"do":"click","x":1203,"y":116}',
+            '{"do":"done","evidence":"Home - Google Chrome","say":"done"}',
+        )
+        desktop, (_, text) = drive(model, ReorderedDesktop())
+        self.assertEqual(desktop.actions(), [("Click", {"loc": [1200, 115], "clicks": 1})])
+        self.assertIn("visible UI did not change", model.seen[1][0][-1])
+        self.assertTrue(any("already received a click" in msg for msg in model.seen[-1][0]))
+        self.assertEqual(text.count("คลิก"), 1)
+
+    def test_selected_tab_is_not_clicked_again_but_controls_on_new_pages_work(self):
+        class NavigatingDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot":
+                    tab = SNAPSHOT.replace('button "Search button"', 'tab item "Search button"')
+                    if self.actions():
+                        tab = tab.replace(
+                            'tab item "Search button"', 'tab item "Search button" [selected]'
+                        )
+                    return content(tab)
+                return result
+
+        model = FakeModel(
+            '{"do":"click","id":2}',
+            '{"do":"click","id":2}',
+            '{"do":"click","id":1}',
+            '{"do":"done","evidence":"Search","say":"done"}',
+        )
+        desktop, _ = drive(model, NavigatingDesktop())
+        self.assertEqual([args["loc"] for _, args in desktop.actions()], [[1200, 115], [900, 115]])
+        self.assertIn("visible UI changed", model.seen[1][0][-1])
+        self.assertTrue(any("already selected" in msg for msg in model.seen[-1][0]))
+
+    def test_a_slow_plan_uses_the_controls_latest_coordinates(self):
+        class SlowAgent(Agent):
+            async def ask(self, history):
+                self.observed_at -= agent.CLICK_SNAPSHOT_AGE + 1
+                return await super().ask(history)
+
+        class MovingDesktop(FakeDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot" and len(self.calls) > 1:
+                    return content(SNAPSHOT.replace("(1200,115)", "(1180,160)"))
+                return result
+
+        desktop = MovingDesktop()
+
+        @asynccontextmanager
+        async def connect():
+            yield desktop
+
+        model = FakeModel('{"do":"click","id":2}', '{"do":"done"}')
+        key, _ = asyncio.run(SlowAgent("do it", model, lambda _: None, connect=connect).run())
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(desktop.actions(), [("Click", {"loc": [1180, 160], "clicks": 1})])
 
     def test_risky_clicks_and_secret_fields_stop_for_the_user(self):
         for reply in (

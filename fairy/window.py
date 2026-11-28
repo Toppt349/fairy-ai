@@ -43,6 +43,7 @@ from PySide6.QtWidgets import (
     QGraphicsOpacityEffect,
     QGridLayout,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
@@ -63,8 +64,10 @@ from . import (
     deck_agent,
     deck_store,
     desktop_control,
+    home_iot,
     looking,
     nav_order,
+    project_tasks,
     routing,
     screen_ask,
     screen_translate,
@@ -102,7 +105,7 @@ from .core import FairyError, Message, Profile, Provider, chat_context
 from .credentials import Credentials
 from .deck_model import THEMES, pick_count
 from .deck_ui import DeckWorker
-from .desktop_control import Command, continues_control, model_capabilities
+from .desktop_control import Command, continues_control, model_capabilities, taught_phrase
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
@@ -124,6 +127,7 @@ from .settings import Settings
 from .spring import Spring
 from .storage import Storage
 from .strings import Strings
+from .teach_page import TeachPage
 from .usage import calls_usage
 from .usage_page import UsagePage
 from .voice_ui import Voice
@@ -192,6 +196,7 @@ class MainWindow(QWidget):
         self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
         self.turn_can_ask = True
         self.capturing = False  # A screen picture is being taken for a message about to be sent
+        self.voice_window_worker = None
         self.translation = None  # The translation drawn over the screen, while it is up
         self.code_workspace = None  # The project folder of the coding mode, with its undo record
         self.code_goal = ""  # The coding task Fairy asked a question about, until it is answered
@@ -422,7 +427,7 @@ class MainWindow(QWidget):
                 item = NavButton(
                     nav_order.ICONS[route],
                     selectable=route
-                    in ("home", "chat", "usage", "memory", "code", "bench", "vision"),
+                    in ("home", "chat", "usage", "memory", "code", "bench", "vision", "teach"),
                 )
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 item.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -495,6 +500,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.bench_page)
         self.vision_page = VisionPage(self)
         self.stack.addWidget(self.vision_page)
+        self.teach_page = TeachPage(self)
+        self.stack.addWidget(self.teach_page)
         self.composer = self.composer_card()
         # The message box sits in a row whose side margins match the reading column above it.
         self.composer_row = QWidget()
@@ -693,6 +700,7 @@ class MainWindow(QWidget):
         self.nav["code"].setChecked(index == 4)
         self.nav["bench"].setChecked(index == 5)
         self.nav["vision"].setChecked(index == 6)
+        self.nav["teach"].setChecked(index == 7)
         # What belongs to talking with Fairy is shown only on the pages where one talks with Fairy.
         talking = index in (0, 1)
         for part in (self.hint, self.history, self.search, self.conversations):
@@ -705,7 +713,7 @@ class MainWindow(QWidget):
         )
         self.nav_layout.invalidate()
         self.arrange_nav()  # The open page's entry shows even inside a folded group
-        talks = index not in (2, 3, 4, 5, 6)  # A statistics page has no use for the message box
+        talks = index not in (2, 3, 4, 5, 6, 7)  # A statistics page has no use for the message box
         self.composer.setVisible(talks)
         self.composer_row.setVisible(talks)
         if hasattr(self, "reading_room"):
@@ -829,7 +837,7 @@ class MainWindow(QWidget):
             return
         self.text_scale = factor
         self.setStyleSheet(scaled(stylesheet(self.colors), factor))
-        for page in (self.code_page, self.bench_page, self.vision_page):
+        for page in (self.code_page, self.bench_page, self.vision_page, self.teach_page):
             page.restyle()
 
     def showEvent(self, event):
@@ -1025,7 +1033,7 @@ class MainWindow(QWidget):
     def open_recent(self):
         rows = self.store.conversations()
         if rows and self.worker is None:
-            self.voice.change_chat()
+            self.clear_chat_followups()
             self.conversation = rows[0].id
             self.render_chat()
             self.refresh_history()
@@ -1067,6 +1075,10 @@ class MainWindow(QWidget):
             self.vision_page.refresh()
             self.switch_page(6)
             self.heading.setText(self.t("vision_heading"))
+        elif route == "teach":
+            self.teach_page.refresh()
+            self.switch_page(7)
+            self.heading.setText(self.t("nav_teach"))
         elif route == "bench":
             self.bench_page.refresh()
             self.switch_page(5)
@@ -1260,6 +1272,9 @@ class MainWindow(QWidget):
         image = screen_ask.grab()
         for window in hidden:
             window.setWindowOpacity(1.0)
+        return self.screen_item(image)
+
+    def screen_item(self, image):
         path = screen_ask.save(image) if image is not None else None
         try:
             item = replace(load(path), temp=True) if path else None
@@ -1281,7 +1296,14 @@ class MainWindow(QWidget):
             and not self.attachments
             and not self.ask_goal
             and (plan is None or plan.action in {"screen", "maybe"})
-            and looking.wants_screen(prompt)
+            and (
+                looking.wants_screen(prompt)
+                or (
+                    self.voice.pending
+                    and self.voice.window_target is not None
+                    and looking.wants_window_follow_up(prompt)
+                )
+            )
             and not remembered.command(prompt)
             and not tolerant.teach_command(prompt)
         )
@@ -1323,6 +1345,102 @@ class MainWindow(QWidget):
         else:
             self.status.setText(self.t("screen_failed"))
         self.send(quick_prompt=quick_prompt, looked=True)
+
+    def choose_voice_window(self, targets):
+        names = [f"{i}. {item.title}" for i, item in enumerate(targets, 1)]
+        dialog = QInputDialog(self)
+        dialog.setWindowTitle(self.t("voice_window_title"))
+        dialog.setLabelText(self.t("voice_window_choose"))
+        dialog.setComboBoxItems(names)
+        dialog.setOkButtonText(self.t("voice_window_pick"))
+        dialog.setCancelButtonText(self.t("cancel"))
+        try:
+            return targets[names.index(dialog.textValue())] if dialog.exec() else None
+        finally:
+            dialog.deleteLater()
+
+    def look_at_voice_window(self, prompt, quick_prompt):
+        voice = self.voice
+        target = voice.window_target
+        if target is None:
+            targets = screen_ask.window_targets()
+            if not targets:
+                return self.send(
+                    quick_prompt=quick_prompt, looked=True, local_text=self.t("voice_window_none")
+                )
+            target = self.choose_voice_window(targets)
+            if target is None:
+                return False
+        profile = self.profile
+        if self.store.preference("web_mode", "auto") == "offline" and not profile.local:
+            return self.send(
+                quick_prompt=quick_prompt, looked=True, local_text=self.t("web_local_only")
+            )
+        endpoint = profile.endpoint
+        if not profile.local and voice.window_endpoint != endpoint:
+            if not self.confirm(
+                self.t("voice_window_title"),
+                self.t("voice_window_share", window=target.title, host=urlsplit(endpoint).netloc),
+                self.t("allow"),
+            ):
+                return self.send(
+                    quick_prompt=quick_prompt, looked=True, local_text=self.t("voice_window_none")
+                )
+        if voice.window_endpoint != endpoint or voice.window_target != target:
+            voice.window_turns.clear()
+        voice.window_target, voice.window_endpoint = target, endpoint
+        self.capturing = True
+        self.status.setText(self.t("look_taking"))
+        conversation = self.conversation
+
+        worker = self.voice_window_worker = RequestWorker(screen_ask.capture_window(target), self)
+        worker.outcome.connect(
+            lambda state, image: self.finish_voice_window(
+                worker, state, image, target, endpoint, conversation, prompt, quick_prompt
+            )
+        )
+        worker.finished.connect(worker.deleteLater)
+        self.island.sync()
+        worker.start()
+        return True
+
+    def finish_voice_window(
+        self, worker, state, image, target, endpoint, conversation, prompt, quick_prompt
+    ):
+        if worker is not self.voice_window_worker:
+            return
+        self.voice_window_worker = None
+        self.capturing = False
+        self.island.sync()
+        if worker.cancelled and not self.closing and self.conversation == conversation:
+            self.status.setText(self.t("cancelled"))
+            self.voice.after_phrase(spoke=False)
+        current = self.prompt() if quick_prompt is None else self.island.entry.text().strip()
+        if (
+            self.closing
+            or worker.cancelled
+            or self.conversation != conversation
+            or self.voice.window_target != target
+            or self.profile.endpoint != endpoint
+            or self.attachments
+            or current != prompt.strip()
+        ):
+            return
+        item = self.screen_item(image) if state == "complete" else None
+        if item is None:
+            self.voice.clear_window()
+            sent = self.send(
+                quick_prompt=quick_prompt, looked=True, local_text=self.t("voice_window_failed")
+            )
+            if sent and quick_prompt is not None:
+                self.island.entry.clear()
+            return
+        self.attachments.append(item)
+        self.refresh_attachments()
+        if not self.send(quick_prompt=quick_prompt, looked=True, scoped_window=True):
+            self.remove_attachment(0)
+        elif quick_prompt is not None:
+            self.island.entry.clear()
 
     DECK_BLOCK = re.compile(r"```deck\s*\n\s*\{\s*\"id\"\s*:\s*\"([0-9A-Za-z-]+)\"", re.S)
 
@@ -1547,6 +1665,102 @@ class MainWindow(QWidget):
         self.store.set_preference("code_root", folder)
         return folder
 
+    def home_query(self, kind):
+        try:
+            enabled = self.store.preference("home_enabled", "0") == "1"
+            origin = home_iot.endpoint(self.store.preference("home_endpoint")) if enabled else ""
+            device = home_iot.entity(kind, self.store.preference(f"home_{kind}_entity"))
+            token = self.credentials.read(home_iot.token_slot(origin)) if origin and device else ""
+        except (FairyError, ValueError):
+            origin, device, token = "", "", ""
+        return home_iot.Query(
+            kind, origin, device, token, self.store.preference("web_mode") == "offline"
+        )
+
+    def model_free_prompt(self, prompt):
+        if not prompt.strip():
+            return False
+        aliases = self.taught_aliases()
+        command_prompt = taught_phrase(prompt, aliases) if not asking.decision(prompt) else prompt
+        return bool(
+            tolerant.teach_command(prompt)
+            or home_iot.request(command_prompt)
+            or self.project_request(command_prompt)
+            or routing.hand_command(command_prompt)
+            or command_prompt != prompt
+            and routing.camera_intent(command_prompt)
+            or desktop_command(
+                command_prompt, aliases=aliases if command_prompt == prompt else None
+            )
+        )
+
+    def taught_aliases(self):
+        return tolerant.aliases_by_phrase(
+            (heard, meant) for _, heard, meant, _ in self.store.aliases()
+        )
+
+    def project_request(self, prompt):
+        saved = self.store.preference("code_root")
+        previous = getattr(self, "last_project_check", None)
+        package = previous[2] if previous and previous[:2] == (self.conversation, saved) else ""
+        return project_tasks.request(prompt, previous=package)
+
+    def prepare_project_task(self, request, quick_prompt):
+        action, value = request
+        folder = (
+            self.choose_code_folder()
+            if action in {"check", "open_check"}
+            else self.store.preference("code_root")
+        )
+        if not folder:
+            return None, self.t("code_no_folder"), ()
+        try:
+            root = Path(folder).resolve(strict=True)
+        except (OSError, RuntimeError):
+            return None, self.t("code_no_folder"), ()
+        if not root.is_dir():
+            return None, self.t("code_no_folder"), ()
+        key = os.path.normcase(str(root))
+        if action == "note":
+            if len(value) > 8000:
+                return None, self.t("limit"), ()
+            self.store.set_project_note(key, value)
+            return None, self.t("project_note_saved" if value else "project_note_cleared"), ()
+        if action == "recall":
+            report, sources, checked, note = self.store.project_task(key)
+            lines = [self.t("project_recap_title", folder=root.name)]
+            if report:
+                lines.append(self.t("project_recap_check", date=checked) + "\n\n" + report)
+            lines.append(
+                self.t("project_recap_note", note=note) if note else self.t("project_no_note")
+            )
+            return None, "\n\n".join(lines), sources
+        opened = None
+        if action == "open_check":
+            can_open = (
+                self.store.preference("desktop_launch") == "1"
+                or self.store.preference("desktop_control") == "1"
+                or self.confirm(
+                    self.t("desktop_launch_title"),
+                    self.t("desktop_launch_allow", app=root.name),
+                    self.t("allow"),
+                )
+            )
+            if can_open:
+                opened = QDesktopServices.openUrl(QUrl.fromLocalFile(str(root)))
+        mode = self.store.preference("web_mode", "auto")
+        allow_web = mode != "offline" and self.store.preference("web_consent", "0") == "1"
+        if mode != "offline" and not allow_web:
+            if quick_prompt is not None:
+                self.island.open_chat()
+            allow_web = self.confirm(
+                self.t("project_web_title"),
+                self.t("project_web_body", package=value),
+                self.t("allow"),
+            )
+        budget = max(5, min(30, int(self.store.preference("web_budget", "16"))))
+        return (root, key, value, allow_web, budget, self.t, opened, folder), None, ()
+
     @staticmethod
     def code_data_dir():
         """Where the old copies of files changed in the coding mode are kept, for undo."""
@@ -1571,6 +1785,18 @@ class MainWindow(QWidget):
         return self.t("code_undone", path=path)
 
     def show_approval(self, kind, title, detail, warn):
+        if kind == "project":
+            worker = self.worker
+            if worker is None or worker.cancelled:
+                return
+            dialog = Approval(self, kind, title, detail, warn)
+            dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            dialog.finished.connect(
+                lambda result: worker.answer_approval(result == QDialog.DialogCode.Accepted)
+            )
+            worker.finished.connect(dialog.reject)
+            dialog.show()
+            return
         """The coding agent wants to change a file or run a command: show it and wait for the answer."""
         dialog = Approval(self, kind, title, detail, warn)
         allowed = dialog.exec() == QDialog.DialogCode.Accepted
@@ -1780,6 +2006,7 @@ class MainWindow(QWidget):
             ("usage", "nav_usage"),
             ("bench", "nav_bench"),
             ("vision", "nav_vision"),
+            ("teach", "nav_teach"),
             ("activity", "nav_activity"),
         ):
             self.nav[route].set_label(self.t(key))
@@ -1804,11 +2031,13 @@ class MainWindow(QWidget):
         self.nav["code"].setChecked(self.stack.currentIndex() == 4)
         self.nav["bench"].setChecked(self.stack.currentIndex() == 5)
         self.nav["vision"].setChecked(self.stack.currentIndex() == 6)
+        self.nav["teach"].setChecked(self.stack.currentIndex() == 7)
         self.usage_page.retranslate()
         self.memory_page.retranslate()
         self.code_page.restyle()
         self.bench_page.restyle()
         self.vision_page.restyle()
+        self.teach_page.restyle()
         self.code_page.retranslate()
         self.bench_page.retranslate()
         self.vision_page.retranslate()
@@ -1825,6 +2054,9 @@ class MainWindow(QWidget):
             self.heading.setText(self.t("nav_bench"))
         elif self.stack.currentIndex() == 6:
             self.heading.setText(self.t("vision_heading"))
+        elif self.stack.currentIndex() == 7:
+            self.teach_page.refresh()
+            self.heading.setText(self.t("nav_teach"))
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()
@@ -1858,7 +2090,7 @@ class MainWindow(QWidget):
         busy = self.worker is not None or self.deck_worker is not None
         for widget in (self.new, self.conversations, self.search, self.settings, self.model):
             widget.setEnabled(not busy)
-        self.talk.setEnabled(not busy)
+        self.talk.setEnabled(not busy or bool(self.worker and self.voice.voice_turn))
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
         self.stop.setVisible(busy)
@@ -1877,7 +2109,9 @@ class MainWindow(QWidget):
         self.stop.setText(self.t(stop))
         self.submit.setVisible(not busy)
         self.submit.setText(
-            self.t("send" if self.profile.model or desktop_command(self.prompt()) else "connect")
+            self.t(
+                "send" if self.profile.model or self.model_free_prompt(self.prompt()) else "connect"
+            )
         )
         self.submit.setEnabled(
             not busy and (not self.profile.model or bool(self.prompt()) or bool(self.attachments))
@@ -1903,10 +2137,17 @@ class MainWindow(QWidget):
         finally:
             self.conversations.blockSignals(blocked)
 
+    def clear_chat_followups(self) -> None:
+        self.voice.change_chat()
+        self.ask_goal = self.code_goal = self.deck_goal = ""
+        self.island.clear_question()
+
     def select_chat(self, item: QListWidgetItem | None, previous=None) -> None:
         if item is not None and self.worker is None:
-            self.voice.change_chat()
-            self.conversation = item.data(Qt.ItemDataRole.UserRole)
+            selected = item.data(Qt.ItemDataRole.UserRole)
+            if selected != self.conversation:
+                self.clear_chat_followups()
+                self.conversation = selected
             self.status.clear()
             self.render_chat()
             self.refresh_controls()
@@ -1914,7 +2155,7 @@ class MainWindow(QWidget):
     def new_chat(self) -> None:
         if self.worker is not None:
             return
-        self.voice.change_chat()
+        self.clear_chat_followups()
         self.conversation = None
         self.input.clear()
         self.status.clear()
@@ -2027,8 +2268,25 @@ class MainWindow(QWidget):
             content += ("\n\n" if content else "") + self.t(message.status)
         if assistant and message.status == "complete" and (found := asking.parse(content)):
             content = asking.as_text(found) if question is None else self.question_text(found)
-        text.display(content, markdown=assistant and message.status == "complete")
-        append_sources(text, self.visible_sources(message.sources), self.t)
+        text.display(
+            content,
+            markdown=assistant
+            and message.status
+            in {
+                "complete",
+                remembered.LOCAL_RECALL,
+                home_iot.LOCAL_STATUS,
+                project_tasks.LOCAL_STATUS,
+                screen_ask.LOCAL_STATUS,
+            },
+        )
+        append_sources(
+            text,
+            message.sources
+            if message.status == project_tasks.LOCAL_STATUS
+            else self.visible_sources(message.sources),
+            self.t,
+        )
         text.ask_bar = ask_bar = QWidget()
         ask_bar.setProperty("askBar", True)
         QHBoxLayout(ask_bar).setContentsMargins(0, 4, 0, 0)
@@ -2080,14 +2338,24 @@ class MainWindow(QWidget):
                 bar.setVisible(False)
         self.island.clear_question()
         plan = None
-        if self.code_goal:
+        if self.code_goal and not asking.decision(answer):
             task = f"{self.code_goal}\nUser's answer to your question: {answer}"
             self.send(quick_prompt=answer, code_task=task)
             return
-        if self.ask_goal and self.store.preference("desktop_control") == "1":
+        if (
+            self.ask_goal
+            and not asking.decision(answer)
+            and self.store.preference("desktop_control") == "1"
+        ):
             # The question came from a screen task: the answer carries on with that same task.
             plan = Command("agent", f"{self.ask_goal}\nUser's answer to your question: {answer}")
         self.send(quick_prompt=answer, forced_plan=plan)
+
+    def latest_question(self):
+        messages = self.store.messages(self.conversation, limit=1)
+        if messages and messages[-1].role == "assistant" and messages[-1].status == "complete":
+            return asking.parse(messages[-1].content)
+        return None
 
     def visible_sources(self, sources):
         """The sources to list under an answer: none unless the user asked to see them.
@@ -2235,16 +2503,64 @@ class MainWindow(QWidget):
         looked=False,
         local_text=None,
         code_task=None,
+        scoped_window=False,
     ):
         if self.worker is not None or self.capturing:
             return
         prompt = self.prompt() if quick_prompt is None else quick_prompt
-        # Words the user taught ("โครม" means "Google Chrome") apply to commands, not to the chat.
-        taught = [(heard, meant) for _, heard, meant, _ in self.store.aliases()]
-        plan = forced_plan or desktop_command(tolerant.apply_aliases(prompt, taught))
+        project = None
+        project_sources = ()
+        direct = (
+            local_text is None
+            and forced_plan is None
+            and code_task is None
+            and not self.attachments
+            and not looked
+        )
+        lesson = tolerant.teach_command(prompt) if direct else None
+        aliases = self.taught_aliases() if direct and not lesson else {}
+        command_prompt = taught_phrase(prompt, aliases) if not asking.decision(prompt) else prompt
+        home_kind = home_iot.request(command_prompt) if direct else None
+        home_query = self.home_query(home_kind) if home_kind else None
+        project_request = self.project_request(command_prompt) if direct and not home_kind else None
+        if home_query:
+            looked = True
+        if project_request:
+            try:
+                project, local_text, project_sources = self.prepare_project_task(
+                    project_request, quick_prompt
+                )
+            except FairyError as error:
+                self.say_error(error)
+                return
+            looked = True
+        tool_question = (
+            self.latest_question()
+            if direct and not (home_query or project_request) and (self.ask_goal or self.code_goal)
+            else None
+        )
+        choice = asking.decision(prompt) if tool_question else ""
+        confirmation = bool(tool_question and asking.is_confirmation(tool_question))
+        if choice == "no" and confirmation:
+            self.ask_goal = self.code_goal = ""
+            local_text, looked = self.t("followup_declined"), True
+        elif choice and tool_question.options and not confirmation:
+            self.status.setText(self.t("followup_choose"))
+            return False
+        plan = (
+            None
+            if project_request or home_query or lesson or choice == "no" and confirmation
+            else forced_plan
+            or desktop_command(
+                command_prompt, aliases=aliases if command_prompt == prompt else None
+            )
+        )
         if (
             plan is None
+            and local_text is None
             and forced_plan is None
+            and not project_request
+            and not home_query
             and continues_control(prompt)
             and self.last_turn_was_desktop()
         ):
@@ -2255,17 +2571,22 @@ class MainWindow(QWidget):
             forced_plan is None
             and local_text is None
             and code_task is None
+            and not project_request
+            and not home_query
+            and not lesson
             and not self.attachments
         ):
-            hand_action = routing.hand_command(prompt)
+            hand_action = routing.hand_command(command_prompt)
             if hand_action:
                 # Hand control and the mouse are Fairy's own business: answered here, never sent to a model.
                 plan, looked = None, True
                 local_text = self.run_hand_command(hand_action)
             else:
-                self.last_route = routing.route(prompt, self.routing_context(prompt, code_task))
+                self.last_route = routing.route(
+                    command_prompt, self.routing_context(command_prompt, code_task)
+                )
             camera_intent = (
-                routing.camera_intent(prompt, self.camera.state == "live")
+                routing.camera_intent(command_prompt, self.camera.state == "live")
                 if not hand_action and self.last_route.kind == "camera"
                 else None
             )
@@ -2301,6 +2622,7 @@ class MainWindow(QWidget):
             and code_task is None
             and not self.attachments
             and not self.ask_goal
+            and not lesson
         ):
             if self.deck_goal and not deck_agent.wants_deck(prompt) and len(prompt) <= 200:
                 prompt = f"{self.deck_goal} เรื่อง {prompt.strip()}"  # The answer to "what about?"
@@ -2315,13 +2637,20 @@ class MainWindow(QWidget):
             elif deck_agent.wants_revision(prompt) and (deck_id := self.last_deck_id()):
                 return self.start_revision(prompt, quick_prompt, deck_id)
         code = None
-        if code_task is None and forced_plan is None and not self.attachments:
+        if (
+            code_task is None
+            and forced_plan is None
+            and not self.attachments
+            and not project_request
+            and not home_query
+            and not lesson
+        ):
             if request := self.coding_request(prompt):
                 if request[0] == "undo":
                     local_text = self.undo_reply()
                 else:
                     code_task = request[1]
-            elif self.code_goal and len(prompt) <= 300:
+            elif self.code_goal and tool_question and len(prompt) <= 300:
                 # A typed answer to a coding question carries on with that task.
                 code_task = f"{self.code_goal}\nUser's answer to your question: {prompt.strip()}"
         if code_task is not None:
@@ -2339,17 +2668,26 @@ class MainWindow(QWidget):
         if not looked and code is None and (target := self.should_translate(prompt, forced_plan)):
             return self.start_translation(prompt, quick_prompt, target)
         if not looked and code is None and self.should_look(prompt, plan, forced_plan):
+            if self.voice.pending:
+                return self.look_at_voice_window(prompt, quick_prompt)
             return self.look_then_send(prompt, quick_prompt)
         if (
-            plan is None
+            (plan is None or plan.action == "maybe")
             and self.ask_goal
+            and tool_question
+            and not project_request
+            and not home_query
             and not self.attachments
             and len(prompt) <= 200
             and self.store.preference("desktop_control") == "1"
         ):
-            # A typed answer to a screen question: the model decides whether it continues the task.
+            exact = prompt.strip().casefold() in {
+                option.casefold() for option in tool_question.options
+            }
+            action = "agent" if exact or choice == "yes" and confirmation else "maybe"
             plan = Command(
-                "maybe", f"{self.ask_goal}\nUser's answer to your question: {prompt.strip()}"
+                action,
+                f"{self.ask_goal}\nUser's answer to your question: {prompt.strip()}\nQuestion: {tool_question.text}",
             )
         self.ask_goal = ""
         last_reply = next(
@@ -2363,8 +2701,27 @@ class MainWindow(QWidget):
         self.turn_can_ask = not asking.answered(last_reply)
         # "จำไว้ว่า …", "ลืมเรื่อง …" and teaching a word are answered here, with no model involved.
         local = local_text
-        if local is None and plan is None and not self.attachments:
-            if lesson := tolerant.teach_command(prompt):
+        private_recall = False
+        if (
+            local is None
+            and not project_request
+            and not home_query
+            and (plan is None or plan.action == "maybe")
+            and not self.attachments
+        ):
+            topic = remembered.recall_request(prompt)
+            if topic is not None:
+                local = self.recall_reply(topic)
+                private_recall = True
+                plan = None
+        if (
+            local is None
+            and plan is None
+            and not self.attachments
+            and not project_request
+            and not home_query
+        ):
+            if lesson:
                 local = self.teach_reply(*lesson)
             elif found := remembered.command(prompt):
                 local = self.memory_reply(*found)
@@ -2391,7 +2748,13 @@ class MainWindow(QWidget):
             # allowed; otherwise this is just a chat message.
             if self.store.preference("desktop_control") != "1":
                 plan = None
-        if (plan is None or plan.action == "maybe") and not self.profile.model and local is None:
+        if (
+            (plan is None or plan.action == "maybe")
+            and not self.profile.model
+            and local is None
+            and project is None
+            and home_query is None
+        ):
             self.open_settings()
             return
         if not prompt:
@@ -2423,7 +2786,7 @@ class MainWindow(QWidget):
                     self.code_consents.add(key)
                 api = ChatProvider(profile, self.credentials.read(profile))
                 context, research = [], None
-            elif local is not None:
+            elif local is not None or project_request or home_query:
                 profile, api, context, research = None, None, [], None
             elif plan is not None and plan.action != "maybe":
                 if plan.action == "unsupported":
@@ -2472,14 +2835,19 @@ class MainWindow(QWidget):
                         self.status.setText(self.t("web_local_only"))
                         return
                     api = ChatProvider(
-                        profile, self.credentials.read(profile), persona=self.persona
+                        profile,
+                        self.credentials.read(profile),
+                        persona=self.persona,
+                        memory_context=self.memory_context(plan.target, profile),
                     )
             else:
-                prepared = self.prepare_chat(prompt, mode, quick_prompt)
+                prepared = self.prepare_chat(
+                    prompt, mode, quick_prompt, scoped_window=scoped_window
+                )
                 if prepared is None:
                     return
                 profile, api, context, research = prepared
-                only_screen = profile.endpoint in self.screen_consents and all(
+                only_screen = (scoped_window or profile.endpoint in self.screen_consents) and all(
                     item.temp for item in self.attachments
                 )  # Its owner already agreed to send the screen
                 pictures_only = bool(self.attachments) and all(
@@ -2502,10 +2870,37 @@ class MainWindow(QWidget):
                         self.t("allow"),
                     ):
                         return
+            allow_saved_history = profile is None or self.may_share_memories(profile)
             recent = tuple(
-                (m.role, m.content) for m in self.store.messages(self.conversation, limit=6)
+                (m.role, m.content)
+                for m in self.store.messages(self.conversation, limit=6)
+                if m.status
+                not in {home_iot.LOCAL_STATUS, project_tasks.LOCAL_STATUS, screen_ask.LOCAL_STATUS}
+                and (allow_saved_history or m.status != remembered.LOCAL_RECALL)
             )
-            self.conversation, self.response_id = self.store.begin_turn(self.conversation, prompt)
+            previous_lessons = None
+            if (
+                profile is not None
+                and profile.local
+                and self.store.preference("memory_on", "1") == "1"
+                and self.store.preference("memory_auto", "1") == "1"
+                and (
+                    (plan is not None and plan.action in {"agent", "maybe"})
+                    or self.control_marker_allowed(profile, mode)
+                )
+            ):
+                previous_lessons = self.store.desktop_lessons()
+            self.conversation, self.response_id = self.store.begin_turn(
+                self.conversation,
+                prompt,
+                user_status=project_tasks.LOCAL_STATUS
+                if project_request
+                else screen_ask.LOCAL_STATUS
+                if scoped_window
+                else home_iot.LOCAL_STATUS
+                if home_query
+                else "complete",
+            )
             if attached:
                 self.attachments.clear()
                 self.refresh_attachments()
@@ -2514,7 +2909,10 @@ class MainWindow(QWidget):
             return
         if profile is not None and not profile.local:
             self.cloud_consents.add((self.conversation, profile.endpoint))
+        self.code_goal = ""
         self.voice.submitted(quick_prompt is None)
+        if not project_request:
+            self.last_project_check = None
         self.parts.clear()
         self.streamed = ""
         self.turn_prompt = prompt
@@ -2532,7 +2930,14 @@ class MainWindow(QWidget):
             if documents or images
             else None,
             local_reply=local,
+            home_query=(home_query, self.t) if home_query else None,
             recent=recent,
+            desktop_learning=previous_lessons,
+            private_recall=private_recall,
+            project=project,
+            project_sources=project_sources,
+            local_project=bool(project_request),
+            scoped_window=scoped_window,
             can_ask=self.turn_can_ask,
             code=(*code, self.t) if code else None,
             control_marker=(
@@ -2578,18 +2983,42 @@ class MainWindow(QWidget):
         self.worker.start()
         return True
 
+    def may_share_memories(self, profile) -> bool:
+        return profile.local or self.store.preference("memory_cloud", "0") == "1"
+
     def memory_context(self, prompt, profile) -> str:
         """What the user asked Fairy to remember, for the model's instructions; may be empty."""
         if self.store.preference("memory_on", "1") != "1":
             return ""
-        if not profile.local and self.store.preference("memory_cloud", "0") != "1":
+        if not self.may_share_memories(profile):
             return ""
+        if self.conversation and remembered.FOLLOW_UP.match(prompt.strip()):
+            recent = self.store.messages(self.conversation, limit=6)
+            last_topic = next(
+                (
+                    m.content[:300]
+                    for m in reversed(recent)
+                    if m.role == "user" and not remembered.FOLLOW_UP.match(m.content.strip())
+                ),
+                "",
+            )
+            if last_topic:
+                prompt = f"{prompt}\n{last_topic}"
         budget = remembered.LOCAL_BUDGET if profile.local else remembered.ONLINE_BUDGET
         items = self.store.memory_items()
         picked = remembered.recall(items, prompt, budget)
         if len(picked) < len(items):  # Only when it had to choose does "used" mean something
             self.store.touch_memories([m.id for m in picked])
         return remembered.block([m.text for m in picked])
+
+    def recall_reply(self, topic: str) -> str:
+        if self.store.preference("memory_on", "1") != "1":
+            return self.t("memory_off")
+        picked = remembered.lookup(self.store.memory_items(), topic)
+        if not picked:
+            return self.t("memory_recall_none")
+        self.store.touch_memories([item.id for item in picked])
+        return self.t("memory_recall_found", lines="\n".join(f"- {item.text}" for item in picked))
 
     def learn_from_turn(self, reply: str) -> None:
         """After a reply, let the model pick what is worth remembering about the user (with a notice)."""
@@ -2598,7 +3027,10 @@ class MainWindow(QWidget):
             worker is None
             or self.learning is not None
             or worker.local_reply is not None
+            or worker.home_query
             or worker.code
+            or worker.project
+            or worker.scoped_window
             or worker.desktop
             or worker.research_failed
             or not self.profile.model
@@ -2748,11 +3180,14 @@ class MainWindow(QWidget):
             and (profile.local or profile.endpoint in self.screen_consents)
         )
 
-    def prepare_chat(self, prompt, mode, quick_prompt):
+    def prepare_chat(self, prompt, mode, quick_prompt, *, scoped_window=False):
         profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
         if mode == "offline" and not profile.local:
             self.status.setText(self.t("web_local_only"))
             return
+        memory_context = self.memory_context(prompt, profile)
+        if profile.local and (words := tolerant.glossary_hint(prompt, self.taught_aliases())):
+            memory_context = "\n\n".join(text for text in (memory_context, words) if text)
         api = ChatProvider(
             profile,
             self.credentials.read(profile),
@@ -2765,7 +3200,7 @@ class MainWindow(QWidget):
             + "\n\n"
             + clock_note()
             + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else ""),  # Only when it could help
-            memory_context=self.memory_context(prompt, profile),
+            memory_context=memory_context,
         )
         if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
             if quick_prompt is not None:
@@ -2806,13 +3241,38 @@ class MainWindow(QWidget):
             research = (self.research, mode, decision, budget, self.t("web_no_evidence"))
         ordinary_turns = []
         desktop_turn = False
-        for message in self.store.messages(self.conversation, limit=30):
+        allow_saved_history = self.may_share_memories(profile)
+        saved_turns = self.store.messages(self.conversation, limit=30)
+        for message in saved_turns:
+            if message.status in {
+                home_iot.LOCAL_STATUS,
+                project_tasks.LOCAL_STATUS,
+                screen_ask.LOCAL_STATUS,
+            }:
+                continue
             if message.role == "user":
                 earlier = desktop_command(message.content)
                 desktop_turn = earlier is not None and earlier.action != "maybe"
             if not desktop_turn:
-                ordinary_turns.append(message)
-        context = chat_context(ordinary_turns, prompt)
+                if message.status != remembered.LOCAL_RECALL:
+                    ordinary_turns.append(message)
+                elif allow_saved_history:
+                    ordinary_turns.append(replace(message, status="complete"))
+        if scoped_window:
+            ordinary_turns.extend(self.voice.window_turns)
+        hint = ""
+        if (
+            ordinary_turns
+            and ordinary_turns[-1].role == "assistant"
+            and ordinary_turns[-1].status == "complete"
+            and (
+                scoped_window
+                or saved_turns
+                and ordinary_turns[-1].content == saved_turns[-1].content
+            )
+        ):
+            hint = asking.follow_up_hint(ordinary_turns[-1].content, prompt)
+        context = chat_context(ordinary_turns, prompt + hint)
         if hint := drawing_hint(prompt):  # For the model only; the chat keeps what the user typed
             context[-1] = replace(context[-1], content=context[-1].content + hint)
         return profile, api, context, research
@@ -2889,7 +3349,33 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(result) if state == "error" else self.t(status))
         reveal_label(self.status, self.motion_enabled)
         try:
-            self.store.finish_turn(self.response_id, content, state, sources=sources)
+            saved_state = (
+                remembered.LOCAL_RECALL
+                if state == "complete" and self.worker.private_recall
+                else state
+            )
+            if state == "complete" and self.worker.local_project:
+                saved_state = project_tasks.LOCAL_STATUS
+            if state == "complete" and self.worker.scoped_window:
+                saved_state = screen_ask.LOCAL_STATUS
+            if state == "complete" and self.worker.home_query:
+                saved_state = home_iot.LOCAL_STATUS
+            record = (
+                self.worker.project_record
+                if state == "complete" and not self.worker.cancelled
+                else None
+            )
+            self.store.finish_turn(
+                self.response_id, content, saved_state, sources=sources, project_record=record
+            )
+            if record:
+                self.status.setText(self.t("project_saved"))
+            if state == "complete" and not self.worker.cancelled and self.worker.project:
+                self.last_project_check = (
+                    self.conversation,
+                    self.worker.project[7],
+                    self.worker.project[2],
+                )
             calls = list(getattr(self.worker.provider, "calls", ()))
             self.store.record_usage(calls, self.response_id)
             if self.stack.currentIndex() == 2:
@@ -2897,6 +3383,11 @@ class MainWindow(QWidget):
         except FairyError as error:
             self.say_error(error)
             calls = []
+        if state == "complete" and self.worker.desktop_outcomes:
+            try:
+                self.store.record_desktop_lessons(self.worker.desktop_outcomes)
+            except FairyError:
+                pass  # Optional feedback cannot invalidate an already completed task.
         if self.active_message is not None:
             self.show_usage_line(self.active_message, calls_usage(calls))
             if state != "complete":
@@ -2913,7 +3404,11 @@ class MainWindow(QWidget):
                     self.ask_goal = self.worker.desktop[0].target
                 if self.worker.code:
                     self.code_goal = self.worker.code[1]
-            append_sources(self.active_message, self.visible_sources(sources), self.t)
+            append_sources(
+                self.active_message,
+                sources if self.worker.local_project else self.visible_sources(sources),
+                self.t,
+            )
             if self.worker.desktop_image:
                 self.show_desktop_image(self.active_message, self.worker.desktop_image)
             self.last_reply = self.active_message
@@ -2922,11 +3417,16 @@ class MainWindow(QWidget):
         self.island.finish_reply(
             state,
             tail="".join(self.parts),
-            sources=self.visible_sources(sources),
+            sources=sources if self.worker.local_project else self.visible_sources(sources),
             question=question,
         )
         self.island.set_state(state)
         self.voice.turn_result = content if state == "complete" else None
+        if state == "complete" and self.worker.scoped_window and self.voice.window_target:
+            self.voice.window_turns.extend(
+                (Message("user", self.turn_prompt), Message("assistant", content))
+            )
+            self.voice.window_turns[:] = self.voice.window_turns[-4:]
         reading_aloud = self.voice.voice_turn and self.store.preference("voice_tts") == "1"
         if (
             self.reply_sound
@@ -3007,20 +3507,26 @@ class MainWindow(QWidget):
         self.island.sync()
 
     def stop_response(self) -> None:
+        if self.voice_window_worker is not None:
+            self.voice_window_worker.cancel()
         if self.deck_worker is not None:
             self.deck_worker.cancel()
         if self.worker is not None:
             self.worker.cancel()
 
     def toggle_hand_control(self) -> None:
-        """Quick action on the island: switch hand control on (paused), or stop it at once."""
+        """Arm, explicitly start when palm resume is off, or stop running hand control."""
         hands = self.camera.hands
-        if hands.enabled:
+        if hands.island_can_resume():
+            hands.resume()
+            if not hands.controller.paused:
+                self.island.clear_notice()
+        elif hands.enabled:
             hands.emergency_stop()
         elif self.camera.state != "live" and self.camera.open_and_wait("Fairy Island") != "live":
             self.island.say_notice("เปิดกล้องไม่ได้")
-        else:
-            hands.enable("Fairy Island")
+        elif hands.enable("Fairy Island") and hands.island_can_resume():
+            self.island.say_notice(self.t("island_hand_manual_start"))
 
     def run_hand_command(self, action: str) -> str:
         """A spoken or typed hand-control command. Returns what to tell the user."""
@@ -3033,7 +3539,12 @@ class MainWindow(QWidget):
             if not hands.enable("คำสั่งเสียง"):
                 return "ยังเปิดโหมดควบคุมด้วยมือไม่ได้ (ดูข้อความในหน้ากล้อง)"
             return (
-                "เปิดโหมดควบคุมด้วยมือแล้ว เริ่มแบบหยุดชั่วคราว แบมือค้างไว้เพื่อเริ่มใช้เมาส์จริง "
+                "เปิดโหมดควบคุมด้วยมือแล้ว เริ่มแบบหยุดชั่วคราว "
+                + (
+                    "กดรูปมือบน Island หรือกดเริ่มต่อในหน้ากล้อง "
+                    if hands.island_can_resume()
+                    else "แบมือค้างไว้หรือกดเริ่มต่อในหน้ากล้อง "
+                )
                 + ("(โหมดซ้อม เมาส์จริงยังไม่ขยับ)" if hands.dry_run else "")
             ).strip()
         if action in ("off", "stop_screen"):
@@ -3068,6 +3579,10 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        if self.voice_window_worker is not None:
+            worker, self.voice_window_worker = self.voice_window_worker, None
+            worker.cancel()
+            worker.wait(1500)
         self.camera.shutdown()  # The camera is given back before anything else
         self.hand_hud.close_hud()
         if self.deck_worker is not None:

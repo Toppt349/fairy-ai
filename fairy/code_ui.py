@@ -37,17 +37,19 @@ class Approval(QDialog):
         super().__init__(main)
         t = main.t
         self.colors = main.colors
-        self.setWindowTitle(t("code_approve_edit" if kind == "edit" else "code_approve_command"))
+        heading = (
+            title
+            if kind == "project"
+            else t("code_approve_edit" if kind == "edit" else "code_approve_command")
+        )
+        self.setWindowTitle(heading)
         self.setMinimumWidth(640)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 16)
         layout.setSpacing(10)
-        layout.addWidget(
-            label(
-                t("code_approve_edit" if kind == "edit" else "code_approve_command"), cardTitle=True
-            )
-        )
-        layout.addWidget(label(title if kind == "edit" else t("code_command_in"), strong=True))
+        layout.addWidget(label(heading, cardTitle=True))
+        if kind != "project":
+            layout.addWidget(label(title if kind == "edit" else t("code_command_in"), strong=True))
         if warn:
             note = label(t("code_command_warn"), note=True)
             note.setStyleSheet(f"color: {main.colors.danger};")
@@ -55,10 +57,17 @@ class Approval(QDialog):
             layout.addWidget(note)
         view = QPlainTextEdit()
         view.setReadOnly(True)
-        view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-        font = QFont("Consolas")
-        font.setPixelSize(13)
-        view.setFont(font)
+        view.setAccessibleName(heading)
+        if kind == "project":
+            view.setStyleSheet(
+                f"QPlainTextEdit {{ background: {self.colors.surface}; color: {self.colors.text}; "
+                f"border: 1px solid {self.colors.line}; border-radius: 11px; padding: 8px; }}"
+            )
+        else:
+            view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+            font = QFont("Consolas")
+            font.setPixelSize(13)
+            view.setFont(font)
         view.setPlainText(detail)
         view.setMinimumHeight(240 if kind == "edit" else 70)
         self.colorizer = DiffColors(view.document()) if kind == "edit" else None
@@ -75,7 +84,7 @@ class Approval(QDialog):
         row.addWidget(self.deny)
         row.addWidget(self.allow)
         layout.addLayout(row)
-        self.resize(760, 440 if kind == "edit" else 220)
+        self.resize(760, {"edit": 440, "project": 340}.get(kind, 220))
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
     def showEvent(self, event):

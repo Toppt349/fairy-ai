@@ -353,6 +353,15 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(set(result.latency), {"hands"})
         self.assertEqual((result.width, result.height), (64, 48))
 
+    def test_hand_control_receives_world_geometry_and_keeps_image_coordinates(self):
+        points = hand(("index",))
+        world_points = tuple((x / 4, y / 4, i / 1000) for i, (x, y) in enumerate(points))
+        raw = RawHand("Right", 0.9, points, world_points=world_points)
+        analyzer = Analyzer(Factory(hands=FakeTracker([[raw]])), self.clock)
+        result = analyzer.process(BLANK, Settings(frozenset({"hands"}), "control"))
+        self.assertEqual(result.hands[0].world_points, world_points)
+        self.assertEqual(result.hands[0].points, points)
+
     def test_times_given_to_the_models_always_rise_even_if_the_clock_stands_still(self):
         hands = FakeTracker([[]])
         analyzer = Analyzer(Factory(hands=hands), self.clock)

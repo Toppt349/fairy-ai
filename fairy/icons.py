@@ -207,6 +207,11 @@ def _path(name):
     elif name == "pause":
         f.addRoundedRect(QRectF(6, 5.5, 2.8, 9), 1, 1)
         f.addRoundedRect(QRectF(11.2, 5.5, 2.8, 9), 1, 1)
+    elif name == "play":
+        f.moveTo(7, 5)
+        f.lineTo(15, 10)
+        f.lineTo(7, 15)
+        f.closeSubpath()
     elif name == "copy":
         s.addRoundedRect(QRectF(7, 7, 9, 9.5), 2, 2)
         s.moveTo(13, 4.6)

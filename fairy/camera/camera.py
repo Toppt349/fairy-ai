@@ -188,7 +188,7 @@ class CameraWorker(QThread):
         self.index, self.width, self.height, self.fps = index, width, height, fps
         self.mirror, self.factory, self.preview_fps = mirror, factory, preview_fps
         self.stop_flag = threading.Event()
-        self.lock = threading.Lock()
+        self.lock = threading.Condition()
         self.newest = None  # (frame, time) of the latest frame: one slot, always replaced
         self.preview_free = (
             True  # The window takes one preview at a time; more are dropped, not queued
@@ -211,13 +211,21 @@ class CameraWorker(QThread):
                 return None
             return frame.copy(), age
 
-    def latest_stamped(self, max_age: float = 1.0):
+    def latest_stamped(self, max_age: float = 1.0, *, after=None, wait: float = 0.0):
         """(frame copy, time stamp) of the newest picture, or None when there is none or it is too old."""
         with self.lock:
+            if wait:
+                self.lock.wait_for(
+                    lambda: (
+                        self.stop_flag.is_set()
+                        or (self.newest is not None and self.newest[1] != after)
+                    ),
+                    timeout=wait,
+                )
             if self.newest is None:
                 return None
             frame, stamp = self.newest
-            if time.monotonic() - stamp > max_age:
+            if stamp == after or self.stop_flag.is_set() or time.monotonic() - stamp > max_age:
                 return None
             return frame.copy(), stamp
 
@@ -241,6 +249,8 @@ class CameraWorker(QThread):
 
     def stop(self, wait_ms: int = 3000) -> None:
         self.stop_flag.set()
+        with self.lock:
+            self.lock.notify_all()
         if self.isRunning():
             self.wait(wait_ms)
 
@@ -279,6 +289,7 @@ class CameraWorker(QThread):
                 now = time.monotonic()
                 with self.lock:
                     self.newest = (image, now)
+                    self.lock.notify_all()
                     self.recent.append(now)
                     if len(self.recent) > 60:
                         del self.recent[:-60]

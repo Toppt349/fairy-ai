@@ -461,6 +461,26 @@ class DisconnectTests(ServiceCase):
 
 
 class FrameTests(ServiceCase):
+    def test_wait_for_newest_stamped_frame_ignores_the_previous_one(self):
+        worker = CameraWorker(0, 640, 480, 15)
+        frame = np.zeros((2, 2, 3), dtype=np.uint8)
+        stamp = time.monotonic()
+        with worker.lock:
+            worker.newest = (frame, stamp)
+        self.assertIsNone(worker.latest_stamped(after=stamp, wait=0.001))
+        seen = []
+        reader = threading.Thread(
+            target=lambda: seen.append(worker.latest_stamped(after=stamp, wait=0.5))
+        )
+        reader.start()
+        with worker.lock:
+            fresh = time.monotonic()
+            worker.newest = (frame, fresh)
+            worker.lock.notify_all()
+        reader.join(timeout=1.0)
+        self.assertFalse(reader.is_alive())
+        self.assertEqual(seen[0][1], fresh)
+
     def test_a_slow_window_drops_frames_instead_of_queueing_them(self):
         previews = []
 

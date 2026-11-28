@@ -19,6 +19,18 @@ MAX_OPTION = 60
 MAX_OPTIONS = 5
 MARK = re.compile(r"^\s*ASK\s*[:：]\s*(?P<rest>.*)$", re.I)
 OPTION = re.compile(r"^\s*(?:[-•*·]|\d{1,2}[.)])\s+(?P<text>\S.*?)\s*$")
+YES = re.compile(
+    r"(?:เออ[ ,]*)?(?:ใช่(?:เลย|ครับ|ค่ะ|คะ)?|ได้(?:เลย|ครับ|ค่ะ|คะ)?|ตกลง|ทำเลย|ทำต่อ(?:เลย)?|โอเค(?:ครับ|ค่ะ)?|yes|yeah|yep|sure|ok(?:ay)?|go ahead)",
+    re.I,
+)
+NO = re.compile(
+    r"(?:ไม่(?:ใช่|เอา|ต้อง|ทำ|ครับ|ค่ะ|คะ)?|ยังไม่ต้อง|ไม่ต้องทำ(?:แล้ว)?|ยกเลิก|no|nope|cancel|don't)", re.I
+)
+CONFIRMATION = re.compile(
+    r"(?:ใช่(?:ไหม|มั้ย|หรือเปล่า)|(?:ให้|ต้องการ|อยากให้).{1,120}(?:ไหม|มั้ย|หรือเปล่า))\s*[?？]?\s*$|"
+    r"(?:^|[.?!]\s+)(?:should i|shall i|do you want me to|would you like me to)\b",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -88,6 +100,42 @@ def compose(text: str, options, note: str = "") -> str:
 def answered(previous_reply: str | None) -> bool:
     """True when the message before this one was Fairy's own question: it must not ask again."""
     return bool(previous_reply) and parse(previous_reply) is not None
+
+
+def decision(answer: str) -> str:
+    short = answer.strip().rstrip(".!?。！？").strip()
+    if YES.fullmatch(short):
+        return "yes"
+    if NO.fullmatch(short):
+        return "no"
+    return ""
+
+
+def is_confirmation(question: Question) -> bool:
+    options = {decision(option) for option in question.options}
+    return {"yes", "no"} <= options or bool(CONFIRMATION.search(question.text))
+
+
+def follow_up_hint(reply: str, answer: str) -> str:
+    """Bind brief yes/no answers only to the previous visible question in this chat."""
+    choice = decision(answer)
+    if not choice:
+        return ""
+    cleaned = reply.strip().replace("**", "")
+    question = parse(cleaned) or Question(cleaned[-MAX_QUESTION:], ())
+    if is_confirmation(question):
+        return (
+            "\n\n[Fairy context: this is a {} answer to the immediately preceding assistant "
+            "question in this conversation. Use that question and the user's preceding request "
+            "to continue. Any operation still needs its existing permissions.]"
+        ).format("positive" if choice == "yes" else "negative")
+    if parse(cleaned):
+        return (
+            "\n\n[Fairy context: this is a short answer to the immediately preceding assistant "
+            "question. If it does not select one of the available options, ask which option "
+            "the user means before taking an action.]"
+        )
+    return ""
 
 
 INSTRUCTIONS = """ถามผู้ใช้กลับได้เมื่อไม่รู้จริง ๆ โดยตอบเฉพาะรูปแบบนี้ (บรรทัดแรกขึ้นต้น ASK:) แล้วหยุด:

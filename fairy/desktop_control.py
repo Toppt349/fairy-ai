@@ -64,6 +64,12 @@ POLITE = re.compile(
     r"ครับผม|คร้าบ|ค้าบ|คับ|ครับ|ค่ะ|ค่า|คร่า|คะ|ค้า|นะ|น้า|จ้า|จ้ะ|จ๊ะ|สิ|ซิ|ดิ|เถอะ|เถิด|[.!?。？]))+$",
     re.I,
 )
+SHORTCUT_END = re.compile(r"(?:\s*(?:หน่อย|ครับผม|ครับ|ค่ะ|คะ|นะ)|\s+please|[.!。])+$", re.I)
+SHORTCUT_LEAD = re.compile(
+    r"^(?:(?:fairy\b|แฟรี่|แฟรี|แฟร์รี่|เฟรี่)[,\s]*)?"
+    r"(?:(?:ช่วย|please\b)\s*)?",
+    re.I,
+)
 CLICK_COMMAND = re.compile(
     r"^(?:คลิก(?:ที่)?\s*(?:ปุ่ม)?|click\s+(?:the\s+)?(?:button\s+)?)\s*(.+)$", re.I
 )
@@ -221,21 +227,25 @@ def agent_goal(text, apps):
     return None
 
 
-def website_command(text):
+def website_command(text, aliases=None):
     verb = APP_VERB.match(text)
     if not verb or verb["switch"] or verb["thai_app"] or verb["app"]:
         return None
     destination = text[verb.end() :].strip()
     destination = re.sub(r"^(?:เว็บไซต์|เว็บ|(?:website|site)\s+)\s*", "", destination, flags=re.I)
-    if re.match(r"^[a-z][a-z0-9+.-]*:", destination, re.I):
-        url = public_url(destination)
+    original = POLITE.sub("", destination).strip()
+    name = tolerant.alias_value(original, aliases)
+    link = name if name != original else destination
+    if re.match(r"^[a-z][a-z0-9+.-]*:", link, re.I):
+        url = public_url(link)
         return Command("website", url.host, str(url)) if url else Command("unsupported")
-    if shortcut := WEBSITES.get(key(POLITE.sub("", destination))):
+    if shortcut := WEBSITES.get(key(name)):
         return Command("website", *shortcut)
     for part in FOLLOW_UP.finditer(destination):
         if part.start() == 0 or not part["search"]:
             continue
-        shortcut = WEBSITES.get(key(destination[: part.start()]))
+        name = destination[: part.start()].strip()
+        shortcut = WEBSITES.get(key(tolerant.alias_value(name, aliases)))
         query = POLITE.sub("", destination[part.end() :]).strip()
         if shortcut and shortcut[0] == "YouTube" and 0 < len(query) <= 300:
             return Command(
@@ -244,10 +254,11 @@ def website_command(text):
     return None
 
 
-def find_app(name, apps):
+def find_app(name, apps, aliases=None):
     """Resolve a spoken app name, trying it as said and without trailing polite words."""
     alternatives = []
     for candidate in dict.fromkeys((name.strip(), POLITE.sub("", name).strip())):
+        candidate = tolerant.alias_value(candidate, aliases)
         app, others = resolve(candidate, apps)
         if app:
             return app, []
@@ -255,7 +266,7 @@ def find_app(name, apps):
     return None, alternatives
 
 
-def app_command(text, apps):
+def app_command(text, apps, aliases=None):
     verb = APP_VERB.match(text)
     if not verb or not (rest := text[verb.end() :].strip()):
         return None
@@ -268,10 +279,10 @@ def app_command(text, apps):
     ]
     alternatives = []
     for target, kind, value in splits:
-        app, others = find_app(target, apps)
+        app, others = find_app(target, apps, aliases)
         if app is None and verb["thai_app"] and kind is None:
             # "เปิดโปรแกรมวาดรูป": the word after "โปรแกรม" may be part of the app's own name.
-            app, _ = find_app("โปรแกรม" + target, apps)
+            app, _ = find_app("โปรแกรม" + target, apps, aliases)
         alternatives = alternatives or others
         if app is None:
             continue
@@ -313,24 +324,36 @@ CONFIDENT = {
 SLIP_VERBS = ("เปิด", "สลับไป", "รัน", "open", "launch", "start", "switch")
 
 
-def command(text, apps=None):
+def command(text, apps=None, *, aliases=None):
     """The plan for a request. A request with a typing or hearing slip is tried again corrected."""
-    plan = _command(text, apps)
+    plan = _command(text, apps, aliases)
     if plan is not None and plan.action in CONFIDENT:
         return plan
     for variant in tolerant.variants(LEAD.sub("", text.strip()).strip(), SLIP_VERBS):
-        better = _command(variant, apps)
+        better = _command(variant, apps, aliases)
         if better is not None and better.action in CONFIDENT:
             return better
     return plan
 
 
-def _command(text, apps=None):
+def taught_phrase(text: str, aliases) -> str:
+    """Expand a taught command only when the whole phrase or its polite form matches."""
+    if not aliases:
+        return text
+    exact = tolerant.alias_value(text, aliases)
+    if exact != text:
+        return exact
+    bare = SHORTCUT_END.sub("", SHORTCUT_LEAD.sub("", text.strip())).strip()
+    corrected = tolerant.alias_value(bare, aliases)
+    return corrected if corrected != bare else text
+
+
+def _command(text, apps=None, aliases=None):
     text = LEAD.sub("", text.strip()).strip()
-    if plan := website_command(text):
+    if plan := website_command(text, aliases):
         return plan
     if APP_VERB.match(text) and not QUESTION.search(text):
-        plan = app_command(text, installed.get() if apps is None else apps)
+        plan = app_command(text, installed.get() if apps is None else apps, aliases)
         if plan is not None:
             return plan
     if SCREEN_COMMAND.fullmatch(POLITE.sub("", text)):
@@ -348,7 +371,7 @@ def _command(text, apps=None):
         )
     if match := RESIZE_COMMAND.fullmatch(text):
         name, width, height = match.groups()
-        app, _ = find_app(name, installed.get() if apps is None else apps)
+        app, _ = find_app(name, installed.get() if apps is None else apps, aliases)
         if app is None:
             return Command("unsupported")
         return Command("resize", app.name, (min(3840, int(width)), min(2160, int(height))))
@@ -357,7 +380,8 @@ def _command(text, apps=None):
     if match := DRAG_COMMAND.fullmatch(text):
         return Command("drag", value=tuple(map(int, match.groups())))
     if match := CLICK_COMMAND.fullmatch(text):
-        label = match[1].strip("'\"“” ").casefold()
+        target = match[1].strip("'\"“” ")
+        label = tolerant.alias_value(target, aliases).casefold()
         return Command("click", label) if label in SAFE_BUTTONS else Command("agent", text)
     if goal := agent_goal(text, installed.get() if apps is None else apps):
         return Command("agent", goal)

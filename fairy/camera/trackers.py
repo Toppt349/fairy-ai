@@ -7,6 +7,7 @@ no reading of expressions (blend shapes are left off).
 """
 
 from dataclasses import dataclass, field
+from math import isfinite
 
 from .models import ModelStore
 
@@ -24,6 +25,7 @@ class RawHand:
     points: list  # 21 (x, y) in 0..1
     gesture: str | None = None
     gesture_score: float = 0.0
+    world_points: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,7 @@ class HandTracker:
             else self.model.detect_for_video(image, stamp_ms)
         )
         hands = []
+        world_hands = getattr(result, "hand_world_landmarks", ()) or ()
         for index, landmarks in enumerate(result.hand_landmarks):
             side = result.handedness[index][0]
             gesture = (
@@ -96,6 +99,17 @@ class HandTracker:
                 if self.gestures and index < len(result.gestures) and result.gestures[index]
                 else None
             )
+            world = (
+                tuple((p.x, p.y, p.z) for p in world_hands[index])
+                if index < len(world_hands)
+                else ()
+            )
+            if (
+                len(world) != 21
+                or world[0] == world[9]
+                or not all(isfinite(v) for p in world for v in p)
+            ):
+                world = ()
             hands.append(
                 RawHand(
                     side.category_name,
@@ -103,6 +117,7 @@ class HandTracker:
                     [(p.x, p.y) for p in landmarks],
                     gesture.category_name if gesture else None,
                     float(gesture.score) if gesture else 0.0,
+                    world,
                 )
             )
         return hands

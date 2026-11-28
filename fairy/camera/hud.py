@@ -1,4 +1,4 @@
-"""The Tony-Stark-style heads-up display of hand control: a click-through, transparent layer over the primary screen.
+"""The hand-control heads-up display follows the cursor across Windows monitors.
 
 It only paints what the controller really knows (the live hand skeleton, the fingertip ring where the cursor goes, the
 pinch closing, the click confirmation, the drag tether and a short gesture label) and only while hand control is on. It
@@ -69,6 +69,7 @@ class HandHud(QWidget):
         self.prompt_was = False
         self.shown_view = None  # The hand's landmarks as drawn: they glide to the newest ones
         self.shown_cursor = None
+        self.projected_cursor = None
         self.last_state = ""
         self.press_at = None  # Where a drag began, for the tether
         self.dirty = QRect()
@@ -84,10 +85,9 @@ class HandHud(QWidget):
         return bool(getattr(self.main, "motion_enabled", True))
 
     def sync(self) -> None:
-        if self.hands.enabled and self.hands.hud_on():
+        if self.hands.enabled and self.hands.inspection is None and self.hands.hud_on():
             if not self.isVisible():
-                screen = QApplication.primaryScreen().geometry()
-                self.setGeometry(screen)
+                self.sync_screen(self.hands.controller.cursor)
                 self.clock = time.monotonic()
                 self.fade.snap(0.0)
                 self.show()
@@ -109,6 +109,7 @@ class HandHud(QWidget):
         self.clock = now
         controller = self.hands.controller
         self.glide_view(seconds)
+        self.sync_screen(self.shown_cursor or controller.cursor)
         state = controller.state
         if state != self.last_state:
             if state == "click":
@@ -159,20 +160,52 @@ class HandHud(QWidget):
                 (a[0] + (b[0] - a[0]) * share, a[1] + (b[1] - a[1]) * share)
                 for a, b in zip(self.shown_view, view, strict=True)
             ]
-        cursor = getattr(self.hands, "shown", None) or self.hands.controller.cursor
-        if self.shown_cursor is None or not self.motion():
-            self.shown_cursor = cursor
-        else:
-            self.shown_cursor = (
-                self.shown_cursor[0] + (cursor[0] - self.shown_cursor[0]) * share,
-                self.shown_cursor[1] + (cursor[1] - self.shown_cursor[1]) * share,
+        self.shown_cursor = self.hands.shown or self.hands.controller.cursor
+
+    def locate(self, x, y):
+        display, px, py = self.hands.desktop.point(x, y)
+        if display is not None:
+            screens = QApplication.screens()
+            screen = next(
+                (s for s in screens if s.name().casefold() == display.device.casefold()), None
             )
+            if screen is None:
+                screen = next(
+                    (
+                        s
+                        for s in screens
+                        if (s.geometry().x(), s.geometry().y()) == (display.left, display.top)
+                    ),
+                    None,
+                )
+            if screen is not None:
+                rect, ratio = screen.geometry(), screen.devicePixelRatio()
+                return screen, QPointF(
+                    rect.x() + (px - display.left) / ratio, rect.y() + (py - display.top) / ratio
+                )
+        screen = QApplication.primaryScreen()
+        if screen is None:
+            return None, QPointF()
+        rect = screen.geometry()
+        return screen, QPointF(rect.x() + x * rect.width(), rect.y() + y * rect.height())
+
+    def sync_screen(self, position) -> None:
+        screen, point = self.locate(*position)
+        self.projected_cursor = position, point
+        if screen is not None and self.geometry() != screen.geometry():
+            self.setGeometry(screen.geometry())
+            self.dirty = QRect()
+            self.update()
 
     def to_screen(self, x: float, y: float) -> QPointF:
-        return QPointF(x * self.width(), y * self.height())
+        if self.projected_cursor is not None and self.projected_cursor[0] == (x, y):
+            point = self.projected_cursor[1]
+        else:
+            _, point = self.locate(x, y)
+        return point - QPointF(self.x(), self.y())
 
     def skeleton(self):
-        """A small copy of the hand drawn around the cursor (its index tip is the cursor), or None."""
+        """A small copy of the hand drawn around the selected aiming point, or None."""
         points = self.shown_view
         if not points:
             return None
@@ -181,7 +214,7 @@ class HandHud(QWidget):
             SKELETON_SIZE / size
         )  # The hand is drawn about this many pixels across, wherever it is
         tip, centre = (
-            points[8],
+            self.hands.controller.aim_point(points),
             self.to_screen(*(self.shown_cursor or self.hands.controller.cursor)),
         )
         return [

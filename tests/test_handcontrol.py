@@ -1,22 +1,25 @@
+import math
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from fairy.camera import handcontrol as hc
 from fairy.camera.handcontrol import Action, ControlSettings, HandController
-from fairy.camera.mouse import DryRunMouse, InputCoordinator, WindowsMouse
+from fairy.camera.mouse import DesktopArea, DryRunMouse, InputCoordinator, WindowsMouse
+from fairy.displays import Display
 from tests.test_vision import hand
 
 STEP = 1 / 30
 
 
 def shape(out=(), at=(0.5, 0.4), pinch=None, label="Right", scale=1.0):
-    """A hand with these fingers out, its index tip at `at`, optionally pinching (thumb tip onto "index" or "middle")."""
+    """A hand with these fingers out, its index tip at `at` and an optional thumb contact."""
     points = hand(out, label)
     tip = points[8]
     # Put the hand where we want it (the index tip at `at`) and scale it about the tip.
     moved = [((x - tip[0]) * scale + at[0], (y - tip[1]) * scale + at[1]) for x, y in points]
-    if pinch in ("index", "middle"):
-        target = moved[8 if pinch == "index" else 12]
+    if pinch:
+        target = moved[{"index": 8, "middle": 12, "ring": 16, "pinky": 20}[pinch]]
         moved[4] = (target[0] + 0.004, target[1] + 0.004)
     return SimpleNamespace(points=moved, label=label)
 
@@ -53,6 +56,125 @@ def active(controller=None) -> Run:
 
 POINT = ("index",)
 TWO = ("index", "middle")
+
+
+def swipe_hand(at=(0.5, 0.4), label="Right"):
+    hand = shape(("index", "middle", "ring", "pinky"), at=at, label=label)
+    # Turning the hand away foreshortens the projected knuckle span.
+    hand.points = [(at[0] + (x - at[0]) * 0.25, y) for x, y in hand.points]
+    return hand
+
+
+class AlternativeClickTests(unittest.TestCase):
+    def mode(self, mode, **mapping):
+        return active(HandController(ControlSettings(mapping={"left_click": mode, **mapping})))
+
+    def test_pinky_clicks_once_until_released_and_index_pinch_still_drags(self):
+        run = self.mode("pinky")
+        point, pinky = shape(POINT), shape(POINT, pinch="pinky")
+        run.feed([point], 0.3)
+        run.feed([pinky], 1.0)
+        self.assertEqual(run.kinds().count("click"), 1)
+        run.feed([point], 0.2)
+        run.feed([pinky], 0.2)
+        self.assertEqual(run.kinds().count("click"), 2)
+        run.feed([point], 0.2)
+        run.feed([shape(POINT, pinch="index")], 0.15)
+        run.feed([point], 0.2)
+        self.assertEqual(run.kinds().count("click"), 2)
+        run.feed([shape(POINT, pinch="index")], 0.6)
+        run.feed([point], 0.2)
+        self.assertIn("down", run.kinds())
+        self.assertIn("up", run.kinds())
+        run.feed([shape(TWO, pinch="middle")], 0.2)
+        self.assertIn("right", run.kinds())
+
+    def test_dwell_cancels_on_movement_and_rearms_at_another_target(self):
+        run = self.mode("dwell")
+        start, target = shape(POINT), shape(POINT, at=(0.57, 0.4))
+        run.feed([start], 0.5)
+        self.assertIn("%", run.c.label)
+        run.feed([target], 0.5)
+        self.assertNotIn("click", run.kinds())
+        run.feed([target], 1.5)
+        self.assertEqual(run.kinds().count("click"), 1)
+        run.feed([start], 1.5)
+        self.assertEqual(run.kinds().count("click"), 2)
+
+    def test_dwell_survives_short_dropouts_but_clicks_only_on_a_visible_hand(self):
+        run = self.mode("dwell", two_hands="zoom")
+        point = shape(POINT)
+        second = shape(POINT, at=(0.67, 0.4), label="Left")
+        run.feed([point, second], 0.70)
+        run.feed([], 0.10)
+        self.assertNotIn("click", run.kinds())
+        run.feed([point, second], 0.25)
+        self.assertEqual(run.kinds().count("click"), 1)
+        self.assertNotIn("zoom", run.kinds())
+
+    def test_long_dropout_invalidates_unfinished_dwell(self):
+        run = self.mode("dwell")
+        point = shape(POINT)
+        run.feed([point], 0.65)
+        run.feed([], 0.25)
+        run.feed([point], 0.3)
+        self.assertNotIn("click", run.kinds())
+
+    def test_dwell_pinky_contact_doubles_once_at_the_aim_and_cancels_the_timer(self):
+        run = self.mode("dwell")
+        point, pinky = shape(POINT), shape(POINT, pinch="pinky")
+        run.feed([point], 0.55)
+        target = run.c.cursor
+        run.feed([pinky], STEP)
+        run.feed([], 2 * STEP)
+        self.assertNotIn("double_click", run.kinds())
+        run.feed([pinky], 0.9)
+        run.feed([point], 1.2)
+        self.assertEqual(
+            [a for a in run.actions if a.kind == "double_click"], [Action("double_click", *target)]
+        )
+        self.assertNotIn("click", run.kinds())
+
+    def test_completed_dwell_disallows_an_extra_double_at_the_same_target(self):
+        run = self.mode("dwell")
+        run.feed([shape(POINT)], 1.0)
+        run.feed([shape(POINT, pinch="pinky")], 0.4)
+        self.assertEqual(run.kinds().count("click"), 1)
+        self.assertNotIn("double_click", run.kinds())
+
+    def test_offhand_click_preserves_aim_even_if_hand_order_changes(self):
+        run = self.mode("offhand", two_hands="zoom")
+        point = shape(POINT)
+        open_hand = shape(POINT, at=(0.72, 0.4), label="Left")
+        pinch = shape(POINT, at=(0.72, 0.4), label="Left", pinch="index")
+        run.feed([point], 0.2)
+        target = run.c.cursor
+        run.feed([pinch, point], 0.2)
+        self.assertNotIn("click", run.kinds())  # The second hand arrived already closed
+        run.feed([point, open_hand], 0.2)
+        run.feed([pinch, point], 0.6)
+        clicks = [action for action in run.actions if action.kind == "click"]
+        self.assertEqual(clicks, [Action("click", *target)])
+        self.assertNotIn("zoom", run.kinds())
+        run.feed([pinch], 0.15)  # Lose the aiming hand briefly
+        run.feed([pinch, point], 0.4)
+        self.assertEqual(run.kinds().count("click"), 1)
+
+    def test_bend_clicks_at_the_previous_target_when_index_straightens(self):
+        run = self.mode("bend")
+        point, folded = shape(POINT), SimpleNamespace(points=shape(POINT).points[:], label="Right")
+        folded.points[7] = folded.points[6]
+        folded.points[8] = folded.points[5]
+        self.assertEqual(hc.posture(folded.points), "fist")
+        run.feed([point], 0.35)
+        target = run.c.cursor
+        run.feed([folded], 0.15)
+        self.assertNotIn("click", run.kinds())
+        run.feed([point], 0.5)
+        self.assertEqual([a for a in run.actions if a.kind == "click"], [Action("click", *target)])
+        run.feed([folded], 0.65)
+        self.assertTrue(run.c.paused)
+        self.assertEqual(run.kinds().count("click"), 1)
 
 
 class PostureTests(unittest.TestCase):
@@ -102,6 +224,42 @@ class StartAndPauseTests(unittest.TestCase):
 
 
 class CursorTests(unittest.TestCase):
+    def test_each_aim_point_maps_to_the_expected_landmark(self):
+        hand = shape(("index", "middle", "ring", "pinky", "thumb"))
+        for target, index in (
+            ("thumb", 4),
+            ("index", 8),
+            ("middle", 12),
+            ("ring", 16),
+            ("pinky", 20),
+        ):
+            with self.subTest(target=target):
+                controller = HandController(ControlSettings(mapping={"aim_point": target}))
+                controller.resume()
+                moves = controller.update([hand], 100.0)
+                self.assertEqual(moves, [Action("move", *controller.raw_point(hand.points[index]))])
+
+    def test_middle_finger_can_aim_without_raising_index(self):
+        settings = ControlSettings(
+            mapping={"aim_point": "middle", "move": "point", "left_click": "dwell"}
+        )
+        run = active(HandController(settings))
+        hand = shape(("middle",))
+        run.feed([hand], 0.9)
+        target = run.c.raw_point(hand.points[12])
+        self.assertEqual([a for a in run.actions if a.kind == "click"], [Action("click", *target)])
+
+    def test_palm_aim_stays_put_when_only_an_index_joint_moves(self):
+        run = active(HandController(ControlSettings(mapping={"aim_point": "palm"})))
+        hand = shape(("index",))
+        run.feed([hand], 0.5)
+        start = run.c.cursor
+        moved = shape(("index",))
+        x, y = moved.points[8]
+        moved.points[8] = (x + 0.018, y)
+        run.feed([moved], 0.5)
+        self.assertEqual(run.c.cursor, start)
+
     def test_pointing_moves_the_cursor_through_the_active_zone(self):
         run = active()
         x0, y0, x1, y1 = run.c.settings.zone
@@ -176,6 +334,40 @@ class AnyHandTests(unittest.TestCase):
 
 
 class ClickTests(unittest.TestCase):
+    def test_world_landmarks_keep_pinch_working_after_tilting_left_or_right(self):
+        def tilted(sample, angle):
+            c, s = math.cos(angle), math.sin(angle)
+            ox, oy = sample.points[9]
+            sample.world_points = [
+                (x, y, -(x - ox) * s + (y - oy) * s * 0.2) for x, y in sample.points
+            ]
+            sample.world_points = [(ox + (x - ox) * c, y, z) for x, y, z in sample.world_points]
+            sample.points = [(x, y) for x, y, _ in sample.world_points]
+            return sample
+
+        for angle in (-0.9, 0.9):
+            with self.subTest(angle=angle):
+                run = active()
+                opened = tilted(shape(POINT), angle)
+                grip = tilted(shape(POINT, pinch="index"), angle)
+                run.feed([opened], 0.4)
+                self.assertIn("move", run.kinds())
+                run.feed([grip], 0.15)
+                run.feed([opened], 0.25)
+                self.assertEqual(run.kinds().count("click"), 1)
+
+    def test_overlap_on_camera_does_not_click_when_fingers_are_apart_in_depth(self):
+        run = active()
+        lookalike = shape(POINT, pinch="index")
+        lookalike.world_points = [
+            (x, y, 0.15 if i == 4 else 0) for i, (x, y) in enumerate(lookalike.points)
+        ]
+        run.feed([shape(POINT)], 0.5)
+        run.feed([lookalike], 0.2)
+        run.feed([shape(POINT)], 0.3)
+        self.assertNotIn("click", run.kinds())
+        self.assertNotIn("down", run.kinds())
+
     def aim(self, run, at=(0.5, 0.4)):
         run.feed([shape(POINT, at=at)], 0.6)
         run.clear()
@@ -205,6 +397,40 @@ class ClickTests(unittest.TestCase):
             run.feed([shape(POINT)], 0.15)
         clicks = [a for a in run.actions if a.kind == "click"]
         self.assertEqual([a.count for a in clicks], [1, 2])
+
+    def test_relaxed_curled_hand_can_double_pinch_without_raising_other_fingers(self):
+        settings = ControlSettings(mapping={"aim_point": "palm", "fist": "none"}, pinch_ease=0.8)
+        run = active(HandController(settings))
+        rested = shape(())
+        pressed = shape((), pinch="index")
+        self.assertEqual(hc.posture(pressed.points), "fist")
+        run.feed([rested], 0.5)
+        for _ in range(2):
+            run.feed([pressed], 0.12)
+            run.feed([rested], 0.16)
+        clicks = [a for a in run.actions if a.kind == "click"]
+        self.assertEqual([a.count for a in clicks], [1, 2])
+        self.assertNotIn("down", run.kinds())
+
+    def test_second_pinch_lands_at_first_click_with_palm_aim_and_zoom_enabled(self):
+        settings = ControlSettings(mapping={"aim_point": "palm", "two_hands": "zoom"})
+        run = active(HandController(settings))
+        other_hand = shape(("index", "middle", "ring", "pinky"), at=(0.74, 0.4), label="Left")
+
+        def feed(x, pinch, duration):
+            run.feed([shape(POINT, at=(x, 0.4), pinch=pinch), other_hand], duration)
+
+        feed(0.5, None, 0.5)
+        feed(0.5, "index", 0.13)
+        feed(0.51, None, 0.24)
+        feed(0.51, "index", 0.13)
+        feed(0.51, None, 0.17)
+        clicks = [a for a in run.actions if a.kind == "click"]
+        self.assertEqual([a.count for a in clicks], [1, 2])
+        self.assertEqual((clicks[0].x, clicks[0].y), (clicks[1].x, clicks[1].y))
+        self.assertGreater(abs(run.c.pinch_at[0] - clicks[0].x), 0.01)
+        self.assertNotIn("zoom", run.kinds())
+        self.assertNotIn("down", run.kinds())
 
     def test_two_pinches_far_apart_in_time_are_two_single_clicks(self):
         run = active()
@@ -254,6 +480,24 @@ class ClickTests(unittest.TestCase):
         run.feed([shape(("index", "middle"), pinch="middle")], 0.2)
         self.assertEqual(run.kinds().count("right"), 2)
 
+    def test_curled_middle_contact_wins_over_nearby_index_but_resting_hand_does_not_click(self):
+        settings = ControlSettings(mapping={"aim_point": "palm", "fist": "none"}, pinch_ease=1.25)
+        run = active(HandController(settings))
+        resting = shape(())
+        contact = shape((), pinch="middle")
+        mx, my = contact.points[12]
+        contact.points[4] = (mx + 0.018, my)
+        contact.points[8] = (mx + 0.057, my)
+        self.assertEqual(hc.posture(contact.points), "fist")
+        run.feed([resting], 0.5)
+        aimed = run.c.cursor
+        self.assertNotIn("right", run.kinds())
+        run.feed([contact], 0.8)
+        run.feed([resting], 0.2)
+        self.assertEqual([a for a in run.actions if a.kind == "right"], [Action("right", *aimed)])
+        self.assertNotIn("click", run.kinds())
+        self.assertNotIn("down", run.kinds())
+
     def test_the_mapping_can_swap_or_disable_the_buttons(self):
         settings = ControlSettings(
             mapping={**hc.DEFAULT_MAPPING, "pinch": "right", "pinch_middle": "none"}
@@ -268,8 +512,76 @@ class ClickTests(unittest.TestCase):
         run.feed([shape(("index", "middle"), pinch="middle")], 0.5)
         self.assertNotIn("right", run.kinds())
 
+    def test_ring_finger_can_right_click_once_while_the_hand_is_curled(self):
+        settings = ControlSettings(
+            mapping={"aim_point": "palm", "pinch_middle": "ring_right", "fist": "none"}
+        )
+        run = active(HandController(settings))
+        run.feed([shape(())], 0.3)
+        target = run.c.cursor
+        run.feed([shape((), pinch="middle")], 0.2)
+        run.feed([shape((), pinch="ring")], 0.8)
+        run.feed([shape(())], 0.2)
+        self.assertEqual([a for a in run.actions if a.kind == "right"], [Action("right", *target)])
+        self.assertNotIn("click", run.kinds())
+
 
 class DragTests(unittest.TestCase):
+    def test_fist_drags_from_the_aimed_point_then_opens_to_drop(self):
+        settings = ControlSettings(mapping={"drag": "fist"})
+        run = active(HandController(settings))
+        run.feed([shape(POINT)], 0.4)
+        target = run.c.cursor
+        run.clear()
+        run.feed([shape((), at=(0.5, 0.48))], 0.65)
+        self.assertEqual([a for a in run.actions if a.kind == "down"], [Action("down", *target)])
+        self.assertAlmostEqual(run.c.cursor[0], target[0])
+        self.assertAlmostEqual(run.c.cursor[1], target[1])
+        run.feed([shape((), at=(0.58, 0.48))], 0.3)
+        self.assertGreater(run.c.cursor[0], target[0] + 0.10)
+        run.feed([shape(POINT)], 0.2)
+        self.assertEqual(run.kinds().count("up"), 1)
+        self.assertNotIn("pause", run.kinds())
+
+    def test_fist_drag_mode_keeps_curled_index_click_and_ring_right_click(self):
+        settings = ControlSettings(mapping={"drag": "fist", "pinch_middle": "ring_right"})
+        run = active(HandController(settings))
+        run.feed([shape((), pinch="index")], 0.2)
+        run.feed([shape(POINT)], 0.2)
+        run.feed([shape((), pinch="ring")], 0.5)
+        self.assertEqual(
+            [kind for kind in run.kinds() if kind in ("click", "right", "down")], ["click", "right"]
+        )
+
+    def test_a_brief_middle_contact_does_not_interrupt_an_active_drag(self):
+        run = active()
+        pressed = shape((), pinch="index")
+        run.feed([pressed], 0.6)
+        self.assertTrue(run.c.held)
+        run.clear()
+        run.feed([shape((), pinch="middle")], 2 * STEP)
+        run.feed([pressed], 0.3)
+        self.assertTrue(run.c.held)
+        self.assertNotIn("right", run.kinds())
+        self.assertNotIn("up", run.kinds())
+
+    def test_fast_curled_drag_survives_a_bad_frame_and_ignores_the_other_hand(self):
+        settings = ControlSettings(mapping={"aim_point": "palm"}, pinch_ease=0.8)
+        run = active(HandController(settings))
+        run.feed([shape((), at=(0.42, 0.4), pinch="index")], 0.65)
+        self.assertTrue(run.c.held)
+        start = run.c.cursor
+        run.clear()
+        run.feed([shape((), at=(0.49, 0.4))], STEP)  # Momentary apparent release
+        run.feed([shape((), at=(0.70, 0.4), label="Left")], 0.10)
+        run.feed([shape((), at=(0.57, 0.4), pinch="index")], 0.2)
+        self.assertTrue(run.c.held)
+        self.assertNotIn("up", run.kinds())
+        self.assertGreater(run.c.cursor[0], start[0] + 0.20)
+        run.feed([shape((), at=(0.57, 0.4))], 0.2)
+        self.assertEqual(run.kinds().count("up"), 1)
+        self.assertFalse(run.c.held)
+
     def test_a_held_pinch_presses_drags_and_a_release_drops(self):
         run = active()
         run.feed([shape(POINT, at=(0.4, 0.4))], 0.6)
@@ -326,6 +638,61 @@ class DragTests(unittest.TestCase):
 
 
 class ScrollAndZoomTests(unittest.TestCase):
+    def test_side_swipe_scrolls_one_burst_each_way_without_moving_the_cursor(self):
+        run = active(HandController(ControlSettings(mapping={"two_fingers": "side_swipe"})))
+        run.feed([shape(POINT)], 0.3)
+        target = run.c.cursor
+        run.clear()
+        for height in (0.5, 0.47, 0.44, 0.41, 0.37, 0.32):
+            run.feed([swipe_hand((0.5, height), label="Left")], STEP)
+        run.feed([swipe_hand((0.5, 0.32), label="Left")], 0.35)
+        for height in (0.35, 0.39, 0.42, 0.45):
+            run.feed([swipe_hand((0.5, height), label="Left")], STEP)
+        self.assertEqual(
+            run.actions,
+            [
+                Action("scroll", *target, amount=hc.SWIPE_NOTCHES),
+                Action("scroll", *target, amount=-hc.SWIPE_NOTCHES),
+            ],
+        )
+
+    def test_side_swipe_rejects_a_frontal_hand_horizontal_swipe_and_one_frame_spike(self):
+        run = active(HandController(ControlSettings(mapping={"two_fingers": "side_swipe"})))
+        for height in (0.5, 0.46, 0.4, 0.36):
+            run.feed([shape(("index", "middle", "ring", "pinky"), at=(0.5, height))], STEP)
+        for x in (0.4, 0.44, 0.48, 0.52):
+            run.feed([swipe_hand((x, 0.45))], STEP)
+        run.feed([swipe_hand((0.52, 0.30))], STEP)
+        run.feed([swipe_hand((0.52, 0.45))], 0.4)
+        self.assertNotIn("scroll", run.kinds())
+
+    def test_side_swipe_restarts_dwell_after_returning_to_point(self):
+        settings = ControlSettings(mapping={"two_fingers": "side_swipe", "left_click": "dwell"})
+        run = active(HandController(settings))
+        run.feed([shape(POINT)], 0.6)
+        run.feed([swipe_hand()], 0.9)
+        self.assertEqual(run.c.label, "พร้อมปัดขึ้น–ลง")
+        run.feed([shape(POINT)], 0.35)
+        self.assertNotIn("click", run.kinds())
+        run.feed([shape(POINT)], 0.6)
+        self.assertEqual(run.kinds().count("click"), 1)
+
+    def test_small_palm_jitter_does_not_scroll_and_lowering_middle_resumes_aim(self):
+        run = active(HandController(ControlSettings(mapping={"left_click": "dwell"}, smooth=1.0)))
+        run.feed([shape(POINT)], 0.55)
+        run.feed([shape(TWO)], 0.3)
+        start = run.c.cursor
+        run.clear()
+        for frame in range(30):
+            jitter = 0.006 if frame % 2 else -0.006
+            run.feed([shape(TWO, at=(0.5, 0.40 + jitter))], STEP)
+        self.assertEqual(run.c.cursor, start)
+        self.assertEqual(run.actions, [])
+        run.feed([shape(POINT)], STEP)
+        self.assertEqual(run.kinds(), ["move"])
+        run.feed([shape(POINT)], 0.8)
+        self.assertEqual(run.kinds().count("click"), 1)
+
     def test_two_fingers_moving_up_and_down_scroll_without_moving_the_cursor(self):
         run = active()
         run.feed([shape(TWO, at=(0.5, 0.5))], 0.4)
@@ -371,6 +738,38 @@ class LostTrackingTests(unittest.TestCase):
 
 
 class OutputTests(unittest.TestCase):
+    def test_virtual_desktop_projects_gaps_and_supports_a_monitor_on_the_left(self):
+        left = Display("left", -1280, -220, 0, 680, False)
+        main = Display("main", 0, 0, 1920, 1080, True)
+        desktop = DesktopArea([main, left])
+        self.assertEqual(desktop.point(0, 0), (left, -1280, -220))
+        self.assertEqual(desktop.point(1, 1), (main, 1919, 1079))
+        self.assertEqual(desktop.point(0.1, 1), (left, -960, 679))
+        self.assertEqual(desktop.point(0.8, 0), (main, 1279, 0))
+
+    def test_windows_drag_and_click_targets_follow_both_monitors(self):
+        from fairy.camera import mouse
+
+        main = Display("main", 0, 0, 1920, 1080, True)
+        right = Display("right", 1920, 0, 3840, 1080, False)
+        desktop = DesktopArea([main, right])
+        real = WindowsMouse(desktop)
+        with patch.object(mouse, "send") as sender:
+            for kind, x in (("down", 0.3), ("move", 0.6), ("up", 0.8), ("right", 0.9)):
+                real.apply(Action(kind, x, 0.5))
+        packets = [event.u.mi for call in sender.call_args_list for event in call.args]
+        moves = [event for event in packets if event.flags & mouse.MOVE]
+        self.assertTrue(all(event.flags & mouse.VIRTUAL_DESKTOP for event in moves))
+        self.assertEqual(
+            [event.dx * desktop.width // 65536 for event in moves],
+            [desktop.point(x, 0.5)[1] for x in (0.3, 0.6, 0.8, 0.9)],
+        )
+        self.assertEqual(
+            [event.flags for event in packets if not event.flags & mouse.MOVE],
+            [mouse.LEFT_DOWN, mouse.LEFT_UP, mouse.RIGHT_DOWN, mouse.RIGHT_UP],
+        )
+        self.assertFalse(real.left_down)
+
     def test_actions_become_real_input_events_with_the_right_numbers(self):
         sent = []
         import fairy.camera.mouse as mouse
@@ -385,6 +784,8 @@ class OutputTests(unittest.TestCase):
             real.apply(Action("up", 0.0, 1.0))
             real.apply(Action("scroll", 0.5, 0.5, amount=-2))
             real.apply(Action("click", 0.1, 0.1))
+            real.apply(Action("right", 0.3, 0.3))
+            real.apply(Action("double_click", 0.2, 0.2))
         finally:
             mouse.send = original
         moves = [
@@ -395,6 +796,10 @@ class OutputTests(unittest.TestCase):
         flags = [i.u.mi.flags for i in sent if i.type == 0]
         self.assertIn(mouse.LEFT_DOWN, flags)
         self.assertIn(mouse.LEFT_UP, flags)
+        self.assertEqual(flags[-7:-5], [mouse.RIGHT_DOWN, mouse.RIGHT_UP])
+        self.assertEqual(
+            flags[-4:], [mouse.LEFT_DOWN, mouse.LEFT_UP, mouse.LEFT_DOWN, mouse.LEFT_UP]
+        )
         wheel = next(i.u.mi for i in sent if i.type == 0 and i.u.mi.flags == mouse.WHEEL)
         self.assertEqual(wheel.data - (1 << 32), -240)  # Two notches down (the field is unsigned)
 
