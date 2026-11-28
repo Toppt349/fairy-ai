@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-28 — Remembering names and likes
+
+- "ช่วยจำชื่อฉันด้วย ฉันชื่อ…" saves the name.
+- Fairy learns more of the likes and dislikes mentioned in chat; a small model still misses some.
+
+## 2026-11-28 — Small models judge requests better
+
+- The two one-word questions (is this a screen task? does it need the web?) now have examples.
+
 ## 2026-11-28 — Check the tools
 
 - A new window shows which of Fairy's tools can work now and what to do about the ones that cannot.

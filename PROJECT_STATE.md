@@ -1,5 +1,30 @@
 # Project state
 
+## Saying a name to remember, and likes that were not learned (2026-11-28, Claude Code)
+
+- `memory.REMEMBER` now takes "ช่วยจำชื่อฉันด้วย ฉันชื่อ…" (the name must follow, so "จำชื่อฉันได้ไหม" stays a question).
+- Cause of unlearned likes: learning runs with thinking off, and gemma-4-e2b-it then often answers an empty list.
+  Added one line to `LEARN_SYSTEM`. Sentences in no prompt, thinking off: 5/10 to 7/10 learned, 0/6 false both,
+  about 1 s each (a first set: 6/10 to 8/10). Thinking "minimal" learned 9/10 on the first set but took 16 s each, so
+  it is not used. "ผมชอบกาแฟดำมาก" still gives nothing with thinking off.
+- Tests: memory, memory use, memory brain, tolerant and routing (73) and the desktop memory tests (5) pass; ruff clean
+  on the changed Python files. Full suite not run. Not tried by hand in the running app.
+
+## Live checks with LM Studio, better yes/no prompts (2026-11-28, Claude Code)
+
+- With gemma-4-e2b-it in LM Studio, made-up inputs: web search then answer (Normal 22 s, Deep 29 s; gold price and a
+  release date answered from today's sources, one number in the gold answer garbled); coding mode fixed a wrong
+  function in a temporary folder (25 s, asked before editing); a 4-slide deck with web research (120 s).
+- Changed: examples added to the screen-control and the "needs the web" prompts; `test_control_awareness` passes again.
+  Measured on made-up sentences that are not in either prompt, old prompt to new, same result in 3 rounds: screen
+  control 26/28 to 26/28 (chat taken as a command 1/18 to 2/18, neither sentence reaches this classifier in the app;
+  commands missed 1/10 to 0/10); factual questions sent to the web 0/6 to 2/6, ordinary questions kept local 6/6 both.
+  Not measured: a chat follow-up such as "ต่อเลย กำลังสนุก" right after a screen task, which would reach the classifier.
+- Observed, not changed: the coding mode runs test commands (`python -m unittest`, `pytest`, `npm test` ...) without
+  asking, by design (`code_tools.SAFE_COMMANDS`), so code the model just edited runs. The saved chat model
+  `prism-ml/bonsai-27b` is not on the LM Studio server.
+- Still not exercised: real screen control, microphone and wake word, camera and hand control, cloud providers.
+
 ## "Check the tools" window (2026-11-28, Claude Code)
 
 - Sidebar, system group: `fairy/tool_check.py`. Eleven read-only checks (configured chat model against the server's

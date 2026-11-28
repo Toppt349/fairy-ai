@@ -40,6 +40,8 @@ FILLER = r"(?:\s*(?:ไว้|เอาไว้|หน่อย|ด้วย|�
 REMEMBER = re.compile(
     rf"^{NAME}{POLITE}(?:"
     rf"(?:ฝาก)?(?:จดจำ|จำ|จด|บันทึก){FILLER}\s*(?:ว่า|ว้า|วา(?=\s))|อย่าลืม{FILLER}\s*ว่า|"
+    # "ช่วยจำชื่อฉันด้วย ฉันชื่อต้น": the name itself must follow
+    rf"(?:ฝาก)?(?:จดจำ|จำ|จด|บันทึก)ชื่อ(?:ของ)?(?:ฉัน|ผม|เรา|หนู){FILLER}[\s,:]*(?=(?:(?:ฉัน|ผม|เรา|หนู)\s*)?ชื่อ)|"
     rf"(?:จำไว้|จดไว้|บันทึกไว้|จดจำไว้){FILLER}|"
     r"(?:remember|note|don'?t\s+forget)(?:\s+that)?\s+)\s*(?P<text>\S.*)$",
     re.I | re.S,
@@ -330,6 +332,7 @@ def worth_learning(prompt: str) -> bool:
 LEARN_SYSTEM = """You keep a small personal memory for a Thai assistant called Fairy.
 From the user's latest message (and the assistant's reply, for context only) pick at most 3 durable facts ABOUT THE USER that would help in future chats: stable facts, preferences, projects, people and pets in their life, goals, routines, upcoming dates.
 Do NOT pick: one-off requests, questions, general knowledge, anything the assistant said, temporary moods, anything about health, money, passwords, ID numbers, addresses, religion, politics or intimate life, private details of other people, or facts already known.
+Any lasting like or dislike (food, drink, film, music, colour, hobby) is a fact worth keeping, even when said in a few words.
 Write each fact as one short Thai sentence (at most 120 characters) in the user's own terms.
 Categories: profile, likes, work, projects, tech, habits, people, goals, events, feelings, other. Importance 1 (minor) to 5 (very useful).
 Reply with JSON only. If nothing is worth keeping reply {"memories":[]}.
