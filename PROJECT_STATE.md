@@ -1,5 +1,19 @@
 # Project state
 
+## Memory checked with a small model (2026-11-28, Claude Code)
+
+- The user's database held no memory at all (10 messages), though memory is on.
+- Found with made-up facts: 5 of 12 ordinary "remember" phrasings were not recognised (the model then only seems to
+  agree), "จำว่า…" saved a broken text, "จำว่าไว้ยังไง" was saved; "ฉันชื่อต้น" was too short to learn from; learning
+  took 16-21 s of thinking per message; gemma-4-e2b often said it did not know a fact that was in its instructions.
+- Changed: wider remember phrasings with a question guard; learn from 8 characters; learning asks LM Studio not to
+  think and the learning prompt has examples; the memory block tells the model to answer from it; for a local model the
+  memories sharing words with the question are repeated right after it.
+- Measured after (gemma-4-e2b-it, same probes): 11/12 phrasings saved, 0/5 false saves; learning about 0.7-1.7 s
+  (one 63 s outlier) and 5/6 sentences learned ("ผมชอบกาแฟดำมาก" still gives nothing); 4/5 questions answered from
+  memory. "ฉันชื่ออะไร" fails in the model but the app answers it from memory itself (tested).
+- Not verified: cloud models, the real app by hand. "ช่วยจำชื่อฉันด้วย ฉันชื่อ…" is still not a command.
+
 ## "Continue" forgets the chat (2026-11-28, Claude Code)
 
 - Cause in `core.chat_context` (both local and cloud): a reply that was stopped or failed (for example cut off by a

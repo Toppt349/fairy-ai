@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-28 — Memory that a small model can use
+
+- More ways of saying "remember" work, short facts are learned (and faster), and a local model is reminded of the
+  memories that match the question.
+
 ## 2026-11-28 — "Continue" remembers the cut-off answer
 
 - Asking Fairy to go on after a stopped, failed or very long answer now sends that answer back to the model.

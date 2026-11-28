@@ -32,7 +32,7 @@ def safe_errors():
         raise FairyError(Failure.PROTOCOL) from None
 
 
-QUICK_KINDS = ("chat", "other", "search")  # Requests whose thinking the user chooses
+QUICK_KINDS = ("chat", "other", "search", "memory")  # Requests whose thinking can be chosen
 EFFORTS = ("none", "low", "medium", "high", "xhigh")
 
 
@@ -215,7 +215,7 @@ class ChatProvider:
         if provider in (Provider.CLAUDE, Provider.OLLAMA):
             return ""
         if provider is Provider.LM_STUDIO:
-            return "none" if self.kind == "other" else self.effort or "none"
+            return "none" if self.kind in ("other", "memory") else self.effort or "none"
         return self.effort
 
     def _turns(self, messages: list[Message]) -> list[dict]:

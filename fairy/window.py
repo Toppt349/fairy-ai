@@ -3089,6 +3089,9 @@ class MainWindow(QWidget):
         profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
         api = ChatProvider(profile, self.credentials.read(profile))
         api.kind = "memory"
+        api.effort = (
+            ""  # Picking facts out of a message needs no thinking (and a small model is slow at it)
+        )
         known = [m.text for m in store.memory_items()]
         shown = known if profile.local or store.preference("memory_cloud", "0") == "1" else []
         messages = [Message("user", remembered.learn_prompt(self.turn_prompt, reply, shown))]
@@ -3323,6 +3326,10 @@ class MainWindow(QWidget):
         context = chat_context(ordinary_turns, prompt + hint)
         if hint := drawing_hint(prompt):  # For the model only; the chat keeps what the user typed
             context[-1] = replace(context[-1], content=context[-1].content + hint)
+        if profile.local and self.store.preference("memory_on", "1") == "1":
+            known = [item.text for item in self.store.memory_items()]
+            if hint := remembered.near_question(known, prompt):
+                context[-1] = replace(context[-1], content=context[-1].content + hint)
         return profile, api, context, research
 
     def show_research_step(self, step):
