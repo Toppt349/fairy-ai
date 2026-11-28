@@ -8,7 +8,7 @@ saved list does not know yet (a new feature) stays after the known ones in its d
 GROUPS = (
     ("nav_main", ("home", "chat", "code", "memory", "teach")),
     ("nav_tools", ("desktop", "web", "vision", "voice")),
-    ("nav_system", ("models", "bench", "usage", "hardware", "activity")),
+    ("nav_system", ("models", "bench", "usage", "hardware", "toolcheck", "activity")),
 )
 ICONS = {
     "home": "home",
@@ -25,6 +25,7 @@ ICONS = {
     "usage": "usage",
     "hardware": "hardware",
     "activity": "activity",
+    "toolcheck": "check",
 }
 
 

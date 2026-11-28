@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-28 — Check the tools
+
+- A new window shows which of Fairy's tools can work now and what to do about the ones that cannot.
+
+## 2026-11-28 — Better web search
+
+- More questions about current facts are searched, more sources are read, the relevant part of each page is used,
+  newer pages come first, and Deep search answers in more detail.
+
 ## 2026-11-28 — Memory that a small model can use
 
 - More ways of saying "remember" work, short facts are learned (and faster), and a local model is reminded of the

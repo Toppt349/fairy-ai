@@ -1,5 +1,31 @@
 # Project state
 
+## "Check the tools" window (2026-11-28, Claude Code)
+
+- Sidebar, system group: `fairy/tool_check.py`. Eleven read-only checks (configured chat model against the server's
+  list, screen control and Windows-MCP, microphone, speech to text, Thai voice, camera list, hand model, web search,
+  slides/PDF, screen translation, coding folder), problems first, each with what to do. It opens no camera or
+  microphone, controls nothing and sends no message to a model.
+- Verified: `tests/test_tool_check.py`, nav, desktop and layout suites, a picture of the window, and the checks run on
+  this PC with a copy of the settings: LM Studio unreachable (closed), the saved coding folder is gone, speech falls back
+  to Whisper (no Qwen3-ASR at D:/FAIRY), screen reading has only en-US, no search key.
+- Limit: "ใช้ได้" means installed and reachable, not that the tool was exercised. Not looked at in the running app.
+
+## Web search: more questions searched, more and better sources (2026-11-28, Claude Code)
+
+- Found: of 16 made-up questions that need current facts, Auto searched 2, left 8 to the model's yes/no and skipped 6.
+  The model received the first 2,100 characters of two pages, often menus; undated or old articles could come first.
+  No search API key is saved, so only the keyless engines run.
+- Changed: wider "answer moves with time" words (`research.FRESH`/`RECENT`); Normal reads 3 sources and Deep 5 (Deep
+  allows at least 25 s); the passages matching the question are picked from up to 12,000 characters of a page; fresh
+  results are ordered newest/official first; the answer prefers the newest date; with more than 3 sources the answer
+  may be about 250 words.
+- Measured: 15 of 16 now searched (one still asks the model), 0 of 9 chat messages searched; live keyless searches on
+  public questions returned 2-3 sources (Deep 5) in 3-15 s. Verified: new `tests/test_search_depth.py`, research,
+  channels, routing, desktop, agent persistence and core suites.
+- NOT verified: the model's answers from the new evidence (LM Studio was closed), keyed engines. Still weak: keyless
+  results can include old or unrelated pages (a 2023 article and an app-download page for the prime minister question).
+
 ## Memory checked with a small model (2026-11-28, Claude Code)
 
 - The user's database held no memory at all (10 messages), though memory is on.

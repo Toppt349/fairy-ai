@@ -350,6 +350,7 @@ STRINGS = {
     "nav_bench": ("ทดสอบโมเดล", "Model tests"),
     "nav_vision": ("กล้องและการมองเห็น", "Camera and vision"),
     "nav_teach": ("สิ่งที่ Fairy ถูกสอน", "What Fairy is told"),
+    "nav_toolcheck": ("ตรวจเครื่องมือ", "Check the tools"),
     "vision_heading": ("กล้องและการมองเห็น — Fairy Vision", "Camera and vision — Fairy Vision"),
     "usage_kind_deck": ("ทำสไลด์", "Presentations"),
     "deck_cloud_title": (

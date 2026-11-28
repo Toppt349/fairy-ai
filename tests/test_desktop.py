@@ -116,6 +116,7 @@ class DesktopTests(unittest.TestCase):
                 "chat",
                 "memory",
                 "teach",
+                "toolcheck",
                 "code",
                 "desktop",
                 "web",

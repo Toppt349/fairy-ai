@@ -125,6 +125,17 @@ def main() -> int:
                         save(box, f"dialog-{route}-{theme}")
                         box.close()
                         box.deleteLater()
+                from fairy.tool_check import ToolCheckDialog
+
+                check = ToolCheckDialog(window)
+                check.show()
+                for _ in range(400):
+                    if check.worker is None:
+                        break
+                    time.sleep(0.03)
+                    app.processEvents()
+                save(check, f"dialog-toolcheck-{tag}")
+                check.close()
                 if "teach" in window.nav:
                     window.nav["teach"].click()
                     window.teach_page.map.boxes["persona"].click()

@@ -130,6 +130,7 @@ from .spring import Spring
 from .storage import Storage
 from .strings import Strings
 from .teach_page import TeachPage
+from .tool_check import ToolCheckDialog
 from .usage import calls_usage
 from .usage_page import UsagePage
 from .voice_ui import Voice
@@ -1070,6 +1071,13 @@ class MainWindow(QWidget):
                 self.refresh_language()
                 self.refresh_controls()
             dialog.deleteLater()
+        elif route == "toolcheck":
+            dialog = ToolCheckDialog(self)
+            dialog.exec()
+            if (
+                dialog.worker is None
+            ):  # A model that is still being asked finishes first, then goes with the window
+                dialog.deleteLater()
         elif route == "activity":
             dialog = self.activity_dialog()
             dialog.exec()
@@ -2026,6 +2034,7 @@ class MainWindow(QWidget):
             ("vision", "nav_vision"),
             ("teach", "nav_teach"),
             ("activity", "nav_activity"),
+            ("toolcheck", "nav_toolcheck"),
         ):
             self.nav[route].set_label(self.t(key))
         NavButton.current_hint = self.t("current_place")
