@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import code_tools, loader25d
-from .appearance import rgba, scaled
+from .appearance import glass, glass_edge, rgba, scaled
 from .code_cards import (
     AskCard,
     Card,
@@ -504,7 +504,7 @@ class CodePage(QWidget):
             scaled(
                 f"""
             QWidget#feed {{ background: transparent; }}
-            QFrame#codeCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; }}
+            QFrame#codeCard {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; }}
             QFrame#codeCard[state="user"] {{ background: {rgba(c.violet, 0.16)}; border: 1px solid {rgba(c.violet, 0.55)}; }}
             QFrame#codeCard[state="running"] {{ background: {rgba(c.accent, 0.07)}; border: 1px solid {rgba(c.accent, 0.6)}; }}
             QFrame#codeCard[state="asking"] {{ background: {rgba(amber, 0.10)}; border: 1px solid {rgba(amber, 0.85)}; }}
@@ -516,26 +516,26 @@ class CodePage(QWidget):
             QLabel#codeGlyph {{ color: {c.accent}; font-size: 16px; font-weight: 700; min-width: 18px; }}
             QLabel#codePlanStep {{ color: {c.text}; }}
             QLabel#codePlanDone {{ color: {c.muted}; text-decoration: line-through; }}
-            QFrame#codeBox {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 18px; }}
+            QFrame#codeBox {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 18px; }}
             QFrame#codeBox[ringed="true"] {{ border: 1px solid {rgba(c.accent, 0.8)}; }}
             QFrame#codeBox QTextEdit {{ background: transparent; border: none; font-size: 14px; }}
             QPushButton#codeMic {{ border-radius: 10px; }}
             QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 10px; }}
             QFrame#codeChanges {{ background: {rgba(c.accent, 0.10)}; border: 1px solid {rgba(c.accent, 0.3)}; border-radius: 12px; }}
             QPlainTextEdit {{ background: rgba(0, 0, 0, 45); border-radius: 10px; color: {c.text}; }}
-            QTreeWidget {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; padding: 6px; outline: 0; }}
+            QTreeWidget {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; padding: 6px; outline: 0; }}
             QTreeWidget::item {{ padding: 4px 4px; border-radius: 6px; }}
             QTreeWidget::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
             QTreeWidget::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QListWidget#codeSuggest {{ background: {c.surface}; border: 1px solid {c.accent}; border-radius: 12px; padding: 4px; }}
             QListWidget#codeSuggest::item {{ padding: 5px 9px; border-radius: 7px; }}
             QListWidget#codeSuggest::item:selected {{ background: {c.hover}; color: {c.text}; }}
-            QListWidget#codeHistory {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 14px; padding: 6px; outline: 0; }}
+            QListWidget#codeHistory {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; padding: 6px; outline: 0; }}
             QListWidget#codeHistory::item {{ padding: 7px 9px; border-radius: 9px; }}
             QListWidget#codeHistory::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
             QListWidget#codeHistory::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QSplitter::handle {{ background: transparent; width: 10px; }}
-            QPushButton[seg="true"] {{ background: {c.surface}; color: {c.muted}; border: 1px solid {c.line};
+            QPushButton[seg="true"] {{ background: {glass(c)}; color: {c.muted}; border: 1px solid {glass_edge(c)};
                 border-radius: 0px; padding: 5px 12px; font-size: 12px; min-height: 0px; }}
             QPushButton[seg="true"]:hover {{ color: {c.text}; background: {c.hover}; }}
             QPushButton[seg="true"]:checked {{ color: {c.text}; background: {rgba(c.accent, 0.20)}; border-color: {rgba(c.accent, 0.75)}; font-weight: 700; }}
@@ -546,7 +546,7 @@ class CodePage(QWidget):
             QPushButton[seg="true"][segpos="only"] {{ border-radius: 11px; }}
             QLabel#codeBadge {{ background: {rgba(c.accent, 0.16)}; border: 1px solid {rgba(c.accent, 0.45)}; border-radius: 18px; }}
             QLabel#codeWelcomeTitle {{ font-size: 24px; font-weight: 700; color: {c.text}; }}
-            QPushButton#codeIdea {{ border-radius: 14px; background: {c.surface}; border: 1px solid {c.line}; padding: 0px; min-height: 72px; max-height: 120px; }}
+            QPushButton#codeIdea {{ border-radius: 14px; background: {glass(c)}; border: 1px solid {glass_edge(c)}; padding: 0px; min-height: 72px; max-height: 120px; }}
             QLabel#codeIdeaTitle {{ background: transparent; color: {c.text}; font-size: 14px; font-weight: 700; }}
             QLabel#codeIdeaDetail {{ background: transparent; color: {c.muted}; font-size: 12px; }}
             QPushButton#codeIdea:hover {{ border-color: {rgba(c.accent, 0.7)}; background: {rgba(c.accent, 0.08)}; }}

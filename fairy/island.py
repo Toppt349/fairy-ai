@@ -52,6 +52,7 @@ from .attachments import chip_text
 from .core import FairyError
 from .eye_motion import AnimatedEye
 from .icons import icon
+from .liquid import paint_drop_glass
 from .rich_text import show_markdown
 from .spring import Spring
 from .thai_text import plain, word_breaks
@@ -382,7 +383,7 @@ class FairyIsland(QWidget):
         self.offset_x = Spring(420, 31, tolerance=0.09)
         self.offset_y = Spring(380, 29, tolerance=0.09)
         # Press compression overshoots a little on release, like a soft bubble.
-        self.squish = Spring(720, 25, tolerance=0.002)
+        self.squish = Spring(720, 18, tolerance=0.002)  # Wobbles like water
         self.glow = Spring(260, 27, tolerance=0.004)
         self.wide = Spring(380, 30, tolerance=0.09)
         self.drop = Spring(420, 24, tolerance=0.003)
@@ -2037,7 +2038,10 @@ class FairyIsland(QWidget):
         edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
         for stop, tone in ((0, colors.hover), (0.48, colors.sidebar), (1, colors.hero_end)):
             shade = QColor(tone)
-            shade.setAlpha(base.alpha())
+            # Glass: a little of the desktop shows through (never in Eco, which stays solid).
+            see = {"clear": 0.80, "frosted": 0.97}.get(colors.finish, 1.0)
+            see = 1.0 if self.main.quality == "Eco" else see
+            shade.setAlpha(round(base.alpha() * see))
             fill.setColorAt(stop, shade)
         glow = max(0.0, min(1.0, self.glow.value))
         line = QColor(colors.line).toRgb()
@@ -2055,6 +2059,7 @@ class FairyIsland(QWidget):
         edge.setColorAt(1, mix(QColor(colors.violet), self.aura_color, tint * 0.8))
         p.fillPath(shape, fill)
         if self.main.quality != "Eco":
+            paint_drop_glass(p, shape, rect, colors, glow)
             sheen = QLinearGradient(0, 0, 18, HEADER_HEIGHT)
             sheen.setColorAt(0, QColor(196, 241, 255, round(23 + 22 * glow)))
             sheen.setColorAt(1, QColor(196, 241, 255, 0))

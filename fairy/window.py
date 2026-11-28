@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
     QElapsedTimer,
+    QPoint,
     QSize,
     QStandardPaths,
     Qt,
@@ -114,13 +115,14 @@ from .hotkey import SCREEN_DEFAULT, SCREEN_ID, StopHotkey
 from .hotkey import label as hotkey_label
 from .icons import icon
 from .island import FairyIsland
+from .liquid import NavDrop
 from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
 from .memory_page import MemoryPage
 from .model_browser import ModelBrowser
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
-from .providers import ChatProvider
+from .providers import EFFORTS, ChatProvider
 from .reply_sound import play_reply_sound
 from .research import ASKS_TO_SEARCH, KEY_PROFILES, RECENT, Research, decide
 from .settings import Settings
@@ -168,6 +170,10 @@ SUGGESTIONS = (
 READING_WIDTH = (
     920  # Widest the column of messages and the message box get, so lines stay easy to read
 )
+
+
+# The sidebar route of each page of the stack, by its index.
+PAGES = ("home", "chat", "usage", "memory", "code", "bench", "vision", "teach")
 
 
 class MainWindow(QWidget):
@@ -292,7 +298,10 @@ class MainWindow(QWidget):
         self.motion_enabled = self.motion_enabled and self.quality != "Eco"
         self.t = Strings(self.store.preference("language", "th"))
         self.persona = self.store.persona()
-        self.colors = LIGHT if self.store.preference("theme") == "light" else DARK
+        self.colors = replace(
+            LIGHT if self.store.preference("theme") == "light" else DARK,
+            finish=self.store.preference("glass_style", "clear"),
+        )
         # Markdown links use the palette, so keep them readable in both themes.
         palette = QApplication.palette()
         for role in (QPalette.ColorRole.Link, QPalette.ColorRole.LinkVisited):
@@ -413,6 +422,7 @@ class MainWindow(QWidget):
         self.nav_box.setContentsMargins(0, 0, 0, 0)
         self.nav_box.setSpacing(2)
         nav_layout.addLayout(self.nav_box)
+        self.nav_drop = NavDrop(nav_area)
         self.nav = {}
         self.nav_sections = {}
         self.section_labels = []
@@ -437,6 +447,7 @@ class MainWindow(QWidget):
                 self.nav[route] = item
         self.arrange_nav()
         self.workspace.setProperty("key", "nav_main")
+        self.nav_drop.follow(self.nav["home"])
         nav_layout.addSpacing(6)
         self.history = label("", section=True)
         nav_layout.addWidget(self.history)
@@ -713,6 +724,7 @@ class MainWindow(QWidget):
         )
         self.nav_layout.invalidate()
         self.arrange_nav()  # The open page's entry shows even inside a folded group
+        self.nav_drop.follow(self.nav[PAGES[index]])
         talks = index not in (2, 3, 4, 5, 6, 7)  # A statistics page has no use for the message box
         self.composer.setVisible(talks)
         self.composer_row.setVisible(talks)
@@ -778,8 +790,11 @@ class MainWindow(QWidget):
             p.fillRect(self.rect(), gradient)
             if self.quality != "Eco":
                 for x, y, radius, value, strength in (
-                    (0.18, -0.05, 0.55, self.colors.accent, 22),
-                    (0.95, 1.05, 0.65, self.colors.violet, 30),
+                    # Pools of colour behind the glass, so there is something to see through it.
+                    (0.18, -0.05, 0.55, self.colors.accent, 16),
+                    (0.95, 1.05, 0.65, self.colors.violet, 24),
+                    (0.88, 0.22, 0.30, self.colors.violet, 16),
+                    (0.30, 0.78, 0.28, self.colors.accent, 12),
                 ):
                     glow = QRadialGradient(
                         self.width() * x,
@@ -1190,6 +1205,9 @@ class MainWindow(QWidget):
         self.talk.pressed.connect(self.voice.press)
         self.talk.released.connect(self.voice.release)
         actions.addWidget(self.talk)
+        self.effort_btn = button("")
+        self.effort_btn.clicked.connect(self.choose_effort)
+        actions.addWidget(self.effort_btn)
         actions.addWidget(self.status, 1)
         self.stop = button("")
         self.stop.setIconSize(QSize(16, 16))
@@ -2022,6 +2040,7 @@ class MainWindow(QWidget):
         )
         self.screen_btn.setToolTip(tip)
         self.screen_btn.setAccessibleName(tip)
+        self.show_effort()
         title = self.persona.title(self.t.language)
         self.greeting.setText(self.t("greeting", title=f" {title}" if title else ""))
         self.nav["home"].setChecked(self.stack.currentIndex() == 0)
@@ -2085,6 +2104,34 @@ class MainWindow(QWidget):
         self.model.setText((model[:34] + "…") if len(model) > 35 else model or self.t("connect"))
         self.model.setAccessibleName(f"{self.t('model')}: {model or self.t('unconfigured')}")
         self.model.setToolTip(f"{self.profile.provider}  ·  {model or self.t('unconfigured')}")
+
+    def show_effort(self) -> None:
+        level = self.store.preference("think_effort", "")
+        self.effort_btn.setText(self.t("effort_button", level=self.t(f"effort_{level or 'auto'}")))
+        self.effort_btn.setToolTip(self.t("effort_tip"))
+
+    def effort_menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction(self.t("effort_tip")).setEnabled(False)
+        menu.addSeparator()
+        chosen = self.store.preference("think_effort", "")
+        for level in ("", *EFFORTS):
+            item = menu.addAction(self.t(f"effort_{level or 'auto'}"))
+            item.setCheckable(True)
+            item.setChecked(level == chosen)
+            item.setData(level)
+            item.triggered.connect(lambda _=False, value=level: self.set_effort(value))
+        return menu
+
+    def choose_effort(self) -> None:
+        menu = self.effort_menu()
+        above = QPoint(0, menu.sizeHint().height())  # The button sits at the foot of the window
+        menu.exec(self.effort_btn.mapToGlobal(QPoint(0, 0)) - above)
+        menu.deleteLater()
+
+    def set_effort(self, level: str) -> None:
+        self.store.set_preference("think_effort", level)
+        self.show_effort()
 
     def refresh_controls(self) -> None:
         busy = self.worker is not None or self.deck_worker is not None
@@ -3202,6 +3249,7 @@ class MainWindow(QWidget):
             + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else ""),  # Only when it could help
             memory_context=memory_context,
         )
+        api.effort = self.store.preference("think_effort", "")
         if not profile.local and (self.conversation, profile.endpoint) not in self.cloud_consents:
             if quick_prompt is not None:
                 self.island.open_chat()

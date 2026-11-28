@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..appearance import rgba, scaled
+from ..appearance import glass, glass_edge, rgba, scaled
 from ..widgets import Select, Toggle, button, label
 from .analysis import CHOOSABLE, LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
@@ -665,7 +665,7 @@ class VisionPage(QWidget):
         self.setStyleSheet(
             scaled(
                 f"""
-                QFrame#visionCard {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 16px; }}
+                QFrame#visionCard {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
                 QLabel#handInspectionMode {{ color: {c.accent}; font-weight: 600; }}
                 QListWidget#visionAudit {{ background: {rgba(c.sidebar, 0.6)}; border: 1px solid {c.line}; border-radius: 12px; padding: 4px; outline: 0; }}
                 QListWidget#visionAudit::item {{ padding: 5px 8px; border-radius: 7px; }}

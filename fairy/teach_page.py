@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (
 
 from . import routing
 from .agent import SYSTEM
-from .appearance import rgba, scaled
+from .appearance import glass, glass_edge, scaled
 from .widgets import label
 
 STACK_BELOW = 900  # Page width under which the text goes under the map
@@ -214,14 +214,14 @@ class TeachPage(QWidget):
         )
         css = f"""
             #teachScroll, #teachMap {{ background: transparent; }}
-            #teachMap QPushButton {{ background: {c.surface}; color: {c.text}; border: 1px solid {c.line};
+            #teachMap QPushButton {{ background: {glass(c)}; color: {c.text}; border: 1px solid {glass_edge(c)};
                 border-radius: 14px; padding: 6px 14px; min-height: 44px; text-align: left; }}
             #teachMap QPushButton:hover {{ background: {c.hover}; }}
             {boxes}
             #teachMap QPushButton:checked, #teachMap QPushButton:focus {{
                 background: {c.hover}; border-top: 1px solid {c.accent}; border-right: 1px solid {c.accent};
                 border-bottom: 1px solid {c.accent}; }}
-            #teachPanel {{ background: {rgba(c.surface, 0.92)}; border: 1px solid {c.line}; border-radius: 16px; }}
+            #teachPanel {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
             #teachPanel QPlainTextEdit {{ background: transparent; border: none; color: {c.text}; }}
         """
         self.setStyleSheet(scaled(css, getattr(self.main, "text_scale", 1.0)))

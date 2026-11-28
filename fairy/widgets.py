@@ -56,8 +56,10 @@ from PySide6.QtWidgets import (
 
 from .eye_motion import AnimatedEye
 from .icons import icon, pixmap
+from .liquid import Flow, paint_glass, paint_ripple
 from .research import public_url
 from .rich_text import show_markdown
+from .spring import Spring
 from .thai_text import plain, word_breaks
 
 
@@ -312,6 +314,24 @@ class StatusCard(QPushButton):
         self.motion = QVariantAnimation(self, duration=180)
         self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.motion.valueChanged.connect(self.set_lift)
+        self.squash = Spring(420, 14)
+        self.ripple = Spring(26, 11, tolerance=0.01)
+        self.touch = QPointF()
+        self.flow = Flow(self, (self.squash, self.ripple), self.update)
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.touch = event.position()
+            self.squash.target = 1.0
+            self.ripple.snap(0.0)
+            self.ripple.target = 1.0
+            self.flow.go()
+
+    def mouseReleaseEvent(self, event):
+        super().mouseReleaseEvent(event)
+        self.squash.target = 0.0
+        self.flow.go()
 
     def set_content(self, title, value, detail="", *, state=None, meter=None):
         self.title, self.value, self.detail = title, value, detail
@@ -349,34 +369,19 @@ class StatusCard(QPushButton):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         lift = self.lift * 2 - (1.5 if self.isDown() else 0)
-        rect = QRectF(self.rect()).adjusted(0.5, 2.5 - lift, -0.5, -0.5 - lift)
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, 16, 16)
-        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        top, bottom = QColor(colors.surface), QColor(colors.hero_start)
-        top.setAlpha(236)
-        bottom.setAlpha(236)
-        fill.setColorAt(0, top)
-        fill.setColorAt(1, bottom)
+        rect = QRectF(self.rect()).adjusted(3.5, 3.5 - lift, -3.5, -5.5 - lift)
+        give = self.squash.value  # Pressed: wider and flatter, then it springs back
+        rect.adjust(-2.5 * give, 2.0 * give, 2.5 * give, -1.0 * give)
         p.setOpacity(1.0 if self.isEnabled() else 0.55)
-        p.fillPath(shape, fill)
-        edge = QColor(colors.accent if self.hasFocus() else colors.line)
-        if self.lift and not self.hasFocus():
-            accent = QColor(colors.accent)
-            edge = QColor(
-                round(edge.red() + (accent.red() - edge.red()) * 0.5 * self.lift),
-                round(edge.green() + (accent.green() - edge.green()) * 0.5 * self.lift),
-                round(edge.blue() + (accent.blue() - edge.blue()) * 0.5 * self.lift),
-            )
-        p.setPen(QPen(edge, 1))
-        p.drawPath(shape)
+        paint_glass(p, rect, colors, 22, lift=self.lift, focus=self.hasFocus())
+        paint_ripple(p, rect, colors, 22, self.touch, self.ripple.value)
         dpr = self.devicePixelRatioF()
-        badge = QRectF(rect.left() + 14, rect.top() + 14, 34, 34)
+        badge = QRectF(rect.left() + 12, rect.top() + 12, 34, 34)
         tint = QColor(colors.accent)
         tint.setAlpha(30)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(tint)
-        p.drawRoundedRect(badge, 11, 11)
+        p.drawEllipse(badge)  # A drop of colour holding the icon
         p.drawPixmap(
             QRectF(badge.center().x() - 9, badge.center().y() - 9, 18, 18),
             pixmap(self.icon_name, colors.accent, 18, dpr),
@@ -408,9 +413,9 @@ class StatusCard(QPushButton):
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             p.fontMetrics().elidedText(self.value, Qt.TextElideMode.ElideMiddle, round(width)),
         )
-        detail_top = rect.top() + 52
+        detail_top = rect.top() + 50
         if self.meter is not None:
-            track = QRectF(text_left, rect.bottom() - 9, width, 4)
+            track = QRectF(text_left, rect.bottom() - 7, width, 4)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(colors.hover))
             p.drawRoundedRect(track, 2, 2)
@@ -766,7 +771,11 @@ class Hero(QWidget):
         painter.drawArc(rim, 16 * 22, 16 * 104)
         painter.drawArc(rim, 16 * 202, 16 * 104)
         painter.setClipping(False)
-        painter.setPen(QPen(QColor(p.line), 1))
+        rim = QLinearGradient(0, 0, width, height)  # The same wet rim as the glass cards
+        rim.setColorAt(0, QColor(255, 255, 255, 170))
+        rim.setColorAt(0.4, QColor(p.line))
+        rim.setColorAt(1, QColor(p.accent))
+        painter.setPen(QPen(rim, 1.2))
         painter.drawPath(clip)
 
 

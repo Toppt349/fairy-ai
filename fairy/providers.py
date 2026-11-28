@@ -32,6 +32,10 @@ def safe_errors():
         raise FairyError(Failure.PROTOCOL) from None
 
 
+QUICK_KINDS = ("chat", "other", "search")  # Requests whose thinking the user chooses
+EFFORTS = ("none", "low", "medium", "high", "xhigh")
+
+
 class ChatProvider:
     def __init__(
         self,
@@ -56,6 +60,9 @@ class ChatProvider:
         self.calls: list[Call] = []
         self.kind = "chat"
         self.ask_usage = True  # Ask a streaming server to report its token counts
+        # How hard to think before answering: None sends nothing (tools keep the model's own way), "" is automatic,
+        # or one of EFFORTS as the user chose.
+        self.effort: str | None = None
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
 
@@ -162,16 +169,21 @@ class ChatProvider:
         asks = self.ask_usage and not claude and not self.ollama
         if asks:
             payload["stream_options"] = {"include_usage": True}
+        if level := self._effort():
+            payload["reasoning_effort"] = level
         try:
             with safe_errors():
                 async with self.client(120) as client:
-                    for attempt in (0, 1):
+                    for _attempt in range(3):
                         async with client.stream("POST", path, json=payload) as response:
-                            if attempt == 0 and asks and response.status_code in {400, 422}:
-                                # A server that does not know the option: ask once without it.
-                                self.ask_usage = False
-                                del payload["stream_options"]
-                                continue
+                            if response.status_code in {400, 422}:
+                                # A server that does not know an option: ask again without it.
+                                if payload.pop("reasoning_effort", None):
+                                    self.effort = None
+                                    continue
+                                if payload.pop("stream_options", None):
+                                    self.ask_usage = False
+                                    continue
                             response.raise_for_status()
                             events = (
                                 self._claude_events(response, seen)
@@ -189,6 +201,22 @@ class ChatProvider:
                 self._note(seen, turns, system if claude else "", sum(written), started)
         if not has_text:
             raise FairyError(Failure.EMPTY)
+
+    def _effort(self) -> str:
+        """The thinking level to ask for with this request, or "" to send none.
+
+        Code and screen control are not asked: their work is hard. Claude and Ollama use other settings. Automatic
+        means no thinking on LM Studio (a thinking model shows nothing for many seconds) and the model's own way
+        elsewhere. Routing questions on LM Studio never think: their answer is one word.
+        """
+        provider = self.profile.provider
+        if self.effort is None or self.kind not in QUICK_KINDS:
+            return ""
+        if provider in (Provider.CLAUDE, Provider.OLLAMA):
+            return ""
+        if provider is Provider.LM_STUDIO:
+            return "none" if self.kind == "other" else self.effort or "none"
+        return self.effort
 
     def _turns(self, messages: list[Message]) -> list[dict]:
         """Chat turns in this provider's wire format, with any screenshots attached."""

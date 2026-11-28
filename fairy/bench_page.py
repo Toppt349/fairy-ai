@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import evalgen, evals, skills
-from .appearance import rgba, scaled
+from .appearance import glass, glass_edge, rgba, scaled
 from .code_examples import ExampleStore
 from .core import FairyError, Profile
 from .providers import ChatProvider
@@ -248,7 +248,7 @@ class BenchPage(QWidget):
         self.setStyleSheet(
             scaled(
                 f"""
-            QFrame#benchTop {{ background: {c.surface}; border: 1px solid {c.line}; border-radius: 16px; }}
+            QFrame#benchTop {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
             QTabWidget::pane {{ border: 1px solid {c.line}; border-radius: 14px; background: {rgba(c.surface, 0.55)}; top: -1px; }}
             QTabBar::tab {{ padding: 8px 18px; margin-right: 4px; color: {c.muted}; background: transparent;
                 border: 1px solid transparent; border-top-left-radius: 11px; border-top-right-radius: 11px; }}

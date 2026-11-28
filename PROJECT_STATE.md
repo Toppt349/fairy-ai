@@ -1,5 +1,60 @@
 # Project state
 
+## "Continue" forgets the chat (2026-11-28, Claude Code)
+
+- Cause in `core.chat_context` (both local and cloud): a reply that was stopped or failed (for example cut off by a
+  length limit) was left out of the history, and a last reply longer than the 12,000-character budget emptied the whole
+  history. Now the very last unfinished reply is kept and marked as cut off, and an over-long last reply keeps its end
+  with its question. Older unfinished replies are still left out.
+- Verified: two new tests that failed before, core, desktop, providers, routing, asking, memory, tolerant, voice,
+  command language, home and project suites; a made-up stopped reply continued against LM Studio.
+- Not changed, can also look like forgetting: turns after a screen-control request are not sent to the chat model; only
+  the last 30 messages / 12,000 characters go; a new chat starts empty; a short "ทำต่อ" right after a screen-control
+  request is treated as continuing that job.
+
+## Glass finishes reworked, with "off" (2026-11-28, Claude Code)
+
+- The user said both finishes looked foggy and asked for an off choice. `Palette.finish` ("clear", "frosted", "off";
+  preference `glass_style`) replaces the `frosted` flag mentioned below: clear glass now has almost no white veil and no
+  shadow inside it (bright rim only), frosted is a solid tint of the theme instead of a white veil, and off is plain
+  solid cards with no gloss (Island included). Verified: liquid, desktop, vision, code, bench, teach, layout and island
+  play suites, pictures of the three in the dark theme. Light theme and the running app not looked at.
+
+## Thinking level for chat (2026-11-28, Claude Code)
+
+- Measured on LM Studio (gemma-4-e2b-it, made-up questions): by default the model thinks 280-340 tokens before the
+  first visible word (8.6-10 s); with `reasoning_effort: none` it is 0.3-0.8 s and the whole answer 7-9 s instead of
+  16-18 s. The Fairy persona prompt (about 1,260 tokens) costs under 1 s. Routing questions limited to a few tokens got
+  no answer while thinking.
+- Change: a "คิด: …" menu beside the microphone (preference `think_effort`: automatic, off, low, medium, high, extra
+  high). Automatic = no thinking on LM Studio, the model's own way on cloud providers. Routing questions on LM Studio
+  never think; code and screen control are not touched; Claude and Ollama are not sent the option; a server that
+  refuses it is asked again without it.
+- Verified: `tests/test_quick_replies.py`, liquid, providers, desktop, layout, routing, agent and vision suites; the
+  app's own provider code against the running LM Studio (first word 9.8 s thinking, 0.3 s without). With this gemma
+  model, low to extra high produced about the same amount of thinking, so only off and on differ. NOT verified: answer
+  quality with thinking off, any cloud provider. Seen: a "gold price today" routing question answered LOCAL.
+
+## Liquid glass prototype (2026-11-28, Claude Code) — waiting for the user's approval
+
+- `fairy/liquid.py`: glass card painting (own QPainter work, no library), a press squash and ripple on the dashboard
+  cards, and a water drop behind the open sidebar entry that stretches towards the next one; stronger colour pools in the
+  window backdrop; glass chips, composer and hero rim. All motion follows the app's springs and reduced motion.
+- Verified: `tests/test_liquid.py`, nav, teach, layout and mascot tests, the desktop suite (its two old assertions
+  updated for the new nav entry and the Home settings section), offscreen pictures of Home at 1366x768 in both themes.
+  NOT verified: how it moves in the running app, CPU use, 150 % scaling.
+- Known failing before this change: `test_control_awareness` (the screen-intent prompt no longer has the phrase it checks).
+- Fairy Island (same day, asked for by the user): the pill is painted as a glass drop (`liquid.paint_drop_glass`:
+  top gloss, accent light pooled below, a thin wet rim, a little see-through; Eco stays solid) and its press spring
+  wobbles more. Behaviour unchanged; desktop (131), liquid, island play and sound tests pass; pictures only, not seen
+  moving.
+- Clear and frosted glass on every page (user: "add a frosted mode, less colour, the glass does not look clear"):
+  `Palette.frosted`, `appearance.glass`/`glass_edge` (neutral white, no accent in the body) used by the shared style
+  sheet and the Vision, Code, Bench and teach pages; weaker colour pools behind; Settings > appearance > ผิวกระจก
+  (`glass_style`, default clear). Verified: liquid, desktop, vision, code, bench, teach, nav, layout, mascot, island,
+  charts and memory-map suites; pictures of both finishes. Not seen in the running app. Not restyled: the Memory and
+  Usage pages' own painted charts, dialogs' backgrounds, drop-down popups and menus (kept solid for reading).
+
 ## "What Fairy is told" map (2026-11-28, Claude Code)
 
 - A new read-only page (sidebar, main group): `fairy/teach_page.py`. Boxes joined by curves follow a message through

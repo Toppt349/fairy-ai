@@ -36,6 +36,7 @@ def arguments():
     parser.add_argument("--scale", type=float, default=1.0, help="Screen scale, e.g. 1.0 or 1.5")
     parser.add_argument("--themes", default="dark,light", help="Comma-separated: dark, light")
     parser.add_argument("--out", default="", help="Folder for the pictures")
+    parser.add_argument("--glass", default="clear", help="Glass finish: clear, frosted or off")
     return parser.parse_args()
 
 
@@ -91,6 +92,7 @@ def main() -> int:
                 "camera_permission": "never",  # A picture of the page, never of the camera
             }.items():
                 store.set_preference(name, value)
+            store.set_preference("glass_style", options.glass)
             window = MainWindow(store, Credentials(f"FairyAI-Review-{stamp}"))
             window.motion_enabled = False
             window.show()

@@ -300,6 +300,14 @@ class Settings(QDialog):
         self.theme.addItem(t("light"), "light")
         self.theme.setCurrentIndex(max(0, self.theme.findData(store.preference("theme", "dark"))))
         form.addRow(t("theme"), self.theme)
+        self.glass_style = Select()
+        self.glass_style.addItem(t("glass_clear"), "clear")
+        self.glass_style.addItem(t("glass_frosted"), "frosted")
+        self.glass_style.addItem(t("glass_off"), "off")
+        self.glass_style.setCurrentIndex(
+            max(0, self.glass_style.findData(store.preference("glass_style", "clear")))
+        )
+        form.addRow(t("glass_style"), self.glass_style)
         self.quality = Select()
         self.quality.addItems(["Eco", "Balanced", "Premium"])
         self.quality.setCurrentText(parent.quality)
@@ -625,6 +633,7 @@ class Settings(QDialog):
 
     def reset_appearance(self):
         self.theme.setCurrentIndex(0)
+        self.glass_style.setCurrentIndex(0)
         self.motion.setChecked(True)
         self.quality.setCurrentText("Balanced")
         self.glass.setValue(245)
@@ -711,6 +720,7 @@ class Settings(QDialog):
                 ("reply_sound", int(self.reply_sound.isChecked())),
                 ("wake_sound", int(self.wake_sound.isChecked())),
                 ("glass", self.glass.value()),
+                ("glass_style", self.glass_style.currentData()),
                 ("pin", int(self.pin.isChecked())),
                 ("align", self.align.currentIndex()),
                 ("island_scale", self.island_size.value()),

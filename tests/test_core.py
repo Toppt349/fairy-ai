@@ -63,6 +63,25 @@ class CoreTests(unittest.TestCase):
         self.assertEqual(context[-1].content, "ถาม")
         self.assertNotIn("ทัก", [m.content for m in context])
 
+    def test_the_latest_unfinished_reply_stays_so_it_can_be_continued(self):
+        for status in ("cancelled", "error", "interrupted"):
+            messages = [Message("user", "เล่านิทาน"), Message("assistant", "กาลครั้งหนึ่ง", status)]
+            context = chat_context(messages, "เล่าต่อ")
+            self.assertEqual([m.role for m in context], ["user", "assistant", "user"], status)
+            self.assertTrue(context[1].content.startswith("กาลครั้งหนึ่ง"))
+            self.assertIn("ยังไม่จบ", context[1].content)  # The model is told it was cut off
+        empty = [Message("user", "ถาม"), Message("assistant", "", "error")]
+        self.assertEqual([m.content for m in chat_context(empty, "ต่อ")], ["ถาม", "ต่อ"])
+
+    def test_a_very_long_last_reply_keeps_its_end_instead_of_emptying_the_history(self):
+        messages = [Message("user", "เขียนโค้ด"), Message("assistant", "ต้น" + "ก" * 20000 + "ท้ายสุด")]
+        context = chat_context(messages, "ทำต่อ")
+        self.assertEqual([m.role for m in context], ["user", "assistant", "user"])
+        self.assertEqual(context[0].content, "เขียนโค้ด")
+        self.assertTrue(context[1].content.startswith("…"))
+        self.assertTrue(context[1].content.endswith("ท้ายสุด"))
+        self.assertLessEqual(sum(len(m.content) for m in context), 12_000)
+
     def test_storage_reopens_recovers_and_deletes(self):
         with tempfile.TemporaryDirectory() as folder:
             database = Path(folder) / "fairy.sqlite3"

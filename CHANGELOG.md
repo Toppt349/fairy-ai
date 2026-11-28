@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-11-28 — "Continue" remembers the cut-off answer
+
+- Asking Fairy to go on after a stopped, failed or very long answer now sends that answer back to the model.
+
+## 2026-11-28 — Cleaner glass, and a way to turn it off
+
+- Clear and frosted glass no longer look foggy; Settings > appearance also offers solid cards.
+
+## 2026-11-28 — Faster local answers, a thinking-level menu
+
+- Chat with LM Studio no longer thinks first by default (first word in under a second here, instead of about ten).
+- Choose the thinking level beside the microphone button.
+
+## 2026-11-28 — Liquid glass prototype (Home and sidebar)
+
+- Glass cards that sink and ripple when pressed, a water drop that moves between sidebar entries, glass chips and
+  message box. Fairy Island is a glass drop that wobbles when pressed.
+- A choice of clear or frosted glass in Settings, applied to every page, with less colour in the glass.
+
 ## 2026-11-28 — "What Fairy is told" page
 
 - A new page shows, as a map of connected boxes, the words and settings Fairy really uses. View only.

@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from urllib.parse import urlsplit, urlunsplit
 
@@ -123,15 +123,31 @@ class Conversation:
     title: str
 
 
+HISTORY_CHARS = 12_000  # How much of the chat is sent with a new question
+UNFINISHED = "\n\n[คำตอบก่อนหน้านี้ยังไม่จบ ถูกตัดตรงนี้]"
+
+
 def chat_context(messages: list[Message], prompt: str) -> list[Message]:
     """Bound history without dropping the current question or leaving a reply without its question.
 
-    Answers that did not finish are left out. A chat may begin with something Fairy said by itself
-    (companion mode); that stays, unless the history had to be cut, and then a reply whose question was
-    cut away goes too.
+    Answers that did not finish are left out, except the very last one: the user may ask to go on with it, so it is
+    kept and marked as cut off. A last reply too long to fit keeps its end. A chat may begin with something Fairy said
+    by itself (companion mode); that stays, unless the history had to be cut, and then a reply whose question was cut
+    away goes too.
     """
-    keep = [m for m in messages[-30:] if m.role == "user" or m.status == "complete"]
-    budget = 12_000 - len(prompt)
+    recent = list(messages[-30:])
+    keep = [m for m in recent if m.role == "user" or m.status == "complete"]
+    budget = HISTORY_CHARS - len(prompt)
+    if recent and recent[-1].role == "assistant":
+        last = recent[-1]
+        if last.status != "complete" and last.content.strip():
+            last = replace(last, content=last.content + UNFINISHED, status="complete")
+            keep.append(last)
+        if keep and keep[-1] is last:
+            asked = len(keep[-2].content) if len(keep) > 1 and keep[-2].role == "user" else 0
+            room = budget - asked
+            if len(last.content) > room > 500:  # Its question still fits beside the end of it
+                keep[-1] = replace(last, content="…" + last.content[-(room - 1) :])
     history: list[Message] = []
     trimmed = False
     for message in reversed(keep):
