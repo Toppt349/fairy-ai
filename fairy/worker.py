@@ -473,7 +473,8 @@ class ChatWorker(RequestWorker):
 
     async def gather_evidence(self, provider, context):
         engine, mode, decision, budget, _ = self.research
-        prompt = context[-1].content
+        # The message sent to the model may carry notes (memories, hints): search only what the user asked.
+        prompt = self.question or context[-1].content
         if decision == "classify":
             self.research_step.emit("web_classify")
             label(provider, "other")
@@ -524,6 +525,7 @@ class ChatWorker(RequestWorker):
         text = "".join(self.parts)
         return clean_web_answer(text) if self.sources else text
 
+    question = ""  # The user's own words, without anything added for the model
     character = None  # Given an answer, returns a line of Fairy's to add after it, or ""
 
     def toggle_desktop_pause(self):

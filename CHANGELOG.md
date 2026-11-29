@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-11-29 — Web search finds results again when Fairy remembers things
+
+- A remembered fact (or another hint) added beside a question for the model was also sent to the web search, which
+  then found nothing and said it could not verify. The search now uses only the user's words.
+
 ## 2026-11-29 — Better slides from a small model
 
 - A lost model reply is asked again; a slide that still fails keeps its title and the rest are written.

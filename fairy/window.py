@@ -3148,6 +3148,7 @@ class MainWindow(QWidget):
                 self.ai_cursor = AICursor(accent=self.colors.accent, violet=self.colors.violet)
             self.ai_cursor.colors(self.colors.accent, self.colors.violet)
             self.worker.cursor_event.connect(self.ai_cursor.handle)
+        self.worker.question = prompt
         if local is None:
             self.worker.character = self.character_for(prompt)
         self.worker.delta.connect(self.show_delta)

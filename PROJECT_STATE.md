@@ -1,5 +1,14 @@
 # Project state
 
+## Web search found nothing when a memory matched (2026-11-29, Claude Code)
+
+The user added a Tavily key and every search answered “could not verify”. Cause, reproduced with the user's four
+memories and key: `prepare_chat` appends a memory note to the message for a local model, and the worker searched with
+that whole text, which gave 0 sources at once; the clean question gave 3. Fixed: `ChatWorker.question` carries the
+user's words to the search. Controlled: 9 related modules including `test_desktop` passed. Live outside the app: the
+clean price question returned 3 sources with the Tavily key. Not retried in the app. Not committed.
+Also seen: some pages answer 301 to the reader and are skipped; not changed.
+
 ## A failed model reply no longer loses a deck (2026-11-29, Claude Code)
 
 Passing errors (unavailable, timeout, cut off, empty) are retried once after 3 s. A slide that still fails keeps its
