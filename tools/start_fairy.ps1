@@ -133,7 +133,11 @@ try {
         if (-not (Test-Python $consolePython @('-I', '-X', 'utf8', '-m', 'pip', '--version'))) {
             Invoke-Python $consolePython @('-s', '-P', '-X', 'utf8', '-m', 'ensurepip') 'ติดตั้ง pip ไม่สำเร็จ'
         }
-        Invoke-Python $consolePython @('-I', '-X', 'utf8', '-m', 'pip', '--disable-pip-version-check', 'install', '-e', '.') `
+        $install = @('-I', '-X', 'utf8', '-m', 'pip', '--disable-pip-version-check', 'install', '-e', '.')
+        if (Test-Path -LiteralPath (Join-Path $project 'constraints.txt') -PathType Leaf) {
+            $install += @('-c', 'constraints.txt')
+        }
+        Invoke-Python $consolePython $install `
             'ติดตั้งส่วนประกอบไม่สำเร็จ ตรวจข้อความด้านบนและการเชื่อมต่ออินเทอร์เน็ตแล้วเปิดใหม่'
     }
     if ($Check -or $needsInstall) {

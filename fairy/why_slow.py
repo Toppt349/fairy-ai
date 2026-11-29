@@ -2,6 +2,7 @@
 
 import subprocess
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 from .local_llm import Stats
 from .local_settings import load_settings
@@ -70,6 +71,18 @@ def diagnose(facts: Facts) -> list[Finding]:
 
 def report(findings: list[Finding], t) -> str:
     return "\n\n".join("• " + t("slow_" + f.code, **f.values) for f in findings)
+
+
+def snapshot(store):
+    """The stored choices, copied: the database may only be read on the thread that opened it."""
+    profile = store.profile("Fairy")
+    values = {
+        name: store.preference(name, default)
+        for name, default in (("web_mode", "auto"), ("memory_on", "1"), ("memory_auto", "1"))
+    }
+    return SimpleNamespace(
+        profile=lambda _: profile, preference=lambda name, default="": values.get(name, default)
+    )
 
 
 def gather(store, library, engine, run=subprocess.run, ram=memory) -> Facts:

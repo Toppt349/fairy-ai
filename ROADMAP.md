@@ -1,5 +1,10 @@
 # Roadmap
 
+### Audit follow-ups (2026-11-29)
+
+- Keep a copy of the source off this disk (a private remote or another drive); the user decides where.
+- Split `MainWindow.send` further when its routing next changes (about 300 lines remain).
+
 ### Fairy assistant priorities
 
 Talking during work: test step 1 on the real microphone (stop, status, no false stop, time to stop, free RAM). Step 2

@@ -204,7 +204,7 @@ class MainWindow(QWidget):
         super().__init__()
         guard_wheel()  # The wheel scrolls pages; it never changes a drop-down, slider or number
         # Read the installed apps in the background so the first "open …" request needs no wait.
-        installed_apps.refresh()
+        installed_apps.get(wait=0)  # Reads only when there is no fresh list
         self.store = store
         self.credentials = credentials
         self.conversation: int | None = None
@@ -2756,45 +2756,10 @@ class MainWindow(QWidget):
             and not lesson
             and not self.attachments
         ):
-            hand_action = routing.hand_command(command_prompt)
-            if hand_action:
-                # Hand control and the mouse are Fairy's own business: answered here, never sent to a model.
+            own = self.own_tools(prompt, command_prompt, code_task, local_text)
+            if own:
                 plan, looked = None, True
-                local_text = self.run_hand_command(hand_action)
-            else:
-                self.last_route = routing.route(
-                    command_prompt, self.routing_context(command_prompt, code_task)
-                )
-            camera_intent = (
-                routing.camera_intent(command_prompt, self.camera.state == "live")
-                if not hand_action and self.last_route.kind == "camera"
-                else None
-            )
-            if camera_intent:
-                # Not a Windows-control job and not for the model to guess at: the camera tools answer.
-                plan, looked = None, True
-                source = "คำสั่งเสียง" if self.voice.pending else "คำสั่งแชต"
-                answer = vision_router.run(camera_intent, self.camera, source)
-                if answer.note:
-                    if self.profile.model:
-                        prompt = (
-                            "[โมเดลมองภาพในเครื่องของ Fairy ดูภาพสดจากกล้องแล้วรายงานเป็นภาษาอังกฤษว่า: "
-                            f"“{answer.note}” โมเดลนี้เล็กและอาจผิด ใช้เป็นเบาะแส ถ้าไม่มั่นใจให้บอกตรง ๆ "
-                            "ห้ามอ้างว่าเห็นภาพเอง ตอบเป็นภาษาไทย] " + prompt
-                        )
-                    else:
-                        local_text = "โมเดลมองภาพในเครื่องรายงาน (ภาษาอังกฤษ): " + answer.note
-                elif answer.picture:
-                    local_text = self.attach_camera_picture(source)
-                    if (
-                        local_text is None
-                    ):  # The picture is attached: the chat model answers about it
-                        prompt = (
-                            "[ภาพที่แนบคือภาพสดจากกล้องเว็บแคมตอนนี้ ถ้าคุณมองไม่เห็นภาพ ให้บอกตรง ๆ ห้ามเดา] "
-                            + prompt
-                        )
-                else:
-                    local_text = answer.text
+                prompt, local_text = own
         if (
             local_text is None
             and not looked
@@ -2879,32 +2844,9 @@ class MainWindow(QWidget):
             None,
         )
         self.turn_can_ask = not asking.answered(last_reply)
-        # "จำไว้ว่า …", "ลืมเรื่อง …" and teaching a word are answered here, with no model involved.
-        local = local_text
-        private_recall = False
-        if (
-            local is None
-            and not project_request
-            and not home_query
-            and (plan is None or plan.action == "maybe")
-            and not self.attachments
-        ):
-            topic = remembered.recall_request(prompt)
-            if topic is not None:
-                local = self.recall_reply(topic)
-                private_recall = True
-                plan = None
-        if (
-            local is None
-            and plan is None
-            and not self.attachments
-            and not project_request
-            and not home_query
-        ):
-            if lesson:
-                local = self.teach_reply(*lesson)
-            elif found := remembered.command(prompt):
-                local = self.memory_reply(*found)
+        local, plan, private_recall = self.memory_answer(
+            prompt, local_text, plan, lesson, project_request or home_query
+        )
         # Attached files belong to a chat message; a screen command ignores them (and keeps them).
         chat_route = plan is None or plan.action == "maybe"
         attached = self.attachment_text() if chat_route else ""
@@ -2944,140 +2886,24 @@ class MainWindow(QWidget):
             return
         try:
             mode = self.store.preference("web_mode", "auto")
-            if code is not None:
-                profile = Profile.checked(
-                    self.profile.provider, self.profile.endpoint, self.profile.model
-                )
-                key = (str(code[0].root), profile.endpoint)
-                if not profile.local and key not in self.code_consents:
-                    # The project's files would go to the model, and so off this PC.
-                    if quick_prompt is not None:
-                        self.island.open_chat()
-                    if not self.confirm(
-                        self.t("code_cloud_title"),
-                        self.t(
-                            "code_cloud_body",
-                            folder=code[0].root.name,
-                            host=urlsplit(profile.endpoint).netloc,
-                        ),
-                        self.t("allow"),
-                    ):
-                        return
-                    self.code_consents.add(key)
-                api = ChatProvider(profile, self.credentials.read(profile))
-                context, research = [], None
-            elif local is not None or project_request or home_query:
-                profile, api, context, research = None, None, [], None
-            elif plan is not None and plan.action != "maybe":
-                if plan.action == "unsupported":
-                    self.status.setText(self.t("desktop_unsupported"))
-                    return
-                if mode == "offline" and plan.uses_browser:
-                    self.status.setText(self.t("desktop_offline_browser"))
-                    return
-                if plan.action in {"missing", "choose"}:
-                    pass  # Only explains that no installed app matched; nothing is opened.
-                elif self.store.preference("desktop_control") != "1":
-                    if not plan.opens_app:
-                        self.status.setText(self.t("desktop_disabled"))
-                        return
-                    if self.store.preference("desktop_launch") != "1":
-                        if quick_prompt is not None:
-                            self.island.open_chat()
-                        if not self.confirm(
-                            self.t("desktop_launch_title"),
-                            self.t("desktop_launch_allow", app=plan.target),
-                            self.t("desktop_launch_enable"),
-                        ):
-                            self.status.setText(self.t("desktop_disabled"))
-                            return
-                        self.store.set_preference("desktop_launch", "1")
-                profile = None
-                api, context, research = None, [], None
-                if plan.action == "agent":
-                    if not self.profile.model:
-                        self.open_settings()
-                        return
-                    profile = Profile.checked(
-                        self.profile.provider, self.profile.endpoint, self.profile.model
-                    )
-                    if not profile.local and profile.endpoint not in self.screen_consents:
-                        if quick_prompt is not None:
-                            self.island.open_chat()
-                        if not self.confirm(
-                            self.t("agent_cloud_title"),
-                            self.t("agent_cloud_body", host=urlsplit(profile.endpoint).netloc),
-                            self.t("allow"),
-                        ):
-                            return
-                        self.screen_consents.add(profile.endpoint)
-                    if mode == "offline" and not profile.local:
-                        self.status.setText(self.t("web_local_only"))
-                        return
-                    api = ChatProvider(
-                        profile,
-                        self.credentials.read(profile),
-                        persona=self.persona,
-                        memory_context=self.memory_context(plan.target, profile),
-                    )
-            else:
-                prepared = self.prepare_chat(
-                    prompt, mode, quick_prompt, scoped_window=scoped_window
-                )
-                if prepared is None:
-                    return
-                profile, api, context, research = prepared
-                only_screen = (scoped_window or profile.endpoint in self.screen_consents) and all(
-                    item.temp for item in self.attachments
-                )  # Its owner already agreed to send the screen
-                pictures_only = bool(self.attachments) and all(
-                    item.kind == "image" for item in self.attachments
-                )
-                if (
-                    attached
-                    and not profile.local
-                    and not only_screen
-                    and not (pictures_only and self.images_sent_freely(profile))
-                ):
-                    names = ", ".join(item.name for item in self.attachments)
-                    if not self.confirm(
-                        self.t("attach_cloud_title"),
-                        self.t(
-                            "attach_cloud_body",
-                            names=names,
-                            host=urlsplit(profile.endpoint).netloc,
-                        ),
-                        self.t("allow"),
-                    ):
-                        return
-            allow_saved_history = profile is None or self.may_share_memories(profile)
-            recent = tuple(
-                (m.role, m.content)
-                for m in self.store.messages(self.conversation, limit=6)
-                if m.status
-                not in {
-                    home_iot.LOCAL_STATUS,
-                    project_tasks.LOCAL_STATUS,
-                    screen_ask.LOCAL_STATUS,
-                    GAME_STATUS,
-                }
-                and (allow_saved_history or m.status != remembered.LOCAL_RECALL)
-            )
-            previous_lessons = None
-            if (
-                profile is not None
-                and profile.local
-                and self.store.preference("memory_on", "1") == "1"
-                and self.store.preference("memory_auto", "1") == "1"
-                and (
-                    (plan is not None and plan.action in {"agent", "maybe"})
-                    or self.control_marker_allowed(profile, mode)
-                )
-            ):
-                previous_lessons = self.store.desktop_lessons()
-            self.conversation, self.response_id = self.store.begin_turn(
-                self.conversation,
+            route = self.turn_route(
                 prompt,
+                quick_prompt,
+                plan,
+                mode,
+                code=code,
+                answered_here=local is not None or bool(project_request or home_query),
+                attached=attached,
+                scoped_window=scoped_window,
+            )
+            if route is None:
+                return
+            profile, api, context, research = route
+            recent, previous_lessons = self.record_turn(
+                prompt,
+                profile,
+                plan,
+                mode,
                 user_status=project_tasks.LOCAL_STATUS
                 if project_request
                 else screen_ask.LOCAL_STATUS
@@ -3139,6 +2965,213 @@ class MainWindow(QWidget):
                 else None
             ),
         )
+        self.start_worker(prompt, quick_prompt, local)
+        return True
+
+    def own_tools(self, prompt, command_prompt, code_task, local_text):
+        """Hand control and camera commands: (prompt, local answer) when handled, else None."""
+        if hand_action := routing.hand_command(command_prompt):
+            # Hand control and the mouse are Fairy's own business: never sent to a model.
+            return prompt, self.run_hand_command(hand_action)
+        self.last_route = routing.route(
+            command_prompt, self.routing_context(command_prompt, code_task)
+        )
+        camera_intent = (
+            routing.camera_intent(command_prompt, self.camera.state == "live")
+            if self.last_route.kind == "camera"
+            else None
+        )
+        if not camera_intent:
+            return None
+        # Not a Windows-control job and not for the model to guess at: the camera tools answer.
+        source = "คำสั่งเสียง" if self.voice.pending else "คำสั่งแชต"
+        answer = vision_router.run(camera_intent, self.camera, source)
+        if answer.note:
+            if self.profile.model:
+                prompt = (
+                    "[โมเดลมองภาพในเครื่องของ Fairy ดูภาพสดจากกล้องแล้วรายงานเป็นภาษาอังกฤษว่า: "
+                    f"“{answer.note}” โมเดลนี้เล็กและอาจผิด ใช้เป็นเบาะแส ถ้าไม่มั่นใจให้บอกตรง ๆ "
+                    "ห้ามอ้างว่าเห็นภาพเอง ตอบเป็นภาษาไทย] " + prompt
+                )
+            else:
+                local_text = "โมเดลมองภาพในเครื่องรายงาน (ภาษาอังกฤษ): " + answer.note
+        elif answer.picture:
+            local_text = self.attach_camera_picture(source)
+            if local_text is None:  # The picture is attached: the chat model answers about it
+                prompt = (
+                    "[ภาพที่แนบคือภาพสดจากกล้องเว็บแคมตอนนี้ ถ้าคุณมองไม่เห็นภาพ ให้บอกตรง ๆ ห้ามเดา] " + prompt
+                )
+        else:
+            local_text = answer.text
+        return prompt, local_text
+
+    def memory_answer(self, prompt, local_text, plan, lesson, tool_request):
+        """(local answer, plan, whether it recalled private memories)."""
+        # "จำไว้ว่า …", "ลืมเรื่อง …" and teaching a word are answered here, with no model involved.
+        local = local_text
+        private_recall = False
+        if (
+            local is None
+            and not tool_request
+            and (plan is None or plan.action == "maybe")
+            and not self.attachments
+        ):
+            topic = remembered.recall_request(prompt)
+            if topic is not None:
+                local = self.recall_reply(topic)
+                private_recall = True
+                plan = None
+        if local is None and plan is None and not self.attachments and not tool_request:
+            if lesson:
+                local = self.teach_reply(*lesson)
+            elif found := remembered.command(prompt):
+                local = self.memory_reply(*found)
+        return local, plan, private_recall
+
+    def turn_route(
+        self, prompt, quick_prompt, plan, mode, *, code, answered_here, attached, scoped_window
+    ):
+        """(profile, api, context, research) for this turn, or None when it must not go on."""
+        if code is not None:
+            profile = Profile.checked(
+                self.profile.provider, self.profile.endpoint, self.profile.model
+            )
+            key = (str(code[0].root), profile.endpoint)
+            if not profile.local and key not in self.code_consents:
+                # The project's files would go to the model, and so off this PC.
+                if quick_prompt is not None:
+                    self.island.open_chat()
+                if not self.confirm(
+                    self.t("code_cloud_title"),
+                    self.t(
+                        "code_cloud_body",
+                        folder=code[0].root.name,
+                        host=urlsplit(profile.endpoint).netloc,
+                    ),
+                    self.t("allow"),
+                ):
+                    return None
+                self.code_consents.add(key)
+            api = ChatProvider(profile, self.credentials.read(profile))
+            context, research = [], None
+        elif answered_here:
+            profile, api, context, research = None, None, [], None
+        elif plan is not None and plan.action != "maybe":
+            if plan.action == "unsupported":
+                self.status.setText(self.t("desktop_unsupported"))
+                return None
+            if mode == "offline" and plan.uses_browser:
+                self.status.setText(self.t("desktop_offline_browser"))
+                return None
+            if plan.action in {"missing", "choose"}:
+                pass  # Only explains that no installed app matched; nothing is opened.
+            elif self.store.preference("desktop_control") != "1":
+                if not plan.opens_app:
+                    self.status.setText(self.t("desktop_disabled"))
+                    return None
+                if self.store.preference("desktop_launch") != "1":
+                    if quick_prompt is not None:
+                        self.island.open_chat()
+                    if not self.confirm(
+                        self.t("desktop_launch_title"),
+                        self.t("desktop_launch_allow", app=plan.target),
+                        self.t("desktop_launch_enable"),
+                    ):
+                        self.status.setText(self.t("desktop_disabled"))
+                        return None
+                    self.store.set_preference("desktop_launch", "1")
+            profile = None
+            api, context, research = None, [], None
+            if plan.action == "agent":
+                if not self.profile.model:
+                    self.open_settings()
+                    return None
+                profile = Profile.checked(
+                    self.profile.provider, self.profile.endpoint, self.profile.model
+                )
+                if not profile.local and profile.endpoint not in self.screen_consents:
+                    if quick_prompt is not None:
+                        self.island.open_chat()
+                    if not self.confirm(
+                        self.t("agent_cloud_title"),
+                        self.t("agent_cloud_body", host=urlsplit(profile.endpoint).netloc),
+                        self.t("allow"),
+                    ):
+                        return None
+                    self.screen_consents.add(profile.endpoint)
+                if mode == "offline" and not profile.local:
+                    self.status.setText(self.t("web_local_only"))
+                    return None
+                api = ChatProvider(
+                    profile,
+                    self.credentials.read(profile),
+                    persona=self.persona,
+                    memory_context=self.memory_context(plan.target, profile),
+                )
+        else:
+            prepared = self.prepare_chat(prompt, mode, quick_prompt, scoped_window=scoped_window)
+            if prepared is None:
+                return None
+            profile, api, context, research = prepared
+            only_screen = (scoped_window or profile.endpoint in self.screen_consents) and all(
+                item.temp for item in self.attachments
+            )  # Its owner already agreed to send the screen
+            pictures_only = bool(self.attachments) and all(
+                item.kind == "image" for item in self.attachments
+            )
+            if (
+                attached
+                and not profile.local
+                and not only_screen
+                and not (pictures_only and self.images_sent_freely(profile))
+            ):
+                names = ", ".join(item.name for item in self.attachments)
+                if not self.confirm(
+                    self.t("attach_cloud_title"),
+                    self.t(
+                        "attach_cloud_body",
+                        names=names,
+                        host=urlsplit(profile.endpoint).netloc,
+                    ),
+                    self.t("allow"),
+                ):
+                    return None
+        return profile, api, context, research
+
+    def record_turn(self, prompt, profile, plan, mode, *, user_status):
+        """Save the turn; returns the earlier messages and desktop lessons the worker may use."""
+        allow_saved_history = profile is None or self.may_share_memories(profile)
+        recent = tuple(
+            (m.role, m.content)
+            for m in self.store.messages(self.conversation, limit=6)
+            if m.status
+            not in {
+                home_iot.LOCAL_STATUS,
+                project_tasks.LOCAL_STATUS,
+                screen_ask.LOCAL_STATUS,
+                GAME_STATUS,
+            }
+            and (allow_saved_history or m.status != remembered.LOCAL_RECALL)
+        )
+        previous_lessons = None
+        if (
+            profile is not None
+            and profile.local
+            and self.store.preference("memory_on", "1") == "1"
+            and self.store.preference("memory_auto", "1") == "1"
+            and (
+                (plan is not None and plan.action in {"agent", "maybe"})
+                or self.control_marker_allowed(profile, mode)
+            )
+        ):
+            previous_lessons = self.store.desktop_lessons()
+        self.conversation, self.response_id = self.store.begin_turn(
+            self.conversation, prompt, user_status=user_status
+        )
+        return recent, previous_lessons
+
+    def start_worker(self, prompt, quick_prompt, local) -> None:
+        """Connect the new worker, show the turn, and run it."""
         self.worker.approval.connect(self.show_approval)
         self.worker.progress.connect(self.island.set_progress)
         self.worker.progress.connect(self.note_step)
@@ -3181,7 +3214,6 @@ class MainWindow(QWidget):
         self.refresh_controls()
         self.scroll_to_end()
         self.worker.start()
-        return True
 
     def may_share_memories(self, profile) -> bool:
         return profile.local or self.store.preference("memory_cloud", "0") == "1"
@@ -3925,6 +3957,12 @@ class MainWindow(QWidget):
                     event.ignore()
                     return
         self.closing = True
+        # Requests still running (memory picking and the like) must end before the window goes.
+        for job in self.findChildren(RequestWorker):
+            if job.isRunning():
+                job.blockSignals(True)  # Their answers have nowhere to go now
+                job.cancel()
+                job.wait(2000)
         for path in list(self.temp_paths):
             screen_ask.discard(path)
         self.update_stream.stop()

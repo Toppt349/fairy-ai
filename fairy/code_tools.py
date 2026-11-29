@@ -44,11 +44,21 @@ SAFE_COMMANDS = [
     for pattern in (
         r"^(?:python(?:\.exe)?|py)(?: -3)? -m (?:unittest|pytest|ruff|compileall|pyflakes|mypy)\b",
         r"^(?:pytest|ruff|mypy|flake8)\b",
-        r"^git (?:status|diff|log|show|branch|rev-parse|ls-files|blame)\b(?!.*--output)",
+        r"^git (?:status|diff|log|show|rev-parse|ls-files|blame)\b",
+        r"^git branch(?: (?:-a|-r|-v|-vv|--all|--list|--show-current))*$",  # Listing only
         r"^npm (?:test|run test|run lint|run build)\b",
         r"^(?:cargo (?:test|check|clippy)|go (?:test|vet|build)|dotnet (?:test|build))\b",
     )
 ]
+# Flags that write files, change files or run another program: ask first.
+WRITING_FLAG = re.compile(
+    r"^-o|^--?(?:fix|fix-only|unsafe-fixes|add-noqa|no-index|ext-diff|textconv|output|output-file|"
+    r"outputdir|target-dir|basetemp|cache-dir|log-file|junit-?xml|[\w-]*-report|install-types|exec|"
+    r"toolexec|vettool|trace|(?:cover|cpu|mem|block|mutex)profile)(?:=.*)?$",
+    re.I,
+)
+# A drive, root or home path, or "..", alone, after "=" or glued to a short flag.
+OUTSIDE_PATH = re.compile(r"[A-Za-z]:[\\/]|(?:^|=|^-\w)[\\/~]|\.\.[\\/]|(?:^|[=\\/])\.\.$")
 # Never run, even if the user would agree: these are for the user to do themselves.
 REFUSED = re.compile(
     r"\b(?:format|diskpart|shutdown|restart-computer|bcdedit|cipher /w|reg (?:delete|add)|"
@@ -119,11 +129,28 @@ def normalize_command(command: str) -> str:
 
 
 def is_safe_command(command: str) -> bool:
-    """Commands that only read or check the project, so they may run without asking."""
+    """Checks that stay inside the project and ask to change nothing, so they may run without asking."""
     text = normalize_command(command)
     if re.search(r"[|&;<>`$]|\n", text):
         return False
-    return any(pattern.search(text) for pattern in SAFE_COMMANDS)
+    if not any(pattern.search(text) for pattern in SAFE_COMMANDS):
+        return False
+    words = [word.strip("\"'") for word in text.split()[1:]]
+    if re.search(r"\bruff(?:\.exe)? format\b", text, re.I) and not {"--check", "--diff"} & set(
+        words
+    ):
+        return False
+    return not any(
+        WRITING_FLAG.search(word)
+        or OUTSIDE_PATH.search(word)
+        or (word and is_secret(re.split(r"[:=]", word)[-1]))
+        for word in words
+    )
+
+
+def runs_code(command: str) -> bool:
+    """Whether a safe command can execute the project's own code (tests, builds, plugins)."""
+    return not re.match(r"(?:git|ruff)\b", normalize_command(command), re.I)
 
 
 class Workspace:

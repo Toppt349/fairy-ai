@@ -4,6 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QStandardPaths
 from PySide6.QtWidgets import QApplication, QMessageBox
 
+from . import errorlog
 from .core import Failure, FairyError
 from .credentials import Credentials
 from .storage import Storage
@@ -26,9 +27,11 @@ def main() -> int:
         if not lock.tryLock(0):
             QMessageBox.information(None, "Fairy AI", t("already_running"))
             return 1
+        errorlog.install(data)
         try:
             store = Storage(data / "fairy.sqlite3")
             try:
+                store.backup()
                 window = MainWindow(store, Credentials())
                 window.show()
                 return app.exec()

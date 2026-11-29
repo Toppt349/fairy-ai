@@ -1,5 +1,16 @@
 # Project state
 
+## Audit fixes (2026-11-29, Claude Code)
+
+Fixed: the speed check read SQLite from a worker thread and always failed; coding mode ran writing or outside-project
+checks without asking (read-only mode now also asks before tests); daily database copy (`backups`, 7 kept; deleted
+chats stay in them until replaced); `errors.log` without error messages; closing stops background requests; the app
+list is no longer re-read per window; `tools/run_tests.py`; `constraints.txt` used by Start Fairy; five jobs moved
+out of `MainWindow.send` (about 520 to 300 lines). Controlled: `tools/run_tests.py` passed 97/97 modules (this
+included the other session's uncommitted wake-word changes); ruff check and format passed. Not tried in the running
+app; a fresh-machine install with `constraints.txt` not run. Not done: no off-disk copy of the source (user's choice).
+Committed locally.
+
 ## Web search found nothing when a memory matched (2026-11-29, Claude Code)
 
 The user added a Tavily key and every search answered “could not verify”. Cause, reproduced with the user's four

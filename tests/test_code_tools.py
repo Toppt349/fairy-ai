@@ -10,6 +10,7 @@ from fairy.code_tools import (
     WorkspaceError,
     is_safe_command,
     is_secret,
+    runs_code,
 )
 
 
@@ -206,6 +207,53 @@ class CommandTests(WorkspaceCase):
         ):
             with self.subTest(command):
                 self.assertFalse(is_safe_command(command))
+
+    def test_a_check_that_writes_or_leaves_the_project_asks_first(self):
+        for command in (
+            "git diff --no-index C:/other/.env empty",
+            "git diff ../other/a b",
+            "git show HEAD:.env",
+            "git diff --ext-diff",
+            "git branch -D main",
+            "git branch feature",
+            "ruff check --fix .",
+            "ruff check --unsafe-fixes .",
+            "ruff format .",
+            "python -m ruff format",
+            "go build -o out.exe",
+            "go test -exec calc ./...",
+            "go test -coverprofile=c.out",
+            "dotnet build --output out",
+            "pytest ../outside",
+            "pytest --basetemp=data",
+            "pytest --junitxml=r.xml",
+            "python -m unittest discover -s ..",
+            "python -m unittest discover -s../x",
+            "python -m unittest discover -sC:/x",
+            r"python -m compileall \\server\share",
+            "mypy --install-types",
+            "ruff check ~/x",
+        ):
+            with self.subTest(command):
+                self.assertFalse(is_safe_command(command))
+        for command in (
+            "git diff HEAD~1..HEAD",
+            "git log main...feature --oneline",
+            "git branch -a",
+            "git branch --show-current",
+            "ruff format --check .",
+            "ruff check --output-format=concise src/credentials.py",
+            "go test ./...",
+            "pytest tests/test_a.py::test_b -q",
+        ):
+            with self.subTest(command):
+                self.assertTrue(is_safe_command(command))
+
+    def test_only_commands_that_never_run_project_code_are_pure_reads(self):
+        for command in ("git status", "git diff", "ruff check ."):
+            self.assertFalse(runs_code(command), command)
+        for command in ("pytest", "python -m ruff check", "npm test", "cargo check", "mypy ."):
+            self.assertTrue(runs_code(command), command)
 
     def test_dangerous_commands_are_refused_outright(self):
         for command in (

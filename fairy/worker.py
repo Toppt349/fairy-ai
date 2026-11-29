@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from . import home_iot, project_tasks, tolerant
+from . import errorlog, home_iot, project_tasks, tolerant
 from .agent import run_agent
 from .attachments import AttachError
 from .code_tools import WorkspaceError
@@ -60,7 +60,8 @@ class RequestWorker(QThread):
             self.state, result = "cancelled", None
         except FairyError as exc:
             self.state, result = "error", exc.code
-        except Exception:
+        except Exception as exc:
+            errorlog.note(exc)
             self.state, result = "error", Failure.PROTOCOL
         else:
             self.state = "complete"

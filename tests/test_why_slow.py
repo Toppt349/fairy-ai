@@ -123,7 +123,7 @@ class ButtonTests(unittest.TestCase):
         engine = SimpleNamespace(stats=lambda: None, close=lambda: None)
         dialog = PerformanceDialog(self.main, self.library, engine)
         self.addCleanup(dialog.close)
-        dialog.look = lambda: diagnose(FINE)
+        dialog.look = lambda _: diagnose(FINE)
         dialog.why.click()
         for _ in range(200):
             if dialog.looking is None:
@@ -132,6 +132,19 @@ class ButtonTests(unittest.TestCase):
         self.assertFalse(dialog.findings.isHidden())
         self.assertIn(dialog.t("slow_fine"), dialog.findings.text())
         self.assertTrue(dialog.why.isEnabled())
+
+    def test_the_button_reads_the_real_database_and_this_pc(self):
+        engine = SimpleNamespace(stats=lambda: None, card_memory=lambda: None, close=lambda: None)
+        dialog = PerformanceDialog(self.main, self.library, engine)
+        self.addCleanup(dialog.close)
+        dialog.why.click()
+        for _ in range(1000):
+            if dialog.looking is None:
+                break
+            QTest.qWait(10)
+        self.assertIsNone(dialog.looking)
+        self.assertNotEqual(dialog.findings.text(), dialog.t("slow_failed"))
+        self.assertIn(dialog.t("slow_web_checks"), dialog.findings.text())
 
 
 if __name__ == "__main__":

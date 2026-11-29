@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-29 — Fixes from a full audit
+
+- “Why is it slow?” works in the app again; it failed on every press.
+- Coding mode asks before a check that writes files, reads outside the project or shows a secret file, and a
+  read-only session asks before running tests.
+- Fairy copies its database once a day (seven copies kept) and records unhandled errors, without chat text.
+- Closing the window stops background requests first.
+- `tools/run_tests.py` runs the tests one module at a time; `constraints.txt` locks library versions.
+
 ## 2026-11-29 — Web search finds results again when Fairy remembers things
 
 - A remembered fact (or another hint) added beside a question for the model was also sent to the web search, which

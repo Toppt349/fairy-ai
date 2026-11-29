@@ -13,7 +13,7 @@ from contextlib import aclosing
 
 from . import asking
 from .agent import parse_action
-from .code_tools import REFUSED, WARNED, Change, WorkspaceError, is_safe_command
+from .code_tools import REFUSED, WARNED, Change, WorkspaceError, is_safe_command, runs_code
 from .core import Message
 
 MAX_STEPS = 25
@@ -276,7 +276,7 @@ class CodeAgent:
                 ok=False,
             )
         safe = is_safe_command(command)
-        if not safe or self.ask_tests:
+        if not safe or self.ask_tests or (self.mode == "read" and runs_code(command)):
             if self.mode == "read" and not safe:
                 self.send(type="decision", id=step, state="refused")
                 return self.finish(
@@ -350,7 +350,7 @@ class CodeAgent:
 
     def mode_note(self) -> str:
         if self.mode == "read":
-            return "This session is READ-ONLY: you cannot edit, write or run anything except plain tests. Explain, review or plan in your answer.\n\n"
+            return "This session is READ-ONLY: you cannot edit, write or run anything except plain checks; tests run only if the user agrees. Explain, review or plan in your answer.\n\n"
         if self.mode == "auto":
             return "File edits and ordinary commands run without asking, so be careful, make small, correct edits and never run anything you do not need.\n\n"
         if self.mode == "edits":

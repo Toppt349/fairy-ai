@@ -5,6 +5,7 @@ import threading
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QProgressBar, QVBoxLayout
 
+from . import errorlog
 from .material import style_titlebar
 from .model_files import DownloadError
 from .widgets import button, dialog_header, label
@@ -30,7 +31,8 @@ class InstallWorker(QThread):
             self.outcome.emit("local_error_" + exc.code, None)
         except (ValueError, OSError):
             self.outcome.emit("local_error_file", None)
-        except Exception:  # noqa: BLE001 - a thread must report, not die silently
+        except Exception as exc:  # noqa: BLE001 - a thread must report, not die silently
+            errorlog.note(exc)
             self.outcome.emit("local_error_unknown", None)
         else:
             self.outcome.emit("", result)

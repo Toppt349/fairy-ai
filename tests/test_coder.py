@@ -285,13 +285,13 @@ class EventTests(CoderCase):
             {"do": "done", "say": "x"},
         )
         self.run_with(model, mode="read")
-        self.assertEqual(self.approve.asked, [])
+        self.assertEqual([a[0] for a in self.approve.asked], ["command"])  # The test only
         self.assertIn("a - b", (self.root / "calc.py").read_text())
         self.assertFalse((self.root / "n.py").exists())
         states = [e["state"] for e in self.events if e["type"] == "decision"]
         self.assertEqual(
-            states, ["refused", "refused", "refused", "running"]
-        )  # A plain test may still run
+            states, ["refused", "refused", "refused", "asking", "running"]
+        )  # A test runs the project's code, so a read-only session asks
         self.assertIn("READ-ONLY", model.seen[0][0][1])
 
     def test_edit_mode_applies_without_asking_but_commands_still_ask(self):

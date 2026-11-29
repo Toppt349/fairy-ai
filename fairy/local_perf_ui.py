@@ -23,7 +23,7 @@ from .local_settings import (
 from .local_task import Embeddable, InstallWorker
 from .material import style_titlebar
 from .model_files import Library
-from .why_slow import diagnose, gather, report
+from .why_slow import diagnose, gather, report, snapshot
 from .widgets import Select, button, dialog_header, label, scroll_body
 
 
@@ -222,8 +222,8 @@ class PerformanceDialog(Embeddable):
             )
         )
 
-    def look(self):
-        return diagnose(gather(self.main.store, self.library, self.engine))
+    def look(self, store):
+        return diagnose(gather(store, self.library, self.engine))
 
     def ask_why(self):
         if self.looking:
@@ -232,7 +232,8 @@ class PerformanceDialog(Embeddable):
         self.findings.setText(self.t("slow_looking"))
         self.findings.show()
         self.grow()
-        self.looking = InstallWorker(lambda **_: self.look(), self)
+        store = snapshot(self.main.store)  # Read here: SQLite refuses other threads
+        self.looking = InstallWorker(lambda **_: self.look(store), self)
         self.looking.outcome.connect(self.answer_why)
         self.looking.start()
 

@@ -1,8 +1,8 @@
 import json
 import sqlite3
 import time
-from contextlib import contextmanager
-from datetime import datetime
+from contextlib import closing, contextmanager
+from datetime import date, datetime
 from pathlib import Path
 
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
@@ -93,6 +93,27 @@ class Storage:
                 yield self.db
         except sqlite3.Error:
             raise FairyError(Failure.STORAGE) from None
+
+    def backup(self, keep: int = 7, today: date | None = None) -> bool:
+        """One copy of the database a day beside it, the newest `keep` kept. False if it could not be."""
+        folder = self.folder / "backups"
+        target = folder / f"fairy-{(today or date.today()).isoformat()}.sqlite3"
+        partial = target.with_suffix(".partial")
+        try:
+            folder.mkdir(exist_ok=True)
+            if not target.exists():
+                # A damaged database must not push the good copies out.
+                if self.db.execute("PRAGMA quick_check(1)").fetchone()[0] != "ok":
+                    return False
+                partial.unlink(missing_ok=True)
+                with closing(sqlite3.connect(partial)) as copy:
+                    self.db.backup(copy)
+                partial.replace(target)
+            for old in sorted(folder.glob("fairy-????-??-??.sqlite3"))[:-keep]:
+                old.unlink()
+        except (OSError, sqlite3.Error):
+            return False
+        return True
 
     def set_preference(self, name: str, value: str) -> None:
         with self.transaction() as db:
