@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-11-29 — Short answers to small talk
+
+- Greetings, thanks and other small talk are answered briefly: past about 200 characters the answer ends at the next
+  sentence. With the “short” length setting, other short questions end near 500. Requests to explain, write or list
+  are never cut, and the “detailed” setting switches this off.
+
+## 2026-11-29 — Attached pictures are visible
+
+- On the PC and on the phone page, attached pictures show as small pictures on the chips and under the sent message
+  (kept only while the app or page is open; never saved in the database).
+
+## 2026-11-29 — Files from the phone; the PC's phone window fits the screen
+
+- An allowed phone can attach up to five files or pictures (20 MB each) to be summarised or looked at.
+- The PC's phone window shows the QR code and the code side by side without scrolling on a laptop screen.
+
+## 2026-11-29 — Encrypted phone connection and full control
+
+- With the `cryptography` package the phone connection is HTTPS with this PC's own certificate; its fingerprint is
+  shown on the PC. Without it the connection stays plain and control is not offered.
+- A device ticked “Control the PC” runs each message as if typed on the PC, answers Fairy's yes/no questions and can
+  look at the screen. The permission ends when Fairy closes; the connection closes after 30 idle minutes.
+
+## 2026-11-29 — Phone tools and a home-screen web app
+
+- A device the user ticks on the PC (until Fairy closes) may use memories, web search and open apps or known websites.
+  Screen control, closing apps, camera, files and code stay on the PC.
+- The phone page can be added to the home screen with Fairy's icon.
+
+## 2026-11-29 — Chat with Fairy from a phone at home
+
+- A web page for a phone on the home network, off until switched on (settings → Phone), paired with a six-digit code.
+- The window shows a QR code that opens the page and pairs in one scan (drawn with the installed OpenCV).
+- Chat only: no commands, screen control, camera or files, and no memories in the answers. Off again when Fairy closes.
+
 ## 2026-11-29 — Simulated feelings and learned habits
 
 - Fairy has rule-based moods (energy, cheer, familiarity, focus) shown by her eye, her own lines and a page where they

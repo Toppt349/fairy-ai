@@ -53,6 +53,7 @@ class Settings(QDialog):
         ("code", "edit", "code_settings"),
         ("appearance", "theme", "appearance"),
         ("island", "island", "island_size"),
+        ("phone", "chat", "phone_title"),
         ("persona", "persona", "persona"),
     )
 
@@ -325,6 +326,16 @@ class Settings(QDialog):
         self.reply_sound = Toggle(t("reply_sound"))
         self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
         form.addRow(self.reply_sound)
+
+        # The phone: switched on in its own window, never saved as a setting.
+        card, form = section("phone")
+        note = label(t("phone_subtitle"), note=True)
+        note.setWordWrap(True)
+        form.addRow(note)
+        self.phone = button(t("phone_open"))
+        self.phone.setAutoDefault(False)
+        self.phone.clicked.connect(lambda: self.parent().open_phone())
+        form.addRow(self.phone)
 
         # Fairy Island.
         card, form = section("island")

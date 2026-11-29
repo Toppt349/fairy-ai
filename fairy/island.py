@@ -46,7 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop_control as control
-from . import loader25d
+from . import loader25d, previews
 from .appearance import stylesheet
 from .attachments import chip_text
 from .core import FairyError
@@ -1143,6 +1143,7 @@ class FairyIsland(QWidget):
             chip.setToolTip(self.main.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.main.t("attach_remove", name=item.name))
             chip.clicked.connect(lambda _=False, i=index: self.main.remove_attachment(i))
+            previews.decorate(chip, item)
             layout.addWidget(chip)
         layout.addStretch()
         self.tab_only(self.file_bar)

@@ -385,6 +385,12 @@ class Storage:
         with self.transaction() as db:
             db.execute("DELETE FROM usage")
 
+    def new_conversation(self, title: str) -> int:
+        with self.transaction() as db:
+            return db.execute(
+                "INSERT INTO conversations(title) VALUES (?)", (title[:72],)
+            ).lastrowid
+
     def begin_turn(
         self, conversation: int | None, prompt: str, *, user_status="complete"
     ) -> tuple[int, int]:

@@ -25,6 +25,8 @@ translate = [
 ]
 # Making PowerPoint (.pptx) presentations
 deck = ["python-pptx>=1.0,<2"]
+# An encrypted connection for controlling the PC from a phone
+phone = ["cryptography>=50,<51"]
 # Showing what music is playing on the island
 music = ["winrt-Windows.Media.Control>=4!10,<5!0"]
 files = ["pypdf>=5,<7"]
@@ -35,7 +37,7 @@ vision-landmarks = ["absl-py", "matplotlib", "flatbuffers", "certifi"]
 dev = ["ruff>=0.15,<0.16"]
 
 [tool.setuptools.package-data]
-fairy = ["assets/*.json", "assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
+fairy = ["assets/*.json", "assets/*.html", "assets/*.png", "assets/*.webmanifest", "assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
 
 [tool.ruff]
 target-version = "py312"

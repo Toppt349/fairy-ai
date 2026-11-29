@@ -70,6 +70,7 @@ from PySide6.QtWidgets import (
 from . import (
     asking,
     auto_chart,
+    brevity,
     continuity,
     deck_agent,
     deck_store,
@@ -78,6 +79,7 @@ from . import (
     home_iot,
     looking,
     nav_order,
+    previews,
     project_tasks,
     routing,
     screen_ask,
@@ -147,6 +149,8 @@ from .minecraft_page import LOCAL_STATUS as GAME_STATUS
 from .minecraft_page import MinecraftPage, game_order
 from .model_browser import ModelBrowser
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
+from .phone_bridge import PhoneBridge
+from .phone_ui import PhoneDialog
 from .providers import EFFORTS, ChatProvider
 from .reply_sound import play_reply_sound
 from .research import ASKS_TO_SEARCH, KEY_PROFILES, RECENT, Research, decide
@@ -233,6 +237,7 @@ class MainWindow(QWidget):
         self.temp_paths: set[str] = set()
         self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
         self.ask_context = ""  # What that task had asked and done before
+        self.sent_pictures: dict = {}  # (chat, message) -> pictures sent with it, this run only
         self.guessed = None  # A typing slip Fairy asked about, until the next message
         self.turn_can_ask = True
         self.capturing = False  # A screen picture is being taken for a message about to be sent
@@ -304,7 +309,9 @@ class MainWindow(QWidget):
         self.setAcceptDrops(True)
         self.voice = Voice(self)
         self.companion = Companion(self)
+        self.phone = PhoneBridge(self)  # Off until the user switches it on
         self.build()
+        self.phone.changed.connect(self.show_phone_badge)
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
         apply_backdrop(self)
         self.windowHandle().screenChanged.connect(lambda _: self.island.place(self.island.phase))
@@ -596,6 +603,10 @@ class MainWindow(QWidget):
         footer.addWidget(self.mic_status)
         footer.addWidget(self.hint)
         footer.addStretch()
+        self.phone_badge = button("", flat=True)  # Shown while a phone may connect
+        self.phone_badge.clicked.connect(self.open_phone)
+        self.phone_badge.hide()
+        footer.addWidget(self.phone_badge)
         self.grip = QSizeGrip(self)
         footer.addWidget(self.grip)
         pane.addLayout(footer)
@@ -2133,11 +2144,22 @@ class MainWindow(QWidget):
             chip.setToolTip(self.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.t("attach_remove", name=item.name))
             chip.clicked.connect(lambda _=False, i=index: self.remove_attachment(i))
+            previews.decorate(chip, item)
             layout.addWidget(chip)
         layout.addStretch()
         bar.setVisible(bool(self.attachments))
         self.refresh_controls()
         self.island.sync_files()
+
+    def remember_pictures(self, conversation, prompt, attachments) -> None:
+        """Keep small copies of the pictures sent with a message, to show under it while Fairy runs.
+
+        They are never saved: after a restart the message shows only the file names.
+        """
+        if pictures := previews.taken(attachments):
+            self.sent_pictures[(conversation, prompt)] = pictures
+            while len(self.sent_pictures) > 40:
+                self.sent_pictures.pop(next(iter(self.sent_pictures)))
 
     def attachment_text(self):
         return "".join(item.block for item in self.attachments)
@@ -2471,6 +2493,10 @@ class MainWindow(QWidget):
         text.setAccessibleName(self.t("message_from", owner=owner))
         copy.clicked.connect(lambda: QApplication.clipboard().setText(text.copy_text()))
         layout.addWidget(text)
+        if not assistant and (
+            pictures := self.sent_pictures.get((self.conversation, message.content))
+        ):
+            layout.addWidget(previews.row(pictures))
         if assistant:
             avatar = eye_avatar(30, self.devicePixelRatioF())
             line.addWidget(avatar, 0, Qt.AlignmentFlag.AlignTop)
@@ -2730,6 +2756,9 @@ class MainWindow(QWidget):
     ):
         if self.worker is not None or self.capturing:
             return
+        if self.phone.busy:  # One question at a time: the model is answering the phone
+            self.status.setText(self.t("phone_busy_pc"))
+            return False
         prompt = self.prompt() if quick_prompt is None else quick_prompt
         project = None
         project_sources = ()
@@ -3008,6 +3037,7 @@ class MainWindow(QWidget):
                 self.game_turns.add(self.response_id)
                 self.game_conversation = self.conversation
             if attached:
+                self.remember_pictures(self.conversation, prompt, self.attachments)
                 self.attachments.clear()
                 self.refresh_attachments()
         except FairyError as error:
@@ -3061,6 +3091,7 @@ class MainWindow(QWidget):
             ),
         )
         self.worker.screen_context = carried
+        self.worker.limit = brevity.limit_for(self.turn_asked, self.persona.detail)
         self.start_worker(prompt, quick_prompt, local)
         return True
 
@@ -3312,6 +3343,16 @@ class MainWindow(QWidget):
         self.scroll_to_end()
         self.worker.start()
 
+    def show_phone_badge(self) -> None:
+        key = "phone_badge_control" if self.phone.controlled() else "phone_badge"
+        self.phone_badge.setText(self.t(key))
+        self.phone_badge.setVisible(self.phone.server is not None)
+
+    def open_phone(self) -> None:
+        dialog = PhoneDialog(self)
+        dialog.exec()
+        dialog.deleteLater()
+
     def may_share_memories(self, profile) -> bool:
         return profile.local or self.store.preference("memory_cloud", "0") == "1"
 
@@ -3512,6 +3553,19 @@ class MainWindow(QWidget):
             and (profile.local or profile.endpoint in self.screen_consents)
         )
 
+    def research_for(self, decision, mode):
+        """What a chat worker needs to search the web, with the user's saved search keys."""
+        keys = {
+            name: token
+            for name, key in KEY_PROFILES.items()
+            if (token := self.credentials.read(key))
+        }
+        searx = self.store.preference("web_searx")
+        if self.research.keys != keys or self.research.searx != searx:
+            self.research = Research(keys, searx)
+        budget = int(self.store.preference("web_budget", "16"))
+        return self.research, mode, decision, budget, self.t("web_no_evidence")
+
     def prepare_chat(self, prompt, mode, quick_prompt, *, scoped_window=False):
         profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
         if mode == "offline" and not profile.local:
@@ -3562,16 +3616,7 @@ class MainWindow(QWidget):
             else:
                 self.web_declined = True
         if decision != "skip" and self.store.preference("web_consent", "0") == "1":
-            keys = {
-                name: token
-                for name, key in KEY_PROFILES.items()
-                if (token := self.credentials.read(key))
-            }
-            searx = self.store.preference("web_searx")
-            if self.research.keys != keys or self.research.searx != searx:
-                self.research = Research(keys, searx)
-            budget = int(self.store.preference("web_budget", "16"))
-            research = (self.research, mode, decision, budget, self.t("web_no_evidence"))
+            research = self.research_for(decision, mode)
         ordinary_turns = []
         desktop_turn = False
         allow_saved_history = self.may_share_memories(profile)
@@ -3611,7 +3656,8 @@ class MainWindow(QWidget):
         ):
             hint = asking.follow_up_hint(ordinary_turns[-1].content, prompt)
         context = chat_context(ordinary_turns, prompt + hint)
-        if hint := drawing_hint(prompt):  # For the model only; the chat keeps what the user typed
+        # For the model only; the chat keeps what the user typed.
+        if hint := drawing_hint(prompt) or brevity.full_hint(prompt):
             context[-1] = replace(context[-1], content=context[-1].content + hint)
         if profile.local and self.store.preference("memory_on", "1") == "1":
             if continuity.refers_back(prompt, not saved_turns):
@@ -4140,6 +4186,7 @@ class MainWindow(QWidget):
                     event.ignore()
                     return
         self.closing = True
+        self.phone.stop()
         # Requests still running (memory picking and the like) must end before the window goes.
         for job in self.findChildren(RequestWorker):
             if job.isRunning():

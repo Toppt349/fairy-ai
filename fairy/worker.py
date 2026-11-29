@@ -11,6 +11,7 @@ from PySide6.QtCore import QThread, Signal
 from . import errorlog, home_iot, project_tasks, tolerant
 from .agent import run_agent
 from .attachments import AttachError
+from .brevity import Brake
 from .code_tools import WorkspaceError
 from .coder import CodeAgent, CodeError
 from .core import Failure, FairyError, Message
@@ -391,6 +392,7 @@ class ChatWorker(RequestWorker):
         strip = CitationStripper() if self.sources else None
         # Until it is clear whether the answer is a [[CONTROL: ...]] request, the first words are held back.
         head, undecided, marked = "", bool(self.control_marker), ""
+        brake = Brake(0 if self.sources or self.files else self.limit)
         async with aclosing(provider.stream(context)) as stream:
             async for text in stream:
                 if not isinstance(text, str):
@@ -417,9 +419,12 @@ class ChatWorker(RequestWorker):
                         continue
                 if strip is not None:
                     text = strip.feed(text)
+                text, enough = brake.take(text)
                 if text:
                     self.parts.append(text)
                     self.delta.emit(text)
+                if enough:
+                    break  # Closing the stream stops the model writing more
         if undecided and head:  # The answer ended inside the held-back words
             self.parts.append(head)
             self.delta.emit(head)
@@ -537,6 +542,7 @@ class ChatWorker(RequestWorker):
     question = ""  # The user's own words, without anything added for the model
     screen_context = ""  # Earlier questions and steps of a resumed screen task
     desktop_failed = False  # The screen job stopped with an error or a question
+    limit = 0  # Characters after which an answer to small talk is wound up
     chart = None  # Given an answer, returns the chart block it should have had, or ""
     character = None  # Given an answer, returns a line of Fairy's to add after it, or ""
 

@@ -1137,6 +1137,167 @@ STRINGS = {
         "ได้ค่ะ ไม่เปิดค่ะ",
         "All right, I won't open it.",
     ),
+    "phone_title": (
+        "มือถือ",
+        "Phone",
+    ),
+    "phone_subtitle": (
+        "ใช้ Fairy จากมือถือใน Wi-Fi บ้าน ปิดเองเมื่อออกจากโปรแกรม",
+        "Use Fairy from a phone on the home network. Off again when Fairy closes.",
+    ),
+    "phone_open": (
+        "เปิดหน้าต่างมือถือ…",
+        "Open the phone window…",
+    ),
+    "phone_on_button": (
+        "เปิดรับมือถือ",
+        "Allow a phone to connect",
+    ),
+    "phone_off_button": (
+        "ปิดรับมือถือ",
+        "Stop allowing phones",
+    ),
+    "phone_badge": (
+        "เปิดรับมือถืออยู่",
+        "Phone connection is on",
+    ),
+    "phone_address": (
+        "1. เปิดที่อยู่นี้บนมือถือ: {address}",
+        "1. Open this address on the phone: {address}",
+    ),
+    "phone_qr_name": ("คิวอาร์โค้ดสำหรับมือถือ", "QR code for the phone"),
+    "phone_qr_note": (
+        "สแกน QR ด้วยกล้องมือถือเพื่อจับคู่ทันที อย่าให้คนอื่นถ่ายรูปโค้ดนี้",
+        "Scan the QR code to pair at once. Do not let others photograph it.",
+    ),
+    "phone_code_name": (
+        "รหัสจับคู่",
+        "Pairing code",
+    ),
+    "phone_code_left": (
+        "2. พิมพ์รหัสนี้บนมือถือ (เหลือ {seconds} วินาที)",
+        "2. Type this code on the phone ({seconds} seconds left)",
+    ),
+    "phone_code_over": (
+        "รหัสใช้แล้วหรือหมดอายุ กดสร้างรหัสใหม่เมื่อจะจับคู่อีกเครื่อง",
+        "The code was used or has expired. Make a new one to pair another phone.",
+    ),
+    "phone_new_code": (
+        "สร้างรหัสใหม่",
+        "New code",
+    ),
+    "phone_warning": (
+        "ถ้า Windows ถามเรื่องไฟร์วอลล์ ให้อนุญาตเฉพาะเครือข่ายส่วนตัว การเชื่อมต่อไม่ได้เข้ารหัส ใช้เฉพาะ Wi-Fi บ้านที่ไว้ใจ",
+        "If Windows asks about the firewall, allow private networks only. The connection is not encrypted: use it only on a home network you trust.",
+    ),
+    "phone_devices": (
+        "เครื่องที่จับคู่แล้ว",
+        "Paired devices",
+    ),
+    "phone_device": (
+        "{name} (จับคู่ {added})",
+        "{name} (paired {added})",
+    ),
+    "phone_remove": (
+        "ตัดการเชื่อมต่อ",
+        "Remove",
+    ),
+    "phone_remove_all": (
+        "ตัดทุกเครื่อง",
+        "Remove all",
+    ),
+    "phone_no_devices": (
+        "ยังไม่มีเครื่องที่จับคู่",
+        "No paired devices",
+    ),
+    "phone_allow": (
+        "ใช้เครื่องมือได้",
+        "May use tools",
+    ),
+    "phone_allow_title": (
+        "อนุญาตเครื่องมือให้เครื่องนี้",
+        "Allow tools for this device",
+    ),
+    "phone_allow_body": (
+        "เครื่องนี้จะใช้ความจำของคุณ ค้นเว็บ และสั่งเปิดแอปหรือเว็บที่ Fairy รู้จักบนคอมได้ จนกว่าจะปิด Fairy\n\nการเชื่อมต่อไม่ได้เข้ารหัส คนที่ดักข้อมูลในวง Wi-Fi เดียวกันอาจอ่านข้อความและความจำ หรือสั่งแทนคุณได้",
+        "This device may use your memories, search the web and open apps or known websites on this PC until Fairy closes.\n\nThe connection is not encrypted: someone capturing traffic on the same Wi-Fi could read messages and memories, or send commands as you.",
+    ),
+    "phone_not_allowed": (
+        "ต้องอนุญาตบนคอมก่อนค่ะ: หน้าต่างมือถือ → ติ๊ก “ใช้เครื่องมือได้” ที่เครื่องนี้",
+        "Allow it on the PC first: phone window → tick “May use tools” for this device.",
+    ),
+    "phone_only_open": (
+        "จากมือถือสั่งได้แค่เปิดแอปหรือเว็บที่รู้จักค่ะ การคุมจอ ปิดแอป กล้อง ไฟล์ และโค้ด ต้องสั่งที่คอม",
+        "From the phone only apps and known websites can be opened. Everything else is asked on the PC.",
+    ),
+    "phone_opening": (
+        "มือถือสั่งเปิด {name}",
+        "The phone asked to open {name}",
+    ),
+    "phone_control": (
+        "สั่งงานคอม",
+        "Control the PC",
+    ),
+    "phone_control_title": (
+        "ให้มือถือเครื่องนี้สั่งงานคอม",
+        "Let this phone control the PC",
+    ),
+    "phone_control_body": (
+        "ทุกข้อความจากเครื่องนี้จะทำงานเหมือนพิมพ์บนคอม: คุมจอ เปิดและปิดแอป กล้อง อุปกรณ์ในบ้าน สไลด์ โค้ด และดูภาพหน้าจอได้ จนกว่าจะปิด Fairy หรือไม่ได้ใช้ครึ่งชั่วโมง\n\nให้เฉพาะมือถือของคุณเอง ใครที่ถือเครื่องนี้จะใช้คอมแทนคุณได้",
+        "Every message from this device runs as if typed on the PC: screen control, apps, camera, home devices, slides, code, and pictures of the screen, until Fairy closes or half an hour passes unused.\n\nGive it only to your own phone: whoever holds it can use this PC as you.",
+    ),
+    "phone_badge_control": (
+        "มือถือสั่งงานคอมได้",
+        "A phone can control the PC",
+    ),
+    "phone_warning_secure": (
+        "เข้ารหัสอยู่ มือถือจะเตือนครั้งแรก ให้ตรวจที่อยู่แล้วกดยอมรับ · ไฟร์วอลล์: เฉพาะเครือข่ายส่วนตัว",
+        "Encrypted. Check the address when the phone warns. Firewall: private networks only.",
+    ),
+    "phone_fingerprint": (
+        "ลายนิ้วมือใบรับรอง (SHA-256) เทียบกับที่มือถือแสดงได้",
+        "Certificate fingerprint (SHA-256), to compare with what the phone shows",
+    ),
+    "phone_cannot_encrypt": (
+        "สร้างใบรับรองเข้ารหัสไม่ได้",
+        "The certificate could not be made.",
+    ),
+    "phone_files_online": (
+        "การส่งไฟล์ไปโมเดลออนไลน์ต้องทำที่คอม",
+        "Sending files to an online model is done on the PC.",
+    ),
+    "phone_busy_pc": (
+        "Fairy กำลังตอบมือถืออยู่ รอสักครู่แล้วส่งใหม่ค่ะ",
+        "Fairy is answering the phone. Send again in a moment.",
+    ),
+    "phone_confirm_on_pc": (
+        "โมเดลออนไลน์ยังไม่ได้ยืนยัน ปิดแล้วเปิดรับมือถือใหม่บนคอมก่อนค่ะ",
+        "Confirm the online model on the PC: switch the phone connection off and on again.",
+    ),
+    "phone_online_title": (
+        "ใช้โมเดลออนไลน์กับมือถือ",
+        "Online model for the phone",
+    ),
+    "phone_online_body": (
+        "ข้อความจากมือถือจะถูกส่งไปยัง {endpoint}",
+        "Messages from the phone will be sent to {endpoint}.",
+    ),
+    "phone_no_model": (
+        "ยังไม่ได้เลือกโมเดลบนคอม",
+        "No model is chosen on the PC.",
+    ),
+    "phone_no_answer": (
+        "Fairy บนคอมไม่ตอบ ลองอีกครั้ง",
+        "Fairy on the PC did not answer.",
+    ),
+    "phone_no_network": (
+        "ไม่พบเครือข่ายในบ้าน ต่อ Wi-Fi หรือสายแลนก่อน",
+        "No home network found. Connect to Wi-Fi or a cable first.",
+    ),
+    "phone_cannot_listen": (
+        "เปิดรับการเชื่อมต่อไม่ได้",
+        "The connection could not be opened.",
+    ),
     "followup_choose": (
         "เลือกหรือบอกชื่อตัวเลือกจากคำถามล่าสุดก่อนค่ะ",
         "Select or name an option from the last question first.",

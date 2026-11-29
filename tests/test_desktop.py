@@ -743,6 +743,7 @@ class DesktopTests(unittest.TestCase):
                 "code",
                 "appearance",
                 "island",
+                "phone",
                 "persona",
             ],
         )

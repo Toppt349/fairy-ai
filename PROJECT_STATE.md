@@ -1,5 +1,59 @@
 # Project state
 
+## Short answers to small talk (2026-11-29, Claude Code)
+
+`brevity.py` bounds chat answers in the worker (PC and phone tools chat; a controlling phone uses the PC path): 200
+characters for a whitelist of small talk, 500 for other short questions when length is “short”, none when the message
+asks for content or length is “detailed”; code blocks, web answers and file answers are not cut. The cut falls after a
+Thai polite ending, punctuation or a new line. An explicit request to explain (or for detail) adds a hint to the model to answer in full, and the
+"short" persona text now allows long explanations. Controlled: `test_brevity`. Not tried with a live model; the word lists
+will miss some phrasings.
+
+## Pictures of attachments (2026-11-29, Claude Code)
+
+`previews.py`: thumbnails on the composer and Island chips and under the sent user message (in memory, up to 40
+messages, lost on restart). The phone page shows them on chips and in the sent bubble, including after it redraws, but
+not after a reload. Controlled: `test_attachment_preview` (4); both views looked at (offscreen render, built-in browser
+at phone size). Not tried: HEIC photos or a real phone.
+
+## Phone attachments and window fit (2026-11-29, Claude Code)
+
+The user reported the PC phone window not fitting (reproduced: 560x640 with 614x1050 content); it is now 880x660 in two
+columns, no scrolling at 1280x720 with two paired devices. `/api/file` takes up to 5 files of 20 MB from a device with
+tools or control; they go through `attachments.load` and the same summarise/vision paths as on the PC, and are deleted
+when the phone connection closes. Controlled: `test_phone_files` (7), `test_phone_fit` (3). Not tried: a real phone
+upload (camera photos, iOS formats), a live model reading them.
+
+## Encrypted phone control (2026-11-29, Claude Code)
+
+The user approved the recommended design and the download: `cryptography` 50.0.2 installed from PyPI into `.venv`.
+`phone_tls.py` makes a P-256 certificate per address (key in the app data folder). A controlling device (set on the PC
+with a warning, memory only, HTTPS only) runs its message through `MainWindow.send` in the phone chat while the PC's
+open chat, follow-up questions and attached files are set aside; `/api/screen` returns a JPEG of the main screen; idle
+30 minutes switches off. Controlled: `test_phone_control` (8, real TLS over loopback), `test_phone_tls`, the other
+phone tests; the page's question buttons and screen view were used in the built-in browser against a stand-in over
+plain HTTP. Not done: any real phone (certificate warning on iOS/Android, home-screen app over HTTPS, firewall), a real
+screen task or live model from a phone. Limits: code approvals and cloud consent stay on the PC; one request at a time;
+the Island and main window show the phone's turn while it runs.
+
+## Phone tools and web app (2026-11-29, Claude Code)
+
+The user asked for everything from the phone and chose the unencrypted option, which had been offered only with limited
+control. Built: per-device permission held in memory, set on the PC with a warning; it allows memories, remember and
+recall, web search (needs the PC's web consent) and opening apps or known websites. Not built (needs encryption, which
+needs the `cryptography` package): screen control, closing apps, camera, files, code, home devices, decks. Web app:
+manifest and icons; no service worker (needs HTTPS). Controlled: `test_phone_tools` (7), `test_phone_open` and the
+other phone tests over loopback. Not tried on a real phone, with a live model, or installing on iOS/Android.
+
+## Phone chat on the home network (2026-11-29, Claude Code)
+
+Built to `docs/superpowers/specs/2026-11-29-phone-chat-design.md` (approved by the user): `phone_auth.py`,
+`phone_server.py` (stdlib), `assets/phone.html`, `phone_bridge.py`, `phone_ui.py`; no new dependency, no QR code.
+Controlled: `test_phone_server` and `test_phone_app` over loopback (24). The page was paired and used in the built-in
+browser at 375x812 against a stand-in app; that found the busy warning vanishing at once, fixed. QR added with OpenCV's encoder (no new
+dependency); it carries the live code after `#`; `test_phone_qr` reads it back. Not done: scanning with a real phone, a real phone
+over Wi-Fi, the Windows firewall prompt, iPhone/Android browsers, a live model answering a phone, dark/light on a phone.
+
 ## Simulated feelings and habits (2026-11-29, Claude Code)
 
 `mind.py` (rules, `mind.json`), `habits.py` (app name, hour, dates for 14 days, `habits.json`), `mind_ui.py` opened

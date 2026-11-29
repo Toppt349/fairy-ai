@@ -1,5 +1,10 @@
 # Roadmap
 
+### Phone (2026-11-29)
+
+- Live acceptance with a real phone on the home Wi-Fi: certificate warning, home-screen app, a screen task, the
+  screen view. Later, only if asked: voice, approvals on the phone, use away from home.
+
 ### Audit follow-ups (2026-11-29)
 
 - Source copy: private GitHub remote `origin` (set up 2026-11-29). Push only when the user asks.

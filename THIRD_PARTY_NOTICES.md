@@ -43,3 +43,7 @@ The voice extra and downloaded models are installed separately. This checkout co
 | Optional Thai female voice | VIZINTZOR Thai fine-tune of Meta MMS, converted by tranhuyluyen. CC BY-NC 4.0. The optional download is for noncommercial use. [Voice card and attribution](https://huggingface.co/tranhuyluyen/piper-voices-thai) |
 | FLEURS | Three Thai test recordings used locally for evaluation. CC BY 4.0. [Google FLEURS dataset](https://huggingface.co/datasets/google/fleurs) |
 | Hand-gesture control | The ideas of webcam mouse control (a One-Euro filter, an active zone, pinch distances measured in hand sizes, hold timings and cooldowns) were studied in the MIT-licensed [hand-gesture-control](https://github.com/Khansuhai/hand-gesture-control) by Khansuhai. No code was copied; Fairy's implementation is its own. |
+
+## cryptography (optional, `phone` extra)
+
+Used to make the PC's certificate for the phone connection. Apache License 2.0 or BSD 3-Clause. https://github.com/pyca/cryptography
