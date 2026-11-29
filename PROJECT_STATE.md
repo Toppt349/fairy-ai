@@ -8,7 +8,8 @@ chats stay in them until replaced); `errors.log` without error messages; closing
 list is no longer re-read per window; `tools/run_tests.py`; `constraints.txt` used by Start Fairy; five jobs moved
 out of `MainWindow.send` (about 520 to 300 lines). Controlled: `tools/run_tests.py` passed 97/97 modules (this
 included the other session's uncommitted wake-word changes); ruff check and format passed. Not tried in the running
-app; a fresh-machine install with `constraints.txt` not run. Not done: no off-disk copy of the source (user's choice).
+app; a fresh-machine install with `constraints.txt` not run. At the user's request `main` was pushed to a new
+private GitHub remote `origin` (not readable without sign-in).
 Committed locally.
 
 ## Web search found nothing when a memory matched (2026-11-29, Claude Code)

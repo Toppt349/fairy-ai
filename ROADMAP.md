@@ -2,7 +2,7 @@
 
 ### Audit follow-ups (2026-11-29)
 
-- Keep a copy of the source off this disk (a private remote or another drive); the user decides where.
+- Source copy: private GitHub remote `origin` (set up 2026-11-29). Push only when the user asks.
 - Split `MainWindow.send` further when its routing next changes (about 300 lines remain).
 
 ### Fairy assistant priorities
