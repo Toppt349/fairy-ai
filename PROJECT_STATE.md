@@ -1,5 +1,163 @@
 # Project state
 
+## What Fairy did, with undo (2026-11-29, Claude Code)
+
+The user chose a history with undo. Activity window → “สิ่งที่ Fairy ทำ”: 30 days of screen goals, steps and results
+(`timeline.jsonl` beside the database; private fields, secrets and URL queries hidden; can be switched off and
+cleared), memories added automatically, and project file changes. Undo only for memories and file changes, refused if
+edited since; screen actions are view only. Checkpoints made before this change show but cannot be undone. Code edit
+checkpoints no longer overwrite each other when made in the same second. Controlled: 11 related modules including
+`test_desktop` passed; ruff passed. Viewed as an offscreen picture (it listed the real older file checkpoints, read
+only). Not tried in the running app or with real screen control. Not committed.
+
+## “Why is it slow?” (2026-11-29, Claude Code)
+
+Inspired by Capri Desktop (ideas only; no code or art taken, its licence is PolyForm Noncommercial per its README).
+`why_slow.py` reads engine stats, RAM, card memory, other AI apps and settings; the button is in the local model
+window's settings. Controlled: 7 related modules passed. Live: the real check ran on this PC outside the app and
+reported not loaded, memory learning and automatic web search. Not seen in the app. Not committed.
+**Waiting for the user:** the design of the second idea, a timeline of what Fairy did, and how far undo should go.
+
+## Fairy's own lines after casual answers (2026-11-29, Claude Code)
+
+Chosen by the user after the model tries. `character.py` adds one line from `assets/character_lines.json` by topic
+(copied to `character_lines.json` beside the database for editing) after a short casual Thai question: always for a
+named topic, 60 % for other talk, 25 % on light humour, never when off, serious, code, long, foreign, desktop, web,
+file or local-command answers; the last six lines are not repeated. The line is saved in the chat, so the model sees
+it in later turns. Controlled: 17 related modules passed apart from one persona test that the shared test setup had
+broken, fixed and rerun. Not seen in the running app or heard by voice. Not committed.
+
+## Character still weak on gemma-4-E2B (2026-11-29, Claude Code)
+
+The user says replies still sound ordinary after a restart. Saved settings: humour balanced, address none, length
+short. Live on the user's E2B with those settings, three approaches: (1) character rules in the instructions: mostly
+plain; (2) a style note beside the question: some character, but copied example lines, unrelated quips and two Korean
+replies, so it was removed again; (3) four example turns before the question (script only): ignored. Only change
+kept: the character rules now ask for it in every casual reply. **Waiting for the user's choice:** lines added by the
+app itself, another model, or an online model. Do not claim the character is fixed.
+E4B was then tried on the CPU with the same settings: correct Thai, warmer, mild confidence, still no deadpan or
+teasing; replies took 6-17 s (cut at about 350 characters), the first 13 s to the first words.
+
+## A livelier eye and Fairy's character (2026-11-29, Claude Code)
+
+- Eye: `eye_life.py` (no Qt) gives glances, uneven blinks with eyelids, breathing, layer depth and a habit per state
+  (listening follows loudness, thinking circles the orb, speaking pulses without real output levels). Same user art.
+  Eco and reduced motion stay still. One 260 px frame painted in about 1.2 ms offscreen, 20 frames a second idle
+  (10 while a local model answers): roughly 2-3 % of one core per large eye by that figure; not measured in the app.
+  A GIF preview was sent to the user. No video of the game was watched.
+- Character: `persona.py`, original wording. Traits came from one fan wiki (Moegirlpedia, machine translated); the
+  Fandom page could not be read. First try with quoted example lines made `gemma-4-E2B` repeat them and joke at a
+  stressed user; without them five live replies (CPU, temperature 0.7) varied and stayed plain for the stressed one.
+- Controlled: 14 related modules including `test_desktop` passed; ruff passed. Not seen on the real screen, not tried
+  by voice. Not committed.
+
+## Island stays small beside the big chat (2026-11-29, Claude Code)
+
+Asked by the user. With the main window in view (shown, not minimised, its middle not covered by another app), a wake
+word dictates into the big chat and neither it nor the reply opens the Island; the pill still shows status and holds
+the reply for hover. Hidden, minimised or covered, or a question typed in the Island: as before. Approval notices
+still open the Island. Controlled: `test_island_quiet` (6), voice, busy-voice, desktop (two expectations updated),
+camera, layout and local-model modules passed; one earlier run of 87 modules (all but `test_code_page`, 1369 tests)
+passed before the tabbed window and this change. The covered-window check uses Windows calls that the offscreen tests
+do not run. **Next:** by microphone, try both states and with another window covering Fairy. Not committed.
+
+## Local model window made simpler (2026-11-29, Claude Code)
+
+Approved by the user: one window with three tabs (my models, get a model, settings), a line saying which model is in
+use, three large mode buttons, everything technical under “ขั้นสูง”. Earlier separate dialogs are now its pages; the
+engine versions window still opens on top. Viewed as offscreen pictures at 100 % and a simulated 150 % small screen;
+the light theme was not viewed. Not yet used by the user. Not committed.
+
+## Local engine: model search and engine versions (2026-11-29, Claude Code)
+
+- “ค้นหาและติดตั้งโมเดล”: Hugging Face search (only the words and model names are sent), files pinned to a commit with
+  their SHA-256, split files as one choice, fit guess, optional smallest vision file, confirmation with licence and
+  size. Gated models cannot be installed.
+- “รุ่นเอนจิน”: asks GitHub for the newest Windows Vulkan build, installs beside the old one after a yes, switches
+  back and forth. A newer build is labelled untested.
+- **Live, metadata only:** two real searches and six model file lists were read; the newest build reported was b12844;
+  the card memory was read. Nothing was downloaded: installing a searched model and updating the engine are unproven.
+- Controlled results: see the line below. Dialogs viewed as offscreen pictures at 150 %. Not committed.
+- **Next:** restart Fairy, install one small searched model, switch to it and back; update the engine, ask a question,
+  roll back.
+
+## Local engine measured on the real machine (2026-11-29, Claude Code)
+
+llama.cpp b12774 Vulkan, RTX 3050 4 GB, Fairy and LM Studio closed (7.3 GB RAM, 3.8 GB card memory free), through
+`LocalEngine`: a 1,256-token Thai system prompt plus a short question, 120 output tokens, one run per row (E2B
+“balanced” three more runs). Text only; picture speed not measured.
+
+| gemma-4 Q4_K_M | Layers on card | Load | First read | Writing |
+| --- | --- | --- | --- | --- |
+| E2B balanced | 36/36 | 4.6-8.2 s | 1.0-3.0 s | 70-73 t/s |
+| E2B no vision file / vision on CPU / fast | 36/36 | 3.5-5.0 s | 0.3 s | 70-73 t/s |
+| E2B forced all layers | 36/36 | 3.2-4.1 s | 0.7-1.9 s | 71-72 t/s |
+| E2B CPU | 0/36 | 4.5 s | 3.3 s | 15 t/s |
+| E4B balanced / no vision / vision on CPU | 29/43 | 7.6-12.5 s | 2.0-3.6 s | 3.7-4.3 t/s |
+| E4B fast (fell back to CPU) | 0/43 | 7.5 s | 12.9 s | 7 t/s |
+| E4B fast + vision on CPU | 42/43 | 10.3 s | 2.1 s | 2.9 t/s |
+| E4B CPU | 0/43 | 6.5 s | 11.6 s | 7.4-7.9 t/s |
+
+- The engine, NVIDIA choice, layer count, timings, `--cache-ram` and the other flags work on b12774. A second balanced
+  run once took 5.4 s to read 24 tokens; not repeated, cause unknown.
+- Defaults not changed: E2B differences are small. For E4B, CPU was about twice as fast as the automatic split here.
+- The user runs E2B, balanced, web mode auto, screen control on, so the fixed load-cancelling checks applied to them.
+  That this caused the felt slowness is likely, not observed. Not committed.
+- **Next:** the user restarts Fairy and says whether answers still feel slow; then model search/install and engine
+  update/rollback.
+
+## Wake word in different tones (2026-11-29, Claude Code)
+
+- User report: loud, quiet, normal or unusual calls are sometimes not heard.
+- Changed: two "maybe" verdicts (keyword spotter and learned voice) wake at once, nothing is learned from it; teaching
+  stores copies of the takes 1.25 and 1.45 times higher, used only for matching. An older voice file works as before
+  and has no copies until the name is taught again.
+- Measured on synthesized Thai speech through the real armed pipeline (not the user's voice, no microphone): 84 calls
+  across 7 pitches, 3 speeds and 4 loudnesses, and 288 clips of other words including near ones. Before and after on
+  identical clips and takes, three teachings: calls heard 32–35/84 before, 57–59/84 after; false wakes 22/288 before,
+  25–27/288 after. An earlier single trial (not paired) showed each change alone adding less (41 and 40 against 34).
+- Not solved: very quiet calls (peak 150 of 32767 gave no speech segment), steady room noise (a call was missed at the
+  two higher noise levels tried). Loud calls were not missed in the simulation, so that report is unexplained.
+- **Next:** teach the name again, then try quiet, normal, high, low and loud calls on the real microphone and note
+  which fail; watch for false wake-ups.
+
+## Local engine: preload, model list, fitting the rest of the app (2026-11-29, Claude Code)
+
+- The user ran the engine: it answered; the first wait was model loading. Observed: E2B Q4_K_M on the NVIDIA card,
+  2,136 MB of card memory and about 620 MB shared. Speed not measured (the running engine could not be stopped).
+- Added: preload when Fairy opens (off by default), how long the model stays loaded, “จัดการโมเดล” (use, remove,
+  delete Fairy's own downloads, attach or detach the vision file).
+- Fixed: the 5 s web check and 40 s screen-intent check cancelled a model still loading (reproduced in a test; that it
+  caused the user's slowness is not proven); a prompt longer than the context now says so instead of looking like a
+  server fault or switching tool calls off; the companion drops pictures for a model without eyes; the engine's RAM
+  prompt cache is capped by mode (256 / 1024 / 2048 MiB, was 8192).
+- Open: memory learning after a reply uses the same single engine slot, so a quick next question waits for it.
+- Controlled: 18 related test modules including `test_desktop` passed one by one; ruff passed. Not tried live.
+- **Next:** with Fairy closed, measure speed variants (vision file on card, off, on CPU; modes) and set defaults.
+  Then the approved model search/install and engine update/rollback. Not committed.
+
+## Local engine run by Fairy, phase 1 (2026-11-29, Claude Code)
+
+Approved design and plan: `docs/superpowers/*/2026-11-29-managed-local-engine*`. Built: provider “Fairy” (pinned
+llama.cpp b12774 Vulkan and Google's Gemma 4 E2B QAT, consent, resume, SHA-256), own GGUF or a whole model folder,
+a chosen install folder, performance modes and manual values with load time, layer count and speeds, home and model
+page buttons, tool check. Added at the user's request during the work: install folder, model folder, performance.
+Not built: Hugging Face search and install (step 2), speculative draft model.
+
+**Checks (controlled only).** Each test module run on its own: 81 modules, 1319 tests, passed (3 desktop tests
+skipped). `test_code_page` did not finish within 240 s; it stops at the same point on commit `75c9919` without this
+work. One single-process `unittest discover` run hung for over an hour and was killed; its cause was not found.
+New test modules rerun after the last edits passed; `ruff check .` passed. Dialogs viewed as offscreen pictures at
+100 % and 150 % (not on the real screen, not 1920x1080, light theme not viewed). `find_models` read the real LM Studio
+folder: 3 models, vision files matched for both Gemma ones.
+
+**Not tried:** no engine or model was downloaded, b12774 was never started, so its flags, the Vulkan CPU fallback, the
+NVIDIA choice, the layer line in its log, timings in its replies, tool calls, pictures and Thai paths are unproven.
+No separate reviewer checked this work.
+**Next acceptance:** restart Fairy, “ใช้โมเดลในเครื่อง” → “ใช้โฟลเดอร์โมเดลที่มีอยู่” → `D:\LmStudio` (downloads 39 MB
+after a yes). Check a Thai answer, the performance report in each mode, stop while loading, and that no
+`llama-server` of Fairy's remains after closing. Not committed.
+
 ## Talking during work, and chat history (2026-11-29, Claude Code)
 
 **Talking during work, step 1** (spec and plan `docs/superpowers/*/2026-11-29-talk-while-working*`). With the wake

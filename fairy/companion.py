@@ -342,7 +342,8 @@ class Companion(QObject):
             memory_context=main.memory_context("", profile),
         )
         label(api, "companion")
-        images = (jpeg_bytes(image),) if image is not None else ()
+        # A model without eyes still gets to speak, just without the screen.
+        images = (jpeg_bytes(image),) if image is not None and api.sees() else ()
         text = directive(
             with_picture=bool(images),
             recent=list(self.recent),

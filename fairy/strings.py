@@ -1229,6 +1229,668 @@ STRINGS = {
         "กรอกที่อยู่ API ที่รองรับ OpenAI เช่น http://127.0.0.1:8080/v1",
         "Enter an OpenAI-compatible API address, such as http://127.0.0.1:8080/v1.",
     ),
+    "fairy_setup": (
+        "Fairy เปิดโมเดลในเครื่องเอง ติดตั้งโมเดลได้จากปุ่มใช้โมเดลในเครื่อง",
+        "Fairy runs the model on this PC. Install one with the local model button.",
+    ),
+    "local_button": (
+        "ใช้โมเดลในเครื่อง",
+        "Use a local model",
+    ),
+    "local_title": (
+        "ใช้โมเดลในเครื่อง",
+        "Use a local model",
+    ),
+    "local_subtitle": (
+        "Fairy ดาวน์โหลดและเปิดโมเดลเอง ข้อความแชตไม่ออกจากเครื่อง",
+        "Fairy downloads and runs the model. Chat text stays on this PC.",
+    ),
+    "local_file": (
+        "{name}\n{size} · จาก {source} · สัญญาอนุญาต {licence}",
+        "{name}\n{size} · from {source} · licence {licence}",
+    ),
+    "local_ready": (
+        "ไฟล์ครบแล้ว ไม่ต้องดาวน์โหลด",
+        "Everything is here. Nothing to download.",
+    ),
+    "local_total": (
+        "ดาวน์โหลดรวม {size}",
+        "Total download {size}",
+    ),
+    "local_place": (
+        "เก็บที่ {folder}\nพื้นที่ว่าง {free}",
+        "Saved in {folder}\n{free} free",
+    ),
+    "local_vision": (
+        "ดูภาพได้ (โหลดไฟล์เพิ่ม)",
+        "Can see images (an extra file)",
+    ),
+    "local_download": (
+        "ดาวน์โหลด",
+        "Download",
+    ),
+    "local_use": (
+        "ใช้โมเดลนี้",
+        "Use this model",
+    ),
+    "local_own": (
+        "ใช้ไฟล์ที่มีอยู่",
+        "Use my own file",
+    ),
+    "local_clean": (
+        "ลบไฟล์ค้าง",
+        "Delete unfinished files",
+    ),
+    "local_cleaned": (
+        "ลบไฟล์ค้างแล้ว {count} ไฟล์",
+        "Deleted {count} unfinished files",
+    ),
+    "local_pick": (
+        "เลือกไฟล์โมเดล GGUF (ไฟล์ของคุณยังไม่ได้ตรวจสอบแหล่งที่มา ใช้ไฟล์จากแหล่งที่เชื่อถือได้เท่านั้น)",
+        "Choose a GGUF model (your own file is not verified: only use trusted sources)",
+    ),
+    "local_pick_vision": (
+        "เลือกไฟล์ดูภาพ mmproj (กดยกเลิกเพื่อข้าม)",
+        "Choose the mmproj vision file (Cancel to skip)",
+    ),
+    "local_engine_confirm": (
+        "ต้องดาวน์โหลดเอนจิน {size} จาก {source} เก็บที่ {folder}",
+        "The engine ({size}) will be downloaded from {source} into {folder}.",
+    ),
+    "local_progress": (
+        "ความคืบหน้าการดาวน์โหลด",
+        "Download progress",
+    ),
+    "local_working": (
+        "กำลังติดตั้ง…",
+        "Installing…",
+    ),
+    "local_got": (
+        "ได้แล้ว {done} จาก {total}",
+        "{done} of {total}",
+    ),
+    "local_checking": (
+        "กำลังตรวจไฟล์…",
+        "Checking the files…",
+    ),
+    "local_offline": (
+        "อยู่ในโหมดออฟไลน์ จึงไม่ดาวน์โหลด",
+        "Offline mode: nothing is downloaded.",
+    ),
+    "local_error_space": (
+        "พื้นที่ดิสก์ไม่พอหรือเขียนไฟล์ไม่ได้",
+        "Not enough disk space, or the file could not be written.",
+    ),
+    "local_error_host": (
+        "ที่อยู่ดาวน์โหลดไม่อยู่ในรายชื่อที่อนุญาต จึงหยุด",
+        "Stopped: the download address is not an allowed source.",
+    ),
+    "local_error_size": (
+        "ไฟล์ที่ได้มีขนาดไม่ตรง จึงลบแล้ว",
+        "The file had the wrong size and was deleted.",
+    ),
+    "local_error_hash": (
+        "ไฟล์ไม่ตรงกับค่าตรวจสอบ จึงลบแล้ว ลองใหม่ได้",
+        "The file failed its checksum and was deleted. Try again.",
+    ),
+    "local_error_network": (
+        "ดาวน์โหลดไม่สำเร็จ กดดาวน์โหลดอีกครั้งเพื่อต่อจากเดิม",
+        "The download failed. Press download again to resume.",
+    ),
+    "local_error_cancelled": (
+        "ยกเลิกแล้ว ส่วนที่โหลดได้ยังเก็บไว้ต่อครั้งหน้า",
+        "Cancelled. The downloaded part is kept for next time.",
+    ),
+    "local_error_archive": (
+        "แตกไฟล์เอนจินไม่ได้",
+        "The engine archive could not be unpacked.",
+    ),
+    "local_error_file": (
+        "เปิดไฟล์ไม่ได้ หรือไม่ใช่ไฟล์ GGUF",
+        "The file could not be opened, or it is not a GGUF file.",
+    ),
+    "local_error_unknown": (
+        "ติดตั้งไม่สำเร็จ",
+        "The installation failed.",
+    ),
+    "local_loading": ("กำลังโหลดโมเดล…", "Loading the model…"),
+    "local_change": ("เปลี่ยนโฟลเดอร์ติดตั้ง…", "Change install folder…"),
+    "local_folder_denied": (
+        "เขียนไฟล์ลงโฟลเดอร์นี้ไม่ได้ เลือกโฟลเดอร์อื่น",
+        "Fairy cannot write to this folder. Choose another one.",
+    ),
+    "local_scan": (
+        "ใช้โฟลเดอร์โมเดลที่มีอยู่…",
+        "Use a folder of models…",
+    ),
+    "local_scan_pick": (
+        "เลือกโฟลเดอร์ที่มีโมเดล AI (GGUF)",
+        "Choose the folder with your GGUF models",
+    ),
+    "local_scan_vision": (
+        "เลือกโฟลเดอร์ไฟล์ดูภาพ ถ้าแยกไว้ (กดยกเลิกเพื่อข้าม)",
+        "Choose the vision folder if it is separate (Cancel to skip)",
+    ),
+    "local_scan_none": (
+        "ไม่พบไฟล์โมเดล GGUF ในโฟลเดอร์นี้",
+        "No GGUF model was found there.",
+    ),
+    "local_scan_choose": (
+        "เลือกโมเดลที่จะใช้ (ไฟล์ของคุณยังไม่ได้ตรวจสอบแหล่งที่มา)",
+        "Choose the model to use (your files are not verified)",
+    ),
+    "local_scan_item": (
+        "{name} · ดูภาพได้",
+        "{name} · can see images",
+    ),
+    "local_scan_plain": (
+        "{name}",
+        "{name}",
+    ),
+    "perf_title": (
+        "ประสิทธิภาพ",
+        "Performance",
+    ),
+    "perf_subtitle": (
+        "Fairy ใช้เครื่องนี้แค่ไหน มีผลกับคำถามถัดไป",
+        "How much of this PC the model uses. Applies to the next question.",
+    ),
+    "perf_mode": (
+        "โหมด",
+        "Mode",
+    ),
+    "perf_mode_saving": (
+        "ประหยัดหน่วยความจำ",
+        "Save memory",
+    ),
+    "perf_mode_balanced": (
+        "สมดุล",
+        "Balanced",
+    ),
+    "perf_mode_fast": (
+        "เร็ว",
+        "Fast",
+    ),
+    "perf_device": (
+        "ประมวลผลด้วย",
+        "Run on",
+    ),
+    "perf_device_auto": (
+        "อัตโนมัติ (การ์ดจอ ถ้าไม่ได้ใช้ CPU)",
+        "Automatic (graphics card, else CPU)",
+    ),
+    "perf_device_gpu": (
+        "การ์ดจอเท่านั้น",
+        "Graphics card only",
+    ),
+    "perf_device_cpu": (
+        "CPU เท่านั้น",
+        "CPU only",
+    ),
+    "perf_context": (
+        "ความยาวบริบท",
+        "Context length",
+    ),
+    "perf_by_mode": (
+        "ตามโหมด",
+        "As the mode says",
+    ),
+    "perf_layers": (
+        "เลเยอร์บนการ์ดจอ",
+        "Layers on the graphics card",
+    ),
+    "perf_threads": (
+        "เธรด CPU",
+        "CPU threads",
+    ),
+    "perf_auto": (
+        "อัตโนมัติ",
+        "Automatic",
+    ),
+    "perf_note": (
+        "โหมดเร็วกันหน่วยความจำการ์ดจอสำรองน้อยลง เครื่องอาจหน่วง หรือโมเดลเปิดไม่ได้ถ้าโปรแกรมอื่นใช้การ์ดจออยู่ บริบทที่สั้นลงจำบทสนทนาและทำงานยาว ๆ ได้น้อยลง",
+        "Fast leaves less video memory spare: the PC may stutter, or the model may fail to load while other apps use the card. A shorter context remembers less and limits long tasks.",
+    ),
+    "perf_idle": (
+        "ยังไม่ได้โหลดโมเดล ค่าความเร็วจะแสดงหลังถามครั้งแรก",
+        "No model is loaded. Speeds appear after the first question.",
+    ),
+    "perf_unknown": (
+        "ยังไม่ทราบ",
+        "not known yet",
+    ),
+    "perf_speed": (
+        "{value} โทเค็น/วินาที",
+        "{value} tokens/s",
+    ),
+    "perf_report": (
+        "กำลังใช้: {device}\nเวลาโหลด: {seconds} วินาที\nเลเยอร์บนการ์ดจอ: {layers}\nอ่านคำถาม: {read}\nตอบ: {write}",
+        "Running on: {device}\nLoad time: {seconds} s\nLayers on the card: {layers}\nReading: {read}\nAnswering: {write}",
+    ),
+    "perf_unload": (
+        "ถอดโมเดลออกจากหน่วยความจำ",
+        "Unload the model",
+    ),
+    "perf_save": (
+        "บันทึก",
+        "Save",
+    ),
+    "perf_keep": (
+        "ค้างโมเดลไว้",
+        "Keep the model loaded",
+    ),
+    "perf_keep_120": (
+        "2 นาที",
+        "2 minutes",
+    ),
+    "perf_keep_600": (
+        "10 นาที",
+        "10 minutes",
+    ),
+    "perf_keep_1800": (
+        "30 นาที",
+        "30 minutes",
+    ),
+    "perf_keep_3600": (
+        "1 ชั่วโมง",
+        "1 hour",
+    ),
+    "perf_keep_-1": (
+        "จนกว่าจะปิด Fairy",
+        "Until Fairy closes",
+    ),
+    "perf_preload": (
+        "โหลดโมเดลรอไว้ตั้งแต่เปิด Fairy",
+        "Load the model when Fairy opens",
+    ),
+    "models_title": (
+        "จัดการโมเดล",
+        "Manage models",
+    ),
+    "models_subtitle": (
+        "โมเดลที่ Fairy เปิดเองได้",
+        "Models Fairy can run itself",
+    ),
+    "models_none": (
+        "ยังไม่มีโมเดล เพิ่มจากหน้าใช้โมเดลในเครื่อง",
+        "No models yet. Add one from the local model window.",
+    ),
+    "models_sees": (
+        "ดูภาพได้",
+        "sees images",
+    ),
+    "models_owned": (
+        "Fairy ดาวน์โหลด",
+        "downloaded by Fairy",
+    ),
+    "models_yours": (
+        "ไฟล์ของคุณ",
+        "your file",
+    ),
+    "models_use": (
+        "ใช้โมเดลนี้",
+        "Use this model",
+    ),
+    "models_delete": (
+        "ลบไฟล์",
+        "Delete files",
+    ),
+    "models_forget": (
+        "เอาออกจากรายการ",
+        "Remove from list",
+    ),
+    "models_confirm_delete": (
+        "ไฟล์ที่ Fairy ดาวน์โหลดจะถูกลบถาวร",
+        "The files Fairy downloaded will be deleted for good.",
+    ),
+    "models_confirm_forget": (
+        "ไฟล์ของคุณยังอยู่ที่เดิม แค่ไม่แสดงใน Fairy",
+        "Your file stays where it is. Fairy just stops listing it.",
+    ),
+    "models_eyes_on": (
+        "เพิ่มไฟล์ดูภาพ…",
+        "Add a vision file…",
+    ),
+    "models_eyes_off": (
+        "เลิกใช้ไฟล์ดูภาพ",
+        "Stop using the vision file",
+    ),
+    "local_error_rate": (
+        "ถูกจำกัดจำนวนคำขอ รอสักครู่แล้วลองใหม่",
+        "Too many requests. Wait a moment and try again.",
+    ),
+    "local_error_protocol": (
+        "ได้ข้อมูลที่ใช้ไม่ได้จากต้นทาง",
+        "The source sent something Fairy cannot use.",
+    ),
+    "search_title": (
+        "ค้นหาและติดตั้งโมเดล",
+        "Search and install models",
+    ),
+    "search_subtitle": (
+        "ค้นจาก Hugging Face ส่งเฉพาะคำค้นและชื่อโมเดล ไม่ส่งข้อความแชต",
+        "Searches Hugging Face. Only the search words and model names are sent.",
+    ),
+    "search_words": (
+        "ชื่อโมเดล เช่น gemma หรือ qwen",
+        "A model name, such as gemma or qwen",
+    ),
+    "search_go": (
+        "ค้นหา",
+        "Search",
+    ),
+    "search_busy": (
+        "กำลังค้นหา…",
+        "Searching…",
+    ),
+    "search_none": (
+        "ไม่พบโมเดล",
+        "No models found.",
+    ),
+    "search_repo": (
+        "{name}\n{license} · ดาวน์โหลด {downloads} · ถูกใจ {likes}",
+        "{name}\n{license} · {downloads} downloads · {likes} likes",
+    ),
+    "search_gated": (
+        "{name}\nต้องใช้บัญชี Hugging Face ยังติดตั้งในแอปไม่ได้",
+        "{name}\nNeeds a Hugging Face account; cannot be installed here yet.",
+    ),
+    "search_unknown_license": (
+        "ไม่ระบุสัญญา",
+        "no licence stated",
+    ),
+    "search_no_files": (
+        "โมเดลนี้ไม่มีไฟล์ที่ติดตั้งได้",
+        "This model has no file that can be installed.",
+    ),
+    "search_models": (
+        "โมเดลที่พบ",
+        "Models found",
+    ),
+    "search_files": (
+        "ไฟล์ของโมเดลที่เลือก (ป้ายความพอดีเป็นการประมาณ)",
+        "Files of the chosen model (the fit is a guess)",
+    ),
+    "search_fit_gpu": (
+        "น่าจะลงการ์ดจอ",
+        "should fit the card",
+    ),
+    "search_fit_mixed": (
+        "ใช้ CPU ร่วม อาจช้า",
+        "uses the CPU too, may be slow",
+    ),
+    "search_fit_big": (
+        "ใหญ่เกินเครื่อง",
+        "too big for this PC",
+    ),
+    "search_vision": (
+        "ดูภาพได้ (+{size})",
+        "Can see images (+{size})",
+    ),
+    "search_install": (
+        "ติดตั้ง",
+        "Install",
+    ),
+    "search_confirm": (
+        "{repo}\n{files}\n\nดาวน์โหลดรวม {size} จาก huggingface.co\nสัญญาอนุญาต: {license} (อ่านเงื่อนไขที่หน้าโมเดลก่อนใช้)\nเก็บที่ {folder}\n\nการตรวจไฟล์ยืนยันว่าตรงกับต้นทาง ไม่ได้รับรองผู้เผยแพร่",
+        "{repo}\n{files}\n\nTotal download {size} from huggingface.co\nLicence: {license} (read the model page first)\nSaved in {folder}\n\nThe checksum proves the file matches the source, not that the publisher is trustworthy.",
+    ),
+    "search_too_big": (
+        "\n\nคำเตือน: ไฟล์นี้น่าจะใหญ่เกินเครื่อง",
+        "\n\nWarning: this file is probably too big for this PC.",
+    ),
+    "engine_title": (
+        "รุ่นเอนจิน",
+        "Engine version",
+    ),
+    "engine_subtitle": (
+        "อัปเดต llama.cpp หรือย้อนไปรุ่นเดิม รุ่นเก่าไม่ถูกลบ",
+        "Update llama.cpp or go back. Older builds are kept.",
+    ),
+    "engine_now": (
+        "กำลังใช้: {build}",
+        "In use: {build}",
+    ),
+    "engine_none": (
+        "ยังไม่ได้ติดตั้ง",
+        "not installed",
+    ),
+    "engine_tested": (
+        "{build} (รุ่นที่ทดสอบกับ Fairy)",
+        "{build} (tested with Fairy)",
+    ),
+    "engine_untested": (
+        "{build} (ยังไม่ได้ทดสอบกับ Fairy)",
+        "{build} (not tested with Fairy)",
+    ),
+    "engine_use": (
+        "ใช้รุ่นนี้",
+        "Use this build",
+    ),
+    "engine_check": (
+        "ตรวจรุ่นใหม่",
+        "Check for a newer build",
+    ),
+    "engine_checking": (
+        "กำลังถาม GitHub…",
+        "Asking GitHub…",
+    ),
+    "engine_latest": (
+        "รุ่นล่าสุด {build} ติดตั้งแล้ว",
+        "The newest build, {build}, is already installed.",
+    ),
+    "engine_confirm": (
+        "ดาวน์โหลด llama.cpp {build} ({size}) จาก github.com เก็บที่ {folder}\n\nรุ่นนี้อาจยังไม่ได้ทดสอบกับ Fairy ถ้าเปิดโมเดลไม่ได้ ให้กลับมาเลือกรุ่นเดิม",
+        "Download llama.cpp {build} ({size}) from github.com into {folder}?\n\nIt may be untested with Fairy. If models stop loading, come back and choose the old build.",
+    ),
+    "engine_switched": (
+        "จะใช้ {build} กับคำถามถัดไป",
+        "{build} is used from the next question.",
+    ),
+    "local_close": (
+        "ปิด",
+        "Close",
+    ),
+    "local_tab_mine": (
+        "โมเดลของฉัน",
+        "My models",
+    ),
+    "local_tab_find": (
+        "หาโมเดลใหม่",
+        "Get a model",
+    ),
+    "local_tab_settings": (
+        "ตั้งค่า",
+        "Settings",
+    ),
+    "local_empty": (
+        "ยังไม่มีโมเดล เลือกได้สองทาง: ติดตั้งโมเดลแนะนำ หรือใช้ของที่มีอยู่ในเครื่อง",
+        "No model yet. Install the recommended one, or use files you already have.",
+    ),
+    "local_recommend": (
+        "ติดตั้งโมเดลแนะนำ",
+        "Install the recommended model",
+    ),
+    "local_suggested": (
+        "โมเดลแนะนำ: {name}",
+        "Recommended: {name}",
+    ),
+    "local_now_none": (
+        "ยังไม่ได้เลือกโมเดลในเครื่อง",
+        "No local model is in use",
+    ),
+    "local_now_chosen": (
+        "ใช้ {name} · จะโหลดเมื่อถามคำถามแรก",
+        "Using {name} · loads at the first question",
+    ),
+    "local_now_ready": (
+        "พร้อมใช้: {name} · {device}",
+        "Ready: {name} · {device}",
+    ),
+    "models_using": (
+        "ใช้อยู่",
+        "in use",
+    ),
+    "perf_hint_saving": (
+        "ใช้ทรัพยากรน้อย",
+        "Light on the PC",
+    ),
+    "perf_hint_balanced": (
+        "แนะนำ",
+        "Recommended",
+    ),
+    "perf_hint_fast": (
+        "ใช้เครื่องเต็มที่ขึ้น",
+        "Uses more of the PC",
+    ),
+    "perf_advanced": (
+        "ขั้นสูง",
+        "Advanced",
+    ),
+    "perf_saved": (
+        "บันทึกแล้ว มีผลกับคำถามถัดไป",
+        "Saved. Applies to the next question.",
+    ),
+    "slow_button": (
+        "ทำไมช้า?",
+        "Why is it slow?",
+    ),
+    "slow_looking": (
+        "กำลังตรวจเครื่อง…",
+        "Checking this PC…",
+    ),
+    "slow_failed": (
+        "ตรวจไม่สำเร็จ",
+        "The check failed.",
+    ),
+    "slow_fine": (
+        "ไม่พบอะไรผิดปกติ โมเดลและเครื่องดูพร้อมดี",
+        "Nothing stands out: the model and this PC look fine.",
+    ),
+    "slow_on_cpu": (
+        "โมเดลรันบน CPU ทั้งหมด จึงช้า ตั้ง ขั้นสูง → ประมวลผลด้วย เป็นอัตโนมัติ และปิดโปรแกรมที่ใช้การ์ดจอ",
+        "The whole model runs on the CPU. Set Advanced → Run on to automatic, and close apps using the graphics card.",
+    ),
+    "slow_split": (
+        "โมเดลลงการ์ดจอได้ {on} จาก {total} เลเยอร์ ส่วนที่เหลือใช้ CPU ลองโมเดลเล็กลง หรือเทียบกับโหมด CPU อย่างเดียว",
+        "Only {on} of {total} layers fit on the card; the rest use the CPU. Try a smaller model, or compare with CPU only.",
+    ),
+    "slow_slow_writing": (
+        "ตอบได้แค่ {speed} โทเค็นต่อวินาที โมเดลนี้หนักเกินไปสำหรับค่าปัจจุบัน",
+        "It writes only {speed} tokens a second: this model is heavy for these settings.",
+    ),
+    "slow_too_big": (
+        "ไฟล์โมเดล {size} GB ใหญ่กว่าหน่วยความจำการ์ดจอ {card} GB ใช้โมเดลเล็กกว่านี้จะเร็วขึ้นมาก",
+        "The model file ({size} GB) is larger than the card's memory ({card} GB). A smaller model will be much faster.",
+    ),
+    "slow_low_ram": (
+        "แรมว่างเหลือ {free} GB ปิดโปรแกรมที่ไม่ใช้ เช่น เกม หรือแท็บเบราว์เซอร์",
+        "Only {free} GB of RAM is free. Close apps you are not using, such as games or browser tabs.",
+    ),
+    "slow_card_busy": (
+        "การ์ดจอว่างเหลือ {free} MB มีโปรแกรมอื่นใช้อยู่ ปิดเกมหรือโปรแกรมกราฟิกก่อนโหลดโมเดล",
+        "Only {free} MB of card memory is free: another program is using it.",
+    ),
+    "slow_other_ai": (
+        "{apps} เปิดอยู่ ถ้าโหลดโมเดลไว้จะแย่งหน่วยความจำกับ Fairy ปิดได้ถ้าไม่ใช้",
+        "{apps} is open. A model loaded there competes with Fairy for memory; close it if unused.",
+    ),
+    "slow_not_loaded": (
+        "โมเดลยังไม่ถูกโหลด คำถามแรกต้องรอโหลดก่อน เปิด “โหลดโมเดลรอไว้ตั้งแต่เปิด Fairy” ได้",
+        "The model is not loaded, so the first question waits for it. “Load when Fairy opens” avoids that.",
+    ),
+    "slow_slow_load": (
+        "การโหลดโมเดลใช้ {seconds} วินาที ตั้งให้ค้างโมเดลนานขึ้น หรือย้ายไฟล์ไปไดรฟ์ที่เร็วกว่า",
+        "Loading took {seconds} s. Keep the model loaded longer, or move the file to a faster drive.",
+    ),
+    "slow_memory_learning": (
+        "หลังตอบ Fairy ใช้โมเดลคัดสิ่งที่ควรจำ คำถามที่ถามต่อทันทีต้องรอ ปิดการจำอัตโนมัติได้ในหน้าความจำ",
+        "After a reply the model picks what to remember, so a quick next question waits. Turn automatic memory off if that matters.",
+    ),
+    "slow_web_checks": (
+        "โหมดค้นเว็บเป็นอัตโนมัติ บางคำถามถูกถามโมเดลก่อนว่าต้องค้นไหม และการค้นเว็บใช้เวลาเพิ่ม",
+        "Web search is automatic: some questions first ask the model whether to search, and searching takes time.",
+    ),
+    "timeline_title": (
+        "สิ่งที่ Fairy ทำ",
+        "What Fairy did",
+    ),
+    "timeline_subtitle": (
+        "30 วันล่าสุด เก็บในเครื่องนี้เท่านั้น",
+        "The last 30 days, kept on this PC only",
+    ),
+    "timeline_kind_goal": (
+        "คำสั่งคุมจอ",
+        "Screen request",
+    ),
+    "timeline_kind_step": (
+        "ขั้นตอนบนจอ",
+        "Screen step",
+    ),
+    "timeline_kind_result": (
+        "ผลลัพธ์",
+        "Result",
+    ),
+    "timeline_kind_memory": (
+        "จำเรื่องใหม่",
+        "Remembered",
+    ),
+    "timeline_kind_code": (
+        "แก้ไฟล์",
+        "File change",
+    ),
+    "timeline_can_undo": (
+        "ย้อนได้",
+        "can be undone",
+    ),
+    "timeline_undo": (
+        "ย้อนกลับ",
+        "Undo",
+    ),
+    "timeline_clear": (
+        "ล้างประวัติบนจอ",
+        "Clear screen history",
+    ),
+    "timeline_keep": (
+        "บันทึกสิ่งที่ Fairy ทำบนจอ (ซ่อนช่องรหัสผ่าน)",
+        "Record what Fairy does on screen (private fields are hidden)",
+    ),
+    "timeline_empty": (
+        "ยังไม่มีรายการ",
+        "Nothing yet.",
+    ),
+    "timeline_no_undo": (
+        "การคลิกและพิมพ์ในโปรแกรมอื่นย้อนกลับไม่ได้",
+        "Clicks and typing in other programs cannot be undone.",
+    ),
+    "timeline_no_undo_code": (
+        "ย้อนแล้ว หรือเป็นการแก้ก่อนมีประวัตินี้",
+        "Already undone, or changed before this history existed.",
+    ),
+    "timeline_confirm_memory": (
+        "ให้ Fairy ลืมเรื่องนี้ใช่ไหม\n\n{what}",
+        "Make Fairy forget this?\n\n{what}",
+    ),
+    "timeline_confirm_code": (
+        "คืนไฟล์นี้เป็นแบบก่อนที่ Fairy แก้ใช่ไหม\n\n{what}",
+        "Put this file back as it was before Fairy's change?\n\n{what}",
+    ),
+    "timeline_confirm_clear": (
+        "ลบรายการคุมจอทั้งหมดถาวร ความจำและสำเนาไฟล์ไม่ถูกลบ",
+        "Delete all screen history for good. Memories and file copies stay.",
+    ),
+    "timeline_done": (
+        "ย้อนกลับแล้ว",
+        "Undone.",
+    ),
+    "timeline_changed": (
+        "ไม่ได้ย้อน เพราะถูกแก้หลังจากนั้นแล้ว ของใหม่ยังอยู่ครบ",
+        "Not undone: it was edited since, and your edits are kept.",
+    ),
+    "timeline_gone": (
+        "ย้อนไม่ได้ ไม่พบของเดิมแล้ว",
+        "Cannot undo: it is no longer there.",
+    ),
     "language": ("ภาษา", "Language"),
     "theme": ("ธีม", "Theme"),
     "dark": ("มืด", "Dark"),
@@ -1279,6 +1941,19 @@ ERRORS = {
     ),
     Failure.EMPTY: ("โมเดลไม่ได้ส่งข้อความกลับมา", "The model returned no text."),
     Failure.STORAGE: ("เปิดหรือบันทึกข้อมูลในเครื่องไม่ได้", "Local data could not be opened or saved."),
+    Failure.ENGINE: (
+        "เปิดโมเดลในเครื่องไม่สำเร็จ ลองปิดโปรแกรมที่กินแรม เช่น LM Studio หรือเกม แล้วลองใหม่",
+        "The local model could not start. Close memory-heavy apps such as LM Studio or games, "
+        "then try again.",
+    ),
+    Failure.CONTEXT: (
+        "ข้อความยาวเกินบริบทของโมเดล เริ่มแชตใหม่ หรือเพิ่มความยาวบริบทในหน้าประสิทธิภาพ",
+        "This is longer than the model's context. Start a new chat, or raise the context length.",
+    ),
+    Failure.VISION: (
+        "โมเดลนี้ยังดูภาพไม่ได้ ต้องเพิ่มไฟล์ดูภาพ (mmproj)",
+        "This model cannot see images. Add its vision (mmproj) file.",
+    ),
 }
 
 

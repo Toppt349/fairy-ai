@@ -372,14 +372,16 @@ class Voice(QObject):
             code_page = getattr(self.main, "code_page", None)
             on_code_page = code_page is not None and self.main.stack.currentWidget() is code_page
             self.target = code_page.dictation if on_code_page else None
+            chat_in_view = self.main.chat_on_screen()
             self.island_draft = (
                 not on_code_page
+                and not chat_in_view
                 and self.main.island.isVisible()
                 and not self.main.input.toPlainText()
             )
             greeting = self.greeting()
             self.say(greeting)
-            if self.main.island.isVisible():
+            if self.main.island.isVisible() and not chat_in_view:
                 self.main.island.expand(True)
             # Speaking the greeting keeps the microphone shut for seconds (the voice loads, then it talks),
             # so it is only done when the user chose it. By default Fairy listens at once, after the chime.

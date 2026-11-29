@@ -1,13 +1,17 @@
+import ctypes
 import os
 import re
 import shutil
 import sqlite3
 import tempfile
+import threading
 import time
 from collections import deque
+from ctypes import wintypes
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
+from random import Random
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
@@ -77,6 +81,7 @@ from . import (
     translate_overlay,
     translating,
 )
+from . import character as fairy_character
 from . import memory as remembered
 from .ai_cursor import AICursor
 from .appearance import (
@@ -103,7 +108,15 @@ from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
 from .companion import Companion
-from .core import FairyError, Message, Profile, Provider, add_machine_reply, chat_context
+from .core import (
+    Failure,
+    FairyError,
+    Message,
+    Profile,
+    Provider,
+    add_machine_reply,
+    chat_context,
+)
 from .credentials import Credentials
 from .deck_model import THEMES, pick_count
 from .deck_ui import DeckWorker
@@ -117,6 +130,8 @@ from .hotkey import label as hotkey_label
 from .icons import icon
 from .island import FairyIsland
 from .liquid import NavDrop
+from .local_llm import preload, shared
+from .local_llm_ui import LocalSetupDialog
 from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
@@ -133,6 +148,8 @@ from .spring import Spring
 from .storage import Storage
 from .strings import Strings
 from .teach_page import TeachPage
+from .timeline import Timeline
+from .timeline_ui import TimelineDialog
 from .tool_check import ToolCheckDialog
 from .usage import calls_usage
 from .usage_page import UsagePage
@@ -229,6 +246,10 @@ class MainWindow(QWidget):
         self.seen_endpoints = set()
         self.update_stream = QTimer(self, interval=45, singleShot=True)
         self.update_stream.timeout.connect(self.flush_stream)
+
+        self.character_dice, self.said_lines = Random(), deque(maxlen=6)
+        self.preload_cancel = threading.Event()
+        QTimer.singleShot(800, self, self.load_local_model)  # After the window is up
 
         self.setObjectName("window")
         self.setWindowTitle("Fairy AI")
@@ -365,6 +386,7 @@ class MainWindow(QWidget):
             self.render_chat()
         typing = self.island.expanded and bool(self.island.entry.text().strip())
         if self.island.isVisible() and not typing and self.worker is None:
+            self.island.typed_here = False
             self.island.begin_reply()
             self.island.append_reply(text)
             self.island.finish_reply("complete", tail="")
@@ -797,6 +819,25 @@ class MainWindow(QWidget):
             control.setIcon(icon(glyph, self.colors.text, 16, dpr))
         self.refresh_sidebar_labels()
 
+    def chat_on_screen(self) -> bool:
+        """Is the big window where the user can see it: not hidden, minimised, or covered at its middle?"""
+        if not self.isVisible() or self.isMinimized():
+            return False
+        if QApplication.platformName() != "windows":
+            return True
+        user32 = ctypes.WinDLL("user32")  # A private handle: argument types are set on it
+        user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+        user32.WindowFromPoint.argtypes = (wintypes.POINT,)
+        user32.WindowFromPoint.restype = wintypes.HWND
+        user32.GetAncestor.argtypes = (wintypes.HWND, wintypes.UINT)
+        user32.GetAncestor.restype = wintypes.HWND
+        own, rect = int(self.winId()), wintypes.RECT()
+        if not user32.GetWindowRect(own, ctypes.byref(rect)):
+            return True
+        middle = wintypes.POINT((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+        # 3: the owning window, so Fairy's own dialogs on top still count as Fairy.
+        return user32.GetAncestor(user32.WindowFromPoint(middle), 3) == own
+
     def focus_island(self):
         self.island_toggle.setChecked(True)
         self.island.show()
@@ -962,6 +1003,10 @@ class MainWindow(QWidget):
         content.addWidget(self.welcome)
         self.intro = label("", muted=True)
         content.addWidget(self.intro)
+        self.local_failed = False  # The last local reply could not reach its server
+        self.local_button = button(self.t("local_button"), primary=True)
+        self.local_button.clicked.connect(lambda: self.navigate("local"))
+        content.addWidget(self.local_button, 0, Qt.AlignmentFlag.AlignLeft)
         content.addStretch()
         layout.addWidget(hero)
         # Things to try: writing help, and Fairy's own tools (the web, the screen, the camera).
@@ -1108,6 +1153,15 @@ class MainWindow(QWidget):
                 self.refresh_language()
                 self.refresh_controls()
             dialog.deleteLater()
+        elif route == "local" and self.worker is None and self.deck_worker is None:
+            dialog = LocalSetupDialog(self)
+            if dialog.exec():
+                self.local_failed = False
+                self.load_preferences()
+                self.refresh_language()
+                self.refresh_controls()
+                self.load_local_model()
+            dialog.deleteLater()
         elif route == "toolcheck":
             dialog = ToolCheckDialog(self)
             dialog.exec()
@@ -1115,6 +1169,10 @@ class MainWindow(QWidget):
                 dialog.worker is None
             ):  # A model that is still being asked finishes first, then goes with the window
                 dialog.deleteLater()
+        elif route == "timeline":
+            dialog = TimelineDialog(self, self.timeline())
+            dialog.exec()
+            dialog.deleteLater()
         elif route == "activity":
             dialog = self.activity_dialog()
             dialog.exec()
@@ -1174,6 +1232,9 @@ class MainWindow(QWidget):
         layout.addWidget(
             dialog_header("activity", self.t("activity"), self.t("session"), self.colors, dpr)
         )
+        history = button(self.t("timeline_title"))
+        history.clicked.connect(lambda: (dialog.accept(), self.navigate("timeline")))
+        layout.addWidget(history, 0, Qt.AlignmentFlag.AlignLeft)
         rows = QListWidget()
         rows.setIconSize(QSize(14, 14))
         failed = {"error", "cancelled", "interrupted", "web_unavailable"}
@@ -2060,6 +2121,7 @@ class MainWindow(QWidget):
             (self.hint, "shortcut"),
             (self.submit, "send"),
             (self.stop, "stop"),
+            (self.local_button, "local_button"),
         ):
             item.setText(self.t(key))
         self.label_sections()
@@ -2201,6 +2263,8 @@ class MainWindow(QWidget):
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
         self.stop.setVisible(busy)
+        self.local_button.setVisible(not self.profile.model or self.local_failed)
+        self.local_button.setEnabled(not busy)
         desktop = self.worker is not None and self.worker.desktop is not None
         self.pause.setVisible(desktop)
         self.pause.setText(
@@ -3077,12 +3141,15 @@ class MainWindow(QWidget):
         )
         self.worker.approval.connect(self.show_approval)
         self.worker.progress.connect(self.island.set_progress)
+        self.worker.progress.connect(self.note_step)
         self.worker.detail.connect(self.island.set_detail)
         if self.worker.pointer:
             if self.ai_cursor is None:
                 self.ai_cursor = AICursor(accent=self.colors.accent, violet=self.colors.violet)
             self.ai_cursor.colors(self.colors.accent, self.colors.violet)
             self.worker.cursor_event.connect(self.ai_cursor.handle)
+        if local is None:
+            self.worker.character = self.character_for(prompt)
         self.worker.delta.connect(self.show_delta)
         self.worker.research_step.connect(self.show_research_step)
         self.worker.outcome.connect(self.finalize)
@@ -3101,8 +3168,14 @@ class MainWindow(QWidget):
             self.motion_enabled = False
         self.events.append((datetime.now().strftime("%H:%M:%S"), "waiting"))
         self.island.set_state("waiting")
+        self.island.typed_here = quick_prompt is not None
         self.island.begin_reply()
-        self.status.setText(self.t("waiting"))
+        loading = (
+            local is None
+            and self.profile.provider is Provider.FAIRY
+            and not shared().running(self.profile.model)
+        )
+        self.status.setText(self.t("local_loading" if loading else "waiting"))
         self.refresh_history()
         self.refresh_controls()
         self.scroll_to_end()
@@ -3471,10 +3544,54 @@ class MainWindow(QWidget):
             if follow:
                 self.scroll_to_end()
 
+    def timeline(self) -> Timeline:
+        return Timeline(self.store, self.code_data_dir())
+
+    def note_step(self, text: str, number: int, _total: int) -> None:
+        """Keep what screen control did. Other progress (reading files) uses the same signal."""
+        if self.worker is None or not self.worker.desktop:
+            return
+        history = self.timeline()
+        if number <= 1:
+            history.goal(self.turn_prompt)
+        history.step(text)
+
+    def character_for(self, prompt: str):
+        """A line of Fairy's own for this question's answer, chosen once the answer is known."""
+        humor = self.persona.humor
+        if humor == "off":
+            return None
+
+        def line(reply: str) -> str:
+            lines = fairy_character.load_lines(self.store.folder)
+            return fairy_character.pick(
+                prompt, reply, humor, lines, self.character_dice, self.said_lines
+            )
+
+        return line
+
+    def load_local_model(self) -> None:
+        """Load Fairy's own model ahead of the first question, when the user switched that on."""
+        if self.profile.provider is Provider.FAIRY:
+            preload(shared(), self.profile.model, self.preload_cancel)
+
+    def note_local_result(self, state: str, result) -> None:
+        """Offer the local model after a model on this PC could not answer."""
+        if state == "complete":
+            self.local_failed = False
+        elif state == "error" and self.profile.local:
+            broken = {Failure.UNAVAILABLE}
+            if self.profile.provider is Provider.FAIRY:
+                broken |= {Failure.ENGINE, Failure.MODEL}
+            self.local_failed = result in broken
+
     def finalize(self, state: str, result) -> None:
         if self.closing:
             return
         assert self.response_id is not None and self.worker is not None
+        self.note_local_result(state, result)
+        if self.worker.desktop:
+            self.timeline().result(f"{self.t(state)}: {self.worker.answer()}")
         self.update_stream.stop()
         if self.active_message is not None:
             self.hide_typing(self.active_message)
@@ -3811,6 +3928,8 @@ class MainWindow(QWidget):
             screen_ask.discard(path)
         self.update_stream.stop()
         self.voice.stop()
+        self.preload_cancel.set()
+        shared().close()  # Fairy's own model engine leaves with it
         desktop_host.shutdown()
         self.island.close()
         event.accept()

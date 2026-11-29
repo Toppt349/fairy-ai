@@ -40,12 +40,14 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFormLayout,
+    QFrame,
     QGraphicsOpacityEffect,
     QHBoxLayout,
     QLabel,
     QLayout,
     QLineEdit,
     QPushButton,
+    QScrollArea,
     QSlider,
     QTabBar,
     QTextBrowser,
@@ -1114,3 +1116,16 @@ class FlowLayout(QLayout):
             x += hint.width() + self.gap
             line = max(line, hint.height())
         return y + line - rect.y() + margins.bottom()
+
+
+def scroll_body(dialog, width: int, height: int):
+    """A widget that scrolls inside a dialog, which is sized to stay on a small or scaled screen."""
+    body = QWidget()
+    body.setObjectName("feed")
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(body)
+    screen = dialog.screen().availableGeometry()
+    dialog.resize(min(width, screen.width() - 40), min(height, screen.height() - 60))
+    return area, body

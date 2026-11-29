@@ -30,6 +30,7 @@ class MascotTests(unittest.TestCase):
         main = SimpleNamespace(worker=None, motion_enabled=True, quality="Balanced")
         parent = QWidget()
         eye = AnimatedEye(parent, main, interactive=True)
+        eye.living = False  # Its own wandering is covered by test_eye_life
         eye.resize(36, 36)
         art = QPixmap(200, 200)
         art.fill(Qt.GlobalColor.blue)
@@ -67,6 +68,7 @@ class MascotTests(unittest.TestCase):
         main = SimpleNamespace(worker=None, motion_enabled=True, quality="Balanced")
         parent = QWidget()
         eye = AnimatedEye(parent, main)
+        eye.living = False
         eye.resize(200, 200)
         with patch("fairy.eye_motion.eye_image", return_value=art):
             eye_layers.cache_clear()

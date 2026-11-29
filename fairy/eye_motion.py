@@ -1,7 +1,7 @@
 """Bounded, composited movements of the original orbital emblem."""
 
 from functools import lru_cache
-from math import atan2, cos, degrees, exp, hypot, pi, sin
+from math import atan2, cos, degrees, hypot, pi, sin
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
@@ -15,6 +15,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from .eye_life import Life, Pose
 from .mascot import eye_image
 from .spring import Spring
 
@@ -168,6 +169,13 @@ class AnimatedEye(QWidget):
         self.frames.timeout.connect(self.advance)
         self.rest = QTimer(self, singleShot=True)
         self.rest.timeout.connect(self.start_motion)
+        # The continuous small movements: glances, blinks, breathing.
+        self.living = True
+        self.life, self.pose = Life(), Pose()
+        self.life_clock = QElapsedTimer()
+        self.life_clock.start()
+        self.alive = QTimer(self)
+        self.alive.timeout.connect(self.live)
 
     def layers(self):
         physical = round(self.width() * self.devicePixelRatioF())
@@ -192,6 +200,11 @@ class AnimatedEye(QWidget):
         self.update()
         if not self.allowed():
             self.clear_gaze()
+        if self.allowed() and self.living:
+            self.alive.start(self.life_interval())
+        else:
+            self.alive.stop()
+            self.pose = Pose()
         active = self.interactive and getattr(getattr(self.main, "voice", None), "state", "") in (
             "listening",
             "speaking",
@@ -202,10 +215,38 @@ class AnimatedEye(QWidget):
             self.rest.start(60)
         elif (
             self.allowed()
+            and not self.living  # Idle life replaces the occasional burst
             and self.main.worker is None
             and (not self.interactive or self.tracking or active)
         ):
             self.rest.start(6300 if self.main.quality == "Premium" else 10000)
+
+    def life_interval(self) -> int:
+        if self.main.worker is not None and self.main.profile.local:
+            return 100  # Leave the CPU to the model that is answering
+        return 33 if self.main.quality == "Premium" else 50
+
+    def mood(self) -> str:
+        voice, task = self.voice_state(), self.task()
+        if self.interactive and voice in ("listening", "speaking"):
+            return voice
+        if self.main.worker is not None and (task in THINKING or voice == "transcribing"):
+            return "thinking"
+        if self.main.worker is not None and (task in WORKING or task.startswith("desktop_")):
+            return "working"
+        return "idle"
+
+    def live(self):
+        if not self.allowed():
+            self.alive.stop()
+            self.pose = Pose()
+        else:
+            if self.alive.interval() != self.life_interval():
+                self.alive.setInterval(self.life_interval())
+            dots = getattr(getattr(self.main, "island", None), "activity_dots", None)
+            level = getattr(dots, "level", 0.0)
+            self.pose = self.life.step(self.life_clock.elapsed() / 1000, self.mood(), level)
+        self.update()
 
     def task(self):
         island = getattr(self.main, "island", None)
@@ -335,6 +376,8 @@ class AnimatedEye(QWidget):
         self.schedule()
 
     def hideEvent(self, event):
+        self.alive.stop()
+        self.pose = Pose()
         self.clear_gaze()
         self.frames.stop()
         self.rest.stop()
@@ -350,7 +393,9 @@ class AnimatedEye(QWidget):
         if source.isNull():
             return
         t = self.progress
-        if (t <= 0 or t >= 1) and not any(spring.value for spring in self.reactions):
+        pose = self.pose
+        resting = (t <= 0 or t >= 1) and pose == Pose()
+        if resting and not any(spring.value for spring in self.reactions):
             physical_width = max(1, round(self.width() * self.devicePixelRatioF()))
             key = (source.cacheKey(), physical_width)
             if key != self.still_key:
@@ -367,11 +412,15 @@ class AnimatedEye(QWidget):
         cx, cy = CENTER[0] * w, CENTER[1] * h
         # Reactions move the whole emblem so the artwork itself stays unchanged.
         p.translate(cx + self.shake.value * w, cy)
-        p.scale(1 + 0.11 * self.pop.value, 1 + 0.11 * self.pop.value)
+        size = 1 + 0.11 * self.pop.value + 0.008 * pose.breath
+        p.scale(size, size)
         p.translate(-cx, -cy)
-        dx = w * (0.048 * self.gaze_x.value + 0.013 * envelope * cos(self.sequence * 2.4))
-        dy = h * (0.048 * self.gaze_y.value + 0.009 * envelope * sin(self.sequence * 2.4))
-        blink = 0.62 * exp(-(((t - 0.66) / 0.051) ** 2)) if self.sequence % 3 != 0 else 0
+        # Following the pointer or a reaction wins over its own wandering.
+        free = 0.0 if self.tracking else 1.0
+        look_x = max(-1.0, min(1.0, self.gaze_x.value + free * pose.dx))
+        look_y = max(-1.0, min(1.0, self.gaze_y.value + free * pose.dy))
+        dx = w * (0.048 * look_x + 0.013 * envelope * cos(self.sequence * 2.4))
+        dy = h * (0.048 * look_y + 0.009 * envelope * sin(self.sequence * 2.4))
         voice = getattr(self.main, "voice", None)
         task = self.task()
         turn = 2.2 * envelope * sin(self.sequence)
@@ -384,7 +433,9 @@ class AnimatedEye(QWidget):
             orbit = 360 * smootherstep(t)
         elif working and self.main.worker is not None:
             orbit = -360 * smootherstep(t)
-        pupil_scale = 1 + 0.17 * self.dilate.value
+        if pose != Pose():
+            orbit = pose.orbit if self.interactive or self.main.worker is not None else 0.0
+        pupil_scale = 1 + 0.17 * self.dilate.value + 0.16 * pose.pulse + 0.012 * pose.breath
         closed = max(0.0, min(0.85, self.lid.value))
         glow_strength *= 1 - 0.5 * closed
         if voice and voice.state == "listening":
@@ -403,7 +454,8 @@ class AnimatedEye(QWidget):
             glow_strength = 0.6
         elif task == "complete":
             glow_strength = 0.9
-        p.setOpacity(glow_strength * envelope)
+        breathing = 0.12 + 0.08 * pose.breath + 0.3 * pose.pulse if pose != Pose() else 0.0
+        p.setOpacity(min(1.0, max(glow_strength * envelope, breathing)))
         p.drawPixmap(0, 0, glow)
         p.setOpacity(1)
         p.drawPixmap(0, 0, outer)
@@ -414,9 +466,12 @@ class AnimatedEye(QWidget):
             p.setPen(QPen(ink, w * 0.02))
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QPointF(cx, cy), w * 0.446, h * 0.446)
+        # The rings sit still underneath, so moving the copy above never leaves a gap.
+        p.drawPixmap(0, 0, iris)
         p.save()
-        p.translate(cx, cy)
-        p.rotate(turn)
+        p.setClipPath(disk(cx, cy, IRIS_RADIUS * w - 1.5))
+        p.translate(cx + dx * 0.4, cy + dy * 0.4)  # Nearer layers move further: depth
+        p.rotate(turn + pose.turn)
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, iris)
         p.restore()
@@ -430,7 +485,7 @@ class AnimatedEye(QWidget):
             p.drawArc(span, round(-degrees(2 * pi * t) * 16), 70 * 16)
         p.save()
         p.translate(cx + dx, cy + dy)
-        p.scale(pupil_scale, pupil_scale * max(0.12, 1 - blink - 0.62 * closed))
+        p.scale(pupil_scale, pupil_scale)
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, pupil)
         p.restore()
@@ -438,5 +493,30 @@ class AnimatedEye(QWidget):
         p.translate(cx, cy)
         p.rotate(orbit)
         p.translate(-cx, -cy)
-        p.drawPixmap(QPointF(dx * 0.25, dy * 0.25), glint)
+        trail_x = dx * 0.7 + free * w * 0.03 * (pose.lag_x - pose.dx)
+        trail_y = dy * 0.7 + free * h * 0.03 * (pose.lag_y - pose.dy)
+        p.drawPixmap(QPointF(trail_x, trail_y), glint)
+        p.restore()
+        self.paint_lids(p, cx, cy, IRIS_RADIUS * w, max(pose.blink, closed * 0.75))
+
+    def paint_lids(self, p, cx, cy, radius, amount):
+        """Eyelids that meet in the middle, in the dark blue of the groove around the rings."""
+        if amount <= 0.01:
+            return
+        whole = disk(cx, cy, radius + 1)
+        opening = QPainterPath()
+        if amount < 0.985:
+            high = radius * 1.25 * (1 - amount)
+            opening.addEllipse(QPointF(cx, cy), radius * (1.2 + 0.5 * (1 - amount)), high)
+        lids = whole.subtracted(opening)
+        p.fillPath(lids, QColor(8, 28, 92))
+        edge = QColor(86, 178, 255, 190)
+        p.setPen(QPen(edge, max(1.0, radius * 0.035)))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.save()
+        p.setClipPath(whole)
+        if opening.isEmpty():
+            p.drawLine(QPointF(cx - radius, cy), QPointF(cx + radius, cy))
+        else:
+            p.drawPath(opening)
         p.restore()

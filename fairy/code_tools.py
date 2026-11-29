@@ -7,6 +7,7 @@ so it can be undone. Commands run without a shell, with a time limit and a trimm
 """
 
 import difflib
+import hashlib
 import os
 import re
 import shlex
@@ -279,6 +280,10 @@ class Workspace:
         """Write the change after saving the old file; returns the checkpoint's name."""
         path = self.resolve(change.path, write=True)
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{len(self.applied) + 1}"
+        number = 1
+        while (self.backups / stamp).exists():  # Never write over an earlier copy
+            number += 1
+            stamp = f"{stamp.split('+')[0]}+{number}"
         folder = self.backups / stamp
         folder.mkdir(parents=True, exist_ok=True)
         marker = folder / (change.path.replace("/", "__") + (".new" if change.new else ".orig"))
@@ -293,14 +298,21 @@ class Workspace:
         bom = original.startswith(b"\xef\xbb\xbf")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes((b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8"))
+        # For the timeline: where this was, and what was written, so a later edit is never undone over.
+        (folder / "root.txt").write_text(str(self.root), encoding="utf-8")
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        (folder / "after.sha256").write_text(digest, encoding="utf-8")
         self.applied.append(folder)
         return stamp
 
     def undo(self) -> str:
         """Put back the file as it was before the latest applied change; returns its path."""
+        while self.applied and (self.applied[-1] / "undone").exists():
+            self.applied.pop()  # Already undone from the timeline
         if not self.applied:
             raise WorkspaceError("nothing", "no change to undo")
         folder = self.applied.pop()
+        (folder / "undone").write_text("", encoding="utf-8")
         new = next(folder.glob("*.new"), None)
         if new is not None:
             relative = new.read_text(encoding="utf-8")

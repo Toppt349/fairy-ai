@@ -95,6 +95,8 @@ class DesktopTests(unittest.TestCase):
         self.store = Storage(self.db)
         self.store.set_preference("reply_sound", "0")
         self.store.set_preference("wake_sound", "0")  # Tests must stay silent
+        # Fairy's own random lines would change expected answers; test_character covers them.
+        self.store.set_preference("persona_humor", "off")
         self.store.set_preference("music_island", "0")  # Do not read what the PC is playing
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
@@ -159,6 +161,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.island.x(), window.screen().availableGeometry().left() + 8)
 
     def test_persona_settings_apply_to_chat_and_voice(self):
+        self.store.set_preference("persona_humor", Persona().humor)  # setUp turns it off
         window = self.window()
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         with self.subTest("Existing installations use Fairy defaults"):
@@ -896,6 +899,7 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         island = window.island
         QCursor.setPos(window.input.mapToGlobal(window.input.rect().center()))
+        island.typed_here = True  # Asked in the Island, so it opens beside the big chat
         island.begin_reply()
         island.append_reply("**ได้เลยค่ะ**")
         until(lambda: island.phase == 1)
@@ -980,7 +984,7 @@ class DesktopTests(unittest.TestCase):
         messages = self.store.messages(convo)
         self.assertEqual(messages[-1].content, "ทดสอบ **ผ่าน**")
         self.assertEqual(window.island.reply.toPlainText(), "ทดสอบ ผ่าน")
-        self.assertTrue(window.island.expanded)
+        self.assertFalse(window.island.expanded)  # The big chat is in view
         self.assertEqual(messages[-1].status, "complete")
         self.assertEqual(server.requests[0]["model"], "first")
 

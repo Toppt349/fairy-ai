@@ -14,6 +14,12 @@ MainWindow or Settings
 - `providers.py` normalizes two wire formats into model ID lists and asynchronous text deltas. LM Studio, OpenAI and custom endpoints use Chat Completions SSE. Ollama uses the native streaming chat API. The user chooses a model at runtime.
 - `worker.py` owns each network request's asyncio loop and cancels the running asyncio task from Qt. Qt widgets and the SQLite connection remain on the main thread. Live text paints on demand with a short coalescing timer.
 - `storage.py` writes the human message and an active response record in one transaction. It updates the response on completion, cancellation or error, and marks any still-active response as interrupted on the next launch. A process lock serializes runs using the same data location.
+- `model_files.py` holds the pinned catalogue (`assets/local_engine.json`), the model library, folder scanning and the
+  verified, resumable downloader. `local_llm.py` runs `llama-server` on loopback with a new key at each start, passed in
+  the environment, inside a job object; `local_settings.py` stores the performance choices. All three are Qt-free.
+  `ChatProvider` asks the engine for its address when a request is sent. `local_llm_ui.py` and `local_perf_ui.py` are
+  the dialogs. `hub.py` (Hugging Face search) and `engine_update.py` (GitHub builds) read metadata only; their files
+  go through the same verified downloader. `local_task.py` runs one cancellable job for the dialogs.
 - `credentials.py` uses the current user's Windows Credential Manager and keys each record to a hash of its provider and normalized endpoint.
 - `window.py`, `settings.py`, `widgets.py`, `appearance.py` and `strings.py` implement the native shell, onboarding, accessibility names, appearance and localization. The initial glass appearance uses a static gradient and tinted surfaces.
 

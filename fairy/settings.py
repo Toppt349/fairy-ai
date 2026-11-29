@@ -546,7 +546,8 @@ class Settings(QDialog):
         provider = Provider(self.provider.currentData())
         profile = self.store.profile(provider)
         self.endpoint.setText(profile.endpoint)
-        self.endpoint.setReadOnly(provider in CLOUD_PROVIDERS)
+        self.endpoint.setReadOnly(provider in CLOUD_PROVIDERS or provider is Provider.FAIRY)
+        self.secret.setEnabled(provider is not Provider.FAIRY)
         self.endpoint.setPlaceholderText(DEFAULT_ENDPOINTS[Provider.LM_STUDIO])
         self.model.clear()
         self.model.setEditText(profile.model)
@@ -554,6 +555,7 @@ class Settings(QDialog):
         help_key = {
             **dict.fromkeys(CLOUD_PROVIDERS, "cloud_setup"),
             Provider.COMPATIBLE: "compatible_setup",
+            Provider.FAIRY: "fairy_setup",
         }.get(provider, "local_setup")
         self.help.setText(self.t(help_key))
         self.status.clear()
@@ -621,6 +623,8 @@ class Settings(QDialog):
             self.theme,
         ):
             item.setEnabled(not busy)
+        if self.provider.currentData() == Provider.FAIRY:
+            self.secret.setEnabled(False)  # Its key is made at each start
 
     def forget_key(self) -> None:
         try:

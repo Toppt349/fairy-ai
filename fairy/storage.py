@@ -15,6 +15,7 @@ from .tolerant import MAX_ALIASES, MAX_HEARD, MAX_MEANT
 class Storage:
     def __init__(self, file: Path) -> None:
         file.parent.mkdir(parents=True, exist_ok=True)
+        self.folder = file.parent  # Where Fairy keeps the user's own files
         self.db = sqlite3.connect(file)
         try:
             self.db.execute("PRAGMA foreign_keys = ON")

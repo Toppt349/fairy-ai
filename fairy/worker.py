@@ -255,6 +255,10 @@ class ChatWorker(RequestWorker):
             self.parts.clear()
             self.desktop = (Command("agent", self.marker_goal), self.control_marker)
             await self.run_desktop(provider)
+        elif self.character and not self.files and not self.sources:
+            if line := self.character(self.answer()):
+                self.parts.append("\n\n" + line)
+                self.delta.emit("\n\n" + line)
 
     async def run_desktop(self, provider):
         """Carry out the planned screen-control job and put its true result in the chat."""
@@ -440,6 +444,12 @@ class ChatWorker(RequestWorker):
         return [*context[:-1], Message("user", text, images=pictures)]
 
     @staticmethod
+    async def warm(provider):
+        """Load Fairy's own model first: a time limit meant for the answer must not cancel the load."""
+        if ready := getattr(provider, "ready", None):
+            await ready()
+
+    @staticmethod
     async def control_intent(provider, text, recap=""):
         """Ask the model whether a message wants something done on the PC, or is just chat."""
         earlier = f"{recap}\n\n" if recap else ""
@@ -447,6 +457,7 @@ class ChatWorker(RequestWorker):
             text = text[:350] + " … " + text[-120:]
         question = Message("user", f"{earlier}Message: {text}\nAnswer CONTROL or CHAT.")
         try:
+            await ChatWorker.warm(provider)
             async with asyncio.timeout(40):
                 call = getattr(provider, "stream", None)
                 parts, size = [], 0
@@ -496,6 +507,7 @@ class ChatWorker(RequestWorker):
         )
         text = ""
         try:
+            await ChatWorker.warm(provider)
             async with (
                 asyncio.timeout(5),
                 aclosing(provider.stream([Message("user", instruction)])) as stream,
@@ -511,6 +523,8 @@ class ChatWorker(RequestWorker):
     def answer(self) -> str:
         text = "".join(self.parts)
         return clean_web_answer(text) if self.sources else text
+
+    character = None  # Given an answer, returns a line of Fairy's to add after it, or ""
 
     def toggle_desktop_pause(self):
         self.desktop_paused = not self.desktop_paused

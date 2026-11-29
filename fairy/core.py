@@ -11,6 +11,7 @@ class Provider(StrEnum):
     GEMINI = "Google Gemini"
     CLAUDE = "Anthropic Claude"
     COMPATIBLE = "OpenAI-compatible"
+    FAIRY = "Fairy"  # The llama-server that Fairy runs itself
 
 
 DEFAULT_ENDPOINTS = {
@@ -21,6 +22,7 @@ DEFAULT_ENDPOINTS = {
     Provider.GEMINI: "https://generativelanguage.googleapis.com/v1beta",
     Provider.CLAUDE: "https://api.anthropic.com/v1",
     Provider.COMPATIBLE: "",
+    Provider.FAIRY: "http://127.0.0.1",  # The real port is chosen at each start
 }
 LISTEN_WINDOW = 12  # Seconds Fairy waits for a request after hearing its name
 CONVERSATION_WINDOW = (
@@ -42,6 +44,9 @@ class Failure(StrEnum):
     INCOMPLETE = "incomplete"
     EMPTY = "empty"
     STORAGE = "storage"
+    ENGINE = "engine"
+    VISION = "vision"
+    CONTEXT = "context"
 
 
 class FairyError(Exception):
@@ -93,7 +98,7 @@ class Profile:
             host = "127.0.0.1"
         local = host in LOOPBACK
         if (not local and parts.scheme != "https") or (
-            provider in {Provider.OLLAMA, Provider.LM_STUDIO} and not local
+            provider in {Provider.OLLAMA, Provider.LM_STUDIO, Provider.FAIRY} and not local
         ):
             raise FairyError(Failure.ENDPOINT)
         authority = f"[{host}]" if ":" in host else host

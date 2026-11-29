@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from .core import FairyError, Profile
 from .icons import icon
+from .local_llm_ui import LocalSetupDialog
 from .material import style_titlebar
 from .providers import ChatProvider
 from .widgets import button, dialog_header, label
@@ -65,11 +66,14 @@ class ModelBrowser(QDialog):
         self.refresh = button(self.t("fetch"), flat=True)
         self.refresh.setIcon(icon("refresh", self.colors.accent, 16, dpr))
         self.use = button(self.t("save"), primary=True)
+        self.local = button(self.t("local_button"), flat=True)
+        bar.addWidget(self.local)
         bar.addWidget(self.refresh)
         bar.addWidget(self.use)
         root.addWidget(footer)
         self.search.textChanged.connect(self.filter)
         self.refresh.clicked.connect(self.discover)
+        self.local.clicked.connect(self.install_local)
         self.use.clicked.connect(self.choose)
         self.list.itemDoubleClicked.connect(self.choose)
         self.list.itemSelectionChanged.connect(
@@ -144,6 +148,13 @@ class ModelBrowser(QDialog):
                 self.status.setText(self.t.error(exc.code))
                 return
             self.accept()
+
+    def install_local(self):
+        dialog = LocalSetupDialog(self.main)
+        installed = dialog.exec()
+        dialog.deleteLater()
+        if installed:
+            self.accept()  # The window reloads the saved provider
 
     def done(self, result):
         if self.worker:

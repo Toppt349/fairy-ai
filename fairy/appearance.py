@@ -311,6 +311,13 @@ def stylesheet(p: Palette) -> str:
         QTextEdit#composer {{ background: transparent; border: none; padding: 5px 6px; }}
         QWidget#composeCard {{ background: {glass(p)}; border: 1px solid {glass_edge(p)}; border-radius: 24px; }}
         QWidget#composeCard[focused="true"] {{ border-color: {p.accent}; }}
+        QTabWidget::pane {{ border: none; border-top: 1px solid {p.line}; }}
+        QTabBar::tab {{ background: transparent; color: {p.muted}; border: none;
+            border-bottom: 3px solid transparent; padding: 10px 22px; font-weight: 600; }}
+        QTabBar::tab:hover {{ color: {p.text}; background: {p.hover}; }}
+        QTabBar::tab:selected {{ color: {p.text}; border-bottom-color: {p.accent}; }}
+        QTabBar::tab:focus {{ background: {p.surface}; }}
+        QFrame#card {{ background: {p.surface}; border: 1px solid {p.line}; border-radius: 12px; }}
         QListWidget, QScrollArea, QWidget#feed {{ background: transparent; border: none; }}
         QListWidget::item {{ padding: 8px; margin-bottom: 2px; border-radius: 7px; }}
         QListWidget::item:selected, QListWidget::item:hover {{ background: {p.hover}; color: {p.text}; }}

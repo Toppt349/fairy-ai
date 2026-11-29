@@ -1,6 +1,8 @@
+import asyncio
 import base64
 import json
 import math
+import threading
 import time
 from collections.abc import AsyncIterator
 from contextlib import contextmanager
@@ -8,6 +10,7 @@ from contextlib import contextmanager
 import httpx
 
 from .core import CLOUD_PROVIDERS, Failure, FairyError, Message, Profile, Provider
+from .local_llm import EngineError, shared
 from .persona import Persona
 from .usage import Call, estimate_turns, reported
 
@@ -46,6 +49,7 @@ class ChatProvider:
         persona: Persona = Persona(),
         desktop_context: str = "",
         memory_context: str = "",
+        engine=None,
     ) -> None:
         self.profile = Profile.checked(profile.provider, profile.endpoint, profile.model)
         self.secret = secret
@@ -65,19 +69,64 @@ class ChatProvider:
         self.effort: str | None = None
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
+        self._engine = engine
+        self._running = None  # Where Fairy's own engine listens, once started
 
     @property
     def ollama(self) -> bool:
         return self.profile.provider is Provider.OLLAMA
 
+    @property
+    def local_engine(self):
+        return self._engine or shared()
+
+    async def ready(self) -> None:
+        """Make sure the model can be asked now (only Fairy's own may still need loading)."""
+        await self._ready([])
+
+    def sees(self) -> bool:
+        """False only when it is certain that this model cannot be given pictures."""
+        if self.profile.provider is not Provider.FAIRY:
+            return self.can_see is not False
+        model = self.local_engine.library.find(self.profile.model)
+        return bool(model and model.mmproj)
+
+    @staticmethod
+    async def _check_length(response: httpx.Response) -> None:
+        """llama.cpp (also inside other servers) names a prompt that does not fit; say so plainly."""
+        if response.status_code == 400:
+            if b"exceed_context_size_error" in await response.aread():
+                raise FairyError(Failure.CONTEXT)
+
+    async def _ready(self, messages: list[Message]) -> None:
+        """Start Fairy's own engine before a request; every other provider is already running."""
+        if self.profile.provider is not Provider.FAIRY:
+            return
+        engine = self.local_engine
+        model = engine.library.find(self.profile.model)
+        if model and not model.mmproj:
+            self.can_see = False
+            if any(message.images for message in messages):
+                raise FairyError(Failure.VISION)
+        cancel = threading.Event()
+        try:
+            self._running = await asyncio.to_thread(engine.ensure, self.profile.model, cancel)
+        except asyncio.CancelledError:
+            cancel.set()  # The loading thread stops the process
+            raise
+        except EngineError as exc:
+            raise FairyError(Failure.MODEL if exc.code == "model" else Failure.ENGINE) from None
+
     def client(self, read_timeout: float, *, google_catalog: bool = False) -> httpx.AsyncClient:
-        headers = {"Authorization": f"Bearer {self.secret}"} if self.secret else {}
+        secret = self._running.key if self._running else self.secret
+        base = self._running.url if self._running else self.profile.api_endpoint
+        headers = {"Authorization": f"Bearer {secret}"} if secret else {}
         if google_catalog:
             headers = {"x-goog-api-key": self.secret}
         elif self.profile.provider is Provider.CLAUDE:
             headers = {"x-api-key": self.secret, "anthropic-version": "2023-06-01"}
         return httpx.AsyncClient(
-            base_url=self.profile.api_endpoint + "/",
+            base_url=base + "/",
             headers=headers,
             timeout=httpx.Timeout(read_timeout, connect=5),
             follow_redirects=False,
@@ -86,6 +135,8 @@ class ChatProvider:
         )
 
     async def models(self) -> list[str]:
+        if self.profile.provider is Provider.FAIRY:
+            return sorted(model.name for model in self.local_engine.library.models())
         with safe_errors():
             google = self.profile.provider is Provider.GEMINI
             async with self.client(10, google_catalog=google) as client:
@@ -145,6 +196,7 @@ class ChatProvider:
     ) -> AsyncIterator[str]:
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
+        await self._ready(messages)
         if system is None:
             system = self.persona.instructions()
             if self.desktop_context:
@@ -176,6 +228,7 @@ class ChatProvider:
                 async with self.client(120) as client:
                     for _attempt in range(3):
                         async with client.stream("POST", path, json=payload) as response:
+                            await self._check_length(response)
                             if response.status_code in {400, 422}:
                                 # A server that does not know an option: ask again without it.
                                 if payload.pop("reasoning_effort", None):
@@ -212,7 +265,7 @@ class ChatProvider:
         provider = self.profile.provider
         if self.effort is None or self.kind not in QUICK_KINDS:
             return ""
-        if provider in (Provider.CLAUDE, Provider.OLLAMA):
+        if provider in (Provider.CLAUDE, Provider.OLLAMA, Provider.FAIRY):
             return ""
         if provider is Provider.LM_STUDIO:
             return "none" if self.kind in ("other", "memory") else self.effort or "none"
@@ -279,6 +332,7 @@ class ChatProvider:
         """
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
+        await self._ready(messages)
         turns = self._turns(messages)
         claude = self.profile.provider is Provider.CLAUDE
         if claude:
@@ -312,6 +366,7 @@ class ChatProvider:
         with safe_errors():
             async with self.client(120) as client:
                 response = await client.post(path, json=payload)
+                await self._check_length(response)
                 if response.status_code in {400, 404, 405, 422, 501}:
                     self.tools_ok = False
                     return None, ""
@@ -445,6 +500,9 @@ class ChatProvider:
                 first, last = reported(event.get("usage"))
                 if first is not None and last is not None:
                     seen.update({"in": first, "out": last})
+                if self.profile.provider is Provider.FAIRY:
+                    if isinstance(timings := event.get("timings"), dict):
+                        self.local_engine.note_timings(timings)
                 choices = event.get("choices", [])
                 if choices:
                     choice = choices[0]

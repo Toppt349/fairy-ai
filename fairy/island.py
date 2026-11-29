@@ -471,6 +471,7 @@ class FairyIsland(QWidget):
         self.eye.setGeometry(12, 4, 36, 36)
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
+        self.typed_here = False  # The question being answered was typed here
         self.reply_peek = False
         self.copy_flash = QTimer(self, singleShot=True, interval=1300)
         self.copy_flash.timeout.connect(self.sync)
@@ -1463,7 +1464,8 @@ class FairyIsland(QWidget):
         if self.reply_card.isHidden() and self.reply.toPlainText().strip():
             self.reply_card.show()
             self.fit_reply()
-            if self.isVisible():
+            # With the big chat in view the answer is read there; the pill stays small.
+            if self.isVisible() and (self.typed_here or not self.main.chat_on_screen()):
                 self.reply_peek = True
                 self.expand(True)
         elif not self.reply_card.isHidden():

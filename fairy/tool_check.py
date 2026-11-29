@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .core import FairyError
+from .core import FairyError, Provider
 from .desktop_control import launcher
 from .icons import pixmap
 from .providers import ChatProvider
@@ -176,6 +176,14 @@ def local_checks(main) -> list[Check]:
 async def model_check(provider) -> Check:
     profile = provider.profile
     name = "โมเดลแชต"
+    if profile.provider is Provider.FAIRY:
+        engine = provider.local_engine
+        installed = engine.library.engine_exe(engine.catalog.engine)
+        if installed is None or engine.library.find(profile.model) is None:
+            return Check(name, WARN, "ยังไม่ได้ติดตั้งโมเดลในเครื่อง", "กดใช้โมเดลในเครื่อง")
+        running = engine.status() if engine.running(profile.model) else None
+        device = f" · {running.device}" if running else ""
+        return Check(name, OK, f"{profile.model} · ในเครื่อง{device} (ยังไม่ได้ลองให้ตอบ)")
     try:
         models = await provider.models()
     except FairyError:

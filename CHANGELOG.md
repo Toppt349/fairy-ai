@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-11-29 — What Fairy did, with undo
+
+- The activity window opens a 30-day history of screen actions, memories Fairy added and files it changed. Memories
+  and file changes can be undone unless edited since; clicks and typing elsewhere cannot. Recording can be switched
+  off. The idea comes from Capri Desktop's timeline; the code is Fairy's own.
+
+## 2026-11-29 — “Why is it slow?”
+
+- A button in the local model window's settings reads this PC and the engine and lists likely causes with what to do.
+  The idea comes from Capri Desktop's resource check; the code is Fairy's own.
+
+## 2026-11-29 — Fairy's own lines after casual answers
+
+- After an ordinary Thai chat answer Fairy adds a line of its own, chosen by topic, because small local models seldom
+  play the character. Never for serious, code, screen-control, web or file answers. Edit the lines in
+  `character_lines.json` beside Fairy's data; “อารมณ์ขัน” off or light turns them off or down.
+
+## 2026-11-29 — A livelier eye, and Fairy's character
+
+- The eye breathes, glances and blinks at uneven times, its layers move with depth, and listening, thinking, working
+  and speaking each look different. Eyelids close over the rings. Eco and reduced motion stay still.
+- Replies carry Fairy's character: calm system-report tone, deadpan pride and light teasing; serious moments stay
+  plain, and “อารมณ์ขัน: ปิด” turns it off.
+
+## 2026-11-29 — The Island stays small beside the big chat
+
+- With the Fairy window in view, a spoken request and its answer appear there only. With the window hidden,
+  minimised or covered, or for a question typed in the Island, the Island opens as before.
+
+## 2026-11-29 — Calling the name in different voices
+
+- The name now wakes Fairy when both listeners think they nearly heard it, and teaching your voice also covers
+  higher-pitched calls. Teach the name again to get the second part.
+
+## 2026-11-29 — Fairy can run a local model itself
+
+- New provider “Fairy”: it downloads llama.cpp and a recommended model after you confirm, with resume and checksums.
+- Use GGUF files or a whole folder you already have, choose where downloads go, and pick a performance mode or set
+  the device, layers, context and threads. LM Studio, Ollama and online providers work as before.
+- Search Hugging Face and install a model, manage installed models, preload and keep-loaded time, and update or
+  roll back the engine.
+- Fixed with a local model: short checks no longer cancel a model that is loading; a chat too long for the context
+  says so.
+- The local model window is now one window with three tabs and larger buttons.
+- Tried live: the pinned engine with the user's own Gemma files. Not yet: the recommended download, installing a
+  searched model, updating the engine.
+
 ## 2026-11-29 — Talking during work, and following the conversation
 
 - With the wake word on, say the name while Fairy works, then “หยุด”, “ถึงไหนแล้ว”, “พักก่อน” or “ทำต่อ”.

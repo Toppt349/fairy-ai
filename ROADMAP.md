@@ -38,6 +38,11 @@ Next, measure adaptive desktop timing with a reversible task in a real Windows a
 | 7 | Capability-aware routing, memory pressure management and model benchmarks | Planned |
 | 8 | Plugins (a Minecraft bot trial is in `plugins/minecraft`), MCP, shared workflows, installer, updates and backup/migration | Editable Windows checkout launcher implemented. Fresh-machine WinGet, packaged installer, updates and data migration remain open. |
 
+Model search and engine versions are built; accept them live. Earlier: accept it live (ask before each download): own GGUF on the NVIDIA card, load time, tokens a
+second in each mode, a screen task, a picture question, stop while loading, and no engine left after closing. Then the
+first run with the recommended model. After that, step 2: search and install models from Hugging Face (design in
+`docs/superpowers/specs/2026-11-29-managed-local-engine-design.md`).
+
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
 Free-form screen requests run through a checked step-by-step agent for local and online models; live multi-step runs on an idle desktop remain to be measured. Fairy now opens any installed Start menu app by Thai or English name, verified by the app's window. Browser searches are verified by the window title. Notepad typing is verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. One MCP process is now kept for two idle minutes. Warm turns skip that start, and an app launch takes about 4 s. Next, interrupt a typing turn with physical input to confirm takeover, including on a kept session.
