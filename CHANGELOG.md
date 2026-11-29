@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-29 — Simulated feelings and learned habits
+
+- Fairy has rule-based moods (energy, cheer, familiarity, focus) shown by her eye, her own lines and a page where they
+  can be switched off or reset. They never turn against the user.
+- She counts which apps are opened at which hour and, after three days, asks whether to open one. Nothing opens
+  without a yes; two refusals stop that offer; habits can be listed and deleted.
+
 ## 2026-11-29 — Fairy asks about a mistyped command
 
 - A near-miss such as “เปิดดครม” or “ปิตโครม” is asked back (“หมายถึง … ใช่ไหม”). Yes does it and remembers the

@@ -112,7 +112,7 @@ from .camera.service import CameraService
 from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
-from .companion import Companion
+from .companion import Companion, blocked
 from .core import (
     Failure,
     FairyError,
@@ -129,6 +129,7 @@ from .desktop_control import Command, continues_control, model_capabilities, tau
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
+from .habits import Habits
 from .hotkey import DEFAULT as DEFAULT_HOTKEY
 from .hotkey import SCREEN_DEFAULT, SCREEN_ID, StopHotkey
 from .hotkey import label as hotkey_label
@@ -141,6 +142,7 @@ from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
 from .memory_page import MemoryPage
+from .mind import Mind
 from .minecraft_page import LOCAL_STATUS as GAME_STATUS
 from .minecraft_page import MinecraftPage, game_order
 from .model_browser import ModelBrowser
@@ -212,6 +214,10 @@ class MainWindow(QWidget):
         installed_apps.get(wait=0)  # Reads only when there is no fresh list
         self.store = store
         self.credentials = credentials
+        self.mind = Mind(store.folder / "mind.json")
+        self.habits = Habits(store.folder / "habits.json")
+        self.feeling = "calm"
+        self.refresh_feeling()
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
         self.screen_consents: set[str] = set()
@@ -313,6 +319,9 @@ class MainWindow(QWidget):
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
         self.apply_tab_order()
         self.companion.configure()
+        self.mind_timer = QTimer(self)
+        self.mind_timer.timeout.connect(self.tick_mind)
+        self.mind_timer.start(60_000)
 
     def load_preferences(self) -> None:
         self.reply_sound = self.store.preference("reply_sound", "1") == "1"
@@ -2738,10 +2747,14 @@ class MainWindow(QWidget):
             question = self.latest_question()
             if question is not None and question.text == pending.question:
                 if reply == "yes":
-                    self.teach_reply(pending.heard, pending.phrase)
+                    if pending.heard:
+                        self.teach_reply(pending.heard, pending.phrase)
                     prompt = pending.phrase
                 else:
-                    local_text, looked, direct = self.t("guess_declined"), True, False
+                    if pending.habit:
+                        self.habits.refuse(pending.habit)
+                    answer = "habit_declined" if pending.habit else "guess_declined"
+                    local_text, looked, direct = self.t(answer), True, False
                     declined_guess = True
         # "เกม ..." goes to the Minecraft bot: answered here, with no model and no other tool
         game = game_order(prompt) if direct else None
@@ -3009,6 +3022,11 @@ class MainWindow(QWidget):
         self.parts.clear()
         self.streamed = ""
         self.turn_prompt = prompt
+        if self.store.preference("mind_on", "1") == "1":
+            self.mind.heard(self.turn_asked, datetime.now())
+            if plan is not None or code is not None:
+                self.mind.working(datetime.now())
+            self.refresh_feeling()
         self.worker = ChatWorker(
             api,
             context,
@@ -3688,8 +3706,19 @@ class MainWindow(QWidget):
         def line(reply: str) -> str:
             lines = fairy_character.load_lines(self.store.folder)
             return fairy_character.pick(
-                prompt, reply, humor, lines, self.character_dice, self.said_lines
+                prompt,
+                reply,
+                humor,
+                lines,
+                self.character_dice,
+                self.said_lines,
+                mood=mood,
+                closeness=closeness,
             )
+
+        mind_on = self.store.preference("mind_on", "1") == "1"
+        mood = self.feeling if mind_on else "calm"
+        closeness = self.mind.closeness if mind_on else 0.0
 
         return line
 
@@ -3708,11 +3737,74 @@ class MainWindow(QWidget):
                 broken |= {Failure.ENGINE, Failure.MODEL}
             self.local_failed = result in broken
 
+    def note_outcome(self, state: str) -> None:
+        """How a job on the PC or on code went: felt, and an app that really opened is counted."""
+        worker = self.worker
+        if not (worker.desktop or worker.code) or state not in ("complete", "error"):
+            return
+        worked = state == "complete" and not worker.desktop_failed
+        now = datetime.now()
+        if self.store.preference("mind_on", "1") == "1":
+            self.mind.finished(worked, now)
+            self.refresh_feeling()
+        plan = worker.desktop[0] if worker.desktop else None
+        if (
+            worked
+            and plan is not None
+            and plan.action in {"launch", "website", "search"}
+            and self.store.preference("habits_on", "1") == "1"
+        ):
+            self.habits.note(plan.target, now)
+
+    def refresh_feeling(self) -> None:
+        """The mood the eye and Fairy's own lines follow."""
+        on = self.store.preference("mind_on", "1") == "1"
+        self.feeling = self.mind.feel(datetime.now()).mood if on else "calm"
+
+    def tick_mind(self) -> None:
+        try:
+            self.refresh_feeling()
+            self.offer_habit()
+        except FairyError as error:
+            self.say_error(error)
+
+    def offer_habit(self, now: datetime | None = None) -> bool:
+        """Ask whether to open what the user usually opens about now. Nothing opens without a yes."""
+        if (
+            self.store.preference("habits_on", "1") != "1"
+            or self.guessed
+            or self.ask_goal
+            or self.island.question is not None
+            or self.input.toPlainText().strip()
+            or self.island.entry.text().strip()
+        ):
+            return False
+        facts = self.companion.facts()
+        facts.update(enabled=True, has_model=True, online=False, quiet_full_screen=True)
+        if blocked(**facts):  # Busy, talking, away from the PC, or watching something full screen
+            return False
+        name = self.habits.offer(now or datetime.now())
+        if not name:
+            return False
+        phrase = f"เปิด {name}"
+        meant = desktop_command(phrase)
+        if meant is None or meant.action not in {"launch", "website"}:
+            return False
+        self.guessed = guess.Guess("", phrase, ask=self.t("habit_ask", name=name), habit=name)
+        text = asking.compose(self.guessed.question, ["ใช่", "ไม่"])
+        self.conversation = self.store.add_remark(self.conversation, text)
+        self.refresh_history()
+        if self.stack.currentIndex() == 1:
+            self.render_chat()
+        self.island.show_question(asking.parse(text))
+        return True
+
     def finalize(self, state: str, result) -> None:
         if self.closing:
             return
         assert self.response_id is not None and self.worker is not None
         self.note_local_result(state, result)
+        self.note_outcome(state)
         if self.worker.desktop:
             self.timeline().result(f"{self.t(state)}: {self.worker.answer()}")
         self.update_stream.stop()

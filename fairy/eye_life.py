@@ -35,8 +35,11 @@ class Life:
         self.glance_at = self.blink_at = None
         self.blinking = None
 
-    def step(self, now: float, mode: str = "idle", level: float = 0.0) -> Pose:
-        """mode: idle, listening, thinking, working or speaking. level: loudness heard, 0 to 1."""
+    def step(
+        self, now: float, mode: str = "idle", level: float = 0.0, feeling: str = "calm"
+    ) -> Pose:
+        """mode: idle, listening, thinking, working or speaking. level: loudness heard, 0 to 1.
+        feeling: calm, happy, sleepy or focused; it only shows while idle."""
         # A long gap (hidden, asleep) is one ordinary frame, not a replay of what was missed.
         seconds = 0.0 if self.last is None else max(0.0, min(0.1, now - self.last))
         if self.glance_at is None or self.last is None or now - self.last > 1:
@@ -45,7 +48,7 @@ class Life:
             self.blinking = None
         self.last = now
         if now >= self.glance_at:
-            self.glance(now, mode)
+            self.glance(now, mode, feeling)
         self.x = ease(self.x, self.look[0], seconds, 22)  # A quick jump, then rest
         self.y = ease(self.y, self.look[1], seconds, 22)
         self.lag_x = ease(self.lag_x, self.x, seconds, 7)
@@ -77,13 +80,13 @@ class Life:
             self.lag_x,
             self.lag_y,
             sin(now * 2 * pi / 4.6),
-            self.eyelid(now),
+            max(self.eyelid(now), 0.32 if feeling == "sleepy" and mode == "idle" else 0.0),
             self.turn,
             self.orbit,
             self.pulse,
         )
 
-    def glance(self, now: float, mode: str):
+    def glance(self, now: float, mode: str, feeling: str = "calm"):
         rng = self.rng
         if mode == "thinking":  # Up and to a side, as if looking something up
             self.look = (rng.choice((-1, 1)) * rng.uniform(0.35, 0.7), -rng.uniform(0.25, 0.6))
@@ -100,6 +103,9 @@ class Life:
             angle = rng.uniform(0, 2 * pi)
             self.look = (reach * cos(angle), 0.6 * reach * sin(angle))
             wait = rng.uniform(1.1, 4.2)
+            narrower = {"focused": 0.35, "sleepy": 0.5}.get(feeling, 1.0)
+            self.look = (self.look[0] * narrower, self.look[1] * narrower)
+            wait *= {"sleepy": 1.6, "happy": 0.7}.get(feeling, 1.0)
         self.glance_at = now + wait
 
     def eyelid(self, now: float) -> float:

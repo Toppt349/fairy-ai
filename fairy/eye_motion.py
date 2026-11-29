@@ -245,7 +245,9 @@ class AnimatedEye(QWidget):
                 self.alive.setInterval(self.life_interval())
             dots = getattr(getattr(self.main, "island", None), "activity_dots", None)
             level = getattr(dots, "level", 0.0)
-            self.pose = self.life.step(self.life_clock.elapsed() / 1000, self.mood(), level)
+            feeling = getattr(self.main, "feeling", "calm")
+            now = self.life_clock.elapsed() / 1000
+            self.pose = self.life.step(now, self.mood(), level, feeling)
         self.update()
 
     def task(self):

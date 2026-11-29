@@ -20,12 +20,14 @@ KIND = re.compile(r"^(?:โปรแกรม|แอปพลิเคชัน|
 
 @dataclass(frozen=True)
 class Guess:
-    heard: str
+    heard: str  # What was typed, taught after a yes; "" when Fairy is offering on her own
     phrase: str
+    ask: str = ""  # The question, when it is not about a typing slip
+    habit: str = ""  # The habit being offered, so a no is counted
 
     @property
     def question(self) -> str:
-        return f"หมายถึง “{self.phrase}” ใช่ไหมคะ"
+        return self.ask or f"หมายถึง “{self.phrase}” ใช่ไหมคะ"
 
 
 def distance(seen: str, wanted: str) -> int | None:

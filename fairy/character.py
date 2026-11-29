@@ -58,6 +58,8 @@ def pick(
     lines: dict,
     rng: Random,
     recent: deque | None = None,
+    mood: str = "calm",
+    closeness: float = 0.0,
 ) -> str:
     """A line to add after this answer, or "" when the answer should stay as it is."""
     if humor == "off" or not THAI.search(prompt) or len(prompt) > 120 or SERIOUS.search(prompt):
@@ -66,9 +68,15 @@ def pick(
         return ""
     if SERIOUS.search(reply):
         return ""
+    if mood == "focused":
+        return ""
     topic = next((name for name, words in TOPICS if re.search(words, prompt)), "general")
+    if topic == "greet" and closeness >= 0.5 and lines.get("greet_close"):
+        topic = "greet_close"
     # A topic of its own always gets a line; other talk only now and then.
     chance = 0.25 if humor == "light" else 0.6 if topic == "general" else 1.0
+    if mood == "happy":
+        chance *= 1.3
     if rng.random() >= chance:
         return ""
     fresh = [x for x in lines.get(topic, []) if x not in (recent or ()) and x not in reply]

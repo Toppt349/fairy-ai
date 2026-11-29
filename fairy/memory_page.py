@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
 from . import memory, tolerant
 from .brain_view import CATEGORY_COLORS, BrainView
 from .icons import icon
+from .mind_ui import MindDialog
 from .usage_page import Hero
 from .widgets import Select, Toggle, button, label
 
@@ -159,6 +160,9 @@ class MemoryPage(QScrollArea):
         self.problem = label("", note=True)
         self.problem.hide()
         inner.addWidget(self.problem)
+        self.mind_button = button("", flat=True)
+        self.mind_button.clicked.connect(self.open_mind)
+        inner.addWidget(self.mind_button, 0, Qt.AlignmentFlag.AlignLeft)
         column.addWidget(hero)
 
         self.rules = self.card()
@@ -288,6 +292,11 @@ class MemoryPage(QScrollArea):
         self.main.store.set_preference(name, "1" if on else "0")
         self.online.setEnabled(self.use.isChecked())
 
+    def open_mind(self):
+        dialog = MindDialog(self.main)
+        dialog.exec()
+        dialog.deleteLater()
+
     def retranslate(self):
         t = self.main.t
         self.eyebrow.setText(t("memory_title"))
@@ -295,6 +304,7 @@ class MemoryPage(QScrollArea):
         self.entry.setPlaceholderText(t("memory_placeholder"))
         self.entry.setAccessibleName(t("memory_placeholder"))
         self.keep.setText(t("memory_keep"))
+        self.mind_button.setText(t("mind_open"))
         self.use.setText(t("memory_use"))
         self.use.setAccessibleName(t("memory_use"))
         self.online.setText(t("memory_online"))

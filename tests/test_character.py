@@ -26,7 +26,8 @@ def pick(prompt, reply="ได้ค่ะ", humor="balanced", seed=1, recent=No
 
 class PickTests(unittest.TestCase):
     def test_every_topic_has_several_lines(self):
-        self.assertEqual(set(LINES), {name for name, _ in character.TOPICS} | {"general"})
+        topics = {name for name, _ in character.TOPICS} | {"general", "greet_close"}
+        self.assertEqual(set(LINES), topics)
         for name, lines in LINES.items():
             self.assertGreaterEqual(len(set(lines)), 5, name)
 

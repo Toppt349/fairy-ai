@@ -271,7 +271,10 @@ class Companion(QObject):
         windows = tuple(int(w.winId()) for w in (main, main.island) if w.isVisible())
         return {
             "enabled": self.enabled(),
-            "busy": main.worker is not None or main.capturing or self.worker is not None,
+            "busy": main.worker is not None
+            or main.capturing
+            or self.worker is not None
+            or getattr(main, "feeling", "") == "focused",  # Not while she is deep in a job
             "voice_state": voice.state if voice is not None else "",
             "away": idle_seconds(),
             "full_screen": full_screen_app(windows),

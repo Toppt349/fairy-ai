@@ -1049,6 +1049,94 @@ STRINGS = {
         "ได้ค่ะ ไม่ทำค่ะ ลองพิมพ์คำสั่งอีกครั้งได้เลย",
         "All right, nothing was done. Please type the command again.",
     ),
+    "mind_open": (
+        "อารมณ์และนิสัยของ Fairy…",
+        "Fairy's feelings and habits…",
+    ),
+    "mind_title": (
+        "อารมณ์และนิสัย",
+        "Feelings and habits",
+    ),
+    "mind_subtitle": (
+        "อารมณ์เป็นค่าจำลองที่โปรแกรมคำนวณ ไม่ใช่ความรู้สึกจริง ข้อมูลอยู่ในเครื่องเท่านั้น",
+        "The feelings are simulated by rules, not real. Everything stays on this PC.",
+    ),
+    "mind_on": (
+        "ให้ Fairy มีอารมณ์จำลอง",
+        "Give Fairy simulated feelings",
+    ),
+    "mind_off": (
+        "ปิดอารมณ์จำลองอยู่",
+        "Simulated feelings are off",
+    ),
+    "mind_now": (
+        "ตอนนี้: {mood}",
+        "Right now: {mood}",
+    ),
+    "mood_calm": (
+        "สงบ",
+        "calm",
+    ),
+    "mood_happy": (
+        "ร่าเริง",
+        "cheerful",
+    ),
+    "mood_sleepy": (
+        "ง่วง",
+        "sleepy",
+    ),
+    "mood_focused": (
+        "มีสมาธิ",
+        "focused",
+    ),
+    "mind_energy": (
+        "พลังงาน",
+        "Energy",
+    ),
+    "mind_cheer": (
+        "ความร่าเริง",
+        "Cheer",
+    ),
+    "mind_closeness": (
+        "ความคุ้นเคย",
+        "Familiarity",
+    ),
+    "mind_focus": (
+        "สมาธิ",
+        "Focus",
+    ),
+    "mind_no_reason": (
+        "ยังไม่มีเหตุการณ์ที่เปลี่ยนอารมณ์",
+        "Nothing has changed her mood yet",
+    ),
+    "mind_reset": (
+        "รีเซ็ตอารมณ์",
+        "Reset feelings",
+    ),
+    "habits_on": (
+        "เรียนรู้ว่าฉันมักเปิดแอปไหนเวลาใด แล้วถามก่อนเปิดให้",
+        "Notice which apps I open when, and offer to open them",
+    ),
+    "habits_none": (
+        "ยังไม่ได้เรียนรู้นิสัยการเปิดแอป",
+        "No app habits yet",
+    ),
+    "habit_row": (
+        "{name} — ราว {hour} ({days} วัน)",
+        "{name} — around {hour} ({days} days)",
+    ),
+    "habits_clear": (
+        "ลบนิสัยทั้งหมด",
+        "Delete all habits",
+    ),
+    "habit_ask": (
+        "ช่วงนี้คุณมักเปิด {name} ให้เปิดเลยไหมคะ",
+        "You usually open {name} around now. Shall I open it?",
+    ),
+    "habit_declined": (
+        "ได้ค่ะ ไม่เปิดค่ะ",
+        "All right, I won't open it.",
+    ),
     "followup_choose": (
         "เลือกหรือบอกชื่อตัวเลือกจากคำถามล่าสุดก่อนค่ะ",
         "Select or name an option from the last question first.",

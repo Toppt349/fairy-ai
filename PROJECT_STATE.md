@@ -1,5 +1,13 @@
 # Project state
 
+## Simulated feelings and habits (2026-11-29, Claude Code)
+
+`mind.py` (rules, `mind.json`), `habits.py` (app name, hour, dates for 14 days, `habits.json`), `mind_ui.py` opened
+from the memory page. Effects: eye (sleepy lid, narrower focused glances), extra familiar greeting lines, no lines or
+companion talk while focused, and a once-a-day habit offer asked with ใช่/ไม่. Only opening apps and sites from chat
+commands is counted, not steps inside screen tasks; app voice tone does not change. Controlled: `test_mind`,
+`test_habits`, `test_mind_app`. Not tried by hand or over several real days.
+
 Final run 2026-11-29: `tools/run_tests.py` passed 104/104 modules (including the other session's uncommitted wake work).
 The day's entries below marked “Not committed” were committed together after it.
 

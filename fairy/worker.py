@@ -300,6 +300,7 @@ class ChatWorker(RequestWorker):
                 value = ""
             text = strings(key, value=value)
         except DesktopError as error:
+            self.desktop_failed = True
             self.alert = ALERTS.get(error.reason, "")
             text = strings(error.reason, value=error.value)
         self.parts.append(text)
@@ -535,6 +536,7 @@ class ChatWorker(RequestWorker):
 
     question = ""  # The user's own words, without anything added for the model
     screen_context = ""  # Earlier questions and steps of a resumed screen task
+    desktop_failed = False  # The screen job stopped with an error or a question
     chart = None  # Given an answer, returns the chart block it should have had, or ""
     character = None  # Given an answer, returns a line of Fairy's to add after it, or ""
 
