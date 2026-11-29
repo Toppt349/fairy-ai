@@ -1,5 +1,25 @@
 # Project state
 
+## A failed model reply no longer loses a deck (2026-11-29, Claude Code)
+
+Passing errors (unavailable, timeout, cut off, empty) are retried once after 3 s. A slide that still fails keeps its
+title and is reported; after three in a row the model is no longer asked; the error is shown only when no slide could be
+written or the plan fails twice. Controlled: `test_deck_failures` (7), `test_deck`, `test_deck_quality` passed (62);
+ruff passed. Not reproduced live; the cause of the earlier live failure is still unknown. Not committed.
+
+## Better slides from a small model (2026-11-29, Claude Code)
+
+The user's first deck with the local engine (pasted instructions had come along with the request, which made it
+English and spoiled the topic) showed empty number cards, 5 of 8 slides, off-subject evidence and a wrong reading of
+a rising-then-falling chart. Fixed: number cards need digits; a short plan is asked twice for the rest and a shortfall
+is reported; slides with only unchecked numbers keep their place; the chart takeaway is computed from the data;
+Wikipedia search now returns text for every article (with `exchars` only one had any), ignores country words when
+ranking titles, drops unrelated ones and puts lists last. Controlled: `test_deck` and `test_deck_quality` (55) passed.
+Live, E2B with Wikipedia and World Bank: 8 slides in Thai, on subject, correct chart reading, about 28 s; one number
+slide still had a single card, and only one article was used. An earlier live run stopped with “unavailable” while a
+second slide request was made (Fairy's own engine was also running; cause not proven): one failed request still ends
+the whole deck. Not tried in the app or in PowerPoint. Not committed.
+
 ## What Fairy did, with undo (2026-11-29, Claude Code)
 
 The user chose a history with undo. Activity window → “สิ่งที่ Fairy ทำ”: 30 days of screen goals, steps and results

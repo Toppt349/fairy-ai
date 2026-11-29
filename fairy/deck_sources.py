@@ -12,7 +12,7 @@ Everything is fetched over HTTPS from a fixed list of hosts. Nothing here runs u
 
 import asyncio
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import httpx
 from PySide6.QtCore import QBuffer, QIODevice, Qt
@@ -125,6 +125,9 @@ def free_license(name: str) -> bool:
 # -- Wikipedia and Commons ---------------------------------------------------------------------------------
 
 
+COMMON_WORDS = re.compile(r"ประเทศไทย|ไทย|ประเทศ|ของ|ใน|และ|\b(?:of|in|the|and|thailand|thai)\b")
+
+
 async def wikipedia_pages(client, query: str, *, limit=2) -> list[tuple[Reference, str]]:
     """Articles that match the query, each with the file name of its main picture (or "")."""
     lang = "th" if re.search(r"[ก-๙]", query) else "en"
@@ -135,19 +138,43 @@ async def wikipedia_pages(client, query: str, *, limit=2) -> list[tuple[Referenc
             "action": "query",
             "generator": "search",
             "gsrsearch": query,
-            "gsrlimit": limit + 2,
+            "gsrlimit": limit + 4,
             "prop": "extracts|info|pageimages",
             "inprop": "url",
             "explaintext": 1,
-            "exlimit": limit + 2,
-            "exchars": 4500,
+            "exlimit": limit + 4,
+            "exintro": 1,  # With whole articles the service gives text to only one of them
             "piprop": "name",
             "format": "json",
             "formatversion": 2,
         },
     )
+
+    def pairs(text: str) -> set:
+        # A country's name is in thousands of titles: what the topic is about must match instead.
+        text = COMMON_WORDS.sub(" ", text.casefold())
+        return {
+            part[i : i + 2]
+            for part in ("".join(c for c in word if c.isalnum()) for word in text.split())
+            for i in range(len(part) - 1)
+        }
+
+    wanted = pairs(query)
+
+    def shared(page) -> float:
+        have = pairs(str(page.get("title", "")))
+        return len(wanted & have) / max(1, len(wanted | have))
+
+    def rank(page):
+        listing = str(page.get("title", "")).startswith(("รายชื่อ", "List of"))
+        return listing, -shared(page), page.get("index", 999)
+
+    pages = data.get("query", {}).get("pages", [])
+    # When some titles speak of the subject, the ones that share nothing with it are left out.
+    if any(shared(page) >= 0.2 for page in pages):
+        pages = [page for page in pages if shared(page) >= 0.2]
     found = []
-    for item in sorted(data.get("query", {}).get("pages", []), key=lambda p: p.get("index", 999)):
+    for item in sorted(pages, key=rank):
         url = public_url(item.get("fullurl"))
         if url and url.host == host and item.get("extract"):
             found.append(
@@ -164,7 +191,28 @@ async def wikipedia_pages(client, query: str, *, limit=2) -> list[tuple[Referenc
             )
         if len(found) >= limit:
             break
-    return found
+    return [(await _whole_article(host, ref), image) for ref, image in found]
+
+
+async def _whole_article(host: str, ref: Reference) -> Reference:
+    """The article beyond its introduction; the introduction stays if that cannot be read."""
+    try:
+        data = await wikimedia_json(
+            f"https://{host}/w/api.php",
+            {
+                "action": "query",
+                "titles": ref.title.removesuffix(" — Wikipedia"),
+                "prop": "extracts",
+                "explaintext": 1,
+                "exchars": 4500,
+                "format": "json",
+                "formatversion": 2,
+            },
+        )
+        text = data["query"]["pages"][0]["extract"][:4500]
+    except (httpx.HTTPError, OSError, ValueError, KeyError, IndexError, TypeError):
+        return ref
+    return replace(ref, text=text) if len(text) > len(ref.text) else ref
 
 
 async def commons_info(client, file_name: str):

@@ -6,13 +6,14 @@ that are not in that evidence (or in the user's own words) are removed from the 
 a slide that has lost its numbers falls back to words.
 """
 
+import asyncio
 import json
 import re
 from dataclasses import dataclass, field, replace
 
 from . import asking
 from .charts import Chart
-from .core import Message
+from .core import Failure, FairyError, Message
 from .deck_model import (
     COUNT,
     DEFAULT_SLIDES,
@@ -143,15 +144,32 @@ def loads_first(text: str):
     return None
 
 
+# A lost connection or a busy model: worth one more try. A wrong key or model is not.
+PASSING = {Failure.UNAVAILABLE, Failure.TIMEOUT, Failure.INCOMPLETE, Failure.EMPTY}
+RETRY_SECONDS = 3
+GIVE_UP_AFTER = 3  # Slides in a row the model could not be reached for
+
+
+async def _reply(provider, system: str, prompt: str, limit: int) -> str:
+    for again in (True, False):
+        text = ""
+        try:
+            async for piece in provider.stream([Message("user", prompt)], system=system):
+                text += piece
+                if len(text) > limit:
+                    break
+            return text
+        except FairyError as error:
+            if not again or error.code not in PASSING:
+                raise
+            await asyncio.sleep(RETRY_SECONDS)
+
+
 async def ask_json(provider, system: str, user: str, *, tries=2, limit=9000):
     """Ask for JSON; try again once with a reminder when the answer cannot be read."""
     prompt = user
     for attempt in range(tries):
-        text = ""
-        async for piece in provider.stream([Message("user", prompt)], system=system):
-            text += piece
-            if len(text) > limit:
-                break
+        text = await _reply(provider, system, prompt, limit)
         data = loads_first(text)
         if isinstance(data, dict | list):
             return data
@@ -287,6 +305,70 @@ def demote(slide: Slide) -> Slide:
     return slide
 
 
+def numbers_only(slide: Slide) -> Slide:
+    """Number cards need numbers: wordy ones are dropped, and with fewer than two left the slide is written."""
+    if slide.layout != "stats":
+        return slide
+    real = tuple(
+        (re.sub(r"(\d)\.00(?!\d)", r"\1", v), label)  # A whole number needs no decimals
+        for v, label in slide.stats
+        if re.search(r"\d", v)
+    )
+    if len(real) == len(slide.stats):
+        return slide if real == slide.stats else replace(slide, stats=real)
+    if len(real) >= 2:
+        return replace(slide, stats=real)
+    lines = tuple(f"{label}: {value}" if label else value for value, label in slide.stats)
+    return replace(slide, layout="bullets", bullets=slide.bullets or lines, stats=())
+
+
+def trend_words(dataset, language: str) -> str:
+    """What a series really did, worked out from its numbers instead of asked of the model."""
+    values, years = list(dataset.values), list(dataset.labels)
+
+    def at(i: int) -> str:
+        value = values[i]
+        text = f"{value:,.0f}" if value == int(value) or abs(value) >= 1000 else f"{value:,.2f}"
+        return text.rstrip("0").rstrip(".") if "." in text else text
+
+    first, last = 0, len(values) - 1
+    top = max(range(len(values)), key=values.__getitem__)
+    low = min(range(len(values)), key=values.__getitem__)
+    thai = language == "th"
+    if values[top] == values[low]:
+        shape = "flat"
+    elif values[top] > max(values[first], values[last]):
+        shape, middle = "peak", top
+    elif values[low] < min(values[first], values[last]):
+        shape, middle = "dip", low
+    else:
+        shape = "up" if values[last] > values[first] else "down"
+    start, end = f"{years[first]}", f"{years[last]}"
+    if shape == "flat":
+        return (
+            f"คงที่ที่ {at(first)} ตลอดปี {start}–{end}"
+            if thai
+            else f"Flat at {at(first)} from {start} to {end}"
+        )
+    if shape in ("up", "down"):
+        if thai:
+            word = "เพิ่มขึ้น" if shape == "up" else "ลดลง"
+            return f"{word}จาก {at(first)} (ปี {start}) เป็น {at(last)} (ปี {end})"
+        word = "rose" if shape == "up" else "fell"
+        return f"It {word} from {at(first)} in {start} to {at(last)} in {end}"
+    if thai:
+        turn, then = ("สูงสุด", "ลดลง") if shape == "peak" else ("ต่ำสุด", "เพิ่ม")
+        return (
+            f"จาก {at(first)} (ปี {start}) {turn} {at(middle)} (ปี {years[middle]}) "
+            f"แล้ว{then}เป็น {at(last)} (ปี {end})"
+        )
+    turn, then = ("peaked at", "fell") if shape == "peak" else ("bottomed at", "rose")
+    return (
+        f"From {at(first)} in {start} it {turn} {at(middle)} in {years[middle]}, "
+        f"then {then} to {at(last)} in {end}"
+    )
+
+
 # -- the run -----------------------------------------------------------------------------------------------
 
 
@@ -317,7 +399,10 @@ async def make_deck(
     evidence = Evidence()
     if web_ok:
         notify("deck_research", "")
-        data = await ask_json(provider, QUERIES_SYSTEM, f"Topic: {brief.topic}")
+        try:
+            data = await ask_json(provider, QUERIES_SYSTEM, f"Topic: {brief.topic}")
+        except FairyError:
+            data = None  # The topic itself is still searched
         queries = (
             [
                 q.strip()
@@ -360,12 +445,32 @@ async def make_deck(
     if not items:
         return None
     items = tidy_plan([i for i in items if isinstance(i, dict)], middle, evidence.datasets)
+    for _ in range(2):  # A small model often plans fewer slides than asked: ask for the rest
+        if not items or len(items) >= middle:
+            break
+        have = "; ".join(str(i.get("title", "")) for i in items)
+        try:
+            more = await ask_json(
+                provider,
+                PLAN_SYSTEM,
+                f"Topic: {brief.topic}\nWrite titles in {language}.\n{audience}\n"
+                f"These slides are already planned: {have}\n"
+                f"Number of slides between the title and closing slides: {middle - len(items)}. "
+                f"Plan only that many NEW slides about other parts of the topic.\n"
+                f"Evidence overview:\n{overview}\n",
+            )
+        except FairyError:
+            break  # What is planned is enough to go on
+        added = more.get("slides") if isinstance(more, dict) else more
+        added = [i for i in added if isinstance(i, dict)] if isinstance(added, list) else []
+        items = tidy_plan([*items, *added], middle, evidence.datasets)
     title = str(plan.get("title") or brief.topic)[:80] if isinstance(plan, dict) else brief.topic
     subtitle = str(plan.get("subtitle") or "")[:110] if isinstance(plan, dict) else ""
 
     slides: list[Slide] = [Slide("title", title=title, subtitle=subtitle)]
     used: set[int] = set()
     dataset_pool = list(evidence.datasets)
+    lost, unreachable, last_error = 0, 0, None  # Slides the model could not be asked about
     for index, item in enumerate(items, 1):
         notify("deck_write", f"{index}/{len(items)}")
         layout = str(item.get("layout", "bullets")).lower()
@@ -388,11 +493,19 @@ async def make_deck(
                     f"{a}={b:,.0f}" for a, b in zip(dataset.labels, dataset.values, strict=True)
                 )
             )
-        raw = await ask_json(
-            provider,
-            SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
-            f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}",
-        )
+        raw = None
+        if unreachable < GIVE_UP_AFTER:
+            try:
+                raw = await ask_json(
+                    provider,
+                    SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
+                    f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}",
+                )
+                unreachable = 0
+            except FairyError as error:
+                unreachable, lost, last_error = unreachable + 1, lost + 1, error
+        else:
+            lost += 1
         if isinstance(raw, dict):
             raw["layout"] = layout
             if dataset is not None:  # The numbers are the real data; the model wrote only the words
@@ -408,20 +521,26 @@ async def make_deck(
             slide = clean_slide(raw)
         else:
             slide = None
+        if slide is not None:
+            slide = numbers_only(slide)
         if slide is not None and (
             why := thin_reason(slide)
         ):  # One more try, saying what was missing
-            again = await ask_json(
-                provider,
-                SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
-                f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}\n\nYour first attempt was too thin. {why}",
-            )
+            try:
+                again = await ask_json(
+                    provider,
+                    SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
+                    f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}\n\nYour first attempt was too thin. {why}",
+                )
+            except FairyError:
+                again = None  # The first attempt is kept
             if isinstance(again, dict):
                 again["layout"] = layout
                 again.setdefault("title", item.get("title") or "")
                 if dataset is not None:
                     again["chart"] = raw.get("chart")
                 better = clean_slide(again)
+                better = numbers_only(better) if better is not None else None
                 if better is not None and len(thin_reason(better)) <= len(why):
                     slide = better if not thin_reason(better) else slide
             slide = demote(slide)
@@ -439,13 +558,18 @@ async def make_deck(
         if dataset is not None:
             slide = replace(
                 slide,
+                takeaway=trend_words(dataset, brief.language),
                 layout="chart",
                 chart=chart_from_dataset(dataset, "line" if len(dataset.labels) >= 6 else "bar"),
                 sources=(*slide.sources, 1 + evidence.references.index(dataset.reference)),
             )
         checked = verified(slide, known)
-        if checked is None:
-            continue
+        if checked is None:  # Nothing but unchecked numbers: keep the place, in words
+            checked = clean_slide(
+                {"layout": "bullets", "title": slide.title, "bullets": [goal or slide.title]}
+            )
+            if checked is None:
+                continue
         if checked.layout != slide.layout:
             notes.append(f"สไลด์ {index + 1}: ตัวเลขไม่ตรงกับข้อมูลที่ค้นเจอ จึงเปลี่ยนเป็นข้อความ")
         slide = checked
@@ -454,6 +578,12 @@ async def make_deck(
         slides.append(replace(slide, sources=valid))
     if len(slides) < MIN_SLIDES - 1:
         return None
+    if items and lost == len(items):
+        raise last_error  # Nothing was written: a deck of bare titles helps nobody
+    if unreachable >= GIVE_UP_AFTER:
+        notes.append("ติดต่อโมเดลไม่ได้หลายครั้ง จึงหยุดเรียกโมเดล สไลด์ที่เหลือมีแค่หัวข้อให้แก้เอง")
+    if len(slides) + 1 < min(brief.slides, MAX_SLIDES):
+        notes.append(f"โมเดลวางแผนได้ไม่ครบ ได้ {len(slides) + 1} จาก {brief.slides} สไลด์")
     slides.append(
         Slide(
             "closing",

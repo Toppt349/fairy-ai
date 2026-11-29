@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-29 — Better slides from a small model
+
+- A lost model reply is asked again; a slide that still fails keeps its title and the rest are written.
+- Number cards need real numbers; a short outline is asked for its missing slides; a chart's conclusion is worked out
+  from its data; Wikipedia search now gives text for every article found and puts list pages last.
+
 ## 2026-11-29 — What Fairy did, with undo
 
 - The activity window opens a 30-day history of screen actions, memories Fairy added and files it changed. Memories
