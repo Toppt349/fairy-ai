@@ -1,5 +1,35 @@
 # Project state
 
+## Fairy team, step 1: planner, doer, checker for coding (2026-11-29, Claude Code)
+
+- `fairy/team.py` (no screen, not reachable from the app): the plan is shown for approval, the doer is `CodeAgent`
+  with the new `ask_tests`, the project's tests decide, a model alone never gives "passed", 3 attempts a step, 40
+  model calls a task. `python -m fairy.evals --team` runs the same cases and judge. Controlled tests: team, coder,
+  evals, evalgen, code tools, deck, bench page (134) and code page (46) pass; ruff clean.
+- Live, gemma-4-e2b-it, 6 cases x 3 rounds: single agent 13/18 in 835 s. Team 12/18 in 1372 s, with 2 runs doing
+  nothing because the planner answered an empty plan; after changing the planner prompt, 16/18 in 1357 s. Code-change
+  cases 13/15 single and 14/15 team; the difference is mostly the read-only "explain" case (0/3, 2/3). In 36 team
+  runs, none that the team called "passed" failed the judge. No case was cheated. One run in each team set stopped
+  on an empty model reply.
+- Limits: the prompt was changed after seeing these same six cases and the single runs were not repeated, so this is
+  not a clear gain; the team took about 1.6 times as long. Gate not met: no screen, per-role models or web pipeline.
+- Next acceptance task: 10-20 new coding cases the prompts were not tuned on, single and team, 3 rounds.
+
+## Full test run and live checks (2026-11-28, Claude Code)
+
+- 64 test files, each in its own process: 1100 tests, 10 skipped. One failure,
+  `test_island_press_squish_hover_glow_and_reduced_motion` (the Island's motion timer still running at the last
+  assertion) while a local model was also running; it passed 5 times alone and in a rerun of `test_desktop`
+  (131 tests, 3 skipped). Cause not proven; nothing changed. `ruff check` and `ruff format --check` pass.
+- Live, gemma-4-e2b-it (now the saved LM Studio model), made-up inputs: screen-control classifier 14/15, web
+  classifier 8/10; coding mode fixed a function in a temporary folder (21 s, asked before editing, then said its
+  test run failed: the folder has no tests); search and answer (Normal 18 s, Deep 37 s, facts not independently
+  checked); 4-slide deck 3 times (129, 86, 89 s), one run could not write slide 3 and left its headings.
+- "Check the tools" on a copy of the saved settings: hand detection model not downloaded; coding folder missing;
+  screen OCR only en-US; speech uses Whisper (no Qwen3-ASR at D:/FAIRY). Camera and microphone listed, not opened.
+- Not exercised: real screen control and the physical-input interrupt, microphone and wake word, camera and hand
+  control, cloud providers, the UI by hand.
+
 ## Saying a name to remember, and likes that were not learned (2026-11-28, Claude Code)
 
 - `memory.REMEMBER` now takes "ช่วยจำชื่อฉันด้วย ฉันชื่อ…" (the name must follow, so "จำชื่อฉันได้ไหม" stays a question).

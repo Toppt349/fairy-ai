@@ -8,6 +8,8 @@
 4. **Smart home.** The first milestone reads a configured Home Assistant temperature sensor or light. Next, connect a real Home Assistant instance, verify both readings and the unavailable case, then design explicit permission and actual state verification for one reversible light command.
 5. **Language understanding on small local models.** Reuse user-taught shortcuts in chat, Island and voice and provide matching definitions to local models. Next, run a held-out set of Thai and Thai–English requests, including noisy real microphone transcriptions and quoted commands. Compare routing, glossary recall and latency on two local models before selecting data for any weight tuning.
 
+Later, for a stronger computer: a visible planner, doer and checker team with a model per role. (Per-role models and the web pipeline come after that gate.) The coding controller is built (no screen yet); next, measure it on 10-20 new cases and build the screen only if it clearly beats the single agent. Design: [docs/superpowers/specs/2026-11-28-fairy-team-design.md](docs/superpowers/specs/2026-11-28-fairy-team-design.md).
+
 For continuous confirmations, try “ให้เปิด Chrome ใช่ไหม” with spoken “ใช่” and “ไม่”, then repeat after switching conversations. Verify that the current chat provides context and that a pending action never follows the user to another chat.
 
 Next for the Island header, test the model link, hand pause/resume and push-to-talk while moving between physical monitors at different DPI settings.

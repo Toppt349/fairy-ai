@@ -100,7 +100,9 @@ class CodeAgent:
         mode="ask",
         max_steps=None,
         undo_hint="ย้อนกลับการแก้ล่าสุดได้ด้วยคำสั่ง “โค้ด: ย้อนกลับ”",
+        ask_tests=False,
     ):
+        self.ask_tests = ask_tests  # Ask even before plain tests and checks (the team does)
         self.task, self.provider, self.workspace = task, provider, workspace
         self.emit, self.mode, self.max_steps = (
             emit,
@@ -273,8 +275,9 @@ class CodeAgent:
                 "Error (refused): this kind of command is for the user to run, not Fairy.",
                 ok=False,
             )
-        if not is_safe_command(command):
-            if self.mode == "read":
+        safe = is_safe_command(command)
+        if not safe or self.ask_tests:
+            if self.mode == "read" and not safe:
                 self.send(type="decision", id=step, state="refused")
                 return self.finish(
                     step,
@@ -283,7 +286,7 @@ class CodeAgent:
                 )
             risky = bool(WARNED.search(command))
             # Full auto skips the question for ordinary commands only; deleting, installing, network and git changes still ask
-            skip = self.mode == "auto" and not risky
+            skip = self.mode == "auto" and not risky and not self.ask_tests
             if not skip:
                 self.notify("code_ask_command", command)
                 self.send(type="decision", id=step, state="asking", warn=risky)

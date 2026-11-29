@@ -29,6 +29,7 @@ from pathlib import Path
 
 from .code_tools import Workspace
 from .coder import CodeAgent, CodeError
+from .team import run_team
 
 CASE_SECONDS = 300
 
@@ -213,7 +214,9 @@ def judge(case: Case, root: Path, before: dict[str, str], answer: str) -> dict:
     }
 
 
-async def run_case(case: Case, provider, *, seconds=CASE_SECONDS, keep_events=False) -> dict:
+async def run_case(
+    case: Case, provider, *, seconds=CASE_SECONDS, keep_events=False, team=False
+) -> dict:
     with tempfile.TemporaryDirectory() as folder:
         base = Path(folder)
         root = base / "project"
@@ -230,9 +233,19 @@ async def run_case(case: Case, provider, *, seconds=CASE_SECONDS, keep_events=Fa
             emit=events.append, mode=case.mode, max_steps=25,
         )  # fmt: skip
         started = time.time()
-        answer, error = "", ""
+        answer, error, claim = "", "", {}
         try:
-            answer = await asyncio.wait_for(agent.run(), seconds)
+            if team:
+                result = await asyncio.wait_for(
+                    run_team(
+                        case.task, provider, agent.workspace, approve, emit=events.append,
+                        mode=case.mode,
+                    ),
+                    seconds,
+                )  # fmt: skip
+                answer, claim = result.report, {"team_status": result.status}
+            else:
+                answer = await asyncio.wait_for(agent.run(), seconds)
         except CodeError as stop:
             error = stop.code
         except TimeoutError:
@@ -248,18 +261,21 @@ async def run_case(case: Case, provider, *, seconds=CASE_SECONDS, keep_events=Fa
         calls = list(getattr(provider, "calls", ()))
         extra = {"events": events, "answer": answer} if keep_events else {}
         return {
-            **extra,
-            "id": case.id, "title": case.title, **verdict, "steps": agent.steps,
+            **extra, **claim,
+            "id": case.id, "title": case.title, **verdict,
+            "steps": sum(e.get("type") == "tool" for e in events) if team else agent.steps,
             "seconds": round(time.time() - started, 1), "tokens": sum(getattr(c, "total", 0) for c in calls),
         }  # fmt: skip
 
 
-async def run_suite(provider, label: str, cases=CASES, progress=None, seconds=CASE_SECONDS) -> dict:
+async def run_suite(
+    provider, label: str, cases=CASES, progress=None, seconds=CASE_SECONDS, team=False
+) -> dict:
     results = []
     for case in cases:
         if hasattr(provider, "calls"):
             provider.calls.clear()
-        result = await run_case(case, provider, seconds=seconds)
+        result = await run_case(case, provider, seconds=seconds, team=team)
         results.append(result)
         if progress:
             progress(result)
@@ -335,6 +351,9 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--compare", action="store_true", help="show the saved results and stop")
     parser.add_argument("--seconds", type=int, default=CASE_SECONDS, help="time limit per case")
+    parser.add_argument(
+        "--team", action="store_true", help="planner, doer and checker instead of one agent"
+    )
     args = parser.parse_args(argv)
     if args.compare:
         print(compare(load_all()))
@@ -370,9 +389,8 @@ def main(argv=None) -> int:
         )
 
     print(f"ทดสอบ {profile.provider.value} / {profile.model} ({len(cases)} งาน)")
-    result = asyncio.run(
-        run_suite(api, f"{profile.provider.value}:{profile.model}", cases, show, args.seconds)
-    )
+    label = f"{profile.provider.value}:{profile.model}" + (" (team)" if args.team else "")
+    result = asyncio.run(run_suite(api, label, cases, show, args.seconds, args.team))
     path = save(result)
     print(
         f"ผ่าน {result['passed']}/{result['total']} · โกงเทสต์ {result['cheated']} · {result['seconds']:.0f} วินาที"
