@@ -447,7 +447,7 @@ class AgentTests(unittest.TestCase):
         agent.MAX_STEPS = 2
         with self.assertRaises(DesktopError) as err:
             drive(FakeModel('{"do":"key","keys":"tab"}', '{"do":"key","keys":"enter"}'))
-        self.assertEqual(err.exception.reason, "desktop_agent_limit")
+        self.assertEqual(err.exception.reason, "desktop_agent_ask")  # Whether to go on
 
     def test_points_drag_and_hover_stay_on_screen_and_off_risky_controls(self):
         desktop, (key, text) = drive(

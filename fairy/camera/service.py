@@ -338,6 +338,7 @@ class CameraService(QObject):
             self.close("ปิดโปรแกรม")
         else:
             self.stop_worker()
+        self.blockSignals(True)  # Late reports must not reach a window and database being closed
 
     def open_and_wait(self, source: str, timeout_ms: int = 5000) -> str:
         """Open the camera and wait until it is really live or has failed. Returns the final state."""

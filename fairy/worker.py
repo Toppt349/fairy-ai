@@ -256,10 +256,17 @@ class ChatWorker(RequestWorker):
             self.parts.clear()
             self.desktop = (Command("agent", self.marker_goal), self.control_marker)
             await self.run_desktop(provider)
-        elif self.character and not self.files and not self.sources:
-            if line := self.character(self.answer()):
-                self.parts.append("\n\n" + line)
-                self.delta.emit("\n\n" + line)
+        else:
+            if self.chart:
+                self.add_after(self.chart(self.answer()))
+            if self.character and not self.files and not self.sources:
+                self.add_after(self.character(self.answer()))
+
+    def add_after(self, text: str) -> None:
+        """Fairy's own addition under a finished answer, on screen and in the record."""
+        if text:
+            self.parts.append("\n\n" + text)
+            self.delta.emit("\n\n" + text)
 
     async def run_desktop(self, provider):
         """Carry out the planned screen-control job and put its true result in the chat."""
@@ -277,7 +284,7 @@ class ChatWorker(RequestWorker):
                     displays=self.displays,
                     cursor=self.cursor_event.emit if self.pointer else None,
                     progress=self.progress.emit,
-                    background=self.recap,
+                    background="\n".join(filter(None, (self.recap, self.screen_context))),
                     can_ask=self.can_ask,
                     previous_lessons=self.previous_desktop_lessons or (),
                     outcome=self.desktop_outcomes.add
@@ -527,6 +534,8 @@ class ChatWorker(RequestWorker):
         return clean_web_answer(text) if self.sources else text
 
     question = ""  # The user's own words, without anything added for the model
+    screen_context = ""  # Earlier questions and steps of a resumed screen task
+    chart = None  # Given an answer, returns the chart block it should have had, or ""
     character = None  # Given an answer, returns a line of Fairy's to add after it, or ""
 
     def toggle_desktop_pause(self):

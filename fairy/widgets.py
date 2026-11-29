@@ -651,10 +651,11 @@ class Select(QComboBox):
 
     def showPopup(self):
         super().showPopup()
-        motion = getattr(self.window(), "motion", None)
-        fade_in(
-            self.view().window(), motion.isChecked() if motion else self.window().motion_enabled
-        )
+        window = self.window()
+        motion = getattr(window, "motion", None)
+        # A dialog without the setting of its own uses the main window's.
+        moving = getattr(getattr(window, "main", window), "motion_enabled", False)
+        fade_in(self.view().window(), motion.isChecked() if motion else moving)
 
     def paintEvent(self, event) -> None:
         super().paintEvent(event)

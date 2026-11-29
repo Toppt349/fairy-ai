@@ -747,12 +747,20 @@ MARKDOWN_LINK = re.compile(r"\[([^\]]+)\]\(https?://[^)\s]+\)")
 BARE_LINK = re.compile(r"https?://\S+")
 
 
+CODE_BLOCK = re.compile(r"(?ms)(^[ \t]*```.*?(?:^[ \t]*```[ \t]*$|\Z))")
+
+
 def clean_web_answer(text):
-    """An answer without citation numbers or links: the sources are kept apart from the words."""
-    text = MARKDOWN_LINK.sub(r"\1", text)
-    text = BARE_LINK.sub("", text)
-    text = CITATION.sub("", text)
-    return re.sub(r" +([.,!?。])", r"\1", re.sub(r"[ \t]{2,}", " ", text)).strip()
+    """An answer without citation numbers or links: the sources are kept apart from the words.
+
+    Code and chart blocks are left as written: "[10,20]" there is data, not a citation.
+    """
+    pieces = CODE_BLOCK.split(text)
+    for at in range(0, len(pieces), 2):  # The odd ones are the blocks
+        words = MARKDOWN_LINK.sub(r"\1", pieces[at])
+        words = CITATION.sub("", BARE_LINK.sub("", words))
+        pieces[at] = re.sub(r" +([.,!?。])", r"\1", re.sub(r"[ \t]{2,}", " ", words))
+    return "".join(pieces).strip()
 
 
 class CitationStripper:
@@ -760,6 +768,8 @@ class CitationStripper:
 
     def __init__(self):
         self.held = ""
+        self.fences = 0  # ``` marks passed so far; an odd number means inside a code block
+        self.ticks = ""  # The end of what was passed on, in case a mark is split between pieces
 
     def feed(self, text):
         text, self.held = self.held + text, ""
@@ -778,11 +788,17 @@ class CitationStripper:
                 at += 1
                 continue
             inner = text[at + 1 : end]
-            if re.fullmatch(r"\d{1,2}(?:\s*[,–-]\s*\d{1,2})*", inner):
+            passed = self.ticks + "".join(out)
+            in_code = (self.fences + passed.count("```")) % 2
+            if not in_code and re.fullmatch(r"\d{1,2}(?:\s*[,–-]\s*\d{1,2})*", inner):
                 at = end + 1
             else:
                 out.append(text[at : end + 1])
                 at = end + 1
+        passed = self.ticks + "".join(out)
+        self.fences += passed.count("```")
+        rest = passed.rsplit("```", 1)[-1]
+        self.ticks = rest[len(rest.rstrip("`")) :]  # One or two backticks still waiting
         return "".join(out)
 
     def flush(self):

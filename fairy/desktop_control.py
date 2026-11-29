@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from contextlib import asynccontextmanager, suppress
 from ctypes import wintypes
 from dataclasses import dataclass, field
@@ -324,6 +325,9 @@ CONFIDENT = {
 SLIP_VERBS = ("เปิด", "สลับไป", "รัน", "open", "launch", "start", "switch")
 
 
+CLOSE_APP = re.compile(r"^(?:กด\s*)?ปิด\s*(?:โปรแกรม|แอปพลิเคชัน|แอป|แอพ)?\s*(?P<name>.+)$")
+
+
 def command(text, apps=None, *, aliases=None):
     """The plan for a request. A request with a typing or hearing slip is tried again corrected."""
     plan = _command(text, apps, aliases)
@@ -385,6 +389,10 @@ def _command(text, apps=None, aliases=None):
         return Command("click", label) if label in SAFE_BUTTONS else Command("agent", text)
     if goal := agent_goal(text, installed.get() if apps is None else apps):
         return Command("agent", goal)
+    if (wanted := CLOSE_APP.match(POLITE.sub("", text))) and find_app(
+        wanted["name"], installed.get() if apps is None else apps, aliases
+    )[0]:
+        return Command("agent", text)  # Closing a named app is always a job for the PC
     if DESKTOP_INTENT.search(text) and not QUESTION.search(text):
         return Command("agent", text)
     if looks_like_request(text):
@@ -646,11 +654,13 @@ class MCP:
         ):
             raise DesktopError("desktop_capability")
         timeout = 28 if tool == "App" and arguments.get("mode") == "launch" else 12
+        began = time.monotonic()
         result = await self.send(
             "tools/call", {"name": tool, "arguments": arguments}, timeout=timeout
         )
         failed = bool(result.get("isError"))
-        LOG.info("Windows-MCP %s %s", tool, "error" if failed else "returned")
+        took = time.monotonic() - began
+        LOG.info("Windows-MCP %s %s in %.2fs", tool, "error" if failed else "returned", took)
         if failed:
             error = control_error(result)
             if error.reason == "desktop_tool_error":

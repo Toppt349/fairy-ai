@@ -1045,6 +1045,10 @@ STRINGS = {
         "Home Assistant reports that the desk light is off.",
     ),
     "followup_declined": ("รับทราบค่ะ จะหยุดงานที่เพิ่งถามไว้", "Understood. I won't continue that task."),
+    "guess_declined": (
+        "ได้ค่ะ ไม่ทำค่ะ ลองพิมพ์คำสั่งอีกครั้งได้เลย",
+        "All right, nothing was done. Please type the command again.",
+    ),
     "followup_choose": (
         "เลือกหรือบอกชื่อตัวเลือกจากคำถามล่าสุดก่อนค่ะ",
         "Select or name an option from the last question first.",
@@ -1904,6 +1908,13 @@ STRINGS = {
     "minimize": ("ย่อหน้าต่าง", "Minimize"),
     "maximize": ("ขยายหรือคืนขนาดหน้าต่าง", "Maximize or restore"),
     "close": ("ปิด", "Close"),
+    "close_hide": ("ซ่อนแชต (Fairy ยังทำงานอยู่)", "Hide the chat (Fairy keeps running)"),
+    "tray_open": ("เปิดแชต", "Open the chat"),
+    "tray_quit": ("ออกจาก Fairy", "Quit Fairy"),
+    "tray_hidden": (
+        "Fairy ยังทำงานอยู่ เปิดแชตได้จาก Dynamic Island หรือไอคอนนี้ ออกจากโปรแกรมได้โดยคลิกขวาที่ไอคอน",
+        "Fairy is still running. Open the chat from the Island or this icon; right-click the icon to quit.",
+    ),
     "loading": ("กำลังเปิด Fairy", "Opening Fairy"),
     "already_running": ("Fairy เปิดอยู่แล้ว", "Fairy is already running"),
 }

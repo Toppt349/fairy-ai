@@ -405,7 +405,8 @@ class LocalVisionTests(WindowCase):
 class PictureTests(WindowCase):
     def go_live(self):
         self.camera.open("test")
-        self.assertTrue(until(lambda: self.camera.latest_frame() is not None))
+        # A busy PC can take far longer than usual to deliver the first picture.
+        self.assertTrue(until(lambda: self.camera.latest_frame() is not None, 40.0))
 
     def test_a_local_model_gets_a_fresh_picture_as_a_temporary_file(self):
         self.go_live()

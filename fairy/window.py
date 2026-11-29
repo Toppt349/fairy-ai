@@ -10,6 +10,7 @@ from collections import deque
 from ctypes import wintypes
 from dataclasses import replace
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from random import Random
 from urllib.parse import urlsplit
@@ -61,15 +62,19 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QSpacerItem,
     QStackedWidget,
+    QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
 )
 
 from . import (
     asking,
+    auto_chart,
+    continuity,
     deck_agent,
     deck_store,
     desktop_control,
+    guess,
     home_iot,
     looking,
     nav_order,
@@ -221,6 +226,8 @@ class MainWindow(QWidget):
         self.screen_key = StopHotkey(self.ask_screen, SCREEN_ID)
         self.temp_paths: set[str] = set()
         self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
+        self.ask_context = ""  # What that task had asked and done before
+        self.guessed = None  # A typing slip Fairy asked about, until the next message
         self.turn_can_ask = True
         self.capturing = False  # A screen picture is being taken for a message about to be sent
         self.voice_window_worker = None
@@ -260,6 +267,7 @@ class MainWindow(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setWindowIcon(QIcon(eye_image()))
         self.music_on = False
+        self.tray = None  # Made the first time the chat is put away
         self.deck_worker = None  # The request that is making a presentation, while it runs
         self.deck_progress = ""  # Its latest step, for "how far are you?"
         self.approval_dialog = None  # The open question to the user, so that "stop" can close it
@@ -938,8 +946,8 @@ class MainWindow(QWidget):
         super().showEvent(event)
         # Windows may open the main window on another monitor without a later screen change.
         self.island.place(self.island.phase)
-        if self.island_toggle.isChecked():
-            self.island.show()
+        # Switched off, the Island was only there while the chat was put away.
+        self.island.setVisible(self.island_toggle.isChecked())
 
     def toggle_island(self, enabled):
         try:
@@ -970,7 +978,7 @@ class MainWindow(QWidget):
         for glyph, action in (
             ("minimize", self.showMinimized),
             ("maximize", self.toggle_maximized),
-            ("close", self.close),
+            ("close", self.dismiss),  # Puts the chat away; "Quit" is in the tray menu
         ):
             control = button("", chrome=True, flat=True)
             control.setFixedSize(46, 43)
@@ -981,6 +989,38 @@ class MainWindow(QWidget):
             self.chrome.append((control, glyph))
             layout.addWidget(control)
         return title
+
+    def dismiss(self) -> None:
+        """The title bar's cross: put the big chat away. Fairy, her Island and a tray icon stay."""
+        first = self.tray is None
+        if first:
+            self.tray = QSystemTrayIcon(QIcon(eye_image()), self)
+            menu = QMenu(self)
+            self.tray_open = menu.addAction("")
+            self.tray_open.triggered.connect(self.island.open_chat)
+            self.tray_quit = menu.addAction("")
+            self.tray_quit.triggered.connect(self.quit_fairy)
+            self.tray.setContextMenu(menu)
+            self.tray.activated.connect(self.tray_clicked)
+        self.tray_open.setText(self.t("tray_open"))
+        self.tray_quit.setText(self.t("tray_quit"))
+        self.tray.setToolTip("Fairy AI")
+        self.tray.show()
+        self.hide()
+        self.island.show()  # Even when switched off: something of Fairy must stay in reach
+        if first:
+            self.tray.showMessage("Fairy AI", self.t("tray_hidden"), QIcon(eye_image()))
+
+    def tray_clicked(self, reason) -> None:
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick,
+        ):
+            self.island.open_chat()
+
+    def quit_fairy(self) -> None:
+        if not self.close():
+            self.island.open_chat()  # Closing was refused: show why
 
     def toggle_maximized(self) -> None:
         if self.isMaximized():
@@ -2214,8 +2254,9 @@ class MainWindow(QWidget):
         self.input.setPlaceholderText(self.t("prompt"))
         self.input.setAccessibleName(self.t("prompt"))
         for item, key in self.chrome:
-            item.setToolTip(self.t(key))
-            item.setAccessibleName(self.t(key))
+            name = "close_hide" if key == "close" else key
+            item.setToolTip(self.t(name))
+            item.setAccessibleName(self.t(name))
         for key, item in self.suggestions.items():
             item.setText(" " + self.t(key))
             item.setAccessibleName(self.t(key))
@@ -2310,7 +2351,8 @@ class MainWindow(QWidget):
 
     def clear_chat_followups(self) -> None:
         self.voice.change_chat()
-        self.ask_goal = self.code_goal = self.deck_goal = ""
+        self.ask_goal = self.ask_context = self.code_goal = self.deck_goal = ""
+        self.guessed = None
         self.island.clear_question()
 
     def select_chat(self, item: QListWidgetItem | None, previous=None) -> None:
@@ -2520,7 +2562,7 @@ class MainWindow(QWidget):
             and self.store.preference("desktop_control") == "1"
         ):
             # The question came from a screen task: the answer carries on with that same task.
-            plan = Command("agent", f"{self.ask_goal}\nUser's answer to your question: {answer}")
+            plan = Command("agent", continuity.resume(self.ask_goal, answer))
         self.send(quick_prompt=answer, forced_plan=plan)
 
     def latest_question(self):
@@ -2689,6 +2731,18 @@ class MainWindow(QWidget):
             and not self.attachments
             and not looked
         )
+        # The answer to "did you mean …?": yes runs those words (and remembers the slip), no drops it.
+        pending, self.guessed = self.guessed, None
+        declined_guess = False
+        if pending and direct and (reply := asking.decision(prompt)):
+            question = self.latest_question()
+            if question is not None and question.text == pending.question:
+                if reply == "yes":
+                    self.teach_reply(pending.heard, pending.phrase)
+                    prompt = pending.phrase
+                else:
+                    local_text, looked, direct = self.t("guess_declined"), True, False
+                    declined_guess = True
         # "เกม ..." goes to the Minecraft bot: answered here, with no model and no other tool
         game = game_order(prompt) if direct else None
         # A question Fairy is waiting on keeps its answer, even one that reads like a bot order
@@ -2721,7 +2775,11 @@ class MainWindow(QWidget):
         )
         choice = asking.decision(prompt) if tool_question else ""
         confirmation = bool(tool_question and asking.is_confirmation(tool_question))
-        if choice == "no" and confirmation:
+        # "No, not that one" lets a screen task look further; "cancel" or "stop" ends it.
+        declined = choice == "no" and confirmation
+        if declined and self.ask_goal:
+            declined = continuity.stops(prompt, tool_question)
+        if declined:
             self.ask_goal = self.code_goal = ""
             local_text, looked = self.t("followup_declined"), True
         elif choice and tool_question.options and not confirmation:
@@ -2729,7 +2787,7 @@ class MainWindow(QWidget):
             return False
         plan = (
             None
-            if game or project_request or home_query or lesson or choice == "no" and confirmation
+            if game or project_request or home_query or lesson or declined or declined_guess
             else forced_plan
             or desktop_command(
                 command_prompt, aliases=aliases if command_prompt == prompt else None
@@ -2747,6 +2805,17 @@ class MainWindow(QWidget):
             plan = Command(
                 "maybe", prompt
             )  # "again", "the second one": the model reads it with the chat
+        if (
+            direct
+            and local_text is None
+            and not lesson
+            and not self.deck_goal
+            and (plan is None or plan.action == "maybe")
+            and (found := guess.read(command_prompt, installed_apps.get(wait=0.5)))
+        ):
+            # A likely typing slip: ask, and do nothing until the user agrees.
+            self.guessed, plan, looked = found, None, True
+            local_text = asking.compose(found.question, ["ใช่", "ไม่"])
         if (
             forced_plan is None
             and local_text is None
@@ -2829,12 +2898,14 @@ class MainWindow(QWidget):
             exact = prompt.strip().casefold() in {
                 option.casefold() for option in tool_question.options
             }
-            action = "agent" if exact or choice == "yes" and confirmation else "maybe"
-            plan = Command(
-                action,
-                f"{self.ask_goal}\nUser's answer to your question: {prompt.strip()}\nQuestion: {tool_question.text}",
-            )
-        self.ask_goal = ""
+            action = "agent" if exact or choice and confirmation else "maybe"
+            plan = Command(action, continuity.resume(self.ask_goal, prompt.strip()))
+        asked = continuity.rounds(plan.target) if plan else 0
+        carried = ""  # What a resumed screen task asked and did, as context only
+        if asked:
+            answer = plan.target.rsplit(continuity.ANSWER, 1)[1].strip()
+            carried = continuity.told(self.ask_context, self.latest_question(), answer)
+        self.ask_goal = self.ask_context = ""
         last_reply = next(
             (
                 m.content
@@ -2843,7 +2914,12 @@ class MainWindow(QWidget):
             ),
             None,
         )
-        self.turn_can_ask = not asking.answered(last_reply)
+        # A screen task may ask again after an answer, up to a limit; a chat model may not.
+        self.turn_can_ask = (
+            asked < continuity.MAX_QUESTIONS if asked else not asking.answered(last_reply)
+        )
+        if self.guessed:
+            self.turn_can_ask = True
         local, plan, private_recall = self.memory_answer(
             prompt, local_text, plan, lesson, project_request or home_query
         )
@@ -2863,6 +2939,7 @@ class MainWindow(QWidget):
                 if screen
                 else "doc_default_image"
             )
+        self.turn_asked = prompt  # The user's words, before any file text is added
         if attached:
             prompt += attached
         if plan is not None and plan.action == "maybe":
@@ -2965,6 +3042,7 @@ class MainWindow(QWidget):
                 else None
             ),
         )
+        self.worker.screen_context = carried
         self.start_worker(prompt, quick_prompt, local)
         return True
 
@@ -3183,6 +3261,7 @@ class MainWindow(QWidget):
             self.worker.cursor_event.connect(self.ai_cursor.handle)
         self.worker.question = prompt
         if local is None:
+            self.worker.chart = partial(auto_chart.build, self.turn_asked)
             self.worker.character = self.character_for(prompt)
         self.worker.delta.connect(self.show_delta)
         self.worker.research_step.connect(self.show_research_step)
@@ -3517,10 +3596,21 @@ class MainWindow(QWidget):
         if hint := drawing_hint(prompt):  # For the model only; the chat keeps what the user typed
             context[-1] = replace(context[-1], content=context[-1].content + hint)
         if profile.local and self.store.preference("memory_on", "1") == "1":
+            if continuity.refers_back(prompt, not saved_turns):
+                if note := self.earlier_chat_note():
+                    context[-1] = replace(context[-1], content=context[-1].content + note)
             known = [item.text for item in self.store.memory_items()]
             if hint := remembered.near_question(known, prompt):
                 context[-1] = replace(context[-1], content=context[-1].content + hint)
         return profile, api, context, research
+
+    def earlier_chat_note(self) -> str:
+        """The end of the chat before this one, for a model on this PC."""
+        for chat in self.store.conversations():
+            if chat.id != self.conversation:
+                if note := continuity.earlier_note(self.store.messages(chat.id, limit=12)):
+                    return note
+        return ""
 
     def show_research_step(self, step):
         if self.closing:
@@ -3693,6 +3783,7 @@ class MainWindow(QWidget):
                 self.show_question(self.active_message, question)
                 if self.worker.desktop and self.worker.desktop[0].action == "agent":
                     self.ask_goal = self.worker.desktop[0].target
+                    self.ask_context = self.worker.screen_context
                 if self.worker.code:
                     self.code_goal = self.worker.code[1]
             append_sources(
@@ -3971,4 +4062,9 @@ class MainWindow(QWidget):
         shared().close()  # Fairy's own model engine leaves with it
         desktop_host.shutdown()
         self.island.close()
+        if self.tray is not None:
+            self.tray.hide()
         event.accept()
+        app = QApplication.instance()
+        if not app.quitOnLastWindowClosed():  # The app stays while hidden, so end it here
+            app.exit(0)

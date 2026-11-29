@@ -58,13 +58,13 @@ type ใช้ bar, line, area, pie, donut ส่วน pie ให้เขี�
 ```"""
 
 DRAWING_WORDS = re.compile(
-    r"กราฟ|แผนภูมิ|แผนผัง|ผังงาน|ไดอะแกรม|สัดส่วน|แนวโน้ม|เปรียบเทียบ|ขั้นตอน|เปอร์เซ็นต์"
+    r"กราฟ|กาฟ|กร๊าฟ|แผนภูมิ|แผนผัง|ผังงาน|ไดอะแกรม|สัดส่วน|แนวโน้ม|เปรียบเทียบ|ขั้นตอน|เปอร์เซ็นต์"
     r"|chart|graph|diagram|flow ?chart|plot|visuali[sz]|trend|compar",
     re.I,
 )
 
 
-CHART_WORDS = re.compile(r"กราฟ|แผนภูมิ|\bcharts?\b|\bgraphs?\b|\bplot\b", re.I)
+CHART_WORDS = re.compile(r"กราฟ|กาฟ|กร๊าฟ|แผนภูมิ|\bcharts?\b|\bgraphs?\b|\bplot\b", re.I)
 FLOW_WORDS = re.compile(r"แผนผัง|ผังงาน|ไดอะแกรม|flow ?chart|diagram", re.I)
 CHART_HINT = "\n\n(ตอบด้วยบล็อก ```chart ตามรูปแบบในคำสั่ง ไม่ต้องทำเป็นตารางข้อความ แล้วสรุปสั้น ๆ)"
 FLOW_HINT = "\n\n(ตอบด้วยบล็อก ```flow ตามรูปแบบในคำสั่ง บรรทัดละหนึ่งเส้นทางโดยใช้ -> แล้วสรุปสั้น ๆ)"

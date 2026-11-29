@@ -1,5 +1,57 @@
 # Project state
 
+Final run 2026-11-29: `tools/run_tests.py` passed 104/104 modules (including the other session's uncommitted wake work).
+The day's entries below marked “Not committed” were committed together after it.
+
+## Asking about typing slips (2026-11-29, Claude Code)
+
+`guess.py`: only a short message one slip from เปิด/ปิด plus one slip from a known app or website, with a single
+closest reading, is asked back; nothing runs before “ใช่”, which also saves a taught alias. Controlled: `test_guess`;
+the smart-home follow-up test was updated for the audit change (the question is context, not the goal). Not tried live
+or with speech.
+
+## “ปิด” opened things (2026-11-29, Claude Code)
+
+Reported by the user. Reproduced: `command("ปิด Chrome")` gave `launch`, “ปิด YouTube” gave `website`: the slip
+correction in `tolerant.head_fixes` turned ปิด into เปิด (one letter apart). Fixed there, so a close request now goes to
+screen control (needs desktop control on) and a mistyped close opens nothing. Controlled: `test_close_is_not_open`.
+Not tried live. Speech recognition itself hearing ปิด as เปิด is a separate, unverified possibility.
+
+## Second audit fixes (2026-11-29, Claude Code)
+
+Fixed: `Select.showPopup` raised in the local model window (seen in the user's `errors.log`); screen text reached a
+resumed task's goal (now `ChatWorker.screen_context`); the earlier-chat note carried Fairy's replies (now the user's
+typed words only); a second launch now shows the running window (`single.py`, per-user local socket, checked with two offscreen processes); camera signals are blocked after shutdown; the camera picture test waits 40 s. Decided by the user 2026-11-29: `image_auto` stays on (pictures go to online models without asking).
+Open: `window.py` and `island.py` stay
+large until those parts are next changed. Today's features still need live acceptance by the user.
+
+## Carrying on through questions and earlier chats (2026-11-29, Claude Code)
+
+Before: after one answered question a screen task could not ask again, “no” to a confirmation dropped the whole task,
+the resumed task lost what had been done, and a new chat knew nothing of the last one. Now (`continuity.py`): up to six
+questions per task, “no” goes on unless it means stop, the goal keeps questions, answers and done steps, the step limit
+asks whether to continue, and referring back (“ครั้งก่อน”, “ที่คุยกัน”) adds the previous chat's end for local models
+only. The agent is instructed to confirm a choice; whether a small model does so is not verified. Controlled:
+`test_continuity` (11). Not tried with real screen control or a live model. Not committed.
+
+## Screen control speed (2026-11-29, Claude Code)
+
+From `windows-control.log` a control step took about 3.5 s: screen read about 2 s, model 0.8 s, click 0.65 s. The click
+contains a fixed 0.5 s sleep in Windows-MCP 0.8.9 (also after key combinations and each wheel notch); the shim now sets
+0.2 s. A read-only measurement of the screen read on this PC (5 windows) took 0.34–0.67 s, so the 2 s seen in real runs
+depends on the window in front and is not fixed; the log now records each call's duration. Controlled: `test_control_speed`
+checks the patched installed package. Not tried with real clicks. Needs a Fairy restart. Not committed.
+
+## Cross hides the chat; charts without the model's help (2026-11-29, Claude Code)
+
+1. The title bar cross now hides the main window; the Island and a tray icon stay, “Quit” is in the tray menu, Alt+F4
+   still quits. Controlled: `test_close_to_island` (4); an offscreen real event loop stayed alive while hidden and ended
+   on the tray's quit. Not tried by hand on the user's screen.
+2. When a chart is asked for and the reply has none, `auto_chart.py` draws one from pairs in the question, else a table
+   or list in the reply (titled unchecked). Also fixed: web answers removed `[10,20]` inside chart and code blocks as
+   citation marks. Controlled: `test_auto_chart`. Not tried with a live model (the user's Fairy was running).
+Not committed.
+
 ## Audit fixes (2026-11-29, Claude Code)
 
 Fixed: the speed check read SQLite from a worker thread and always failed; coding mode ran writing or outside-project

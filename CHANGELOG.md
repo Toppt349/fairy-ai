@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-11-29 — Fairy asks about a mistyped command
+
+- A near-miss such as “เปิดดครม” or “ปิตโครม” is asked back (“หมายถึง … ใช่ไหม”). Yes does it and remembers the
+  words (listed on the memory page); no does nothing.
+- Chart and slide requests with a missing letter are understood.
+
+## 2026-11-29 — Asking to close something no longer opens it
+
+- Spelling help read “ปิด …” (close) as a mistyped “เปิด …” (open) and opened the app, website or camera instead.
+
+## 2026-11-29 — Second audit fixes
+
+- The drop-down lists in the local model window open without an error.
+- A resumed screen task keeps questions and steps (which can quote the screen) as context, not as its goal.
+- The earlier-chat note holds only what the user typed, without Fairy's replies or attached file text.
+- Starting Fairy again while it runs brings its chat back instead of only saying it is open.
+
+## 2026-11-29 — Screen tasks carry on through yes/no questions; earlier chats can be referred to
+
+- A screen task may ask several times (up to six); “no” looks for another choice, “cancel” or “stop” ends it.
+- At the step limit Fairy asks whether to go on. It is told to confirm a choice such as a song first.
+- “What did we talk about last time?” brings the end of the previous chat to a model on this PC.
+
+## 2026-11-29 — Screen control waits less after each click and key
+
+- Windows-MCP's fixed pause after a click, key combination or scroll notch is 0.2 s instead of 0.5 s.
+- The control log records how long each screen read and input took.
+
+## 2026-11-29 — Charts appear even when the model answers in words
+
+- When a chart is asked for and the answer has none, Fairy draws it from the numbers in the question, or from a
+  table or list in the answer (marked unchecked). Numbers that are not clearly data make no chart.
+
+## 2026-11-29 — The cross hides the chat and keeps Fairy running
+
+- The big window's cross now hides it; Fairy Island and a tray icon stay. Quit from the tray icon's menu.
+
 ## 2026-11-29 — Fixes from a full audit
 
 - “Why is it slow?” works in the app again; it failed on every press.

@@ -33,7 +33,7 @@ from .deck_sources import Evidence, Reference, gather
 REQUEST = re.compile(
     r"(?:ทำ|สร้าง|ช่วยทำ|เตรียม|ออกแบบ|อยากได้|ขอ|จัดทำ|เขียน|make|create|build|prepare|design|generate|write)"
     r"[^\n]{0,60}?"
-    r"(?:สไลด์|พรีเซนต์|พรีเซนเทชัน|พรีเซนเตชั่น|พาวเวอร์พอยต์|พาวเวอร์ พอยต์|powerpoint|power point|pptx|\bppt\b|presentation|slide ?deck|slides?\b)",
+    r"(?:สไลด์|สไลด(?!์)|สไลท์|สไล(?=\s|\d|เรื่อง|หัวข้อ|$)|พรีเซนต์|พรีเซนเทชัน|พรีเซนเตชั่น|พาวเวอร์พอยต์|พาวเวอร์ พอยต์|powerpoint|power point|pptx|\bppt\b|presentation|slide ?deck|slides?\b)",
     re.I,
 )
 LEAD_WORDS = re.compile(r"^(?:นำเสนอ|ให้|เป็น|ของ|หน่อย|แบบ|ที่)\s*", re.I)

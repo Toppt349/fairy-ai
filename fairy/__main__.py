@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QStandardPaths
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import errorlog
+from . import errorlog, single
 from .core import Failure, FairyError
 from .credentials import Credentials
 from .storage import Storage
@@ -16,6 +16,7 @@ def main() -> int:
     app = QApplication(sys.argv)
     app.setApplicationName("Fairy AI")
     app.setStyle("Fusion")
+    app.setQuitOnLastWindowClosed(False)  # The cross only hides the chat; MainWindow ends the app
     t = Strings()
     data = Path(
         QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
@@ -25,6 +26,8 @@ def main() -> int:
         lock = QLockFile(str(data / "application.lock"))
         lock.setStaleLockTime(0)
         if not lock.tryLock(0):
+            if single.ask_to_show(single.server_name(data)):
+                return 0
             QMessageBox.information(None, "Fairy AI", t("already_running"))
             return 1
         errorlog.install(data)
@@ -34,7 +37,11 @@ def main() -> int:
                 store.backup()
                 window = MainWindow(store, Credentials())
                 window.show()
-                return app.exec()
+                server = single.listen(single.server_name(data), window.island.open_chat)
+                try:
+                    return app.exec()
+                finally:
+                    server.close()
             finally:
                 store.close()
         finally:

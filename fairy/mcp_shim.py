@@ -4,6 +4,7 @@ This script runs inside Windows-MCP's own Python environment (it imports nothing
 and patches the running copy only. Nothing in the installed package is modified.
 - The "AI is controlling this computer" banner is drawn smaller (FAIRY_MCP_NOTICE_SCALE, 0.3-1.0)
   and names Fairy's short stop key (FAIRY_MCP_STOP_KEYS, for example "Ctrl + Alt + X").
+- The fixed pause after a click, key combination or wheel notch is shortened from 0.5 s to 0.2 s.
 - The user's mouse is no longer frozen while the AI works. Windows-MCP normally swallows the
   physical mouse during a control period; the hook now passes it through. Set
   FAIRY_MCP_BLOCK_MOUSE=1 to freeze it again.
@@ -115,6 +116,25 @@ def patch_notice_text(stop_keys):
     art._NOTICE_HINT = f"or press {stop_keys} to stop"
 
 
+# Windows-MCP sleeps 0.5 s after every click, key combination and wheel notch. Fairy reads the screen
+# again until it has changed, so that pause is mostly idle time; a short one stays for the app to react.
+INPUT_WAIT = 0.2
+INPUT_FUNCTIONS = ("Click", "RightClick", "MiddleClick", "SendKeys", "WheelDown", "WheelUp")
+
+
+def patch_quick_input(wait=INPUT_WAIT):
+    from windows_mcp.uia import core
+
+    for name in INPUT_FUNCTIONS:
+        function = getattr(core, name)
+        defaults = list(function.__defaults__)
+        code = function.__code__
+        names = code.co_varnames[code.co_argcount - len(defaults) : code.co_argcount]
+        at = names.index("waitTime")
+        defaults[at] = min(defaults[at], wait)  # Callers that name their own wait keep it
+        function.__defaults__ = tuple(defaults)
+
+
 def patch(scale):
     from windows_mcp.desktop import control_overlay, control_overlay_art
 
@@ -130,7 +150,7 @@ def patch(scale):
 
 def main():
     # Each patch stands alone: a changed Windows-MCP must still start, just less customised.
-    steps = [lambda: patch(scale_from_environment())]
+    steps = [lambda: patch(scale_from_environment()), patch_quick_input]
     if os.environ.get("FAIRY_MCP_BLOCK_MOUSE") != "1":
         steps.append(patch_mouse_free)
     if os.environ.get("FAIRY_MCP_IGNORE_MOUSE_MOVE") == "1":

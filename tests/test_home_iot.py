@@ -152,11 +152,12 @@ class HomeAndFollowUps(unittest.TestCase):
         self.chat_model()
         self.store.set_preference("desktop_control", "1")
         window = self.window()
-        goals = []
+        goals, contexts = [], []
         question = asking.compose("ให้เปิด Chrome ใช่ไหม?", ["ใช่", "ไม่"])
 
         async def action(agent):
             goals.append(agent.goal)
+            contexts.append(agent.background)
             if "User's answer" not in agent.goal:
                 raise DesktopError("desktop_agent_ask", question)
             return "desktop_agent_done", "done"
@@ -168,10 +169,10 @@ class HomeAndFollowUps(unittest.TestCase):
             window.voice.pending = True
             self.assertTrue(window.send())
             desktop.until(lambda: window.worker is None)
-            self.assertIn("Question: ให้เปิด Chrome ใช่ไหม?", goals[-1])
+            self.assertIn("ให้เปิด Chrome ใช่ไหม?", contexts[-1])  # Context, not the goal
             self.assertTrue(window.send(quick_prompt="คุมจอ: เปิดเบราว์เซอร์"))
             desktop.until(lambda: window.worker is None)
-            self.assertTrue(window.send(quick_prompt="ไม่"))
+            self.assertTrue(window.send(quick_prompt="ยกเลิก"))  # "ไม่" now looks for another
             desktop.until(lambda: window.worker is None)
             self.assertEqual(len(goals), 3)
             self.assertTrue(window.send(quick_prompt="คุมจอ: เปิดเบราว์เซอร์"))

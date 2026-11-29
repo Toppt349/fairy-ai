@@ -193,7 +193,7 @@ class KeepsTryingTests(PersistenceCase):
         pages = [SNAPSHOT.replace("coffee", f"q{number}") for number in range(10)]
         with self.assertRaises(DesktopError) as caught:
             drive(FakeModel(*['{"do":"scroll","dir":"down"}'] * 10), Scripted(snapshots=pages))
-        self.assertEqual(caught.exception.reason, "desktop_agent_limit")
+        self.assertEqual(caught.exception.reason, "desktop_agent_ask")  # Whether to go on
         self.assertIn("ขั้นตอนที่ Fairy ทำจริง", caught.exception.value)
 
 

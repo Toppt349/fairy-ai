@@ -102,6 +102,9 @@ def head_fixes(text: str, verbs) -> list[str]:
         if text.startswith(verb):
             continue
         want = skeleton(verb)
+        # "ปิด" (close) is one letter from "เปิด" (open), and so are its slips: never turn it around.
+        if want == skeleton("เปิด") and skeleton(text).startswith(skeleton("ปิด")):
+            continue
         heads = [(length, skeleton(text[:length])) for length in range(2, len(verb) + 4)]
         heads = [(length, seen) for length, seen in heads if length <= len(text)]
         # The same word with tone marks or vowels missing, wrong or misplaced comes first; only

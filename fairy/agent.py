@@ -163,6 +163,9 @@ Rules:
 - Keep going until the goal is really reached. When a step fails or nothing changes, try another way: a keyboard shortcut, a different element, scroll, a search URL with open_url, another app. Reply stuck only after several different ways failed, or when only the user can go on (a login, a captcha, a password, a payment).
 - Never delete, buy, pay, send messages, change settings or enter passwords. Reply stuck instead.
 - Use ask only when you truly cannot tell what the user means and a wrong guess would matter. Never ask about something you can see on screen or just try. Do not ask if the earlier chat already answers it.
+- When several results could be the one the user means (a song, a video, a file), show the likeliest and confirm
+  before opening it: {"do":"ask","question":"เอาเพลง <ชื่อ> ใช่ไหมคะ","options":["ใช่","ไม่"]}. After "ใช่" do it;
+  after "ไม่" offer a different one. Never ask the same question twice.
 - Write "say" in the same language as the user's request.
 
 Example
@@ -888,6 +891,11 @@ class Agent:
                     pending_page = page_state(front, elements)
                     if kind == "open_url":
                         grace = max(SETTLE, 1.5)
+            if self.can_ask:
+                question = f"ทำครบ {MAX_STEPS} ขั้นแล้วยังไม่ถึงเป้าหมาย ให้ทำต่อไหมคะ"
+                raise DesktopError(
+                    "desktop_agent_ask", asking.compose(question, ["ใช่", "ไม่"], self.report())
+                )
             raise DesktopError("desktop_agent_limit", self.report())
 
     async def look_at_screen(self, mcp, count):
