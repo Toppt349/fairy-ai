@@ -1,5 +1,54 @@
 # Changelog
 
+## 2026-11-29 — A taken furnace
+
+- When a furnace has somebody's things in it, the bot leaves it and makes another.
+
+## 2026-11-29 — Any recipe, and the furnace
+
+- Order many items by name, with a count. The bot follows the game's recipes, mines ore and smelts it.
+
+## 2026-11-29 — The Minecraft bot looks after itself
+
+- It eats when hungry, wears better armour it holds, and leaves its work when a monster comes close.
+
+## 2026-11-29 — Climbing to you
+
+- When you are higher up, the Minecraft bot fetches dirt and builds its way to you.
+
+## 2026-11-29 — Small blocks in the way
+
+- The Minecraft bot no longer takes bamboo for a whole block, and may break fences and half slabs away from home.
+
+## 2026-11-29 — The Minecraft bot gets through
+
+- With a home set, the bot digs natural ground and bridges with dirt or stone to reach places, never near home.
+- Wood that falls far below is picked up, and logs near the ground are chosen first.
+
+## 2026-11-29 — The Minecraft bot works towards a goal
+
+- "ทำพลั่วหิน", "ทำพลั่วไม้", "ทำโต๊ะคราฟต์": the bot plans from what it holds. "ตรงนี้บ้าน" marks where it must not dig or
+  place anything. It stops working when its health is low.
+
+## 2026-11-29 — Minecraft page
+
+- A new page switches the Minecraft plugin on, joins the local server, takes orders in its own chat and has a stop
+  button. Off by default.
+
+## 2026-11-29 — Minecraft plugin process
+
+- `python -m fairy.minecraft --owner <name>`: the bot follows, comes, collects logs, reports its state and stops, from
+  chat in the game. It replaces the trial script below.
+
+## 2026-11-29 — Minecraft bot trial (not part of the app)
+
+- `plugins/minecraft/spike.js` joins a local server and takes "ตามมา" and "หยุด" from its owner. Following and
+  stopping passed one run in game.
+
+## 2026-11-29 — A second set of coding cases
+
+- `python -m fairy.evals --holdout` runs 14 new cases and saves them apart from the standard results.
+
 ## 2026-11-28 — Remembering names and likes
 
 - "ช่วยจำชื่อฉันด้วย ฉันชื่อ…" saves the name.

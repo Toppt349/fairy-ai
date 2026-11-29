@@ -8,7 +8,7 @@
 4. **Smart home.** The first milestone reads a configured Home Assistant temperature sensor or light. Next, connect a real Home Assistant instance, verify both readings and the unavailable case, then design explicit permission and actual state verification for one reversible light command.
 5. **Language understanding on small local models.** Reuse user-taught shortcuts in chat, Island and voice and provide matching definitions to local models. Next, run a held-out set of Thai and Thai–English requests, including noisy real microphone transcriptions and quoted commands. Compare routing, glossary recall and latency on two local models before selecting data for any weight tuning.
 
-Later, for a stronger computer: a visible planner, doer and checker team with a model per role. (Per-role models and the web pipeline come after that gate.) The coding controller is built (no screen yet); next, measure it on 10-20 new cases and build the screen only if it clearly beats the single agent. Design: [docs/superpowers/specs/2026-11-28-fairy-team-design.md](docs/superpowers/specs/2026-11-28-fairy-team-design.md).
+Later, for a stronger computer: a visible planner, doer and checker team with a model per role. (Per-role models and the web pipeline come after that gate.) The coding controller is built (no screen yet); measured on 14 new cases it passed 33/42 against 26/42 for one agent at about 2.5 times the time; the user decides whether that is enough for a screen. Design: [docs/superpowers/specs/2026-11-28-fairy-team-design.md](docs/superpowers/specs/2026-11-28-fairy-team-design.md).
 
 For continuous confirmations, try “ให้เปิด Chrome ใช่ไหม” with spoken “ใช่” and “ไม่”, then repeat after switching conversations. Verify that the current chat provides context and that a pending action never follows the user to another chat.
 
@@ -30,7 +30,7 @@ Next, measure adaptive desktop timing with a reversible task in a real Windows a
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |
 | 6 | Optional Thai voice, notification and overlay accessibility improvements | Local wake, dictation, readback and voice controls implemented. Native-speaker wake/false-alarm trials, broader technical vocabulary and room echo tests remain open. |
 | 7 | Capability-aware routing, memory pressure management and model benchmarks | Planned |
-| 8 | Plugins, MCP, shared workflows, installer, updates and backup/migration | Editable Windows checkout launcher implemented. Fresh-machine WinGet, packaged installer, updates and data migration remain open. |
+| 8 | Plugins (a Minecraft bot trial is in `plugins/minecraft`), MCP, shared workflows, installer, updates and backup/migration | Editable Windows checkout launcher implemented. Fresh-machine WinGet, packaged installer, updates and data migration remain open. |
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 

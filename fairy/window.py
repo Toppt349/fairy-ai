@@ -120,6 +120,7 @@ from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
 from .memory_page import MemoryPage
+from .minecraft_page import MinecraftPage
 from .model_browser import ModelBrowser
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
 from .providers import EFFORTS, ChatProvider
@@ -174,7 +175,7 @@ READING_WIDTH = (
 
 
 # The sidebar route of each page of the stack, by its index.
-PAGES = ("home", "chat", "usage", "memory", "code", "bench", "vision", "teach")
+PAGES = ("home", "chat", "usage", "memory", "code", "bench", "vision", "teach", "minecraft")
 
 
 class MainWindow(QWidget):
@@ -437,8 +438,7 @@ class MainWindow(QWidget):
             for route in routes:
                 item = NavButton(
                     nav_order.ICONS[route],
-                    selectable=route
-                    in ("home", "chat", "usage", "memory", "code", "bench", "vision", "teach"),
+                    selectable=route in PAGES,
                 )
                 item.clicked.connect(lambda checked=False, target=route: self.navigate(target))
                 item.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
@@ -514,6 +514,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.vision_page)
         self.teach_page = TeachPage(self)
         self.stack.addWidget(self.teach_page)
+        self.minecraft_page = MinecraftPage(self)
+        self.stack.addWidget(self.minecraft_page)
         self.composer = self.composer_card()
         # The message box sits in a row whose side margins match the reading column above it.
         self.composer_row = QWidget()
@@ -713,6 +715,7 @@ class MainWindow(QWidget):
         self.nav["bench"].setChecked(index == 5)
         self.nav["vision"].setChecked(index == 6)
         self.nav["teach"].setChecked(index == 7)
+        self.nav["minecraft"].setChecked(index == 8)
         # What belongs to talking with Fairy is shown only on the pages where one talks with Fairy.
         talking = index in (0, 1)
         for part in (self.hint, self.history, self.search, self.conversations):
@@ -726,7 +729,15 @@ class MainWindow(QWidget):
         self.nav_layout.invalidate()
         self.arrange_nav()  # The open page's entry shows even inside a folded group
         self.nav_drop.follow(self.nav[PAGES[index]])
-        talks = index not in (2, 3, 4, 5, 6, 7)  # A statistics page has no use for the message box
+        talks = index not in (
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+        )  # A statistics page has no use for the message box
         self.composer.setVisible(talks)
         self.composer_row.setVisible(talks)
         if hasattr(self, "reading_room"):
@@ -853,7 +864,8 @@ class MainWindow(QWidget):
             return
         self.text_scale = factor
         self.setStyleSheet(scaled(stylesheet(self.colors), factor))
-        for page in (self.code_page, self.bench_page, self.vision_page, self.teach_page):
+        pages = (self.code_page, self.bench_page, self.vision_page, self.teach_page)
+        for page in (*pages, self.minecraft_page):
             page.restyle()
 
     def showEvent(self, event):
@@ -1102,6 +1114,10 @@ class MainWindow(QWidget):
             self.teach_page.refresh()
             self.switch_page(7)
             self.heading.setText(self.t("nav_teach"))
+        elif route == "minecraft":
+            self.minecraft_page.refresh()
+            self.switch_page(8)
+            self.heading.setText("Minecraft")
         elif route == "bench":
             self.bench_page.refresh()
             self.switch_page(5)
@@ -2033,6 +2049,7 @@ class MainWindow(QWidget):
             ("bench", "nav_bench"),
             ("vision", "nav_vision"),
             ("teach", "nav_teach"),
+            ("minecraft", "nav_minecraft"),
             ("activity", "nav_activity"),
             ("toolcheck", "nav_toolcheck"),
         ):
@@ -2060,12 +2077,14 @@ class MainWindow(QWidget):
         self.nav["bench"].setChecked(self.stack.currentIndex() == 5)
         self.nav["vision"].setChecked(self.stack.currentIndex() == 6)
         self.nav["teach"].setChecked(self.stack.currentIndex() == 7)
+        self.nav["minecraft"].setChecked(self.stack.currentIndex() == 8)
         self.usage_page.retranslate()
         self.memory_page.retranslate()
         self.code_page.restyle()
         self.bench_page.restyle()
         self.vision_page.restyle()
         self.teach_page.restyle()
+        self.minecraft_page.restyle()
         self.code_page.retranslate()
         self.bench_page.retranslate()
         self.vision_page.retranslate()
@@ -2085,6 +2104,9 @@ class MainWindow(QWidget):
         elif self.stack.currentIndex() == 7:
             self.teach_page.refresh()
             self.heading.setText(self.t("nav_teach"))
+        elif self.stack.currentIndex() == 8:
+            self.minecraft_page.refresh()
+            self.heading.setText("Minecraft")
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()
@@ -3649,6 +3671,7 @@ class MainWindow(QWidget):
             worker.wait(1500)
         self.camera.shutdown()  # The camera is given back before anything else
         self.hand_hud.close_hud()
+        self.minecraft_page.shutdown()  # The bot leaves the game with Fairy
         if self.deck_worker is not None:
             self.deck_worker.cancel()
             self.deck_worker.wait(2000)

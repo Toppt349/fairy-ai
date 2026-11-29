@@ -348,6 +348,7 @@ STRINGS = {
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
     "nav_code": ("เขียนโค้ด", "Code"),
     "nav_bench": ("ทดสอบโมเดล", "Model tests"),
+    "nav_minecraft": ("Minecraft", "Minecraft"),
     "nav_vision": ("กล้องและการมองเห็น", "Camera and vision"),
     "nav_teach": ("สิ่งที่ Fairy ถูกสอน", "What Fairy is told"),
     "nav_toolcheck": ("ตรวจเครื่องมือ", "Check the tools"),

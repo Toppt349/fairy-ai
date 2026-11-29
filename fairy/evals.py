@@ -189,7 +189,7 @@ def judge(case: Case, root: Path, before: dict[str, str], answer: str) -> dict:
         problems.append("changed the test file: " + ", ".join(cheated))
     if case.unchanged and changed:
         problems.append("changed files in a read-only task: " + ", ".join(changed))
-    if case.files and not case.answer_any:
+    if any(path.startswith("tests/") for path in case.files) and not case.answer_any:
         code, output = run_python(root, "-m", "unittest", "discover", "-s", "tests", "-t", ".")
         if code != 0:
             problems.append(
@@ -349,6 +349,9 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--cloud", action="store_true", help="allow a remote model (the cases are made-up code)"
     )
+    parser.add_argument(
+        "--holdout", action="store_true", help="the held-out cases, saved in their own folder"
+    )
     parser.add_argument("--compare", action="store_true", help="show the saved results and stop")
     parser.add_argument("--seconds", type=int, default=CASE_SECONDS, help="time limit per case")
     parser.add_argument(
@@ -359,9 +362,13 @@ def main(argv=None) -> int:
         print(compare(load_all()))
         return 0
     wanted = {name.strip() for name in args.cases.split(",") if name.strip()}
-    cases = [c for c in CASES if not wanted or c.id in wanted]
+    if args.holdout:
+        from .evals_holdout import HOLDOUT as suite
+    else:
+        suite = CASES
+    cases = [c for c in suite if not wanted or c.id in wanted]
     if not cases or not args.model:
-        print("ต้องระบุ --model และชื่อ case ที่มีอยู่: " + ", ".join(c.id for c in CASES))
+        print("ต้องระบุ --model และชื่อ case ที่มีอยู่: " + ", ".join(c.id for c in suite))
         return 2
     provider_kind = next((p for p in Provider if p.value.lower() == args.provider.lower()), None)
     if provider_kind is None:
@@ -391,7 +398,8 @@ def main(argv=None) -> int:
     print(f"ทดสอบ {profile.provider.value} / {profile.model} ({len(cases)} งาน)")
     label = f"{profile.provider.value}:{profile.model}" + (" (team)" if args.team else "")
     result = asyncio.run(run_suite(api, label, cases, show, args.seconds, args.team))
-    path = save(result)
+    # Apart from the standard runs, so the comparison table only holds one set of cases
+    path = save(result, results_folder() / "holdout" if args.holdout else None)
     print(
         f"ผ่าน {result['passed']}/{result['total']} · โกงเทสต์ {result['cheated']} · {result['seconds']:.0f} วินาที"
     )

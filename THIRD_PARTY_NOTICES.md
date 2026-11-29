@@ -12,6 +12,7 @@ The project installs Python packages from upstream wheels. It does not vendor th
 | LM Studio, Ollama and llama.cpp | Run separately and communicate through documented HTTP interfaces. The app ships no model weights. [LM Studio endpoints](https://lmstudio.ai/docs/developer/openai-compat) · [Ollama streaming](https://docs.ollama.com/api/streaming) · [llama.cpp](https://github.com/ggml-org/llama.cpp) | Refer to each installed server and model's upstream terms. |
 | pywebview and LangGraph | Evaluated for the webview shell and a later agent runtime. Neither is installed as a project dependency. | [pywebview](https://github.com/r0x0r/pywebview) · [LangGraph MIT license](https://github.com/langchain-ai/langgraph/blob/main/LICENSE) |
 | Windows-MCP | Optional independent local stdio service. Version 0.8.9 tested with its own Python 3.14 environment. Fairy does not bundle its runtime. | [Windows-MCP MIT license](https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md) |
+| Mineflayer 4.39.0 and mineflayer-pathfinder 2.4.5 | Used by the optional Minecraft trial in `plugins/minecraft`, installed from npm and locked in `package-lock.json`, not vendored. Their 92-package tree reports MIT, ISC, BSD, 0BSD, Apache-2.0 and CC0-1.0 licences. | [Mineflayer MIT](https://github.com/PrismarineJS/mineflayer/blob/master/LICENSE) · [pathfinder MIT](https://github.com/PrismarineJS/mineflayer-pathfinder) |
 
 ## Bundled font
 

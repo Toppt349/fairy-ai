@@ -126,6 +126,7 @@ class DesktopTests(unittest.TestCase):
                 "usage",
                 "bench",
                 "vision",
+                "minecraft",
                 "activity",
             },
         )

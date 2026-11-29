@@ -18,7 +18,7 @@ class OrderTests(unittest.TestCase):
     def test_the_default_puts_the_important_things_first(self):
         groups = dict(nav_order.arrange())
         self.assertEqual(groups["nav_main"], ["home", "chat", "code", "memory", "teach"])
-        self.assertEqual(groups["nav_tools"], ["desktop", "web", "vision", "voice"])
+        self.assertEqual(groups["nav_tools"], ["desktop", "web", "vision", "voice", "minecraft"])
         self.assertEqual(groups["nav_system"][0], "models")
         self.assertEqual(set(nav_order.flat(nav_order.arrange())), set(nav_order.ICONS))
 
@@ -28,7 +28,7 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(
             groups["nav_main"], ["memory", "code", "home", "chat", "teach"]
         )  # chat was not saved: after the known
-        self.assertEqual(groups["nav_tools"], ["voice", "web", "desktop", "vision"])
+        self.assertEqual(groups["nav_tools"], ["voice", "web", "desktop", "vision", "minecraft"])
         self.assertEqual(groups["nav_system"][0], "activity")
         self.assertNotIn("unknown", nav_order.flat(nav_order.arrange(nav_order.GROUPS, saved)))
         self.assertEqual(nav_order.parse(""), [])
@@ -92,7 +92,7 @@ class WindowTests(unittest.TestCase):
             for i in range(box.count())
             if box.itemAt(i).widget() in self.window.nav_sections.values()
         ]
-        self.assertEqual(headings, [0, 6, 11])
+        self.assertEqual(headings, [0, 6, 12])
 
     def test_an_entry_can_be_moved_and_the_order_is_remembered(self):
         self.window.move_nav("memory", -1)

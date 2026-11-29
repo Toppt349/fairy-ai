@@ -1,5 +1,150 @@
 # Project state
 
+## Fairy team measured on held-out cases (2026-11-29, Claude Code)
+
+- `fairy/evals_holdout.py`: 14 new made-up cases (`python -m fairy.evals --holdout [--team]`, saved under
+  `evals/holdout`, apart from the comparison table). Each fails untouched and passes with a reference solution
+  (`tests/test_evals_holdout.py`). The judge now runs a project's tests only when the case has some.
+- Live, gemma-4-e2b-it, 3 rounds, single and team alternating, no prompt or agent change during the run: single
+  9, 9, 8 of 14 (26/42, 1534 s); team 12, 10, 11 (33/42, 3826 s, about 2.5 times as long). Code changes 25/36 and
+  31/36; questions 1/6 and 2/6. Team scored higher on 4 cases (clamp, empty, rename, ask-adult), the same on 10,
+  lower on none. Rename gives 3 of the 7 (0/3 against 3/3). No cheating.
+- Of the team's 26 "passed" verdicts none failed the judge; 7 "unverified" ones passed it and 3 did not.
+- Both stop on an empty model reply (single 4 runs, team 2). In a rerun of `h-ask-report` the team's planner turned
+  a read-only question into "modify main.py".
+- Reading: the evidence leans to the team but is small (14 cases, one model). Whether this clears the gate is the
+  user's decision; no screen has been built.
+- Next acceptance task: the user decides the gate. Fixing the shared empty-reply stop comes before any screen; after
+  that change these cases are no longer held out.
+
+## Minecraft bot trial: steps 0-2 (2026-11-29, Claude Code)
+
+- Approved: a bot on Mineflayer and a local 26.1.2 server because there is one account. Design and step plan in
+  `docs/superpowers/` (2026-11-29-minecraft-plugin). Nothing in the Fairy app uses it yet.
+- Set up with the user's yes: Temurin JRE 25.0.5 (winget); official 26.1.2 server, SHA-1 verified, in
+  `%LOCALAPPDATA%\Fairy AI\minecraft-server` (`start-server.cmd`, `online-mode=false`, `server-ip=127.0.0.1`,
+  checked listening on 127.0.0.1:25565 only). The user accepted the EULA.
+- `plugins/minecraft`: `commands.js` (2 node tests pass) and the trial `spike.js --owner <name>`. npm audit reports
+  6 moderate advisories (old `uuid` under the Microsoft sign-in packages, which offline mode does not use).
+- Live with a stand-in owner bot: join, case-insensitive owner, a stranger's order ignored, "stop" while still,
+  removal when the script is killed. Following could not be judged there (dense jungle spawn).
+- **Passed in game with the user:** after "ตามมา" Fairy followed about 30 blocks over uneven ground and ended 2-3
+  blocks away; after "หยุด" it did not move for 14 s while the user walked to 9.3 blocks away. One run.
+- Step 2, one run each, with client, server, bot and gemma-4-e2b-it loaded and warm: command translation (5
+  messages, all correct, 4 wrapped in code fences) median 0.24 s to first token, 0.79 s total; chat 5.2 s, about 31
+  tokens/s. Under 83 s of continuous replies: 22 tokens/s, graphics card about 65%, graphics memory up to 3.2 of
+  4 GB. Free RAM 0.4-1.1 of 15.8 GB. No server lag warning. The user read 110-120 fps (one range; before and
+  during the load not given separately). Not compared with the game closed.
+- Not tried: Ctrl+C, the server closing under the bot, an owner out of sight.
+- The user accepted step 2. **Step 3 built:** `plugins/minecraft/server.js` and `tasks.js` (seven commands, 24 node
+  tests with fake bots) and `fairy/minecraft.py` (starts the plugin, known phrases then the local model, replies from
+  measurements; 15 tests). `spike.js` is removed. Try it with `python -m fairy.minecraft --owner <name>`.
+- In game with the user, one run: status, come (4.4 blocks short once, then arrived), collect 3 and 5 logs both done
+  by the inventory count, and one free sentence translated to "come". Found: translation took about 15 s because the
+  model was thinking; the user repeated an order, restarting a collect. Fixed (provider asks for no thinking: 0.8-1.3 s
+  on 7 sentences, 6 correct, a remark about the weather became "status") and an acknowledgement is said before
+  collecting. The fix is not yet seen in game.
+- Second in-game run with the fix: free sentences answered in 1-2 s; the acknowledgement showed; status during a
+  collect did not interrupt it; collect 10 ended 10/10; "come" replaced by a second "come" and arrived at 2.8; "หยุด"
+  29 s into a collect answered at once and ended it as cancelled (0 logs by then, so whether a dig in progress stops
+  was not seen; the fake-bot test covers it). Collecting is slow or empty where the logs are high up or hard to
+  reach, and repeating the order starts the count again. Stopping the Python process removed the bot.
+- Not yet seen in game with the new plugin: "ตามมา" (it passed with the trial script), the server closing, an owner
+  out of sight.
+- **Step 4 built:** a "Minecraft" page (`fairy/minecraft_page.py`, sidebar tools group): the plugin switch (off by
+  default), player name and port, join, leave, stop, and its own chat that also shows game chat as plain text. Switch
+  off, leave and closing Fairy take the bot out. An online model is never given game chat (known phrases only; no
+  consent screen). The page's chat is not saved. 10 controlled page tests with a fake plugin; offscreen pictures in
+  dark and light at 1366 and 900 wide were looked at. **Not tried by hand in the running app or with the real
+  server.**
+- Next acceptance task: in the running app, with the server open: join, order from the page and from game chat, stop
+  while a log is being dug, leave, join again, then close Fairy and see the bot leave. Then step 5 (design screen
+  mode) only after the real screen-control and emergency-stop tests pass.
+
+## Minecraft bot works towards a goal: autonomy phase 1 (2026-11-29, Claude Code)
+
+- Approved design: `docs/superpowers/specs/2026-11-29-minecraft-autonomy-design.md` (recipes decide; a model helps
+  only when stuck, which is phase 2 and not built).
+- Built: `plugins/minecraft/planner.js`; goals crafting table, wooden and stone pickaxe; "ตรงนี้บ้าน" (32-block radius
+  where nothing is dug or placed, saved by Fairy, one home for all worlds); stone only after a home is set; stops at
+  health 10 or less and walks to the owner if seen. Ruling: the recipes are written in the planner, not yet read from
+  the game data. 44 node tests, 31 Python tests for the plugin and page.
+- Found live and fixed: collecting wasted its time on unreachable logs (paths are now asked first, each try is
+  limited); several crafts in a row broke the library's inventory on 26.1.2 (one at a time, then pause).
+- Live: a probe chain made planks, sticks, a table, placed it and made a wooden pickaxe, confirmed by rejoining. The
+  new goal then ran planks, table, placing and wooden pickaxe, and stopped while mining stone because a zombie
+  attacked at night; the bot, with no way to defend itself, died. A second try had started with low health; that is
+  now refused. **A stone pickaxe has not been made in game yet.**
+- Full suite (68 files, run while step 4 was current): all passed except the two Minecraft files that were being
+  edited during the run; those pass now.
+- User's first app run: joined from the page, "ทำพลั่วหิน" went silent for 2 m 44 s at wood. Traced live: high logs were
+  dug and their drops fell out of the pickup range, and without digging 253 of 254 path questions found no way.
+- Fixed: logs that land close by first; drops searched well below; at the user's request, **with a home set the bot
+  may dig natural ground and place filler blocks to get through** (every command, outside the 32-block radius, never
+  straight down; without a home nothing changes). New `movements.js`. 50 node and 31 Python tests pass.
+- **Passed live after the fix** (probe client on the real server, home set far away, peaceful, day): 4 logs in 110 s
+  from the spot that had given 0; then "stone pickaxe" in 21 s (it already held 20 logs), confirmed by rejoining.
+  Not yet from an empty inventory, and not yet ordered by the user in the app.
+- Risk: anything built from natural blocks (dirt, stone walls) outside the radius can be dug through. The recipes
+  keep cobblestone and wood out of the filler.
+- **Passed in the app with the user:** after `/clear Fairy`, "ทำพลั่วหิน" went from an empty inventory to a stone
+  pickaxe in 35 s, reporting each step (home saved earlier, peaceful, day). Two tries 24 s before had failed at once
+  with "no reachable tree": the bot stood inside the home radius, where nothing may be dug. Fixed with a reason of
+  its own, `in_home`, that tells the owner to lead it away (controlled tests only). "ตามมา" arrived in 6 s.
+- Not yet seen in game: stop in the middle of a goal, following across a gap or wall, mobs.
+- Next acceptance task: from the app: "ตรงนี้บ้าน", then "ทำพลั่วหิน" away from home, stop in the middle and order
+  again; also "ตามมา" across a gap or wall.
+
+- **Getting stuck on small blocks (user report):** the path finder takes bamboo and pointed dripstone for whole
+  blocks (read from the block data; not reproduced in game). They are now never stood on and are broken where
+  digging is allowed. At the user's choice, **fences and half slabs may also be broken outside the home radius**
+  (not stairs, walls, gates or double slabs). 53 node tests pass; not tried in game.
+- **Building itself up:** with a home set the path finder already stacks filler blocks; a probe on the real server
+  dug 8 dirt and climbed from y 65 to 71 using 5. It carried none otherwise, so "ตามมา" and "มาหา" now fetch dirt
+  first when the owner is 2 or more blocks higher (at most every 30 s). The fetching has controlled tests only.
+- In game with the user (11:24-11:26): after rejoining, "มาหา" fetched 9 dirt and arrived in 47 s; a second "มาหา"
+  fetched 3 and ended 3.1 blocks away, reported as not there. "come" now counts 4 or less as arrived, like "follow". The app had not been restarted,
+  so the fetching was announced as digging stone.
+- Asked for next, not built: progress per log; AI help when stuck (phase 2); chests; furnace, iron and a survival
+  kit that keeps tools, food and torches made; caves and other ores (needs fighting or fleeing first); calling the
+  bot from out of sight.
+
+## Minecraft bot looks after itself (2026-11-29, Claude Code)
+
+- New order chosen by the user: survival, then crafting any recipe and furnaces, then the AI brain, then caves.
+- `plugins/minecraft/survival.js` with a one-second beat in the plugin: eats safe food when hungry or hurt (never
+  rotten or harmful food, golden apples or golden carrots), puts on better armour, and when a hostile creature is
+  within 8 blocks ends its work and retreats to the owner (or away). No fighting. Following and coming are not broken
+  off. While walking or digging it does not eat, except between blocks when starving.
+- 68 node and 34 Python tests pass. In game (2026-11-29, 11:34-11:36) the user reports seeing the bot eat and wear
+  armour; the server log shows the items and the hunger effect being given but records neither action. Fleeing from a
+  monster has not been tried.
+- Next acceptance task: after rejoining, `/give Fairy bread 5`, `/give Fairy iron_helmet`, `/effect give Fairy
+  hunger 30 200`, then see it eat and wear it; with difficulty normal, bring a zombie near during "เก็บไม้".
+
+## Minecraft: any recipe, and the furnace (2026-11-29, Claude Code)
+
+- `planner.js` now reads the game's recipes for 26.1; smelting (11 results) and what can be gathered (logs, stone,
+  dirt, sand, coal, copper and iron ore) are written lists. Anything with no way to get it is named and nothing is
+  started. `tasks.js` mines by source block with a strong enough pickaxe, places a furnace, smelts, leaves a furnace
+  with somebody's things alone, and takes back what an interrupted smelt of its own left. Fairy knows about 50 Thai
+  item names and counts ("ทำคบไฟ 8 อัน"); the model may name other item ids. "พลั่ว" stays the pickaxe; the shovel
+  is "เสียม". 75 node and 36 Python tests pass.
+- Live with test bots on the real server: **charcoal done** in 65 s (mined 8 cobblestone, made and placed a furnace,
+  smelted). Iron pickaxe: made a stone pickaxe, mined 3 raw iron, started smelting, then stopped for a monster;
+  night with normal difficulty then ended every further try. **No iron pickaxe has been made in game**, and the
+  take-back of furnace contents has controlled tests only.
+- Not covered: items needing sources the bot cannot fetch (diamonds, wool, wheat, leather); mobs while working.
+- User report (11:48): "ทำพลั่วเหล็ก" made the bot say it had a stone pickaxe. The app had been running since 10:44,
+  so the old Python knew three goals and the model picked the nearest one. The current parser reads the phrase as an
+  iron pickaxe (also without the "ล"). A restart is needed; not retried in game.
+- **From the app with the user (11:57-12:01, peaceful):** "ทำพลั่วเหล็ก" mined 3 iron ore (about 3 minutes), then
+  stopped at a furnace that already had things in it (probably left by the test bot's interrupted run). At 12:00:57
+  the bot received iron ingots, apparently with the user's help, and a second order made the **iron pickaxe** in 3 s.
+  So the whole chain has not yet run unaided. Fixed since: a furnace holding
+  others' things is remembered and skipped, and the bot makes its own (76 node tests; not yet seen in game).
+- Next acceptance task: by day (or peaceful), from the app after restarting: "ทำถ่านไม้", "ทำดาบหิน", "ทำพลั่วเหล็ก".
+
 ## Fairy team, step 1: planner, doer, checker for coding (2026-11-29, Claude Code)
 
 - `fairy/team.py` (no screen, not reachable from the app): the plan is shown for approval, the doer is `CodeAgent`

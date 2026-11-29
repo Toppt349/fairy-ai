@@ -1,0 +1,331 @@
+"""The Minecraft page: the plugin's switch, its own chat with the bot, and a stop button.
+
+The plugin runs on its own thread; the page only sends it words and shows what comes back.
+shortcut: the chat lives until Fairy closes; save it when the user asks for its history.
+"""
+
+import asyncio
+import re
+from threading import Lock
+
+from PySide6.QtCore import QThread, Signal
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QFrame,
+    QHBoxLayout,
+    QLineEdit,
+    QPlainTextEdit,
+    QSpinBox,
+    QVBoxLayout,
+    QWidget,
+)
+
+from .appearance import glass, glass_edge, rgba, scaled
+from .core import FairyError
+from .minecraft import Plugin, PluginError, Session
+from .providers import ChatProvider
+from .widgets import button, label
+
+SPEAKERS = {"you": "คุณ", "owner": "ในเกม", "fairy": "Fairy"}
+
+
+def explain(error: str) -> str:
+    if error.startswith("join_failed"):
+        return "เข้าเซิร์ฟเวอร์ไม่ได้ ตรวจว่าเปิดเซิร์ฟเวอร์อยู่และพอร์ตถูกต้อง"
+    if error == "not_installed":
+        return "ยังไม่ได้ติดตั้งปลั๊กอิน ต้องมี Node.js และรัน npm install ในโฟลเดอร์ plugins/minecraft"
+    return f"ปลั๊กอินหยุดทำงาน ({error})"
+
+
+class MinecraftWorker(QThread):
+    """One connection to the game, from joining until the bot has left."""
+
+    line = Signal(str, str)
+    state = Signal(str, str)
+    home = Signal(object)
+
+    def __init__(self, owner, port, provider, make_plugin, home=None, parent=None):
+        super().__init__(parent)
+        self.owner, self.port, self.provider = owner, port, provider
+        self.saved_home = home
+        self.make_plugin = make_plugin
+        self.guard = Lock()
+        self.loop = self.task = self.plugin = None
+        self.leaving = self.closing = False
+
+    def send(self, kind: str, text: str = "") -> None:
+        with self.guard:
+            if self.loop is not None and not self.closing:
+                self.loop.call_soon_threadsafe(
+                    self.plugin.events.put_nowait, (kind, {"message": text})
+                )
+
+    def leave(self) -> None:
+        with self.guard:
+            # Only once, and never while the plugin is already being closed
+            if not self.leaving and not self.closing and self.loop is not None:
+                self.loop.call_soon_threadsafe(self.task.cancel)
+            self.leaving = True
+
+    def run(self) -> None:
+        try:
+            asyncio.run(self.play())
+        except asyncio.CancelledError:
+            self.state.emit("off", "ออกจากเกมแล้ว")
+        except PluginError as error:
+            self.state.emit("off", explain(str(error)))
+        except Exception as error:  # noqa: BLE001 - the page must always learn that the bot is gone
+            self.state.emit("off", explain(type(error).__name__))
+
+    async def play(self) -> None:
+        plugin = self.make_plugin()
+        running = set()
+
+        def start(work):
+            task = asyncio.create_task(work)
+            running.add(task)
+            task.add_done_callback(running.discard)
+
+        try:
+            await plugin.start()
+            with self.guard:
+                if self.leaving:
+                    raise asyncio.CancelledError
+                self.plugin = plugin
+                self.loop, self.task = asyncio.get_running_loop(), asyncio.current_task()
+            place = {"home": self.saved_home} if self.saved_home else {}
+            await plugin.call("join", port=self.port, owner=self.owner, **place)
+            session = Session(plugin, self.provider, self.line.emit, self.home.emit)
+            self.state.emit("joined", "Fairy อยู่ในเกมแล้ว")
+            while True:
+                kind, data = await plugin.events.get()
+                if kind == "bot_end":
+                    self.state.emit("off", "การเชื่อมต่อกับเกมจบแล้ว (เซิร์ฟเวอร์อาจปิด)")
+                    return
+                text = str(data.get("message", ""))
+                if kind == "stop":
+                    start(session.stop())
+                elif kind == "progress":
+                    start(session.progress(data))
+                elif kind == "you":
+                    start(session.heard(text, False, "you"))
+                elif kind == "owner_chat":
+                    start(session.heard(text, bool(data.get("stopped"))))
+        finally:
+            with self.guard:
+                self.closing = True
+                self.loop = None
+            for task in running:
+                task.cancel()
+            await plugin.close()
+
+
+class MinecraftPage(QWidget):
+    def __init__(self, main):
+        super().__init__()
+        self.main = main
+        self.make_plugin = Plugin
+        self.worker: MinecraftWorker | None = None
+        self.state = "off"
+        self.setObjectName("benchPage")
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 8, 8)
+        column.setSpacing(10)
+
+        card = QFrame()
+        card.setObjectName("benchTop")
+        inside = QVBoxLayout(card)
+        inside.setContentsMargins(16, 14, 16, 14)
+        inside.setSpacing(10)
+        column.addWidget(card)
+        intro = label(
+            "Fairy เล่นเป็นตัวละครอีกตัวบนเซิร์ฟเวอร์ Minecraft ในเครื่องนี้ "
+            "ฟังคำสั่งจากคุณคนเดียว ขุดท่อนไม้ของต้นไม้ และขุดหินหลังจากคุณบอกว่าบ้านอยู่ไหน",
+            muted=True,
+        )
+        intro.setWordWrap(True)
+        inside.addWidget(intro)
+
+        settings = QHBoxLayout()
+        settings.setSpacing(8)
+        self.enabled = QCheckBox("เปิดปลั๊กอิน Minecraft")
+        self.owner = QLineEdit()
+        self.owner.setPlaceholderText("ชื่อผู้เล่นของคุณในเกม")
+        self.owner.setAccessibleName("ชื่อผู้เล่นของคุณในเกม")
+        self.port = QSpinBox()
+        self.port.setRange(1, 65535)
+        self.port.setPrefix("พอร์ต ")
+        self.port.setAccessibleName("พอร์ตของเซิร์ฟเวอร์")
+        settings.addWidget(self.enabled)
+        settings.addWidget(self.owner, 1)
+        settings.addWidget(self.port)
+        inside.addLayout(settings)
+
+        actions = QHBoxLayout()
+        actions.setSpacing(8)
+        self.join_button = button("เข้าเกม", primary=True)
+        self.leave_button = button("ออกจากเกม", quick=True)
+        self.stop_button = button("หยุดบอต")
+        for widget in (self.join_button, self.leave_button):
+            actions.addWidget(widget)
+        actions.addStretch(1)
+        actions.addWidget(self.stop_button)
+        inside.addLayout(actions)
+        self.status = label("", strong=True)
+        self.status.setWordWrap(True)
+        inside.addWidget(self.status)
+        self.model_note = label("", note=True)
+        self.model_note.setWordWrap(True)
+        inside.addWidget(self.model_note)
+
+        self.log = QPlainTextEdit()  # Plain text: what other players type is never markup
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(500)
+        self.log.setFrameShape(QFrame.Shape.NoFrame)
+        self.log.setPlaceholderText("แชตกับ Fairy ในเกมจะขึ้นที่นี่")
+        self.log.setAccessibleName("แชต Minecraft")
+        column.addWidget(self.log, 1)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.input = QLineEdit()
+        self.input.setPlaceholderText("สั่ง Fairy เช่น ตามมา · ตรงนี้บ้าน · ทำพลั่วหิน · หยุด")
+        self.input.setAccessibleName("ข้อความถึง Fairy ในเกม")
+        self.input.setMaxLength(200)
+        self.send_button = button("ส่ง", primary=True)
+        row.addWidget(self.input, 1)
+        row.addWidget(self.send_button)
+        column.addLayout(row)
+
+        self.enabled.setChecked(main.store.preference("minecraft_enabled") == "1")
+        self.owner.setText(main.store.preference("minecraft_owner", ""))
+        saved = main.store.preference("minecraft_port", "")
+        self.port.setValue(int(saved) if saved.isdigit() else 25565)
+        self.enabled.toggled.connect(self.switched)
+        self.join_button.clicked.connect(self.join)
+        self.leave_button.clicked.connect(self.leave)
+        self.stop_button.clicked.connect(self.stop)
+        self.send_button.clicked.connect(self.send)
+        self.input.returnPressed.connect(self.send)
+        self.restyle()
+        self.refresh()
+
+    def model(self):
+        """The chat model, only when it runs on this computer."""
+        profile = self.main.profile
+        if not profile.local or not profile.model:
+            return None
+        try:
+            provider = ChatProvider(profile, self.main.credentials.read(profile))
+        except FairyError:
+            return None
+        provider.kind, provider.effort = "other", ""  # One command: no long thinking
+        return provider
+
+    def refresh(self) -> None:
+        profile = self.main.profile
+        if profile.local and profile.model:
+            note = f"แปลประโยคอิสระด้วย {profile.model} ในเครื่อง"
+        elif profile.model:
+            note = "โมเดลที่เลือกเป็นออนไลน์ จึงไม่ส่งแชตเกมออกไป ใช้ได้เฉพาะคำสั่งสั้นที่ Fairy รู้จัก"
+        else:
+            note = "ยังไม่ได้เลือกโมเดล ใช้ได้เฉพาะคำสั่งสั้นที่ Fairy รู้จัก"
+        self.model_note.setText(note)
+        on, free = self.enabled.isChecked(), self.worker is None
+        joined = self.state == "joined"
+        self.owner.setEnabled(free)
+        self.port.setEnabled(free)
+        self.join_button.setEnabled(on and free)
+        self.leave_button.setEnabled(not free)
+        self.stop_button.setEnabled(joined)
+        self.input.setEnabled(joined)
+        self.send_button.setEnabled(joined)
+
+    def restyle(self) -> None:
+        c = self.main.colors
+        self.setStyleSheet(
+            scaled(
+                f"""
+            QFrame#benchTop {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
+            QPlainTextEdit {{ background: {rgba(c.surface, 0.6)}; border: 1px solid {c.line};
+                border-radius: 12px; color: {c.text}; padding: 6px; }}
+            QCheckBox {{ color: {c.text}; }}
+            """,
+                getattr(self.main, "text_scale", 1.0),
+            )
+        )
+
+    def switched(self, on: bool) -> None:
+        self.main.store.set_preference("minecraft_enabled", "1" if on else "0")
+        if not on:
+            self.leave()
+        self.refresh()
+
+    def join(self) -> None:
+        if self.worker is not None or not self.enabled.isChecked():
+            return
+        owner = self.owner.text().strip()
+        if not re.fullmatch(r"\w{1,16}", owner, re.ASCII) or owner.lower() == "fairy":
+            self.status.setText("ใส่ชื่อผู้เล่นของคุณ (อังกฤษ ตัวเลข หรือ _ ไม่เกิน 16 ตัว)")
+            return
+        self.main.store.set_preference("minecraft_owner", owner)
+        self.main.store.set_preference("minecraft_port", str(self.port.value()))
+        self.worker = MinecraftWorker(
+            owner, self.port.value(), self.model(), self.make_plugin, self.home(), self
+        )
+        self.worker.home.connect(self.keep_home)
+        self.worker.line.connect(self.add_line)
+        self.worker.state.connect(self.show_state)
+        self.worker.finished.connect(self.finished)
+        self.state = "connecting"
+        self.status.setText("กำลังเข้าเกม…")
+        self.refresh()
+        self.worker.start()
+
+    def home(self) -> dict | None:
+        """Where the owner said home is. shortcut: one home for every world; say it again in another one."""
+        try:
+            x, y, z = map(int, self.main.store.preference("minecraft_home", "").split(","))
+        except ValueError:
+            return None
+        return {"x": x, "y": y, "z": z}
+
+    def keep_home(self, place) -> None:
+        self.main.store.set_preference("minecraft_home", f"{place['x']},{place['y']},{place['z']}")
+
+    def leave(self) -> None:
+        if self.worker is not None:
+            self.status.setText("กำลังออกจากเกม…")
+            self.worker.leave()
+
+    def stop(self) -> None:
+        if self.worker is not None:
+            self.worker.send("stop")
+
+    def send(self) -> None:
+        text = self.input.text().strip()
+        if text and self.worker is not None and self.state == "joined":
+            self.input.clear()
+            self.worker.send("you", text)
+
+    def add_line(self, kind: str, text: str) -> None:
+        if speaker := SPEAKERS.get(kind):
+            self.log.appendPlainText(f"{speaker}: {text}")
+
+    def show_state(self, state: str, message: str) -> None:
+        self.state = state
+        self.status.setText(message)
+        self.refresh()
+
+    def finished(self) -> None:
+        worker, self.worker = self.worker, None
+        if worker is not None:
+            worker.deleteLater()
+        self.state = "off"
+        self.refresh()
+
+    def shutdown(self) -> None:
+        """Fairy is closing: the bot leaves first."""
+        if self.worker is not None:
+            self.worker.leave()
+            self.worker.wait(8000)
+            self.finished()
