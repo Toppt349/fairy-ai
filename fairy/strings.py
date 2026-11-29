@@ -745,6 +745,23 @@ STRINGS = {
     "nav_fold": ("คลิกเพื่อพับกลุ่มนี้", "Click to fold this group"),
     "nav_unfold": ("คลิกเพื่อกางกลุ่มนี้", "Click to unfold this group"),
     "island_camera_live": ("กล้องเปิดอยู่", "Camera on"),
+    "voice_busy_stopped": ("หยุดแล้วค่ะ", "Stopped."),
+    "voice_busy_nothing": ("ตอนนี้ไม่มีงานที่ทำอยู่ค่ะ", "Nothing is running now."),
+    "voice_busy_only": (
+        "ตอนนี้กำลังทำงานอยู่ สั่งได้แค่ หยุด ถึงไหนแล้ว พักก่อน หรือ ทำต่อ ค่ะ",
+        "I am working. You can say stop, status, pause or resume.",
+    ),
+    "voice_busy_paused": ("พักไว้แล้วค่ะ พูดว่า ทำต่อ เมื่อพร้อม", "Paused. Say resume when ready."),
+    "voice_busy_resumed": ("ทำต่อแล้วค่ะ", "Resumed."),
+    "voice_busy_no_pause": (
+        "งานนี้พักไม่ได้ค่ะ สั่งหยุดได้อย่างเดียว",
+        "This job cannot pause; you can only stop it.",
+    ),
+    "status_approval": ("กำลังรอคุณกดอนุญาตบนหน้าจอค่ะ", "Waiting for you to allow it on screen."),
+    "status_paused": ("พักอยู่ค่ะ", "Paused."),
+    "status_working": ("กำลังทำงานอยู่ค่ะ", "Still working."),
+    "status_step": ("ขั้นที่ {n} จาก {total}", "step {n} of {total}"),
+    "status_elapsed": ("ทำมาแล้ว {seconds} วินาที", "{seconds}s so far"),
     "voice_end": (
         "ได้ค่ะ ไว้เรียกชื่อใหม่ได้เลยนะคะ",
         "OK. Say my name when you need me again.",

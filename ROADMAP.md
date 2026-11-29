@@ -2,6 +2,12 @@
 
 ### Fairy assistant priorities
 
+Talking during work: test step 1 on the real microphone (stop, status, no false stop, time to stop, free RAM). Step 2
+(a second chat slot, presentations in the background) starts after that and after measuring two requests at once on
+LM Studio.
+
+Voice, next: on the real microphone, re-teach the wake word, check for false wake-ups, and time end of speech to text with and without the live preview.
+
 1. **Verified cross-app workflows.** The first workflow requests Explorer, checks the local Python dependency against PyPI, and saves a cited report after confirmation. Cancel from Island during the check or save prompt. Next, match the actual Explorer window to the selected path and retrieve version-specific release notes.
 2. **Continuous voice with screen context.** A spoken screen question can select one window for follow-ups, and push-to-talk can interrupt a pending voice answer. Next, exercise a Thai question and follow-up with a physical microphone and a vision-capable model, then check a covered window and an interruption while speech is playing.
 3. **Project memory and web search.** The app saves the latest confirmed dependency check, its sources and one editable work note for each workspace. Search verification gives official and dated evidence more weight. Next, run a fixed set of Thai and mixed-language queries and record whether the top three citations answer the question or the follow-up.

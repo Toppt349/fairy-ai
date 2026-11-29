@@ -69,11 +69,11 @@ function harness({ spawns = true } = {}) {
   return { server, send, call, out, made, calls, loaded }
 }
 
-test('introduces itself and lists the nine commands', async () => {
+test('introduces itself and lists the commands', async () => {
   const { send } = harness()
   assert.equal((await send('initialize', {})).result.serverInfo.name, 'fairy-minecraft')
   const names = (await send('tools/list')).result.tools.map((t) => t.name)
-  assert.deepEqual(names, ['join', 'status', 'follow', 'come', 'collect_wood', 'goal', 'set_home', 'say', 'stop'])
+  assert.deepEqual(names, ['join', 'status', 'follow', 'come', 'collect_wood', 'goal', 'set_home', 'give', 'chest_take', 'chest_look', 'inventory', 'recover', 'mark', 'goto', 'explore', 'say', 'stop'])
 })
 
 test('join only ever connects to this computer', async () => {
@@ -193,5 +193,95 @@ test('the bot looks after itself on a steady beat, until it leaves', async () =>
   const after = beats
   await new Promise((r) => setTimeout(r, 30))
   assert.equal(beats, after)
+  server.close()
+})
+
+test('a death is reported, and after coming back the bot fetches its things once', async () => {
+  const out = []
+  const bot = fakeBot()
+  const calls = []
+  const server = createServer({
+    write: (line) => out.push(JSON.parse(line)),
+    createBot: () => (setImmediate(() => bot.emit('spawn')), bot),
+    load: () => ({
+      stop: () => calls.push('stop'),
+      died: () => ({ x: 1, y: 2, z: 3, lost: { torch: 1 } }),
+      recover: async () => (calls.push('recover'), { got: { torch: 1 }, missing: {}, reason: 'done' }),
+    }),
+    respawnMs: 5,
+  })
+  server.handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'join', arguments: { port: 25565, owner: 'Me' } } }))
+  await new Promise((r) => setTimeout(r, 20))
+  bot.emit('death')
+  assert.deepEqual(out.find((m) => m.method === 'notifications/death').params, { x: 1, y: 2, z: 3, lost: { torch: 1 } })
+  assert.ok(!calls.includes('recover'), 'not before it is alive again')
+  bot.emit('spawn')
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(out.find((m) => m.method === 'notifications/recovered').params.reason, 'done')
+  bot.emit('spawn') // A change of world is not a death
+  await new Promise((r) => setTimeout(r, 30))
+  assert.equal(calls.filter((c) => c === 'recover').length, 1)
+  server.close()
+})
+
+// A bot the server keeps putting back where it was: its picture of the blocks is wrong
+function dragged(extra = {}) {
+  const out = []
+  const made = []
+  const calls = []
+  const server = createServer({
+    write: (line) => out.push(JSON.parse(line)),
+    createBot: () => {
+      const bot = fakeBot()
+      bot.entity = {
+        position: {
+          x: 0,
+          distanceTo(other) {
+            return Math.abs(this.x - other.x)
+          },
+          clone() {
+            return { x: this.x }
+          },
+        },
+      }
+      made.push(bot)
+      setImmediate(() => bot.emit('spawn'))
+      return bot
+    },
+    load: () => ({ stop: () => calls.push('stop') }),
+    ...extra,
+  })
+  server.handle(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'join', arguments: { port: 25565, owner: 'Me' } } }))
+  return { server, out, made, calls }
+}
+const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+
+test('put back again and again without moving: it leaves and comes in afresh, saying so', async () => {
+  const { server, out, made, calls } = dragged()
+  await wait(20)
+  for (let i = 0; i < 25; i++) made[0].emit('forcedMove')
+  await wait(30)
+  assert.equal(made.length, 2)
+  assert.equal(made[0].quits, 1)
+  assert.ok(calls.includes('stop'))
+  assert.ok(!out.some((m) => m.method === 'notifications/bot_end'), 'the owner is not told it left for good')
+  assert.ok(out.some((m) => m.method === 'notifications/progress' && m.params.do === 'rejoin'))
+  // Once a minute at the most
+  for (let i = 0; i < 25; i++) made[1].emit('forcedMove')
+  await wait(30)
+  assert.equal(made.length, 2)
+  server.close()
+})
+
+test('a few corrections, or corrections while it still gets somewhere, are normal', async () => {
+  const { server, made } = dragged()
+  await wait(20)
+  for (let i = 0; i < 5; i++) made[0].emit('forcedMove')
+  for (let i = 0; i < 40; i++) {
+    made[0].entity.position.x = i
+    made[0].emit('forcedMove')
+  }
+  await wait(30)
+  assert.equal(made.length, 1)
   server.close()
 })

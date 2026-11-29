@@ -158,6 +158,37 @@ def voice_command(text: str) -> str:
     return ""
 
 
+# Said after the name while Fairy is working. The whole sentence must be the command.
+BUSY_COMMANDS = {
+    # Stopping is the safe direction: repeats and "right now" count too.
+    "stop": r"(?:(?:หยุด|ยกเลิก|stop|cancel)[\sๆ]*)+"
+    r"(?:ก่อน|ทำ(?:งาน)?|ได้แล้ว|เดี๋ยวนี้|งาน|now|it)?",
+    "status": r"(?:ทำ)?ถึง(?:ไหน|ขั้นไหน)(?:แล้ว)?|เสร็จ(?:หรือ)?ยัง|ทำอะไรอยู่|สถานะ|status|are you done",
+    "pause": r"พัก(?:ก่อน)?|หยุดชั่วคราว|รอก่อน|pause|hold on",
+    "resume": r"ทำต่อ|ต่อได้|resume|continue|go on",
+}
+
+
+def busy_command(text: str) -> str:
+    """ "stop", "status", "pause", "resume", "quiet" (stop talking) or "end" (stop listening), else ""."""
+    if found := voice_command(text):
+        return "quiet" if found == "stop" else found
+    clean = (text or "").strip()
+    if len(clean) > 40:
+        return ""
+    # Speech recognition may put spaces between Thai words.
+    clean = re.sub(r"(?<=[฀-๿])\s+(?=[฀-๿])", "", clean)
+    for name, pattern in BUSY_COMMANDS.items():
+        if re.fullmatch(
+            rf"(?:(?:ok|โอเค)\s*)?(?:{pattern})"
+            r"\s*(?:ครับ|ค่ะ|คะ|นะ|เลย|please)*\s*[.!?。]*",
+            clean,
+            re.I,
+        ):
+            return name
+    return ""
+
+
 CAMERA_VERBS = ("เปิด", "ปิด", "open", "close")
 
 

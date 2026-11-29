@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
@@ -193,6 +194,22 @@ class PersonalVerdictTests(unittest.TestCase):
         self.assertEqual(model.verdict(clip), "no")
         noise = (np.random.default_rng(3).normal(0, 3000, RATE * 2)).astype("<i2").tobytes()
         self.assertEqual(model.verdict(noise), "no")
+
+    def test_a_repeated_sound_unlike_the_taught_name_is_not_learned(self):
+        model = learned()
+        before = (len(model.templates), model.threshold)
+        path = Path(tempfile.mkdtemp()) / "t.npz"
+        self.assertFalse(model.add(features(word(THIRD)), path))
+        self.assertEqual((len(model.templates), model.threshold), before)
+        self.assertFalse(path.exists())
+
+    def test_learning_by_itself_never_widens_the_limit_into_ordinary_speech(self):
+        model = learned()
+        with patch.object(wake_voice, "spread", return_value=0.9):
+            self.assertTrue(
+                model.add(features(word(NAME, seed=3)), Path(tempfile.mkdtemp()) / "t.npz")
+            )
+        self.assertEqual(model.threshold, wake_voice.CLOSE_LIMIT)
 
     def test_add_widens_the_limit_a_little_never_narrows_it_and_is_capped(self):
         model = learned()

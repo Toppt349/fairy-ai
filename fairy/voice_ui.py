@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,6 +21,10 @@ from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .widgets import Select, Toggle, button, center_labels, dialog_header
+
+# While Fairy works, the name opens a short wait for one command; screen control is held meanwhile.
+COMMAND_WAIT = 8000  # Milliseconds to start speaking
+COMMAND_LIMIT = 40000  # Milliseconds for the words to be spoken and recognised
 
 
 def launch(proc, *args):
@@ -57,6 +61,12 @@ class Voice(QObject):
         self.window_endpoint = None
         self.window_turns = []
         self.interrupt = None
+        self.commanding = False  # The name was said during work: the next phrase is a command
+        self.finish_due = False  # The job ended while that command was being heard
+        self.stopped = False  # After "stop", the ending job must not talk over the answer
+        self.command_timer = QTimer(self)
+        self.command_timer.setSingleShot(True)
+        self.command_timer.timeout.connect(self.expire_command)
 
     def sync(self):
         t = self.main.t
@@ -135,8 +145,6 @@ class Voice(QObject):
             for data in self.start_queue:
                 proc.write(data)
             self.start_queue.clear()
-            if self.main.worker and not self.read_only:
-                self.write("pause")
 
         proc.started.connect(opened)
         proc.readyReadStandardOutput.connect(lambda: self.read(proc))
@@ -161,6 +169,8 @@ class Voice(QObject):
             self.read(proc)
             if self.process is proc:
                 self.process = None
+                self.end_command()
+                self.finish_due = False
                 self.cancel_draft()
                 self.set_state("off")
         proc.deleteLater()
@@ -170,6 +180,8 @@ class Voice(QObject):
         if proc:
             proc.kill()
             proc.waitForFinished(1500)
+        self.end_command()
+        self.finish_due = self.stopped = False
         self.cancel_draft()
         self.pending = self.voice_turn = False
         self.turn_result = None
@@ -217,6 +229,9 @@ class Voice(QObject):
                 self.interrupt = island
                 self.main.stop_response()
             return
+        if self.commanding:  # The button means dictation, not a command
+            self.end_command()
+            self.finish_due = False
         self.pressed_at = monotonic()
         if target is not self.target:
             self.cancel_draft()
@@ -242,7 +257,92 @@ class Voice(QObject):
         self.say(self.main.t("voice_end"))
         self.write("arm")
 
+    def begin_command(self):
+        """The name during work. Nothing opens, nothing takes focus: the screen may be in use."""
+        if self.main.store.preference("wake_sound", "1") == "1":
+            play_wake_sound()
+        self.main.island.eye.react("wake")
+        self.main.hero.eye.react("wake")
+        self.commanding = True
+        self.main.hold_desktop()
+        self.command_timer.start(COMMAND_WAIT)
+
+    def end_command(self):
+        self.command_timer.stop()
+        if self.commanding:
+            self.commanding = False
+            self.main.release_desktop()
+
+    def expire_command(self):
+        self.end_command()
+        if not self.finished_late():
+            self.write("arm")
+
+    def finished_late(self):
+        """Handle a job that ended while a command was being heard. True when that was done."""
+        due, self.finish_due = self.finish_due, False
+        if not due or self.main.worker is not None:
+            return False
+        # A stopped job has nothing to read out and writes nothing: the command still has to answer.
+        silent = self.stopped
+        self.finished()
+        return not silent
+
+    def run_command(self, text):
+        main, t = self.main, self.main.t
+        kind = routing.busy_command(text)
+        answer = ""
+        if kind in ("stop", "pause", "resume") and not main.busy():
+            answer = t("voice_busy_nothing")
+        elif kind == "stop":
+            self.stopped = main.worker is not None or main.deck_worker is not None
+            main.desktop_held = False  # A job being stopped is not resumed first
+            main.stop_response()
+            answer = t("voice_busy_stopped")
+        elif kind == "status":
+            answer = main.status_report()  # Read before the hold is released
+        elif kind in ("pause", "resume"):
+            done = main.set_desktop_paused(kind == "pause")
+            key = f"voice_busy_{kind}d" if done else "voice_busy_no_pause"
+            answer = t(key)
+        elif not kind:
+            answer = t("voice_busy_only")
+        self.end_command()
+        if answer:
+            self.say(answer)
+        if self.finished_late():
+            return  # The result of the job is what gets read out
+        if answer and text.strip():
+            self.reply(answer)
+        else:
+            self.write("arm")
+
+    def reply(self, text):
+        self.say(text)
+        self.main.island.say_notice(text)
+        if self.main.store.preference("voice_tts") == "1":
+            self.write("speak_reply", self.speech(text))
+        else:
+            self.write("arm")
+
     def handle_event(self, event, value):
+        if self.commanding:
+            if event == "wake":  # Said again: wait afresh
+                self.command_timer.start(COMMAND_WAIT)
+                return
+            if event == "begin":
+                self.command_timer.start(COMMAND_LIMIT)
+                return
+            if event == "final":
+                self.run_command(value)
+                return
+            if event in ("partial", "standby"):
+                return
+            if event in ("notice", "error"):
+                self.expire_command()
+        elif event == "wake" and self.armed and self.main.busy():
+            self.begin_command()
+            return
         if (self.main.worker or self.main.voice_window_worker) and event in (
             "wake",
             "begin",
@@ -388,8 +488,8 @@ class Voice(QObject):
             is_voice = self.voice_turn
             self.stop()
             self.voice_turn = is_voice
-        elif self.process:
-            self.write("pause")
+        elif self.process and not (self.commanding or self.stopped):
+            self.write("arm")  # Still listening for the name while the answer is made
 
     def follow_up(self):
         """After a spoken request and its answer, keep listening for a short while without the name."""
@@ -397,10 +497,19 @@ class Voice(QObject):
 
     def finished(self):
         if self.interrupt is not None:
+            self.end_command()
+            self.finish_due = False
             island, self.interrupt = self.interrupt, None
             self.turn_result = None
             self.voice_turn = False
             self.press(island=island)
+            return
+        if self.commanding:
+            self.finish_due = True  # Do not cut the user off; this runs after the command
+            return
+        if self.stopped:
+            self.stopped = self.voice_turn = False
+            self.turn_result = None
             return
         if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
             if self.process and self.armed:

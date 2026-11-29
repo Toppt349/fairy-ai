@@ -1,6 +1,7 @@
 import os
 import re
 import shutil
+import sqlite3
 import tempfile
 import time
 from collections import deque
@@ -102,7 +103,7 @@ from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
 from .companion import Companion
-from .core import FairyError, Message, Profile, Provider, chat_context
+from .core import FairyError, Message, Profile, Provider, add_machine_reply, chat_context
 from .credentials import Credentials
 from .deck_model import THEMES, pick_count
 from .deck_ui import DeckWorker
@@ -120,7 +121,8 @@ from .mascot import eye_image
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
 from .memory_page import MemoryPage
-from .minecraft_page import MinecraftPage
+from .minecraft_page import LOCAL_STATUS as GAME_STATUS
+from .minecraft_page import MinecraftPage, game_order
 from .model_browser import ModelBrowser
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
 from .providers import EFFORTS, ChatProvider
@@ -238,6 +240,9 @@ class MainWindow(QWidget):
         self.setWindowIcon(QIcon(eye_image()))
         self.music_on = False
         self.deck_worker = None  # The request that is making a presentation, while it runs
+        self.deck_progress = ""  # Its latest step, for "how far are you?"
+        self.approval_dialog = None  # The open question to the user, so that "stop" can close it
+        self.desktop_held = False  # Screen control paused only while a spoken command is heard
         self.deck_goal = ""  # A presentation request waiting for its topic
         self.deck_consents: set[str] = set()
         self.turn_prompt = ""  # What the user wrote in the turn being answered
@@ -329,6 +334,24 @@ class MainWindow(QWidget):
         """The track to show on the island: only while the setting is on and it is really playing."""
         track = self.track
         return track if self.music_on and track is not None and track.playing else None
+
+    def minecraft_said(self, text: str) -> None:
+        """The bot answered an order that came from here: show it in that chat and on the Island."""
+        if self.game_conversation is None:
+            return
+        line = f"[Minecraft] {text}"
+        try:
+            self.store.add_remark(self.game_conversation, line, GAME_STATUS)
+        except (FairyError, sqlite3.Error):
+            self.game_conversation = None  # That chat has been deleted
+            return
+        if (
+            self.stack.currentIndex() == 1
+            and self.conversation == self.game_conversation
+            and self.worker is None
+        ):
+            self.render_chat()
+        self.island.say_notice(line)
 
     def say_remark(self, text: str) -> None:
         """Fairy started a chat by itself (companion mode): keep it in the chat, show it, maybe say it."""
@@ -514,6 +537,8 @@ class MainWindow(QWidget):
         self.stack.addWidget(self.vision_page)
         self.teach_page = TeachPage(self)
         self.stack.addWidget(self.teach_page)
+        self.game_turns: set[int] = set()  # Replies saved with GAME_STATUS
+        self.game_conversation: int | None = None
         self.minecraft_page = MinecraftPage(self)
         self.stack.addWidget(self.minecraft_page)
         self.composer = self.composer_card()
@@ -1586,13 +1611,15 @@ class MainWindow(QWidget):
     def deck_step(self, name, detail) -> None:
         if self.closing:
             return
-        self.status.setText(self.t("desktop_" + name) + (f" {detail}" if detail else ""))
+        self.deck_progress = self.t("desktop_" + name) + (f" {detail}" if detail else "")
+        self.status.setText(self.deck_progress)
         self.island.set_state("desktop_" + name)
         self.island.set_detail(detail)
 
     def deck_finished(self, state, result, api, quick_prompt, brief) -> None:
         self.capturing = False
         self.deck_worker = None
+        self.deck_progress = ""
         try:
             self.store.record_usage(list(api.calls))
         except FairyError:
@@ -1831,17 +1858,19 @@ class MainWindow(QWidget):
             worker = self.worker
             if worker is None or worker.cancelled:
                 return
-            dialog = Approval(self, kind, title, detail, warn)
+            dialog = self.approval_dialog = Approval(self, kind, title, detail, warn)
             dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
             dialog.finished.connect(
                 lambda result: worker.answer_approval(result == QDialog.DialogCode.Accepted)
             )
+            dialog.finished.connect(lambda _: setattr(self, "approval_dialog", None))
             worker.finished.connect(dialog.reject)
             dialog.show()
             return
         """The coding agent wants to change a file or run a command: show it and wait for the answer."""
-        dialog = Approval(self, kind, title, detail, warn)
+        dialog = self.approval_dialog = Approval(self, kind, title, detail, warn)
         allowed = dialog.exec() == QDialog.DialogCode.Accepted
+        self.approval_dialog = None
         dialog.deleteLater()
         if self.worker is not None:
             self.worker.answer_approval(allowed)
@@ -2356,6 +2385,7 @@ class MainWindow(QWidget):
                 home_iot.LOCAL_STATUS,
                 project_tasks.LOCAL_STATUS,
                 screen_ask.LOCAL_STATUS,
+                GAME_STATUS,
             },
         )
         append_sources(
@@ -2595,6 +2625,14 @@ class MainWindow(QWidget):
             and not self.attachments
             and not looked
         )
+        # "เกม ..." goes to the Minecraft bot: answered here, with no model and no other tool
+        game = game_order(prompt) if direct else None
+        # A question Fairy is waiting on keeps its answer, even one that reads like a bot order
+        if direct and not game and not self.latest_question() and self.minecraft_page.takes(prompt):
+            game = prompt.strip()
+        if game:
+            direct, looked = False, True
+            local_text = self.minecraft_page.order(game)
         lesson = tolerant.teach_command(prompt) if direct else None
         aliases = self.taught_aliases() if direct and not lesson else {}
         command_prompt = taught_phrase(prompt, aliases) if not asking.decision(prompt) else prompt
@@ -2627,7 +2665,7 @@ class MainWindow(QWidget):
             return False
         plan = (
             None
-            if project_request or home_query or lesson or choice == "no" and confirmation
+            if game or project_request or home_query or lesson or choice == "no" and confirmation
             else forced_plan
             or desktop_command(
                 command_prompt, aliases=aliases if command_prompt == prompt else None
@@ -2953,7 +2991,12 @@ class MainWindow(QWidget):
                 (m.role, m.content)
                 for m in self.store.messages(self.conversation, limit=6)
                 if m.status
-                not in {home_iot.LOCAL_STATUS, project_tasks.LOCAL_STATUS, screen_ask.LOCAL_STATUS}
+                not in {
+                    home_iot.LOCAL_STATUS,
+                    project_tasks.LOCAL_STATUS,
+                    screen_ask.LOCAL_STATUS,
+                    GAME_STATUS,
+                }
                 and (allow_saved_history or m.status != remembered.LOCAL_RECALL)
             )
             previous_lessons = None
@@ -2977,8 +3020,13 @@ class MainWindow(QWidget):
                 if scoped_window
                 else home_iot.LOCAL_STATUS
                 if home_query
+                else GAME_STATUS
+                if game
                 else "complete",
             )
+            if game:
+                self.game_turns.add(self.response_id)
+                self.game_conversation = self.conversation
             if attached:
                 self.attachments.clear()
                 self.refresh_attachments()
@@ -3335,11 +3383,16 @@ class MainWindow(QWidget):
             if message.role == "user":
                 earlier = desktop_command(message.content)
                 desktop_turn = earlier is not None and earlier.action != "maybe"
-            if not desktop_turn:
-                if message.status != remembered.LOCAL_RECALL:
-                    ordinary_turns.append(message)
-                elif allow_saved_history:
+            if message.status == remembered.LOCAL_RECALL:
+                if allow_saved_history and not desktop_turn:
                     ordinary_turns.append(replace(message, status="complete"))
+            elif not (desktop_turn or message.status == GAME_STATUS):
+                ordinary_turns.append(message)
+            elif message.role == "user":
+                # The user's own words, so that "that one" has something to mean
+                ordinary_turns.append(replace(message, status="complete"))
+            else:
+                add_machine_reply(ordinary_turns, message.content, profile.local)
         if scoped_window:
             ordinary_turns.extend(self.voice.window_turns)
         hint = ""
@@ -3446,6 +3499,8 @@ class MainWindow(QWidget):
                 saved_state = screen_ask.LOCAL_STATUS
             if state == "complete" and self.worker.home_query:
                 saved_state = home_iot.LOCAL_STATUS
+            if state == "complete" and self.response_id in self.game_turns:
+                saved_state = GAME_STATUS
             record = (
                 self.worker.project_record
                 if state == "complete" and not self.worker.cancelled
@@ -3535,6 +3590,7 @@ class MainWindow(QWidget):
         if self.closing:
             return
         self.camera.hands.mcp_end()
+        self.desktop_held = False
         alert = ""
         if self.worker is not None:
             alert = getattr(self.worker, "alert", "")
@@ -3599,6 +3655,43 @@ class MainWindow(QWidget):
             self.deck_worker.cancel()
         if self.worker is not None:
             self.worker.cancel()
+        if self.approval_dialog is not None:
+            self.approval_dialog.reject()  # Stopping is never a yes
+
+    def busy(self) -> bool:
+        jobs = (self.worker, self.deck_worker, self.voice_window_worker)
+        return any(job is not None for job in jobs)
+
+    def status_report(self) -> str:
+        """How far the running job is, from what the program knows; no model is asked."""
+        if not self.busy():
+            return self.t("voice_busy_nothing")
+        worker, island, parts = self.worker, self.island, []
+        if worker is not None and worker.pending is not None:
+            parts.append(self.t("status_approval"))
+        if (
+            worker is not None
+            and worker.desktop
+            and worker.desktop_paused
+            and not self.desktop_held
+        ):
+            parts.append(self.t("status_paused"))
+        if worker is None and self.deck_worker is not None:
+            parts.append(self.deck_progress or self.t("deck_started"))
+        elif island.live:
+            parts.append(island.live)
+        elif worker is None:
+            parts.append(self.t("look_taking"))
+        elif island.state != "desktop_paused":  # The pause itself is reported above
+            parts.append(self.t(island.state))
+        if not parts:
+            parts.append(self.t("status_working"))
+        number, total = island.step
+        if total > 0:
+            parts.append(self.t("status_step", n=number, total=total))
+        if worker is not None and island.task_clock.isValid():
+            parts.append(self.t("status_elapsed", seconds=island.task_clock.elapsed() // 1000))
+        return " · ".join(parts)
 
     def toggle_hand_control(self) -> None:
         """Arm, explicitly start when palm resume is off, or stop running hand control."""
@@ -3658,8 +3751,29 @@ class MainWindow(QWidget):
 
     def pause_desktop(self):
         if self.worker and self.worker.desktop:
+            self.set_desktop_paused(not self.worker.desktop_paused)
+
+    def set_desktop_paused(self, paused: bool) -> bool:
+        """Pause or resume screen control because the user said so. False when there is none."""
+        if self.worker is None or not self.worker.desktop:
+            return False
+        self.desktop_held = False
+        if self.worker.desktop_paused != paused:
             self.worker.toggle_desktop_pause()
             self.refresh_controls()
+        return True
+
+    def hold_desktop(self) -> None:
+        """Wait before the next screen step while the user is saying what they want."""
+        if self.worker is None or not self.worker.desktop or self.worker.desktop_paused:
+            return
+        self.set_desktop_paused(True)
+        self.desktop_held = True
+
+    def release_desktop(self) -> None:
+        held, self.desktop_held = self.desktop_held, False
+        if held:
+            self.set_desktop_paused(False)
 
     def say_error(self, error: FairyError) -> None:
         self.status.setText(self.t.error(error.code))

@@ -130,6 +130,41 @@ class VoiceCommandTests(unittest.TestCase):
         self.assertEqual(voice_command("พอแล้ว " + "ก" * 60), "")
 
 
+class BusyCommandTests(unittest.TestCase):
+    def test_commands_while_working(self):
+        cases = {
+            "stop": ("หยุด", "หยุดก่อน", "หยุดทำงาน", "หยุดได้แล้วครับ", "ยกเลิก", "stop", "cancel"),
+            "status": (
+                "ถึงไหนแล้ว",
+                "ถึง ไหน แล้ว",
+                "ทำถึงไหนแล้วคะ",
+                "เสร็จหรือยัง",
+                "เสร็จยัง",
+                "ทำอะไรอยู่",
+                "สถานะ",
+                "status",
+            ),
+            "pause": ("พักก่อน", "หยุดชั่วคราว", "รอก่อน", "pause"),
+            "resume": ("ทำต่อ", "ทำต่อเลย", "ต่อได้เลย", "resume", "continue"),
+            "quiet": ("หยุดพูด", "เงียบ"),
+            "end": ("พอแล้ว", "หยุดฟัง"),
+            "": ("อย่าเพิ่งหยุด", "หยุดเพลงให้หน่อย", "เปิดเพลง", "", "หยุด" + "ก" * 60),
+        }
+        cases["stop"] += (
+            "หยุด หยุด",
+            "หยุดๆ",
+            "หยุด ๆ ๆ",
+            "หยุดเดี๋ยวนี้",
+            "stop stop",
+            "stop now",
+            "stop it",
+        )
+        for expected, texts in cases.items():
+            for text in texts:
+                with self.subTest(text):
+                    self.assertEqual(routing.busy_command(text), expected)
+
+
 class WindowTests(unittest.TestCase):
     def test_the_window_records_where_the_message_went(self):
         from tests.test_camera_questions import WindowCase

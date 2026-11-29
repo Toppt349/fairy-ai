@@ -103,3 +103,20 @@ test('everything the lists name exists in the game', () => {
     for (const block of source.blocks ?? []) assert.ok(blocksByName[block], block)
   }
 })
+
+test('a wooden thing is made from whatever wood there is', () => {
+  for (const goal of ['oak_door', 'birch_fence', 'wooden_door']) {
+    const steps = plan(goal, { jungle_log: 4 }, { book: real, crafting_table: true })
+    assert.deepEqual(short(steps).at(-1).split(' ').slice(0, 2), ['craft', kind(goal)], goal)
+  }
+  assert.equal(kind('jungle_door'), 'wooden_door')
+  assert.equal(kind('iron_door'), 'iron_door')
+  assert.equal(kind('oak_fence_gate'), 'wooden_fence_gate')
+  assert.deepEqual(plan('oak_door', { spruce_door: 1 }, { book: real }), [])
+  carryOut('wooden_door', {})
+  carryOut('wooden_stairs', { oak_planks: 2 })
+})
+
+test('bamboo can be fetched', () => {
+  assert.deepEqual(short(plan('bamboo', {}, { book: real, count: 10 })), ['gather bamboo 10'])
+})

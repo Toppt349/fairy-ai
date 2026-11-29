@@ -4,8 +4,9 @@ import unittest
 from array import array
 from concurrent.futures import Future
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from fairy import local_asr
 from fairy.local_asr import LocalASR, transcript_text, wav_payload
 from fairy.voice_worker import Conversation
 
@@ -340,6 +341,19 @@ class VoiceTests(unittest.TestCase):
         self.assertIsNone(session.model)
         self.assertNotIn(("wake",), self.events)
 
+    def test_the_speech_engine_starts_loading_when_the_request_begins_not_on_silence(self):
+        session = self.session()
+        session.local_asr = LocalASR(None, None, None)
+        session.endpoint = Mock(in_speech=True, process=Mock(side_effect=[None, bytes(960), None]))
+        with patch.object(LocalASR, "start") as start, patch.object(LocalASR, "close"):
+            session.feed(bytes(960), partial=False)
+            start.assert_not_called()
+            session.feed(bytes(960), partial=False)
+            session.feed(bytes(960), partial=False)
+            session.executor.shutdown()
+            start.assert_called_once()
+            self.assertTrue(session.used_stt)  # So standby still releases the engine
+
     def test_local_asr_falls_back_to_whisper_after_engine_failure(self):
         session = self.session()
         with (
@@ -378,6 +392,20 @@ class VoiceTests(unittest.TestCase):
 
 
 class LocalASRTests(unittest.TestCase):
+    def test_the_install_beside_the_project_is_found_and_the_setting_wins(self):
+        beside = Path(local_asr.__file__).resolve().parents[2] / "FAIRY"
+        with patch.dict(os.environ), patch.object(LocalASR, "installed") as installed:
+            os.environ.pop("FAIRY_ASR_ROOT", None)
+            installed.side_effect = lambda root: Path(root) == beside
+            self.assertEqual(Path(local_asr.asr_root()), beside)
+            installed.side_effect = lambda root: True
+            self.assertEqual(Path(local_asr.asr_root()), Path("D:/FAIRY"))
+            installed.side_effect = lambda root: False
+            self.assertEqual(Path(local_asr.asr_root()), Path("D:/FAIRY"))
+            for chosen in ("off", "", "E:/speech"):
+                os.environ["FAIRY_ASR_ROOT"] = chosen
+                self.assertEqual(local_asr.asr_root(), chosen)
+
     def test_wav_and_transcript_format(self):
         import base64
         import io

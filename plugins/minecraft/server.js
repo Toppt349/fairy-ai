@@ -35,11 +35,26 @@ const TOOLS = [
     },
   },
   tool('set_home'),
+  ...['give', 'chest_take'].map((name) => ({
+    name,
+    inputSchema: { type: 'object', properties: { item: text('Game item name'), count: whole(1, 2304) }, required: ['item'] },
+  })),
+  tool('chest_look'),
+  tool('inventory'),
+  tool('recover'),
+  tool('mark'),
+  tool('goto', { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }),
+  tool('explore', { direction: { type: 'string', enum: ['north', 'south', 'east', 'west'] } }),
   tool('say', { text: text('One chat line') }),
   tool('stop'),
 ]
 
-function createServer({ createBot, write, load, joinMs = 30000, tickMs = 1000 }) {
+// Put back this often within this long, without getting anywhere: what the bot believes about the blocks is wrong
+const PUT_BACK = 20
+const WITHIN = 10000
+
+function createServer({ createBot, write, load, joinMs = 30000, tickMs = 1000, respawnMs = 3000 }) {
+  let rejoinedAt = 0
   let session = null // { bot, tasks } once joined
   let joining = null
   const send = (message) => write(JSON.stringify({ jsonrpc: '2.0', ...message }))
@@ -70,6 +85,23 @@ function createServer({ createBot, write, load, joinMs = 30000, tickMs = 1000 })
       bot.on('error', (error) => give(error.message))
       bot.on('kicked', (reason) => give('kicked ' + JSON.stringify(reason)))
       let beat = null
+      let dragged = [] // When, and from where, the server last put the bot back
+      bot.on('forcedMove', () => {
+        if (!tasks || !bot.entity || session?.bot !== bot) return
+        const now = Date.now()
+        dragged = dragged.filter((d) => now - d.at < WITHIN)
+        dragged.push({ at: now, from: bot.entity.position.clone() })
+        if (dragged.length < PUT_BACK || bot.entity.position.distanceTo(dragged[0].from) > 1) return
+        if (now - rejoinedAt < 60000) return
+        // Coming in afresh makes the server send the world again
+        rejoinedAt = now
+        dragged = []
+        tasks.stop()
+        session = null
+        notify('progress', { do: 'rejoin' })
+        bot.quit()
+        join({ port, owner, home: tasks.home?.() ?? home }).catch((error) => notify('bot_end', { reason: error.message }))
+      })
       bot.on('end', (reason) => {
         clearInterval(beat)
         if (!tasks) return give(String(reason))
@@ -78,7 +110,27 @@ function createServer({ createBot, write, load, joinMs = 30000, tickMs = 1000 })
         tasks.stop()
         notify('bot_end', { reason: String(reason) })
       })
-      bot.on('death', () => tasks?.stop())
+      let dead = false
+      bot.on('death', () => {
+        if (!tasks) return
+        if (!tasks.died) return tasks.stop()
+        dead = true
+        notify('death', tasks.died())
+      })
+      // Alive again after a death: fetch what was dropped. A change of world also "spawns", and is not one.
+      bot.on('spawn', () => {
+        if (!tasks || !dead) return
+        dead = false
+        setTimeout(async () => {
+          if (session?.bot !== bot) return
+          try {
+            const result = await tasks.recover()
+            if (result.reason !== 'no_death') notify('recovered', result)
+          } catch (error) {
+            console.error(error.message)
+          }
+        }, respawnMs)
+      })
       bot.on('health', () => tasks?.hurt())
       bot.on('chat', (username, message) => {
         if (!tasks || username === bot.username || username.toLowerCase() !== owner.toLowerCase()) return
@@ -108,6 +160,11 @@ function createServer({ createBot, write, load, joinMs = 30000, tickMs = 1000 })
     if (name === 'say') return tasks.say(args.text ?? '')
     if (name === 'goal') return tasks.goal(String(args.item ?? ''), args.count ?? 1)
     if (name === 'set_home') return tasks.setHome()
+    if (name === 'give') return tasks.give(String(args.item ?? ''), args.count)
+    if (name === 'chest_take') return tasks.chestTake(String(args.item ?? ''), args.count)
+    if (name === 'chest_look') return tasks.chestLook()
+    if (name === 'goto') return tasks.goto(args)
+    if (name === 'explore') return tasks.explore(String(args.direction ?? ''))
     return tasks[name]()
   }
 

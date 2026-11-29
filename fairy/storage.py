@@ -384,7 +384,7 @@ class Storage:
         assert response is not None
         return conversation, response
 
-    def add_remark(self, conversation: int | None, text: str) -> int:
+    def add_remark(self, conversation: int | None, text: str, status: str = "complete") -> int:
         """A message Fairy started by itself (no question before it); returns the conversation's id."""
         with self.transaction() as db:
             if conversation is None:
@@ -395,7 +395,7 @@ class Storage:
                 assert conversation is not None
             db.execute(
                 "INSERT INTO messages(conversation, role, content, status) VALUES (?, ?, ?, ?)",
-                (conversation, "assistant", text, "complete"),
+                (conversation, "assistant", text, status),
             )
         return conversation
 

@@ -12,7 +12,7 @@ from time import monotonic
 import httpx
 
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
-from .local_asr import LocalASR
+from .local_asr import LocalASR, asr_root
 from .voice_audio import junk_transcript, mostly_rumble, plausible_speech
 from .wake_judge import WakeJudge, level
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
@@ -41,7 +41,7 @@ class Conversation:
         self.partial_job = None
         self.generation = 0
         self.model = None
-        root = os.getenv("FAIRY_ASR_ROOT", "D:/FAIRY")
+        root = asr_root()
         self.local_asr = LocalASR.installed(root) if root and root.lower() != "off" else None
         self.deadline = 0
         self.audio = bytearray()
@@ -218,6 +218,11 @@ class Conversation:
             self.quiet_frames = 0
             if not self.audio and self.mode == "listening":
                 self.notify("begin")
+                if self.local_asr is not None:
+                    # Load while the user is still talking. A failed start is retried, then
+                    # falls back to Whisper, in decode().
+                    self.used_stt = True
+                    self.executor.submit(self.local_asr.start)
             self.audio.extend(data)
         duration = len(self.audio) / 32000
         if self.mode in ("armed", "speaking", "calibrating"):

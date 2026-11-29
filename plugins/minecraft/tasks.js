@@ -1,5 +1,5 @@
 // What the bot can do. One task at a time, and every result is measured from the game, never assumed.
-const { plan, book, kind, GATHER, PICKAXES } = require('./planner')
+const { plan, book, kind, isWoodMade, GATHER, PICKAXES } = require('./planner')
 const { HOME_RADIUS, FILLER } = require('./movements')
 const { bestFood, hungry, starving, armorToWear, threat } = require('./survival')
 
@@ -11,7 +11,7 @@ const LOW_HEALTH = 10
 const SOIL = ['dirt', 'coarse_dirt', 'grass_block', 'andesite', 'diorite', 'granite', 'tuff']
 const STOCK = 8
 const DANGER = 8 // Blocks: a hostile creature this close is a reason to leave
-const LIMITS = { follow: 60000, come: 120000, perLog: 45000, perTry: 20000, collect: 600000, goal: 600000 }
+const LIMITS = { stall: 60000, follow: 60000, come: 120000, perLog: 45000, perTry: 20000, collect: 600000, goal: 600000 }
 const GONE = new Error('task ended')
 const key = (p) => `${p.x},${p.y},${p.z}`
 
@@ -23,12 +23,16 @@ function createTasks(bot, {
   limits = LIMITS,
   progress = () => {},
   recipes = null, // The game's recipes by name; read from the bot's data when first needed
+  reportMs = 5000, // How often at most it says how far a gathering is
+  clock = Date.now,
 }) {
   let job = null
   let eating = null // The bite being taken, so there is only ever one
   let fledAt = 0
   let left = null // What this bot put in a furnace and has not taken out: { at, names }
   const taken = new Set() // Furnaces found holding somebody else's things
+  let carried = {} // What was held at the last look while alive: the server empties the pockets at death
+  let grave = null // { at, lost, when }
 
   const ownerEntity = () =>
     Object.values(bot.players).find((p) => p.username.toLowerCase() === owner.toLowerCase())?.entity
@@ -201,7 +205,8 @@ function createTasks(bot, {
 
   // Called every second: the things a player does without being told
   async function tick() {
-    const working = ['goal', 'collect_wood'].includes(job?.name)
+    if (bot.health > 0) carried = held()
+    const working = ['goal', 'collect_wood', 'recover'].includes(job?.name)
     const danger = threat(bot, DANGER)
     // Following or coming already leads to the owner, so only work and standing about are broken off
     if (danger && (working || !job) && Date.now() - fledAt > 10000) {
@@ -268,8 +273,18 @@ function createTasks(bot, {
   }
 
   // Digs blocks that `wanted` names until `gained` reaches the count. Returns why it ended.
-  async function harvest(mine, { count, wanted, allowed, gained, tool, none, order = (found) => found }) {
+  async function harvest(mine, { count, wanted, allowed, gained, tool, none, order = (found) => found, label }) {
     const skipped = new Set()
+    let told = 0
+    let toldAt = 0
+    const report = () => {
+      const have = Math.min(gained(), count)
+      // The last one is always said; the ones between not too often
+      if (!label || have <= told || (have < count && Date.now() - toldAt < reportMs)) return
+      told = have
+      toldAt = Date.now()
+      progress({ do: 'got', item: label, count: have, wanted: count })
+    }
     while (gained() < count) {
       if (starving(bot)) await mine.wait(eat())
       const found = bot.findBlocks({ matching: (b) => Boolean(b) && wanted(b.name), maxDistance: 32, count: 256 })
@@ -297,6 +312,7 @@ function createTasks(bot, {
         await mine.wait(sleep(1000)) // Still falling
         await pickUp(mine, pos)
       }
+      report()
     }
     return 'done'
   }
@@ -304,7 +320,7 @@ function createTasks(bot, {
   function chop(mine, count) {
     const before = logs()
     return harvest(mine, {
-      count, wanted: isLog, allowed: inTree, gained: () => logs() - before, none: 'no_tree',
+      count, wanted: isLog, allowed: inTree, gained: () => logs() - before, none: 'no_tree', label: 'log',
       // Nearest first, but wood that lands close by before wood that drops out of reach
       order: (found) => {
         const low = found.filter((p) => fall(p) <= 3)
@@ -334,6 +350,7 @@ function createTasks(bot, {
       gained: () => amount(item) - before,
       tool: tool ? () => pickaxe(tool) : undefined,
       none: item === 'cobblestone' ? 'no_stone' : 'not_found:' + item,
+      label: item,
     })
   }
 
@@ -350,13 +367,47 @@ function createTasks(bot, {
   const actual = (name) =>
     Object.entries(held()).filter(([n]) => kind(n) === name).sort((a, b) => b[1] - a[1])[0]?.[0]
 
+  // A door or a fence takes planks of one wood only. Makes sure `needed` of one kind are held, cutting planks or
+  // fetching more logs of that kind, and says which kind it is.
+  async function oneWood(mine, needed) {
+    const has = (name) => held()[name] ?? 0
+    const woods = Object.keys(held())
+      .filter((n) => /_(log|planks)$/.test(n) && !n.startsWith('stripped_'))
+      .map((n) => n.replace(/_(log|planks)$/, ''))
+    const worth = (wood) => has(wood + '_planks') + 4 * has(wood + '_log')
+    for (const wood of [...new Set(woods)].sort((a, b) => worth(b) - worth(a))) {
+      const short = () => Math.ceil((needed - worth(wood)) / 4)
+      if (short() > 0) {
+        const before = has(wood + '_log')
+        await harvest(mine, {
+          count: short(), wanted: (name) => name === wood + '_log', allowed: inTree,
+          gained: () => has(wood + '_log') - before, none: 'no_tree', label: 'log',
+        })
+        if (short() > 0) continue // None of this wood about: try the next
+      }
+      while (has(wood + '_planks') < needed) {
+        const had = has(wood + '_planks')
+        const recipe = bot.recipesFor(bot.registry.itemsByName[wood + '_planks']?.id, null, 1, null)[0]
+        if (!recipe || !(await attempt(mine, bot.craft(recipe, 1, null), 30000))) break
+        await mine.wait(sleep(1000))
+        if (has(wood + '_planks') <= had) break
+      }
+      if (has(wood + '_planks') >= needed) return wood
+    }
+    return null
+  }
+
   async function craft(mine, step) {
     const table = step.table ? find('crafting_table') : null
     if (step.table && (!table || !(await walkTo(mine, table)))) return 'no_table'
+    const wood = isWoodMade(step.item) ? await oneWood(mine, step.needs.planks * step.times) : null
+    if (isWoodMade(step.item) && !wood) return 'mixed_wood'
+    if (wood && step.table && !(await walkTo(mine, table))) return 'no_table'
     // One at a time with a pause: several in a row leave the library's picture of the inventory wrong on 26.1
     for (let i = 0; i < step.times; i++) {
       let name = step.item
       if (name === 'planks') name = actual('log')?.replace(/_log$/, '_planks')
+      else if (wood) name = name.replace(/^wooden/, wood)
       const recipe = name && bot.recipesFor(bot.registry.itemsByName[name]?.id, null, 1, table)[0]
       if (!recipe || !(await attempt(mine, bot.craft(recipe, 1, table), 30000))) return 'craft_failed'
       await mine.wait(sleep(1000))
@@ -473,6 +524,7 @@ function createTasks(bot, {
   // there is skipped, and an order given again carries on.
   async function goal(item, count = 1) {
     if (!Number.isInteger(count) || count < 1 || count > 64) throw new Error('bad_count')
+    item = kind(item)
     const done = () => amount(item) >= count
     const result = (reason) => ({ done: done(), item, count, reason })
     const next = () =>
@@ -537,6 +589,231 @@ function createTasks(bot, {
     return result(reason)
   }
 
+  const checkCount = (count) => {
+    if (count !== undefined && (!Number.isInteger(count) || count < 1 || count > 2304)) throw new Error('bad_count')
+  }
+
+  // Throws what was asked towards the owner. What counts is what is gone from the inventory.
+  async function give(item, count) {
+    checkCount(count)
+    item = kind(item)
+    const target = seen()
+    const have = amount(item)
+    const wanted = count ?? have
+    if (!have) return { item, given: 0, wanted, reason: 'dont_have' }
+    const mine = start('give', limits.come)
+    const given = () => have - amount(item)
+    let reason = 'done'
+    try {
+      const p = target.position
+      await attempt(mine, bot.pathfinder.goto(new goals.GoalNear(p.x, p.y, p.z, 2)), limits.come)
+      if (distance(target) > 5) reason = 'too_far'
+      else {
+        // At the feet: aimed higher, what is thrown flies past someone standing close
+        await mine.wait(bot.lookAt(target.position.offset(0, 0.2, 0), true))
+        await mine.wait(sleep(300)) // The server has to see where it looks before the throw
+        // The library gathers one kind of item from all its stacks by itself
+        const totals = new Map()
+        for (const i of bot.inventory.items().filter((i) => kind(i.name) === item || i.name === item))
+          totals.set(i.type, (totals.get(i.type) ?? 0) + i.count)
+        for (const [type, there] of totals) {
+          const left = Math.min(wanted, have) - given()
+          if (left <= 0) break
+          await attempt(mine, bot.toss(type, null, Math.min(left, there)))
+          await mine.wait(sleep(200))
+        }
+        if (given() < wanted) reason = 'short'
+      }
+    } catch (error) {
+      if (error !== GONE) throw error
+      reason = mine.reason
+    }
+    finish(mine)
+    return { item, given: given(), wanted, reason }
+  }
+
+  const CONTAINERS = ['chest', 'trapped_chest', 'barrel']
+
+  // Walks to the nearest chest, opens it, does `use`, and closes it whatever happens
+  async function withChest(name, use) {
+    const block = CONTAINERS.map(find).filter(Boolean)
+      .sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0]
+    if (!block) return 'no_chest'
+    const mine = start(name, limits.come)
+    let reason
+    try {
+      if (!(await walkTo(mine, block))) reason = 'too_far'
+      else {
+        const opening = bot.openContainer(block)
+        // A stop while it opens must still close it
+        opening.then((window) => job !== mine && bot.closeWindow(window)).catch(() => {})
+        const window = await mine.wait(within(10000, opening))
+        try {
+          reason = await use(mine, window)
+        } finally {
+          if (job === mine) bot.closeWindow(window)
+        }
+      }
+    } catch (error) {
+      reason = error === GONE ? mine.reason : 'chest_failed'
+    }
+    finish(mine)
+    return reason
+  }
+
+  const contentsOf = (window) => {
+    const counts = {}
+    for (const i of window.containerItems()) counts[i.name] = (counts[i.name] ?? 0) + i.count
+    return counts
+  }
+
+  async function chestLook() {
+    let items = {}
+    const reason = await withChest('chest_look', async (_, window) => {
+      items = contentsOf(window)
+      return 'done'
+    })
+    return { found: reason === 'done', items, reason }
+  }
+
+  // Only ever called because the owner asked for it in their own words
+  async function chestTake(item, count) {
+    checkCount(count)
+    item = kind(item)
+    const have = amount(item)
+    let wanted = count
+    let reason = await withChest('chest_take', async (mine, window) => {
+      const matching = window.containerItems().filter((i) => kind(i.name) === item || i.name === item)
+      if (!matching.length) return 'not_in_chest'
+      wanted ??= matching.reduce((sum, i) => sum + i.count, 0)
+      // Counted by what was asked for: the inventory only catches up when the chest is closed
+      let asked = 0
+      for (const { type, count: there } of matching.map((i) => ({ type: i.type, count: i.count }))) {
+        const some = Math.min(wanted - asked, there)
+        if (some <= 0) break
+        await mine.wait(within(10000, window.withdraw(type, null, some)))
+        asked += some
+        await mine.wait(sleep(300))
+      }
+      return 'done'
+    })
+    if (reason === 'done') {
+      await sleep(600)
+      if (amount(item) - have < wanted) reason = 'short'
+    }
+    return { item, taken: Math.max(0, amount(item) - have), wanted: wanted ?? 0, reason }
+  }
+
+  const WAYS = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] }
+  const EXPLORE = 32 // Blocks: far enough to bring new ground within reach
+
+  async function explore(direction) {
+    if (!Object.hasOwn(WAYS, direction)) throw new Error('bad_direction')
+    const from = bot.entity.position.floored()
+    const [dx, dz] = WAYS[direction]
+    const mine = start('explore', limits.come)
+    let reason = 'done'
+    try {
+      const goal = new goals.GoalNearXZ(from.x + dx * EXPLORE, from.z + dz * EXPLORE, 4)
+      await attempt(mine, bot.pathfinder.goto(goal), limits.come)
+    } catch (error) {
+      if (error !== GONE) throw error
+      reason = mine.reason
+    }
+    finish(mine)
+    const moved = Math.round(Math.hypot(bot.entity.position.x - from.x, bot.entity.position.z - from.z))
+    return { direction, moved, reason: reason === 'done' && moved < 4 ? 'too_far' : reason }
+  }
+
+  function inventory() {
+    const slots = ['head', 'torso', 'legs', 'feet']
+    const wearing = bot.getEquipmentDestSlot
+      ? slots.map((slot) => bot.inventory.slots[bot.getEquipmentDestSlot(slot)]?.name).filter(Boolean)
+      : []
+    return { items: held(), wearing }
+  }
+
+  function died() {
+    end('cancelled')
+    const { x, y, z } = bot.entity.position.floored()
+    const lost = carried
+    carried = {}
+    grave = Object.keys(lost).length ? { at: { x, y, z }, lost, when: clock() } : null
+    return { x, y, z, lost }
+  }
+
+  // Dropped things disappear after five minutes
+  const GONE_AFTER = 5 * 60 * 1000
+
+  // Goes back to where it died and picks up what lies there. Once for each death.
+  async function recover() {
+    if (!grave) return { got: {}, missing: {}, reason: 'no_death' }
+    const { at, lost, when } = grave
+    grave = null
+    if (clock() - when > GONE_AFTER) return { got: {}, missing: lost, reason: 'too_late' }
+    const mine = start('recover', limits.come)
+    const before = held()
+    const got = () =>
+      Object.fromEntries(
+        Object.keys(lost)
+          .map((name) => [name, Math.min(lost[name], (held()[name] ?? 0) - (before[name] ?? 0))])
+          .filter(([, n]) => n > 0),
+      )
+    let reason = 'done'
+    try {
+      const there = await attempt(mine, bot.pathfinder.goto(new goals.GoalNear(at.x, at.y, at.z, 1)), limits.come)
+      if (!there) reason = 'too_far'
+      // Twice: what lies there is not always known the moment it arrives
+      for (let look = 0; there && look < 2; look++) {
+        await mine.wait(sleep(1000))
+        await pickUp(mine, bot.entity.position)
+      }
+      await mine.wait(sleep(600))
+    } catch (error) {
+      if (error !== GONE) throw error
+      reason = mine.reason
+    }
+    finish(mine)
+    const found = got()
+    const missing = Object.fromEntries(
+      Object.entries(lost).map(([name, n]) => [name, n - (found[name] ?? 0)]).filter(([, n]) => n > 0),
+    )
+    if (reason === 'done' && Object.keys(missing).length) reason = 'short'
+    return { got: found, missing, reason }
+  }
+
+  // Where the owner stands now, to be remembered under a name
+  function mark() {
+    const { x, y, z } = seen().position.floored()
+    return { x, y, z }
+  }
+
+  async function goto(place) {
+    if (!['x', 'y', 'z'].every((axis) => Number.isFinite(place?.[axis]))) throw new Error('bad_place')
+    const mine = start('goto', limits.collect)
+    const away = () => Math.round(Math.hypot(bot.entity.position.x - place.x, bot.entity.position.z - place.z))
+    let reason = 'done'
+    // Given up when it has stopped getting any closer, long before the time for the whole walk is over
+    const stall = limits.stall ?? LIMITS.stall
+    let best = away()
+    let since = clock()
+    const watch = setInterval(() => {
+      if (away() <= best - 2) [best, since] = [away(), clock()]
+      else if (job === mine && clock() - since >= stall) end('too_far')
+    }, Math.min(1000, stall / 4))
+    try {
+      await attempt(mine, bot.pathfinder.goto(new goals.GoalNear(place.x, place.y, place.z, 2)), limits.collect)
+    } catch (error) {
+      if (error !== GONE) throw error
+      reason = mine.reason
+    } finally {
+      clearInterval(watch)
+    }
+    finish(mine)
+    const arrived = away() <= 4
+    return { arrived, distance: away(), reason: reason === 'done' && !arrived ? 'too_far' : reason }
+  }
+
   function setHome() {
     const { x, y, z } = seen().position.floored()
     home = { x, y, z }
@@ -583,7 +860,7 @@ function createTasks(bot, {
     return { sent: line }
   }
 
-  return { status, follow, come, collectWood, goal, setHome, hurt, tick, stop, say }
+  return { home: () => home, status, follow, come, collectWood, goal, give, chestLook, chestTake, explore, inventory, died, recover, mark, goto, setHome, hurt, tick, stop, say }
 }
 
 module.exports = { createTasks }

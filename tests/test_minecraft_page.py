@@ -156,7 +156,7 @@ class PageTests(MinecraftCase):
         self.connect()
         self.page.input.setText("ช่วยเดินมาตรงนี้ที")
         self.page.send_button.click()
-        until(lambda: "ยังทำเรื่องนี้ไม่ได้" in self.shown())
+        until(lambda: "ไม่เข้าใจ" in self.shown())
 
 
 if __name__ == "__main__":

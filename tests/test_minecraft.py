@@ -66,7 +66,7 @@ class Words(unittest.TestCase):
             self.assertIsNone(parse(text), text)
 
     def test_model_answer_is_checked(self):
-        def run(reply, text="ช่วยหาไม้ให้ที"):
+        def run(reply, text="ช่วยจัดการเรื่องนั้นให้ที"):
             return asyncio.run(translate(Model(reply), text))
 
         good = '```json\n{"command":"collect_wood","count":10}\n```'
@@ -235,6 +235,67 @@ class Goals(unittest.TestCase):
         asyncio.run(Session(plugin, None, on_home=saved.append).heard("ตรงนี้บ้าน", False))
         self.assertEqual(saved, [{"x": 1, "y": 64, "z": 2}])
         self.assertIn("32", plugin.said()[0])
+
+
+class Hands(unittest.TestCase):
+    def test_giving_looking_and_taking_phrases(self):
+        for text, wanted in (
+            ("ส่งพลั่วเหล็กให้ฉัน", ("give", {"item": "iron_pickaxe"})),
+            ("ส่งไม้ให้หน่อย", ("give", {"item": "log"})),
+            ("เอาคบไฟมาให้ 5 อัน", ("give", {"item": "torch", "count": 5})),
+            ("เอาไม้มา", ("give", {"item": "log"})),
+            ("โยนดิน 10 ก้อนให้ผม", ("give", {"item": "dirt", "count": 10})),
+            ("give me 3 torch", ("give", {"item": "torch", "count": 3})),
+            ("ดูกล่อง", ("chest_look", {})),
+            ("ในกล่องมีอะไรบ้าง", ("chest_look", {})),
+            ("check the chest", ("chest_look", {})),
+            ("หยิบถ่านหิน 3 ก้อนจากกล่อง", ("chest_take", {"item": "coal", "count": 3})),
+            ("หยิบคบไฟ", ("chest_take", {"item": "torch"})),
+            ("เอาแท่งเหล็กจากกล่อง", ("chest_take", {"item": "iron_ingot"})),
+            ("take 2 torch from the chest", ("chest_take", {"item": "torch", "count": 2})),
+        ):
+            self.assertEqual(parse(text), wanted, text)
+        self.assertEqual(parse("ทำกล่อง"), ("goal", {"item": "chest"}))
+        for text in ("อย่าหยิบของจากกล่อง", "ห้ามส่งไม้ให้", "กล่องสวยดี"):
+            self.assertIsNone(parse(text), text)
+
+    def test_the_model_may_give_and_look_but_never_take_from_a_chest(self):
+        def run(reply):
+            return asyncio.run(translate(Model(reply), "ช่วยแบ่งของให้ที"))
+
+        self.assertEqual(
+            run('{"command":"give","item":"torch","count":2}'),
+            ("give", {"item": "torch", "count": 2}),
+        )
+        self.assertEqual(run('{"command":"chest_look"}'), ("chest_look", {}))
+        self.assertIsNone(run('{"command":"chest_take","item":"diamond"}'))
+        self.assertIsNone(run('{"command":"give","item":"/op me"}'))
+
+    def test_reports_say_what_really_moved(self):
+        self.assertIn(
+            "2/5", describe("give", {"item": "torch", "given": 2, "wanted": 5, "reason": "short"})
+        )
+        self.assertIn(
+            "ไม่มี",
+            describe("give", {"item": "torch", "given": 0, "wanted": 0, "reason": "dont_have"}),
+        )
+        seen = describe(
+            "chest_look", {"found": True, "items": {"coal": 10, "bread": 4}, "reason": "done"}
+        )
+        self.assertIn("ถ่านหิน 10", seen)
+        self.assertIn("bread 4", seen)
+        self.assertIn("ว่าง", describe("chest_look", {"found": True, "items": {}, "reason": "done"}))
+        self.assertIn(
+            "ไม่พบกล่อง", describe("chest_look", {"found": False, "items": {}, "reason": "no_chest"})
+        )
+        self.assertIn(
+            "3", describe("chest_take", {"item": "coal", "taken": 3, "wanted": 3, "reason": "done"})
+        )
+        self.assertIsNone(
+            describe("chest_take", {"item": "coal", "taken": 0, "wanted": 3, "reason": "cancelled"})
+        )
+        progress = minecraft.doing({"do": "got", "item": "log", "count": 1, "wanted": 3})
+        self.assertIn("1/3", progress)
 
 
 class Orders(unittest.TestCase):

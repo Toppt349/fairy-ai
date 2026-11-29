@@ -1,5 +1,100 @@
 # Project state
 
+## Talking during work, and chat history (2026-11-29, Claude Code)
+
+**Talking during work, step 1** (spec and plan `docs/superpowers/*/2026-11-29-talk-while-working*`). With the wake
+word on, the microphone keeps waiting for the name while a job runs; the next phrase may be stop, status, pause or
+resume. No model is used. A screen job is held while the phrase is heard; “stop” also closes an open approval as denied.
+
+**Chat history, cause found.** Screen-command turns and game-bot turns were removed from what the chat model is sent,
+so “that one” had nothing to refer to. Now a local model gets the user's words plus each result cut to 300 characters
+and marked as reference data; an online model gets the words plus a fixed note.
+
+**Checks.** Controlled, offscreen, each module with a 90 s per-test limit: `test_busy_voice`, `test_chat_history`,
+`test_routing` (39), `test_desktop` (131, 3 skipped), `test_voice` (26, 3 skipped), core, command-language, memory-use
+and control-awareness (35), Minecraft route and page (18), `test_code_page.SessionTests` (3) passed; ruff passed on
+`fairy` and `tests`. Live, local `gemma-4-e2b-it`, one run: asked about an earlier failed Spotify request, it answered
+that it had no request before the change and named it and the failure after.
+
+**Not done / unverified.** No microphone, speaker or real screen job was tried. The full suite was not completed:
+`test_code_page` run as a whole hangs in the set-up of its first `SessionTests` case, on a copy of the tree from before
+this work too. Control turns started from unclear wording or by the model's marker are still sent to online models with
+their results, as before. Deferred: stopping a window capture may open dictation without the name; a “stopped” flag may
+survive a presentation whose result cannot be posted; “หยุด พูด” with a space is not read as quiet;
+`test_chat_history` imports only under `discover -s tests`; a second overlapping project approval is not closed by stop.
+A code-page job does not count as running work for these commands.
+
+**Next acceptance task:** with the real microphone, ask status during a screen job, then say stop (no further click or
+key); play a video with speech during a job; say stop while an approval is open; record seconds to stop and free RAM.
+Then ask a follow-up after a screen command in the real chat.
+
+## Minecraft: long orders and asking back (2026-11-29, Claude Code)
+
+`fairy/minecraft_brain.py` cuts run-together orders (10 steps), offers near misses (difflib, ratio 0.8) and confirms
+model readings that change something; `Session` keeps the question 120 s; the page lets “ใช่/ไม่/1-3” through without
+“เกม” while the bot waits. Live: translation only, on `gemma-4-e2b-it`; nothing was run in the game or by microphone.
+Known limits: “ทำ A กับ B แล้วส่งให้” hands over B only; an item the app has no Thai name for is shown by its game id;
+a near miss can offer an unrelated second choice. Not committed.
+**Next acceptance:** restart Fairy, join, say a three-step order and a misspoken one by voice, answer “ใช่”.
+
+## Minecraft: orders without a prefix (2026-11-29, Claude Code)
+
+Cause of the refused order: “ไปตัดต้นไม้” matched no known phrase (only “ตัดไม้”) and the local model answered none.
+Fixed with wider phrases; a message Fairy knows now reaches a joined bot without “เกม” (switch on the page, on by
+default; preference `minecraft_easy`). Controlled: the Minecraft tests (105) passed; with `tests.test_desktop`, 235
+passed (3 skipped) before the wood hand-over phrases were added. Live: only the translation step, 17 sentences on
+`gemma-4-e2b-it`; nothing was ordered in the game or by microphone. Model results still wrong or unsupported:
+“เอาดิลมาให้ฉัน” (typo) is read as diamond, “ถอดชุดเกราะมาให้ฉัน” and “จบมังกร” are not abilities, “เอาไม้ทั้งหมดมา”
+collects 64 logs. Not committed.
+**Next acceptance:** restart Fairy, join, then by voice and Island without “เกม”: “ไปตัดต้นไม้”, “ตัดต้นไม้มาให้ฉัน”,
+“ตามมา”, “หยุด”; check an ordinary question still reaches the chat model.
+
+## Slow speech to text and a self-opening chat (2026-11-29, Claude Code)
+
+**Slow transcription, causes.** (1) The project moved, Qwen3-ASR sits in `D:\Myprogarm\FAIRY`, the code looked only
+at `D:\FAIRY`, so every phrase went to Whisper turbo on the CPU. (2) The engine started loading only at the first
+decode. Fixed: `local_asr.asr_root()` (setting, then `D:/FAIRY`, then `FAIRY` beside the project; used by the voice
+process and the tool check) and a load that starts when speech begins. The 38 listed engine and model files present
+matched the install's `SHA256.json` before the first run.
+
+**Measured** (real engines on this computer; speech synthesized with the local Thai voice, "Python" with Windows
+English speech; fed to `Conversation` at microphone pace; no microphone). LM Studio, a Minecraft client and Fairy
+were running; free memory was 0.2-1.1 GB, so times swing. Five clips of 1.9-6.7 s, engine preloaded:
+
+| | Whisper (before) | Qwen3-ASR, run 1 / run 2 |
+| --- | --- | --- |
+| Engine load | 5.0 s | 4.0 / 4.5 s |
+| End of speech to start of final decode (end-of-speech wait) | 1.15-1.28 s | 1.15-1.24 s |
+| Final decode | 10.3-15.1 s | 1.1-3.8 / 2.5-7.9 s |
+| End of speech to text | 11.5-16.4 s | 2.3-6.5 / 3.7-11.6 s |
+| Wrong characters, all clips | 56/234 (23.9%) | 30/234 (12.8%) |
+
+Per clip, Whisper to Qwen: short 0 to 4 of 25 (worse), medium 1 to 0 of 49, mixed Thai-English 27 (no text) to 2 of 27,
+long 18 to 11 of 82, numbers and times 10 to 13 of 51 (worse).
+
+First phrase with the engine not yet loaded, end of speech to text, three runs each: before the early load 4.5, 6.6,
+6.3 s (1.9 s clip) and 4.4, 6.9, 12.1 s (4.3 s clip); after it 2.3, 2.3, 2.1 s and 2.3, 4.1, 2.2 s. Free memory was
+not recorded between these runs.
+
+**Still slow sometimes.** A live preview and the final share one worker, so the final waited up to about 2.7 s for a
+preview in progress. A with/without-preview comparison was stopped before it finished; nothing about previews changed.
+The end-of-speech wait is deliberate (Thai pauses) and unchanged.
+
+**Chat opening without the name.** The learned voice on this computer had 5 takes and the limit 0.70; the fifth sits
+at 0.72 from the others (0.41-0.44), and the first four alone give 0.46. `PersonalWake.add` learned any repeated close
+call, including ones only the keyword spotter flagged. Now it refuses a take unlike the taught ones and widens no
+further than 0.6. On 48 synthesized clips without the name the current file woke 1 time, the first four takes 0 times.
+That this file caused the user's pop-ups is likely, not observed. The file was not touched.
+
+**Checks.** Controlled: `tests.test_voice`, `test_wake_judge`, `test_wake_voice`, `test_tool_check` and the voice,
+mic, wake and talk cases of `test_desktop` (offscreen) passed. Live engine: the opt-in Qwen test passed with a
+synthesized mixed clip and silence. Ruff passed on the changed files; `ruff check .` reports one E731 in
+`tests/test_minecraft_easy.py` (other work, not changed). The full suite was not run. Not tried: the user's voice,
+microphone or room.
+
+**Next acceptance task:** teach the wake word again (forget first), restart Fairy, and check that talk without the
+name stays quiet; time a few real Thai requests. Then decide whether the live preview is worth its wait.
+
 ## Fairy team measured on held-out cases (2026-11-29, Claude Code)
 
 - `fairy/evals_holdout.py`: 14 new made-up cases (`python -m fairy.evals --holdout [--team]`, saved under
@@ -144,6 +239,87 @@
   So the whole chain has not yet run unaided. Fixed since: a furnace holding
   others' things is remembered and skipped, and the bot makes its own (76 node tests; not yet seen in game).
 - Next acceptance task: by day (or peaceful), from the app after restarting: "ทำถ่านไม้", "ทำดาบหิน", "ทำพลั่วเหล็ก".
+
+## Minecraft abilities, batch 1: progress, handing over, chests (2026-11-29, Claude Code)
+
+- The user asked for every ability in the list; plan and batches in `docs/superpowers/plans/2026-11-29-minecraft-hands.md`.
+- Built: "ได้ไม้ 1/3" while gathering (at most every 5 s, always the last); "ส่ง.../เอา...มา" throws items at the
+  owner's feet; "ดูกล่อง" lists the nearest chest or barrel; "หยิบ...(จากกล่อง)" takes from it. Taking happens only
+  from the owner's own phrase: the model cannot choose it. 87 node and 39 Python tests pass.
+- Live on the real server with test bots: chest look and take **passed** (8 listed, 2 taken, 6 left), after fixing a
+  wrong "short" result and a possible over-take (the inventory only updates when the chest closes).
+- **Handing over is not proven.** Aimed at eye height the items flew past; aimed at the feet a probe on flat ground
+  received them twice. Through the full command the giver lost the items (confirmed by the server) but the receiving
+  test bot did not get them in three tries beside the chest; the user was in the game and may have picked them up.
+  Also changed since: one throw per item kind, and a pause before throwing; those two have controlled tests only.
+- **Passed in the app with the user (12:29-12:30):** "ดูกล่อง" listed 20 dirt, "หยิบดิน 2 ก้อน" took 2, and
+  "ส่งดินให้ฉัน" handed over all 8 held; the user confirms receiving them all.
+- Next: batch 2 (AI brain: orders with several steps, help when stuck).
+
+## Minecraft AI brain, batch 2 (2026-11-29, Claude Code)
+
+- `fairy/minecraft_brain.py`. Orders joined by "แล้ว", "จากนั้น" and the like run in order (at most 5), each part read
+  on its own; "แล้วเอามาให้" refers to what the step before made; one part not understood means none is done; the
+  understood steps are said first; a failed step ends the list. When a goal or a collect is stuck for a reason that
+  moving or retrying may solve, the local model picks among exploring four ways (`explore`, new plugin command),
+  retrying, or asking: at most 5 times, never the same choice twice. Danger, health, no home, a taken furnace and
+  unobtainable items always go to the owner. The model cannot take from chests or move the home.
+- 56 Python tests (3 Minecraft files) and 88 node tests pass.
+- Live, gemma-4-e2b-it: 8 new multi-step sentences, 7 correct (the miss repeated "status"), 0.6-2 s. On the 10
+  sentences used while adjusting the prompt, 4 matched exactly; real errors there: one of two items dropped
+  ("ขวานเหล็กกับพลั่วหิน"), "อยากได้คบไฟ" read as give, an invalid item id, "bed". Advice on 6 stuck situations
+  stayed within the options. `explore` walked 29 and 30 blocks on the server. **The whole help loop has not run in
+  game.**
+- **Two-step order passed in game (12:42):** "ทำดาบหินแล้วเอามาให้ฉัน" said the two steps, made the sword and handed it
+  over. Earlier tries failed only because the app was still the one started before the change.
+- In game (12:42-12:43) two-step orders ran five times. "ทำประตูและเอาให้ฉัน" failed: "และ" did not split, the door had
+  no Thai name, and the craft failed with mixed wood; the help step ran and the model chose to ask the owner.
+- Fixed: "และ" joins steps; wooden doors, fences, gates, stairs and boats are one thing whatever the wood, made from
+  one kind (more of it is fetched when the planks are mixed). 91 node and 57 Python tests pass. A door was made live
+  by a test bot in 30 s; the app has not been retried.
+- **Passed in the app with the user (12:49):** "ทำประตูและเอาให้ฉัน" said the two steps, made the wooden door and
+  handed over three in 4 s.
+- Batch 2 weak points fixed: "A กับ B" is two items; "อยากได้", "ขอ" and "ไปหา" mean making or getting; "หลอมเป็นแท่ง"
+  follows fetched ore; item names the model gets wrong are put right; the question to the owner says what is wrong.
+  Live with gemma-4-e2b-it after these changes: earlier 10 sentences 7 match (was 4), the second set 8 of 8 (was 7),
+  6 fresh ones 5 before "ไปหา" was added. Spoken numbers before a counting word are now read too; after that the first set matches 8 of 10 (the two left:
+  a bed order with "มานอนกัน", and small talk read as a status question). The other sets were measured before the
+  spoken-number change. 62 Python and 91 node tests pass; not retried in the app.
+- Next acceptance task: a goal stuck far from trees, to see the bot explore in game.
+
+## Minecraft: death, pockets, spots; and why it got stuck (2026-11-29, Claude Code)
+
+- Built: "มีอะไรในตัว"; spots ("ตรงนี้เหมือง", "ไปเหมือง", "กลับบ้าน", "มีจุดไหนบ้าง"; saved by Fairy; the model may
+  go to one, never name one); a death is told with place and loss, and after respawn the bot goes back once for its
+  things ("หยุด" cancels; "เก็บของคืน"); a walk that stops getting closer is given up after 60 s; put back by the
+  server 20 times in 10 s without moving, the bot leaves and joins again (at most once a minute). 102 node and 71
+  Python tests pass. Live: the inventory list works. Death, recovery, rejoin and spots are not tried in game.
+- **Cause of a repeatable stuck spot:** `server.properties` has the default `spawn-protection=16`. The server ignores
+  digging by non-operators near the world spawn while the library marks the block as gone, so the bot walks into a
+  block it cannot see. Read from the property and a dig the server did not apply (`ack`, then still solid on rejoin).
+  Not changed: it is the user's server setting.
+- In the app (13:18-13:21): "ตรงนี้เหมือง" and "ไปเหมือง" worked (arrived in 7 s); a death was told with its place
+  and 12 kinds of item; recovery got nothing 3 s later (the cause is not known: the user was in creative mode and the
+  death was by command). Not understood then and fixed: coordinates ("ไป -526 65 540" or the numbers alone), "ไปเก็บของ",
+  bamboo ("ไผ่", now gatherable when asked for); long item lists are shortened; recovery looks twice. 104 node and 77
+  Python tests pass.
+- **In the app after the restart (13:26-13:27):** the first "ไป -526 65 540", 9 s after joining at the spawn, failed
+  at once (46 blocks away); "ไปเหมือง" then arrived in 14 s, and the same coordinates answered "arrived" (the two
+  spots are within 4 blocks). "ขอไผ่ 10" gathered 10 in 16 s; "เอาไผ่มาให้ฉัน" handed over all 13 held.
+- Open: why a walk fails at once right after joining (unloaded chunks and spawn protection are guesses); dying and
+  recovery not retried; `spawn-protection=0` awaits the user's yes.
+
+## Minecraft orders from Fairy's chat and the Island (2026-11-29, Claude Code)
+
+- A message starting with "เกม" or "mc" (a word of its own) goes to the bot: no model and no other tool. Replies come
+  back as messages in that chat and as a short notice on the Island, until the next order typed in the game or on the
+  Minecraft page. Those messages are saved with their own status (`local_game`) and never given to the chat model.
+  Without a bot in the game it says to join first. 6 controlled tests with a fake plugin; **not tried in the running
+  app.**
+- **Passed with the user (13:38-13:39):** "เกม ตามมา" and "mc มีอะไรในตัว" reached the bot; the replies appeared as
+  game messages in the same chat (read from the saved messages) and in the server chat, and a later progress line was
+  passed on too. Which of the two was typed on the Island, and how the Island showed the replies, was not observed.
+- The user confirms the replies on the Island read well.
 
 ## Fairy team, step 1: planner, doer, checker for coding (2026-11-29, Claude Code)
 

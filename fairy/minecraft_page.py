@@ -5,6 +5,7 @@ shortcut: the chat lives until Fairy closes; save it when the user asks for its 
 """
 
 import asyncio
+import json
 import re
 from threading import Lock
 
@@ -22,11 +23,23 @@ from PySide6.QtWidgets import (
 
 from .appearance import glass, glass_edge, rgba, scaled
 from .core import FairyError
-from .minecraft import Plugin, PluginError, Session
+from .minecraft import Plugin, PluginError, Session, describe
+from .minecraft_brain import answer, by_heart, suggest
 from .providers import ChatProvider
 from .widgets import button, label
 
-SPEAKERS = {"you": "คุณ", "owner": "ในเกม", "fairy": "Fairy"}
+SPEAKERS = {"you": "คุณ", "chat": "จากแชต", "owner": "ในเกม", "fairy": "Fairy"}
+# A chat message that is an order for the game starts with one of these as a word of its own
+PREFIX = re.compile(
+    r"\s*(?:ในเกม|เกม|minecraft|mc|มายคราฟต์|มายคราฟ)(?:\s*[:：]\s*|\s+)(\S.*)", re.I | re.S
+)
+# Saved messages about the game carry this status: the chat model is never given them
+LOCAL_STATUS = "local_game"
+
+
+def game_order(text: str) -> str | None:
+    found = PREFIX.fullmatch(text)
+    return found[1].strip() if found else None
 
 
 def explain(error: str) -> str:
@@ -43,11 +56,15 @@ class MinecraftWorker(QThread):
     line = Signal(str, str)
     state = Signal(str, str)
     home = Signal(object)
+    places = Signal(object)
+    asking = Signal(bool)
 
-    def __init__(self, owner, port, provider, make_plugin, home=None, parent=None):
+    def __init__(self, owner, port, provider, make_plugin, home=None, places=None, parent=None):
         super().__init__(parent)
         self.owner, self.port, self.provider = owner, port, provider
-        self.saved_home = home
+        self.saved_home, self.saved_places = home, dict(places or {})
+        if home:
+            self.saved_places["บ้าน"] = home
         self.make_plugin = make_plugin
         self.guard = Lock()
         self.loop = self.task = self.plugin = None
@@ -95,7 +112,15 @@ class MinecraftWorker(QThread):
                 self.loop, self.task = asyncio.get_running_loop(), asyncio.current_task()
             place = {"home": self.saved_home} if self.saved_home else {}
             await plugin.call("join", port=self.port, owner=self.owner, **place)
-            session = Session(plugin, self.provider, self.line.emit, self.home.emit)
+            session = Session(
+                plugin,
+                self.provider,
+                self.line.emit,
+                self.home.emit,
+                self.saved_places,
+                lambda known: self.places.emit(dict(known)),
+                self.asking.emit,
+            )
             self.state.emit("joined", "Fairy อยู่ในเกมแล้ว")
             while True:
                 kind, data = await plugin.events.get()
@@ -107,8 +132,12 @@ class MinecraftWorker(QThread):
                     start(session.stop())
                 elif kind == "progress":
                     start(session.progress(data))
-                elif kind == "you":
-                    start(session.heard(text, False, "you"))
+                elif kind == "death":
+                    start(session.died(data))
+                elif kind == "recovered":
+                    start(session.say(describe("recover", data) or ""))
+                elif kind in ("you", "chat"):
+                    start(session.heard(text, False, kind))
                 elif kind == "owner_chat":
                     start(session.heard(text, bool(data.get("stopped"))))
         finally:
@@ -127,6 +156,8 @@ class MinecraftPage(QWidget):
         self.make_plugin = Plugin
         self.worker: MinecraftWorker | None = None
         self.state = "off"
+        self.asking = False  # The bot is waiting for a yes, a no or a number
+        self.to_chat = False  # Whether the bot's replies also go to Fairy's chat: the last order came from there
         self.setObjectName("benchPage")
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 8, 8)
@@ -171,6 +202,11 @@ class MinecraftPage(QWidget):
         actions.addStretch(1)
         actions.addWidget(self.stop_button)
         inside.addLayout(actions)
+        self.easy = QCheckBox("ตอนบอตอยู่ในเกม สั่งได้เลยไม่ต้องขึ้นต้นด้วย “เกม” (พิมพ์หรือพูด)")
+        self.easy.setToolTip(
+            "ข้อความที่เป็นคำสั่งบอตที่ Fairy รู้จัก เช่น ตามมา หรือ หยุด จะส่งเข้าเกม ข้อความอื่นยังเป็นแชตปกติ"
+        )
+        inside.addWidget(self.easy)
         self.status = label("", strong=True)
         self.status.setWordWrap(True)
         inside.addWidget(self.status)
@@ -200,6 +236,10 @@ class MinecraftPage(QWidget):
         self.owner.setText(main.store.preference("minecraft_owner", ""))
         saved = main.store.preference("minecraft_port", "")
         self.port.setValue(int(saved) if saved.isdigit() else 25565)
+        self.easy.setChecked(main.store.preference("minecraft_easy", "1") == "1")
+        self.easy.toggled.connect(
+            lambda on: main.store.set_preference("minecraft_easy", "1" if on else "0")
+        )
         self.enabled.toggled.connect(self.switched)
         self.join_button.clicked.connect(self.join)
         self.leave_button.clicked.connect(self.leave)
@@ -270,9 +310,18 @@ class MinecraftPage(QWidget):
         self.main.store.set_preference("minecraft_owner", owner)
         self.main.store.set_preference("minecraft_port", str(self.port.value()))
         self.worker = MinecraftWorker(
-            owner, self.port.value(), self.model(), self.make_plugin, self.home(), self
+            owner,
+            self.port.value(),
+            self.model(),
+            self.make_plugin,
+            self.home(),
+            self.places(),
+            self,
         )
         self.worker.home.connect(self.keep_home)
+        self.worker.places.connect(self.keep_places)
+        self.asking = False
+        self.worker.asking.connect(self.keep_asking)
         self.worker.line.connect(self.add_line)
         self.worker.state.connect(self.show_state)
         self.worker.finished.connect(self.finished)
@@ -292,6 +341,19 @@ class MinecraftPage(QWidget):
     def keep_home(self, place) -> None:
         self.main.store.set_preference("minecraft_home", f"{place['x']},{place['y']},{place['z']}")
 
+    def places(self) -> dict:
+        try:
+            known = json.loads(self.main.store.preference("minecraft_places", "") or "{}")
+        except ValueError:
+            return {}
+        return known if isinstance(known, dict) else {}
+
+    def keep_places(self, known) -> None:
+        self.main.store.set_preference("minecraft_places", json.dumps(known, ensure_ascii=False))
+
+    def keep_asking(self, waiting: bool) -> None:
+        self.asking = waiting
+
     def leave(self) -> None:
         if self.worker is not None:
             self.status.setText("กำลังออกจากเกม…")
@@ -307,9 +369,29 @@ class MinecraftPage(QWidget):
             self.input.clear()
             self.worker.send("you", text)
 
+    def takes(self, text: str) -> bool:
+        """Whether a message with no "เกม" in front is for the bot: it must be in the game, and the words an order
+        Fairy knows, one it nearly knows, or the answer to the bot's question."""
+        if not self.easy.isChecked() or self.state != "joined":
+            return False
+        if self.asking and answer(text, 3) is not None:
+            return True
+        return by_heart(text) is not None or bool(suggest(text))
+
+    def order(self, text: str) -> str:
+        """An order typed in Fairy's chat or on the Island. Returns what to answer right away."""
+        if self.worker is None or self.state != "joined":
+            return "[Minecraft] บอตยังไม่อยู่ในเกม เปิดหน้า Minecraft แล้วกด เข้าเกม ก่อน"
+        self.worker.send("chat", text)
+        return "[Minecraft] ส่งให้บอตแล้ว"
+
     def add_line(self, kind: str, text: str) -> None:
         if speaker := SPEAKERS.get(kind):
             self.log.appendPlainText(f"{speaker}: {text}")
+        if kind in ("chat", "owner", "you"):
+            self.to_chat = kind == "chat"
+        elif kind == "fairy" and self.to_chat:
+            self.main.minecraft_said(text)
 
     def show_state(self, state: str, message: str) -> None:
         self.state = state

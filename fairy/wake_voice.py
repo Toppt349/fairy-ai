@@ -165,12 +165,20 @@ class PersonalWake:
         return "maybe" if score <= min(CLOSE_LIMIT, self.threshold * CLOSE_FACTOR) else "no"
 
     def add(self, found, path=None) -> bool:
-        """Remember one more way the user says the name (from a call they repeated). False when it is full."""
-        if len(self.templates) >= MAX_TEMPLATES:
+        """Remember one more way the user says the name (from a call they repeated).
+
+        False when it is full, or when the sound is too unlike the name already taught: a repeat alone does
+        not prove it was the name, and learning it would let ordinary speech wake Fairy.
+        """
+        limit = min(CLOSE_LIMIT, self.threshold * CLOSE_FACTOR)
+        if (
+            len(self.templates) >= MAX_TEMPLATES
+            or min(distance(found, template) for template in self.templates) > limit
+        ):
             return False
         self.templates.append(found)
         # More takes show more of the user's own variation, so the limit may widen a little but never narrows.
-        self.threshold = max(self.threshold, min(MAX_THRESHOLD, spread(self.templates) * MARGIN))
+        self.threshold = max(self.threshold, min(CLOSE_LIMIT, spread(self.templates) * MARGIN))
         try:
             self.save(path)
         except OSError:

@@ -3,6 +3,7 @@
 import base64
 import ctypes
 import io
+import os
 import secrets
 import socket
 import subprocess
@@ -83,6 +84,15 @@ def transcript_text(raw):
     if not marker or not language.startswith("language "):
         raise ValueError("missing transcription marker")
     return text.removesuffix("<|im_end|>").strip()
+
+
+def asr_root():
+    """FAIRY_ASR_ROOT if set, else the older project's install: D:/FAIRY or beside this project."""
+    chosen = os.getenv("FAIRY_ASR_ROOT")
+    if chosen is not None:
+        return chosen
+    beside = Path(__file__).resolve().parents[2] / "FAIRY"
+    return next((str(p) for p in (Path("D:/FAIRY"), beside) if LocalASR.installed(p)), "D:/FAIRY")
 
 
 class LocalASR:

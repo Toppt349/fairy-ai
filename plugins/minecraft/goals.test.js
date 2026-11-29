@@ -3,7 +3,8 @@ const assert = require('node:assert')
 const { createTasks } = require('./tasks')
 const { book, kind } = require('./planner')
 
-const recipes = book(require('minecraft-data')('26.1'))
+const real = require('minecraft-data')('26.1')
+const recipes = book(real)
 
 const vec = (x, y = 0, z = 0) => ({
   x, y, z,
@@ -33,7 +34,8 @@ function world({ held = {}, blocks, owner = vec(2, 0, 0) } = {}) {
     entity: { position: vec(0) },
     entities: {},
     players: owner ? { Me: { username: 'Me', entity: { position: owner } } } : {},
-    registry: { itemsByName: new Proxy({}, { get: (_, name) => ({ id: name }) }) },
+    // Only names the game has, each its own id
+    registry: { itemsByName: new Proxy({}, { get: (_, name) => (real.itemsByName[name] ? { id: name } : undefined) }) },
     currentWindow: null,
     inventory: { items: () => Object.entries(pool).filter(([, n]) => n > 0).map(([name, count]) => ({ name, count })) },
     blockAt: (p) => {
@@ -61,7 +63,12 @@ function world({ held = {}, blocks, owner = vec(2, 0, 0) } = {}) {
       bot.log.push('place ' + key(at))
     },
     recipesFor: (name, meta, min, table) => {
-      const have = (part) => Object.entries(pool).filter(([n]) => kind(n) === part).reduce((sum, [, n]) => sum + n, 0)
+      // Like the game: a door or a fence takes planks of its own wood only
+      const species = kind(name).startsWith('wooden_') && /_(door|fence|stairs|slab|boat)$/.test(name) ? name.replace(/_(door|fence|stairs|slab|boat)$/, '') : null
+      const have = (part) =>
+        Object.entries(pool)
+          .filter(([n]) => kind(n) === part && (part !== 'planks' || !species || n === species + '_planks'))
+          .reduce((sum, [, n]) => sum + n, 0)
       const recipe = (recipes[kind(name)] ?? []).find(
         (r) => (table || !r.table) && Object.entries(r.needs).every(([part, n]) => have(part) >= n),
       )
@@ -71,12 +78,14 @@ function world({ held = {}, blocks, owner = vec(2, 0, 0) } = {}) {
       assert.equal(count, 1, 'one craft at a time')
       for (const [part, n] of Object.entries(recipe.needs)) {
         let left = n
-        for (const have of Object.keys(pool).filter((k) => kind(k) === part)) {
+        const own = part === 'planks' && /_(door|fence|stairs|slab|boat)$/.test(name) ? name.replace(/_(door|fence|stairs|slab|boat)$/, '_planks') : null
+        for (const have of Object.keys(pool).filter((k) => kind(k) === part && (!own || k === own))) {
           const used = Math.min(left, pool[have])
           pool[have] -= used
           left -= used
         }
       }
+      // Planks come out of the wood that went in
       const made = name === 'planks' ? 'oak_planks' : name
       pool[made] = (pool[made] ?? 0) + recipe.gives
       bot.log.push('craft ' + made)
@@ -446,4 +455,25 @@ test('its own interrupted smelting is taken back, not mistaken for somebody else
   assert.equal((await tasks.goal('iron_ingot')).done, true)
   assert.equal(pool.iron_ingot, 1)
   assert.deepEqual(slots, [null, null, null])
+})
+
+test('asked for an oak door with jungle wood, a jungle door is made', async () => {
+  const { bot, pool } = world({ held: { jungle_planks: 8, crafting_table: 1 } })
+  const result = await make(bot).tasks.goal('oak_door')
+  assert.deepEqual([result.done, result.item], [true, 'wooden_door'], result.reason)
+  assert.ok(pool.jungle_door >= 1 && !pool.oak_door)
+  const made = pool.jungle_door
+  bot.lookAt = async () => {}
+  bot.toss = async (type, meta, count) => (pool[type] -= count)
+  bot.inventory.items = () => Object.entries(pool).filter(([, n]) => n > 0).map(([name, count]) => ({ name, count, type: name }))
+  const given = await make(bot).tasks.give('oak_door')
+  assert.deepEqual([given.item, given.given], ['wooden_door', made])
+})
+
+test('a door needs one kind of wood: more of that kind is fetched when it is mixed', async () => {
+  const { bot, pool } = world({ held: { jungle_planks: 4, oak_planks: 4, crafting_table: 1 } })
+  const result = await make(bot).tasks.goal('wooden_door')
+  assert.equal(result.done, true, result.reason)
+  assert.ok(bot.log.some((l) => l.startsWith('dig oak_log')), bot.log.join(' | '))
+  assert.ok(pool.oak_door >= 1)
 })

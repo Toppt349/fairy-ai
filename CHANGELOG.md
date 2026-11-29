@@ -1,5 +1,62 @@
 # Changelog
 
+## 2026-11-29 — Talking during work, and following the conversation
+
+- With the wake word on, say the name while Fairy works, then “หยุด”, “ถึงไหนแล้ว”, “พักก่อน” or “ทำต่อ”.
+- The chat model can follow on from screen commands and game orders. An online model gets your words only, not results.
+
+## 2026-11-29 — Many things in one order, and asking what was meant
+
+- One order may hold up to 10 steps, with or without joining words (“ตัดต้นไม้ ทำดาบไม้ ตามมา”).
+- A near miss (“เอาดิลมาให้ฉัน”, “ทำดาปเหล็ก”) and a model's reading that would dig, make or hand over something are
+  asked about first; answer “ใช่”, “ไม่” or a number within two minutes. Walking, stopping and looking are done at
+  once. When nothing is understood the bot asks what was meant.
+
+## 2026-11-29 — Ordering without “เกม”, and orders that were refused
+
+- While the bot is in the game, a chat, Island or voice message that Fairy knows by heart goes to the bot with no
+  “เกม” in front. A switch on the Minecraft page turns this off. Other messages, and answers to a question Fairy is
+  waiting on, stay ordinary chat. “เกม”/“mc” still work, also for sentences only the model can read.
+- Now understood: “ไปตัดต้นไม้”, “โค่นต้นไม้”, “หาไม้”, “ไปเอาไม้มา”, counts in “ต้น”, “ตัดต้นไม้มาให้ฉัน” (cut, then
+  hand over), more ways to say follow, come, stop and status, polite words at either end, “ไม้ไผ่”, and speech
+  typed out with spaces between Thai words.
+- A hand-over that fails because the item is not held now names the item.
+
+## 2026-11-29 — Faster speech to text, fewer false wake-ups
+
+- Voice finds Qwen3-ASR in a `FAIRY` folder beside this project as well as `D:\FAIRY`, so it no longer falls back to
+  the slow Whisper on this computer. The speech engine starts loading when you start talking.
+- A repeated sound that is unlike the taught name is no longer learned, and learning by itself stops at 0.6, so
+  ordinary talk should not start waking Fairy. A voice already learned too loosely has to be taught again.
+
+## 2026-11-29 — Ordering the bot from Fairy
+
+- "เกม ตามมา" typed in Fairy's chat or on the Island orders the Minecraft bot, and its answers come back there.
+
+## 2026-11-29 — Going to coordinates
+
+- "ไป -526 65 540" walks there. Bamboo can be asked for. "ไปเก็บของ" goes back for what was dropped.
+
+## 2026-11-29 — Pockets, spots and dying
+
+- "มีอะไรในตัว", "ตรงนี้เหมือง", "ไปเหมือง", "กลับบ้าน". The bot says when it dies and goes back for its things.
+
+## 2026-11-29 — Orders are read better
+
+- "ทำขวานเหล็กกับพลั่วหิน", "อยากได้คบไฟสี่อัน", "หาแร่เหล็กแล้วหลอมเป็นแท่ง". When stuck, Fairy says what is wrong.
+
+## 2026-11-29 — Doors and the word "และ"
+
+- "ทำประตูและเอาให้ฉัน" works as two steps. Wooden things are made from whichever wood the bot has.
+
+## 2026-11-29 — Several steps, and help when stuck
+
+- "ทำดาบหินแล้วเอามาให้ฉัน" runs step by step. A stuck Minecraft bot may now look elsewhere before asking you.
+
+## 2026-11-29 — Progress, handing over and chests
+
+- The Minecraft bot says how far a gathering is, hands items to you, looks into chests and takes from them when you ask.
+
 ## 2026-11-29 — A taken furnace
 
 - When a furnace has somebody's things in it, the bot leaves it and makes another.

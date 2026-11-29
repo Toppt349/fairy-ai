@@ -12,6 +12,7 @@ const GATHER = {
   cobblestone: { blocks: ['stone'], tool: 'wooden' },
   dirt: { blocks: ['dirt', 'grass_block'] },
   sand: { blocks: ['sand'] },
+  bamboo: { blocks: ['bamboo'], asked: true }, // Only when asked for: not every land has it, wood does
   coal: { blocks: ['coal_ore', 'deepslate_coal_ore'], tool: 'wooden' },
   raw_copper: { blocks: ['copper_ore', 'deepslate_copper_ore'], tool: 'stone' },
   raw_iron: { blocks: ['iron_ore', 'deepslate_iron_ore'], tool: 'stone' },
@@ -19,8 +20,11 @@ const GATHER = {
 const PICKAXES = { wooden: 1, golden: 1, stone: 2, copper: 2, iron: 3, diamond: 4, netherite: 5 }
 const MAX_STEPS = 200
 
-// Every kind of wood is as good as another
-const kind = (name) => (/_log$/.test(name) ? 'log' : /_planks$/.test(name) ? 'planks' : name)
+// Every kind of wood is as good as another, and so is what is made from it
+const WOODEN = /^(?:oak|spruce|birch|jungle|acacia|dark_oak|mangrove|cherry|pale_oak)_(door|trapdoor|fence|fence_gate|stairs|slab|button|pressure_plate|sign|boat)$/
+const isWoodMade = (name) => /^wooden_(door|trapdoor|fence|fence_gate|stairs|slab|button|pressure_plate|sign|boat)$/.test(name)
+const kind = (name) =>
+  /_log$/.test(name) ? 'log' : /_planks$/.test(name) ? 'planks' : name.replace(WOODEN, 'wooden_$1')
 
 // The game's recipes by item name: { name: [{ gives, needs: {part: count}, table }] }
 function book(data) {
@@ -53,6 +57,7 @@ class Missing extends Error {
 
 function plan(goal, held, { book: recipes, count = 1, crafting_table = false, furnace = false } = {}) {
   recipes ??= book(require('minecraft-data')('26.1'))
+  goal = kind(goal)
   const known = (name) => Object.hasOwn(recipes, name) || Object.hasOwn(SMELT, name) || Object.hasOwn(GATHER, name)
   if (!known(goal)) throw new Error('unknown_goal')
   const start = { pool: {}, steps: [], around: { crafting_table, furnace }, logs: 0 }
@@ -70,7 +75,8 @@ function plan(goal, held, { book: recipes, count = 1, crafting_table = false, fu
     if (!missing) return state
     if (state.steps.length > MAX_STEPS) throw new Missing(item)
     if (Object.hasOwn(GATHER, item)) {
-      const { tool } = GATHER[item]
+      const { tool, asked } = GATHER[item]
+      if (asked && making.size) throw new Missing(item)
       if (tool && pickaxe(state) < PICKAXES[tool]) {
         state = need(state, tool + '_pickaxe', 1, making)
         state.pool[tool + '_pickaxe'] = 1 // A tool is kept, not used up
@@ -141,4 +147,4 @@ function plan(goal, held, { book: recipes, count = 1, crafting_table = false, fu
   return done.steps
 }
 
-module.exports = { plan, book, kind, SMELT, GATHER, PICKAXES }
+module.exports = { plan, book, kind, isWoodMade, SMELT, GATHER, PICKAXES }

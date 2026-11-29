@@ -77,12 +77,11 @@ def speech_to_text():
 
     from faster_whisper.utils import download_model
 
-    root = os.getenv("FAIRY_ASR_ROOT", "D:/FAIRY")
-    if root.lower() != "off":
-        from .local_asr import LocalASR
+    from .local_asr import LocalASR, asr_root
 
-        if LocalASR.installed(root):
-            return OK, "Qwen3-ASR พร้อม และมี Whisper สำรอง"
+    root = asr_root()
+    if root and root.lower() != "off" and LocalASR.installed(root):
+        return OK, "Qwen3-ASR พร้อม และมี Whisper สำรอง"
     try:
         download_model(os.getenv("FAIRY_STT_MODEL") or "turbo", local_files_only=True)
     except Exception:  # noqa: BLE001 - not in the cache
