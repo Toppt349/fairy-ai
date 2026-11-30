@@ -112,6 +112,10 @@ class JudgeTests(unittest.TestCase):
         again = self.call(word(NAME), Detector("maybe"))  # The memory was used up: a new close call
         self.assertEqual((again.wake, again.hint), (False, True))
 
+    def test_two_detectors_that_both_hear_it_closely_wake_at_once_without_learning(self):
+        decision = self.call(word(NAME), Detector("maybe"), Detector("maybe"))
+        self.assertEqual(decision, Decision(wake=True, reason="agreed"))
+
     def test_two_close_calls_that_sound_different_do_not_wake(self):
         self.call(word(NAME), Detector("maybe"))
         self.now[0] += 2.0
@@ -194,6 +198,22 @@ class PersonalVerdictTests(unittest.TestCase):
         self.assertEqual(model.verdict(clip), "no")
         noise = (np.random.default_rng(3).normal(0, 3000, RATE * 2)).astype("<i2").tobytes()
         self.assertEqual(model.verdict(noise), "no")
+
+    def test_teaching_also_keeps_higher_pitched_copies_through_saving(self):
+        model = learned()
+        self.assertTrue(model.pitched)
+        high = model.pitched[0]
+        self.assertAlmostEqual(
+            min(wake_voice.distance(high, t) for t in model.templates + model.pitched),
+            0.0,
+            places=5,
+        )
+        path = Path(tempfile.mkdtemp()) / "t.npz"
+        model.save(path)
+        again = PersonalWake.load(path)
+        self.assertEqual(
+            (len(again.templates), len(again.pitched)), (len(model.templates), len(model.pitched))
+        )
 
     def test_a_repeated_sound_unlike_the_taught_name_is_not_learned(self):
         model = learned()

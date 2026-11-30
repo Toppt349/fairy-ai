@@ -6,11 +6,11 @@ away silently, which felt like Fairy not listening, while a very clear voice was
 
 Now there are steps:
 1. Clear: the strict checks pass. Wake at once, as before.
-2. Close: the detectors think it was probably the name (a keyword candidate, or the learned take only a little
-   too far away). Do not wake yet, say so, and remember how it sounded.
+2. Close: a detector thinks it was probably the name (a keyword candidate, or the learned take only a little
+   too far away). When both detectors think so, wake. When only one does, say so and remember how it sounded.
 3. Said again: a second close one within a few seconds that sounds like the first is clearly a deliberate call.
    Wake, and when the user has a learned voice, add this way of saying it to it.
-Other speech stays ignored, because a close one alone never wakes Fairy.
+Other speech stays ignored, because one detector's close call alone never wakes Fairy.
 """
 
 from dataclasses import dataclass
@@ -52,6 +52,9 @@ class WakeJudge:
             return Decision(wake=True, reason="clear")
         if "maybe" not in verdicts:
             return Decision()
+        if verdicts == ["maybe", "maybe"]:
+            self.pending = None
+            return Decision(wake=True, reason="agreed")
         now = self.clock()
         found = features(pcm)
         if self.repeats(found, now):

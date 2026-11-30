@@ -21,6 +21,7 @@ MAX_THRESHOLD = 0.7  # Other speech sits near 0.65 to 1.0, so looser samples can
 CLOSE_FACTOR = 1.25  # A take up to this many times the threshold away is a close call, not a wake
 CLOSE_LIMIT = 0.6  # ...but never as far as ordinary speech (it starts near 0.63)
 MAX_TEMPLATES = 12
+PITCHES = (1.25, 1.45)  # Higher voices were the ones missed; copies of the taught takes cover them
 
 
 def storage_path():
@@ -82,6 +83,13 @@ def features(pcm):
     return coefficients.astype(np.float32)
 
 
+def raised(pcm, factor):
+    """The same take said higher (and quicker): the samples played back faster."""
+    samples = np.frombuffer(pcm, dtype="<i2")
+    positions = np.arange(int(len(samples) / factor)) * factor
+    return np.interp(positions, np.arange(len(samples)), samples).astype("<i2").tobytes()
+
+
 def distance(a, b):
     """Length-normalised dynamic time warping distance between two feature sequences."""
     cost = np.sqrt(((a[:, None, :] - b[None, :, :]) ** 2).sum(axis=2)) / np.sqrt(a.shape[1])
@@ -104,8 +112,10 @@ def spread(templates):
 
 
 class PersonalWake:
-    def __init__(self, templates, threshold):
+    def __init__(self, templates, threshold, pitched=()):
         self.templates = templates
+        # Only for matching: left out of the spread, so they never loosen the limit.
+        self.pitched = list(pitched)
         self.threshold = threshold
 
     @classmethod
@@ -115,14 +125,18 @@ class PersonalWake:
         if len(templates) < 3:
             return None
         threshold = max(MIN_THRESHOLD, spread(templates) * MARGIN)
-        return cls(templates, threshold) if threshold <= MAX_THRESHOLD else None
+        if threshold > MAX_THRESHOLD:
+            return None
+        pitched = [features(raised(u, f)) for u in utterances for f in PITCHES]
+        return cls(templates, threshold, [p for p in pitched if p is not None])
 
     @classmethod
     def load(cls, path=None):
         try:
             with np.load(path or storage_path()) as data:
                 templates = [data[name] for name in sorted(data.files) if name.startswith("take")]
-                return cls(templates, float(data["threshold"])) if templates else None
+                pitched = [data[name] for name in sorted(data.files) if name.startswith("pitch")]
+                return cls(templates, float(data["threshold"]), pitched) if templates else None
         except (OSError, ValueError, KeyError):
             return None
 
@@ -130,6 +144,7 @@ class PersonalWake:
         path = Path(path or storage_path())
         path.parent.mkdir(parents=True, exist_ok=True)
         arrays = {f"take{i}": template for i, template in enumerate(self.templates)}
+        arrays |= {f"pitch{i}": template for i, template in enumerate(self.pitched)}
         np.savez(path, threshold=np.float64(self.threshold), **arrays)
 
     @staticmethod
@@ -143,7 +158,7 @@ class PersonalWake:
         found = features(pcm)
         if found is None:
             return None
-        return min(distance(found, template) for template in self.templates)
+        return min(distance(found, template) for template in self.templates + self.pitched)
 
     def matches(self, pcm):
         """True for a short, isolated utterance that sounds like the learned name."""
