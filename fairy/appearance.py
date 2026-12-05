@@ -169,6 +169,9 @@ def stylesheet(p: Palette) -> str:
             background: {rgba(p.accent, 0.18)}; }}
         QPushButton[quick="true"][warn="true"] {{ border-color: {rgba(p.danger, 0.7)}; color: {p.danger}; }}
         QPushButton[quick="true"]:disabled {{ color: {rgba(p.muted, 0.5)}; }}
+        QPushButton[ask="true"] {{ color: {p.text}; font-weight: 600; border-color: {rgba(p.accent, 0.6)};
+            background: {rgba(p.accent, 0.10)}; }}
+        QPushButton[ask="true"]:hover {{ background: {rgba(p.accent, 0.22)}; border-color: {p.accent}; }}
         QPushButton[quick="true"]:focus {{ border: 1px solid {p.accent}; }}
         QPushButton[chip="true"]:focus, QPushButton[pill="true"]:focus {{ border: 1px solid {p.accent}; }}
         QListWidget:focus {{ border: 1px solid {p.accent}; border-radius: 12px; }}

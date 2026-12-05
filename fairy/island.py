@@ -334,8 +334,14 @@ class ActivityDots(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         voice = getattr(self.island.main, "voice", None)
-        if voice is not None and voice.state == "listening" and not self.island.main.worker:
-            self.paint_level(painter)
+        if (
+            voice is not None
+            and voice.state in ("listening", "speaking")
+            and not self.island.main.worker
+        ):
+            self.paint_level(
+                painter, self.level if voice.state == "listening" else self.speech_level()
+            )
             return
         rect = QRectF(0, 0, self.WIDTH, self.HEIGHT)
         colors = self.island.main.colors
@@ -346,14 +352,19 @@ class ActivityDots(QWidget):
         else:
             loader25d.paint_working(painter, rect, self.seconds(), colors)
 
-    def paint_level(self, painter):
-        """Four bars that follow the real microphone level, so the user sees Fairy hearing them."""
+    def speech_level(self):
+        """While Fairy reads aloud: a calm moving level. The speech engine reports no level, so this is drawn, not measured."""
+        t = self.step / 12 * tau
+        return 0.38 + 0.2 * sin(t) * sin(t * 0.37 + 1.0) + 0.1 * sin(t * 2.3)
+
+    def paint_level(self, painter, level):
+        """Four bars that follow the microphone level (listening) or a calm wave (speaking)."""
         shape = (0.55, 1.0, 0.8, 0.45)
         for index, weight in enumerate(shape):
             wobble = 0.82 + 0.18 * sin((self.step + index * 3) / 12 * tau)
-            height = 3 + 17 * min(1.0, self.level * weight * wobble * 1.6)
+            height = 3 + 17 * min(1.0, level * weight * wobble * 1.6)
             ink = QColor(self.island.main.colors.accent)
-            ink.setAlpha(150 + round(90 * min(1.0, self.level * 2)))
+            ink.setAlpha(150 + round(90 * min(1.0, level * 2)))
             painter.setBrush(ink)
             painter.drawRoundedRect(QRectF(10 + index * 7, 15 - height / 2, 4, height), 2, 2)
 
@@ -723,7 +734,7 @@ class FairyIsland(QWidget):
             self.state
             in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
             or self.state.startswith("desktop_")
-            or (voice is not None and voice.state in ("listening", "transcribing"))
+            or (voice is not None and voice.state in ("listening", "transcribing", "speaking"))
         )
         track = self.main.playing_track()
         music = track is not None and not busy and not self.main.worker
@@ -775,7 +786,9 @@ class FairyIsland(QWidget):
         )
         self.status_text = status
         self.summary.setAccessibleName("Fairy Island · " + status)
-        self.summary.setToolTip(self.main.profile.model or t("unconfigured"))
+        self.summary.setToolTip(
+            self.notice or self.main.profile.model or t("unconfigured")
+        )  # A long notice is read in full here
         self.model_title = (
             "Windows-MCP"
             if self.main.worker and self.main.worker.desktop
@@ -1210,19 +1223,30 @@ class FairyIsland(QWidget):
         while layout.count():
             layout.takeAt(0)
         shown = question.options[:4]
+        chip_metrics = self.fontMetrics()
         short = all(len(option) <= 12 for option in shown) and len(shown) <= 3
         row = QHBoxLayout()
         row.setSpacing(6)
         buttons = []
         for option in shown:
-            chip = button(option, quick=True, answer=not short)
+            room = max(
+                120, self.width() - 70
+            )  # A long answer is shortened with "…", the full text is the tooltip
+            chip = button(
+                chip_metrics.elidedText(option, Qt.TextElideMode.ElideRight, room).replace(
+                    "&", "&&"
+                ),
+                quick=True,
+                ask=True,
+                answer=not short,
+            )
             chip.setToolTip(option)
             chip.setAccessibleName(option)
             chip.setFixedHeight(ANSWER_HEIGHT)
             chip.clicked.connect(lambda _=False, answer=option: self.main.answer_question(answer))
             buttons.append(chip)
         if len(question.options) != len(shown) or not question.options:
-            other = button(self.main.t("ask_other"), quick=True, answer=not short)
+            other = button(self.main.t("ask_other"), quick=True, ask=True, answer=not short)
             other.setFixedHeight(ANSWER_HEIGHT)
             other.clicked.connect(lambda: (self.expand(True), self.entry.setFocus()))
             buttons.append(other)

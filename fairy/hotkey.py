@@ -10,12 +10,15 @@ CHOICES = ("Ctrl+Alt+X", "Ctrl+Shift+X", "Ctrl+Alt+S", "Ctrl+Alt+Space", "Ctrl+A
 DEFAULT = CHOICES[0]
 SCREEN_CHOICES = ("Ctrl+Alt+S", "Ctrl+Alt+A", "Ctrl+Alt+F9", "Ctrl+Alt+Space")
 SCREEN_DEFAULT = SCREEN_CHOICES[0]
+QUICK_CHOICES = ("Ctrl+Alt+Q", "Ctrl+Alt+W", "Ctrl+Alt+F8")
+QUICK_DEFAULT = QUICK_CHOICES[0]
 MODIFIERS = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
 NOREPEAT = 0x4000
 WM_HOTKEY = 0x0312
 HOTKEY_ID = 0x46414952  # "FAIR"
 SCREEN_ID = 0x46414953
-NAMED = {"space": 0x20, "esc": 0x1B, "escape": 0x1B, "pause": 0x13, "f9": 0x78, "f10": 0x79}
+QUICK_ID = 0x46414954
+NAMED = {"space": 0x20, "esc": 0x1B, "escape": 0x1B, "pause": 0x13, "f8": 0x77, "f9": 0x78, "f10": 0x79}
 
 
 def parse(spec):

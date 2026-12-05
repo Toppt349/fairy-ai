@@ -113,6 +113,25 @@ def main() -> int:
                 window.scroll_to_end()
                 save(window, f"main-chat-waiting-{tag}")
                 window.render_chat()
+                from fairy.asking import Question
+
+                narrow = window.add_message(Message("assistant", "เลือกอันไหนคะ", "complete"))
+                window.show_question(
+                    narrow,
+                    Question(
+                        "เลือกอันไหนคะ",
+                        (
+                            "เปิดโฟลเดอร์ดาวน์โหลดแล้วเรียงไฟล์ตามวันที่",
+                            "ค้นหาไฟล์รายงานประจำเดือน",
+                            "ยกเลิก",
+                            "อย่างอื่น",
+                        ),
+                        "",
+                    ),
+                )
+                window.scroll_to_end()
+                save(window, f"main-chat-question-{tag}")
+                window.render_chat()
                 for route in ("usage", "bench"):
                     window.navigate(route)
                     save(window, f"main-{route}-{tag}")
@@ -182,7 +201,33 @@ def main() -> int:
             save(island, f"island-complete-pill-{theme}")
             island.set_state("error")
             save(island, f"island-error-pill-{theme}")
+            from fairy.asking import Question
+
             island.set_state("idle")
+            for name, answers in (
+                ("short", ("ใช่", "ไม่")),
+                (
+                    "long",
+                    (
+                        "เปิดโฟลเดอร์ดาวน์โหลดแล้วเรียงไฟล์ตามวันที่แก้ไขล่าสุด",
+                        "ค้นหาไฟล์ที่ชื่อมีคำว่ารายงานประจำเดือนในทุกโฟลเดอร์",
+                        "ยกเลิก",
+                        "อย่างอื่น",
+                        "อีกอย่าง",
+                    ),
+                ),
+            ):
+                question = Question("เอาแบบไหนคะ", answers, "")
+                island.begin_reply()
+                island.append_reply("เอาแบบไหนคะ")
+                island.finish_reply("complete", tail="", question=question)
+                save(island, f"island-question-{name}-{theme}")
+                island.clear_question()
+            island.say_notice(
+                "บันทึกขั้นตอน “เปิดเครื่องคิดเลข” แล้วค่ะ (3 ขั้น) สั่งซ้ำได้ด้วย “ทำขั้นตอน เปิดเครื่องคิดเลข”"
+            )
+            save(island, f"island-notice-long-{theme}")
+            island.clear_notice()
             voice = window.voice
             voice.armed, voice.state = True, "listening"
             voice.listening_since = time.monotonic()

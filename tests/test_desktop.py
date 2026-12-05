@@ -98,6 +98,9 @@ class DesktopTests(unittest.TestCase):
         # Fairy's own random lines would change expected answers; test_character covers them.
         self.store.set_preference("persona_humor", "off")
         self.store.set_preference("music_island", "0")  # Do not read what the PC is playing
+        self.store.set_preference(
+            "auto_title", "0"
+        )  # A title request would count as another model call
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
 
@@ -1524,6 +1527,360 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(
             any(chip.isEnabled() for chip in island.quick_buttons if chip not in stoppable)
         )
+
+    def test_a_new_chat_gets_a_short_name_from_the_model_once_it_has_a_reply(self):
+        window = self.window()
+        window.store.set_preference("auto_title", "1")
+        conversation, response = window.store.begin_turn(None, "ทำต้มยำกุ้งยังไงให้อร่อย")
+        window.store.finish_turn(response, "ใส่ข่าและตะไคร้", "complete")
+        window.conversation = conversation
+
+        async def fake(provider, prompt, reply):
+            return "สูตรต้มยำกุ้ง"
+
+        with patch("fairy.window.titles.make", fake):
+            window.name_chat(conversation)
+            until(lambda: window.store.conversations()[0].title == "สูตรต้มยำกุ้ง")
+        self.assertEqual(window.conversations.item(0).text(), "สูตรต้มยำกุ้ง")
+        window.store.set_preference("auto_title", "0")
+        other, answer = window.store.begin_turn(None, "ถามอีกเรื่อง")
+        window.store.finish_turn(answer, "ตอบ", "complete")
+        with patch(
+            "fairy.window.titles.make", side_effect=AssertionError("asked although switched off")
+        ):
+            window.name_chat(other)
+
+    def test_the_window_title_and_selection_go_to_the_model_only_when_asked_and_allowed(self):
+        from fairy import context
+        from fairy.core import Profile, Provider
+
+        window = self.window()
+        facts = context.Facts("Report - Word", "winword.exe", "งบประมาณ")
+        local = Profile(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny")
+        cloud = Profile(Provider.OPENAI, "https://api.openai.com/v1", "gpt")
+        with patch("fairy.window.context.active_window", return_value=facts):
+            self.assertEqual(window.window_line("อันนี้แปลว่าอะไร", local), "")  # Switched off
+            window.store.set_preference("window_context", "1")
+            self.assertIn("งบประมาณ", window.window_line("อันนี้แปลว่าอะไร", local))
+            self.assertEqual(
+                window.window_line("ทำต้มยำกุ้งยังไง", local), ""
+            )  # Not pointing at the screen
+            with patch.object(window, "confirm", return_value=False) as ask:
+                self.assertEqual(window.window_line("what is this", cloud), "")
+                ask.assert_called_once()
+            with patch.object(window, "confirm", return_value=True):
+                self.assertIn("Report - Word", window.window_line("what is this", cloud))
+        with patch("fairy.window.context.active_window", return_value=None):
+            self.assertEqual(window.window_line("what is this", local), "")
+
+    def test_a_finished_reply_names_the_memories_that_were_used(self):
+        from fairy.core import Message
+
+        window = self.window()
+        text = window.add_message(Message("assistant", "ตอบ", "complete"))
+        window.turn_memories = [(1, "ชอบกาแฟดำ"), (2, "ทำงานเป็นโปรแกรมเมอร์")]
+        window.show_memory_line(text)
+        self.assertIn("ชอบกาแฟดำ", text.memory_line.text())
+        self.assertFalse(text.memory_line.isHidden())
+        other = window.add_message(Message("assistant", "ตอบ", "complete"))
+        window.turn_memories = []
+        window.show_memory_line(other)  # Nothing was used: no line
+        self.assertTrue(other.memory_line.isHidden())
+        window.store.set_preference("show_memory_use", "0")
+        window.turn_memories = [(1, "x")]
+        window.show_memory_line(other)
+        self.assertTrue(other.memory_line.isHidden())
+
+    def test_a_reminder_is_set_by_words_fires_once_and_waits_while_a_question_runs(self):
+        from datetime import datetime, timedelta
+
+        from fairy import schedule
+
+        window = self.window()
+        self.assertFalse(window.job_timer.isActive())  # No jobs, no timer
+        window.input.setPlainText("เตือนฉันทุกวัน 08:00 ให้กินยา")
+        window.send()
+        self.assertTrue(window.job_timer.isActive())
+        (row,) = window.store.jobs()
+        self.assertEqual((row.job.text, row.job.hour), ("กินยา", 8))
+        window.store.delete_job(row.id)
+        past = datetime.now() - timedelta(hours=3)
+        job_id = window.store.add_job(
+            schedule.Job("remind", "ปิดเตา", past.hour, past.minute, once_at=past),
+            past - timedelta(hours=1),
+        )
+        window.worker = object()  # A question is being answered
+        with (
+            patch.object(window.island, "say_notice") as notice,
+            patch("fairy.window.play_reply_sound"),
+        ):
+            window.run_due_jobs()
+            notice.assert_not_called()
+            window.worker = None
+            window.run_due_jobs()
+            notice.assert_called_once_with("ปิดเตา")
+            window.run_due_jobs()  # A one-time job never fires twice
+            notice.assert_called_once()
+        self.assertFalse(window.store.jobs()[0].enabled)
+        self.assertFalse(window.job_timer.isActive())  # Nothing left to wait for
+        self.assertEqual(job_id, window.store.jobs()[0].id)
+
+    def test_a_scheduled_question_that_is_not_a_plain_answer_is_refused_and_a_cloud_one_waits(self):
+        from datetime import datetime, timedelta
+
+        from fairy import schedule
+        from fairy.core import Profile, Provider
+
+        window = self.window()
+        past = datetime.now() - timedelta(hours=2)
+
+        def make(text):
+            return window.store.add_job(
+                schedule.Job("ask", text, past.hour, past.minute, once_at=past),
+                past - timedelta(hours=1),
+            )
+
+        make("เปิด Notepad แล้วพิมพ์สวัสดี")
+        with (
+            patch.object(window, "send") as send,
+            patch.object(window.island, "say_notice") as notice,
+        ):
+            window.run_due_jobs()
+            send.assert_not_called()
+            self.assertIn("ควบคุม", notice.call_args[0][0])
+        self.assertFalse(window.store.jobs()[0].enabled)  # Refused for good
+        make("สรุปข่าววันนี้ให้หน่อย")
+        window.profile = Profile(Provider.OPENAI, "https://api.openai.com/v1", "gpt")
+        with (
+            patch.object(window, "send") as send,
+            patch.object(window.island, "say_notice") as notice,
+        ):
+            window.run_due_jobs()
+            send.assert_not_called()  # No consent for this online model yet
+            self.assertTrue(window.store.jobs()[1].enabled)
+
+    def test_reminders_can_be_listed_and_all_removed_by_words(self):
+        window = self.window()
+        for text in ("เตือนฉันทุกวัน 08:00 ให้กินยา", "ดูเตือนทั้งหมด"):
+            until(lambda: window.worker is None)
+            window.input.setPlainText(text)
+            window.send()
+        until(lambda: window.worker is None)
+        self.assertTrue(
+            any("กินยา" in m.content for m in window.store.messages(window.conversation))
+        )
+        window.input.setPlainText("ลบเตือนทั้งหมด")
+        window.send()
+        self.assertEqual(window.store.jobs(), [])
+        self.assertFalse(window.job_timer.isActive())
+
+    def test_a_chosen_folder_is_indexed_then_searched_by_words_on_this_pc_only(self):
+        import tempfile
+
+        window = self.window()
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, "สูตร.txt").write_text("สูตรต้มยำกุ้งน้ำใส", encoding="utf-8")
+            with patch.object(
+                window, "folder_index_file", return_value=Path(folder, "idx", "i.sqlite3")
+            ):
+                window.input.setPlainText(f"จัดดัชนีโฟลเดอร์ {Path(folder) / 'x'}")
+                window.send()
+                until(lambda: window.worker is None)
+                self.assertIn("ไม่พบโฟลเดอร์", window.store.messages(window.conversation)[-1].content)
+                until(lambda: window.worker is None)
+                window.input.setPlainText(f"จัดดัชนีโฟลเดอร์ {folder}")
+                window.send()
+                until(lambda: window.worker is None)
+                until(lambda: window.folder_answer("search", "ต้มยำ") != window.t("folder_none"))
+                window.input.setPlainText("ค้นไฟล์ ต้มยำ")
+                window.send()
+                until(lambda: window.worker is None)
+                self.assertIn("สูตร.txt", window.store.messages(window.conversation)[-1].content)
+                until(lambda: window.worker is None)
+                window.input.setPlainText("ลืมดัชนีโฟลเดอร์")
+                window.send()
+                until(lambda: window.worker is None)
+                window.input.setPlainText("ค้นไฟล์ ต้มยำ")
+                window.send()
+                until(lambda: window.worker is None)
+                self.assertIn("ไม่เจอ", window.store.messages(window.conversation)[-1].content)
+
+    def test_a_finished_screen_task_can_be_saved_listed_repeated_and_deleted_by_words(self):
+        window = self.window()
+        window.input.setPlainText("บันทึกขั้นตอนเป็น คิดเลข")
+        window.send()
+        until(lambda: window.worker is None)
+        self.assertEqual(window.store.routines(), [])  # Nothing finished yet
+        steps = [{"do": "open_app", "name": "Calculator"}, {"do": "click", "names": ["หนึ่ง"]}]
+        window.last_routine = ("เปิดเครื่องคิดเลข", steps)
+        window.input.setPlainText("บันทึกขั้นตอนเป็น คิดเลข")
+        window.send()
+        until(lambda: window.worker is None)
+        self.assertEqual(window.store.routines(), [("คิดเลข", "เปิดเครื่องคิดเลข", steps)])
+        self.assertIn("คิดเลข", window.routine_answer("list", ""))
+        self.assertEqual(window.routine_answer("run", "คิดเลข"), ("เปิดเครื่องคิดเลข", steps))
+        self.assertIn("ไม่พบ", window.routine_answer("run", "ไม่มี"))
+        window.routine_answer("delete", "คิดเลข")
+        self.assertEqual(window.store.routines(), [])
+
+    def test_a_weak_local_reply_offers_a_stronger_model_and_declining_the_cloud_sends_nothing(self):
+        from types import SimpleNamespace
+
+        from fairy.core import Message, Profile, Provider
+
+        window = self.window()
+        window.profile = Profile(Provider.OLLAMA, "http://127.0.0.1:11434", "small")
+        cloud = Profile(Provider.CLAUDE, "https://api.anthropic.com/v1", "claude-x")
+        window.worker = SimpleNamespace(desktop=None)
+        self.addCleanup(setattr, window, "worker", None)
+        with (
+            patch.object(
+                window.store,
+                "profile",
+                side_effect=lambda p: cloud if p == Provider.CLAUDE else Profile(p, "", ""),
+            ),
+            patch.object(window.credentials, "read", return_value="key"),
+        ):
+            fine = window.add_message(Message("assistant", "กรุงเทพมหานครค่ะ", "complete"))
+            window.show_escalation(fine, "กรุงเทพมหานครค่ะ", "complete", None)
+            self.assertTrue(fine.draft_bar.isHidden())
+            weak = window.add_message(Message("assistant", "ขอโทษค่ะ ทำไม่ได้", "complete"))
+            window.show_escalation(weak, "ขอโทษค่ะ ทำไม่ได้", "complete", None)
+            chips = weak.draft_bar.findChildren(QPushButton)
+            self.assertEqual(len(chips), 1)
+            self.assertIn("claude-x", chips[0].text())
+            window.worker = None
+            window.conversation = window.store.begin_turn(None, "ถามอะไรสักอย่าง")[0]
+            with (
+                patch.object(window, "confirm", return_value=False) as asked,
+                patch.object(window, "start_worker") as started,
+            ):
+                chips[0].click()
+                asked.assert_called_once()
+                started.assert_not_called()
+            self.assertIsNone(window.escalate_to)  # One-shot: it does not stay switched
+
+    def test_the_quick_key_and_translate_this_use_selected_or_copied_text_and_ask_before_the_cloud(
+        self,
+    ):
+        from fairy.context import Facts
+        from fairy.core import Profile, Provider
+
+        window = self.window()
+        local = Profile(Provider.OLLAMA, "http://127.0.0.1:11434", "small")
+        cloud = Profile(Provider.CLAUDE, "https://api.anthropic.com/v1", "m")
+        QApplication.clipboard().clear()
+        window.quick_text = ""
+        window.input.setPlainText("แปลอันนี้")
+        window.send()  # Nothing selected or copied: a plain answer, no model
+        until(lambda: window.worker is None)
+        self.assertIn("ยังไม่มีข้อความ", window.store.messages(window.conversation)[-1].content)
+        # The key takes the selection first, else the clipboard
+        QApplication.clipboard().setText("copied words")
+        with patch(
+            "fairy.window.context.active_window",
+            return_value=Facts("Doc", "word.exe", "selected words"),
+        ):
+            window.quick_ask()
+        self.assertEqual(window.quick_text, "selected words")
+        window.quick_text = ""
+        with patch("fairy.window.context.active_window", return_value=None):
+            window.quick_ask()
+        self.assertEqual(window.quick_text, "copied words")
+        # A local model gets it at once, and it is used only once
+        self.assertIn("copied words", window.quick_line("แปลอันนี้", local))
+        self.assertEqual(window.quick_text, "")
+        window.quick_text = "copied words"
+        self.assertEqual(
+            window.quick_line("ราคาเท่าไร", local), ""
+        )  # An ordinary question gets nothing extra
+        # An online model needs the user's yes first; no means nothing is sent
+        with patch.object(window, "confirm", return_value=False) as asked:
+            self.assertEqual(window.quick_line("แปลอันนี้", cloud), "")
+            asked.assert_called_once()
+        self.assertEqual(window.quick_text, "copied words")
+
+    def test_question_buttons_wrap_inside_a_narrow_chat_and_none_runs_off_the_edge(self):
+        from fairy.asking import Question
+        from fairy.core import Message
+
+        window = self.window()
+        window.resize(560, 700)
+        QTest.qWait(50)
+        options = [f"ตัวเลือกที่ {n} ยาวพอสมควรเพื่อให้ล้น" for n in range(1, 7)] + ["x" * 90]
+        text = window.add_message(Message("assistant", "เลือกอันไหนคะ", "complete"))
+        window.show_question(text, Question("เลือกอันไหนคะ", options, ""))
+        QTest.qWait(100)
+        bar = text.ask_bar
+        chips = bar.findChildren(QPushButton)
+        self.assertEqual(len(chips), len(options))
+        for chip in chips:
+            self.assertGreaterEqual(chip.geometry().left(), 0)
+            self.assertLessEqual(chip.geometry().right(), bar.width(), chip.text())
+        self.assertGreater(len({chip.geometry().top() for chip in chips}), 1)  # More than one row
+
+    def test_island_answer_buttons_look_pressable_fit_and_keep_the_full_text_and_a_long_notice_stays_readable(
+        self,
+    ):
+        from fairy.asking import Question
+
+        window = self.window()
+        island = window.island
+        long = "เปิดโฟลเดอร์ดาวน์โหลดแล้วเรียงไฟล์ตามวันที่แก้ไขล่าสุดของทุกไฟล์ในเครื่อง"
+        island.show_question(Question("เอาแบบไหนคะ", (long, "ยกเลิก"), ""))
+        chips = island.ask_bar.findChildren(QPushButton)
+        self.assertEqual(len(chips), 2)
+        for chip in chips:
+            self.assertTrue(
+                chip.property("ask")
+            )  # The question's buttons are drawn as answers, not as dim chips
+            self.assertLessEqual(chip.sizeHint().width(), island.width())
+        self.assertTrue(chips[0].text().endswith("…"))
+        self.assertEqual(chips[0].toolTip(), long)  # The full answer is never lost
+        island.clear_question()
+        island.say_notice("บันทึกขั้นตอนแล้วค่ะ สั่งซ้ำได้ด้วยคำว่า ทำขั้นตอน ชื่อ")
+        self.assertIn("สั่งซ้ำได้", island.summary.toolTip())
+
+    def test_a_drafted_message_gets_copy_and_mail_buttons_and_nothing_that_sends(self):
+        from fairy.core import Message
+
+        window = self.window()
+        reply = "นี่ค่ะ\n```draft\nto: boss@example.com\nsubject: ขอลา\n\nขอลาวันศุกร์ ดู https://evil.example/x\n```"
+        text = window.add_message(Message("assistant", reply, "complete"))
+        bar = text.draft_bar
+        self.assertFalse(bar.isHidden())
+        buttons = [child.text() for child in bar.findChildren(QPushButton)]
+        self.assertEqual(len(buttons), 3)
+        self.assertFalse(any("ส่ง" == label for label in buttons))
+        self.assertTrue(
+            any("ลิงก์" in child.text() for child in bar.findChildren(QLabel))
+        )  # The unknown link is flagged
+        copy, mail, _edit = bar.findChildren(QPushButton)
+        copy.click()
+        self.assertIn("ขอลาวันศุกร์", QApplication.clipboard().text())
+        with patch("fairy.window.QDesktopServices.openUrl") as opened:
+            mail.click()
+        self.assertTrue(opened.call_args[0][0].toString().startswith("mailto:boss@example.com?"))
+        plain = window.add_message(Message("assistant", "ไม่มีร่าง", "complete"))
+        self.assertTrue(plain.draft_bar.isHidden())
+
+    def test_island_moves_its_bars_while_fairy_reads_aloud(self):
+        window = self.window()
+        island, voice = window.island, window.voice
+        voice.set_state("speaking")
+        island.sync()
+        dots = island.activity_dots
+        self.assertTrue(dots.isVisibleTo(island))
+        levels = set()
+        for step in range(0, 120, 7):
+            dots.step = step
+            levels.add(round(dots.speech_level(), 3))
+            self.assertTrue(0.0 < dots.speech_level() < 1.0)
+        self.assertGreater(len(levels), 5)  # It moves, and it never reports a measured level
+        dots.grab()  # Paints the bars without error
+        voice.set_state("off")
+        island.sync()
+        self.assertFalse(dots.isVisibleTo(island))
 
     def test_island_shows_the_microphone_wait_level_and_a_wake_pulse(self):
         window = self.window()

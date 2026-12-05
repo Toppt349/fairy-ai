@@ -1,5 +1,55 @@
 # Changelog
 
+## 2026-12-06 — Island questions and notices are easier to see and use
+
+- Found by drawing the Island in its states (`tools/ui_snapshots.py` now also draws a question, a long question and a long notice, and
+  a question in the main chat): the answer buttons under a question were drawn like dim, disabled chips; long answers were cut mid-letter;
+  long notices were cut at about 18 characters and the rest was lost; question buttons in the big chat ran off the edge.
+- Now answer buttons have their own clear look (readable text, accent border, hover), a long answer ends in “…” with the full text in the
+  tooltip, a notice's full text is the pill's tooltip (and what a screen reader says), the new notices are short, and the chat's
+  question buttons wrap onto more lines.
+
+## 2026-12-06 — A quick key and “แปลอันนี้”
+
+- **Quick key (default Ctrl+Alt+Q, Settings can change or turn it off):** grabs the text selected in the front window (through UI
+  Automation; never a password box or a secret-looking window) or, if nothing is selected, the clipboard, and opens the chat to say what
+  to do. Many apps (browsers, some editors) give no selection to UI Automation: then the clipboard is used.
+- **Short commands:** “แปลอันนี้ / สรุปอันนี้ / อธิบายอันนี้ / แก้คำผิดอันนี้” (and English “translate this”) act on that text or on the
+  clipboard. Longer or mixed sentences are ordinary chat and are not touched. With nothing to act on, Fairy says so and no model is asked.
+- The text stays in memory, is used once, is cut at 4,000 characters (the model is told), and a copy marked private by its app
+  (password managers) is never read. An online model asks first, the same way as the window-context feature.
+
+## 2026-12-06 — Ten AI helpers (all switchable, none sends anything by itself)
+
+- **Screen control:** a task that says `done` while the text it claims is not on screen is pushed back once; a plan can be shown first
+  (Settings: *plan before long screen tasks*, off by default); the window title and selected text can be added to "what is this?"
+  (Settings, off by default, asks before going to a cloud model); a finished screen task can be saved by words ("บันทึกขั้นตอนเป็น ชื่อ"),
+  listed ("ดูขั้นตอนที่บันทึก"), deleted and repeated ("ทำขั้นตอน ชื่อ") after a confirmation card. Only steps that name their app or
+  button are kept; a step aimed by element number or screen position, a password-like text, or a risky button name stops the save.
+  A replay says how many steps ran and never claims the goal was reached.
+- **Reminders and jobs by words** ("เตือนฉันทุกเช้า 8 โมง ให้กินยา", "ตั้งเวลา …"): stored in SQLite, each runs at most once however long Fairy
+  was closed; a scheduled question may only answer or search, never control the PC. "ดูเตือนทั้งหมด" / "ลบเตือนทั้งหมด" (no way to delete one yet).
+- **Memory use:** a small line under a reply shows which saved memories it used.
+- **Drafts:** "ร่างอีเมล …" gives a card with Copy / Open in mail program / Edit. There is no send button. A strange recipient or a link the
+  user did not mention is flagged.
+- **Folder search:** "จัดดัชนีโฟลเดอร์ <path>", "ค้นไฟล์ <คำ>", "ลืมดัชนีโฟลเดอร์": an SQLite FTS5 trigram index of text files (works for Thai),
+  in its own file; stays on this PC; matching words, not meaning.
+- **Stronger model chip:** under a weak reply from a local model (empty, refusal, "not sure", timeout, cut off) one button offers a cloud
+  model that already has a stored key. It never switches by itself and the ordinary cloud consent dialog still asks.
+- **Inline sources (off by default):** Settings *numbered source links*; the old clean answer is unchanged when it is off.
+
+## 2026-12-06 — Chats name themselves
+
+- After the first reply of a new chat Fairy asks the model for a 2–6 word title in the user's language (like ChatGPT and Gemini) and
+  puts it in the history list. Until then, and if the model is slow, fails or the turn was local-only, the first question stays as the
+  name. A chat that was already renamed is never changed. It uses the same model and provider as the chat, so nothing new is sent
+  anywhere; it costs one short extra request. The preference `auto_title` = `0` turns it off (no Settings switch yet).
+
+## 2026-12-06 — The Island's bars move while Fairy reads aloud
+
+- Before, the four level bars showed only while the microphone listened. They now also move while Fairy speaks. The speech engine
+  reports no level, so this is a calm drawn wave, not a measurement (the code and the test say so). The bars are not shown while a task runs.
+
 ## 2026-12-05 — A real-computer benchmark for screen control
 
 - `python -m fairy.control_bench --provider NVIDIA --model <model> --cloud --repeat 3` runs six real tasks (Notepad, Calculator,

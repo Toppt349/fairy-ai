@@ -13,7 +13,7 @@ import re
 import time
 from dataclasses import dataclass
 
-from . import asking, uia
+from . import asking, plans, routines, uia
 from .apps import installed, resolve
 from .apps import launch as launch_app
 from .core import Failure, FairyError, Message
@@ -412,7 +412,11 @@ def label(step, elements):
         "open_app": lambda: f"เปิดแอป “{step.get('name', '')}”",
         "open_url": lambda: f"เปิดเว็บ {step.get('url', '')}",
         "switch": lambda: f"สลับไป “{step.get('name', '')}”",
-        "click": lambda: f"คลิก {name or spot(step)}" if "ids" not in step and "names" not in step else f"คลิก {len(step.get('ids') or step['names'])} ปุ่มต่อกัน",
+        "click": lambda: (
+            f"คลิก {name or spot(step)}"
+            if "ids" not in step and "names" not in step
+            else f"คลิก {len(step.get('ids') or step['names'])} ปุ่มต่อกัน"
+        ),
         "drag": lambda: f"ลากเมาส์จาก {step.get('from')} ไป {step.get('to')}",
         "hover": lambda: f"วางเมาส์บน {name or spot(step)}",
         "type": lambda: f"พิมพ์ “{str(step.get('text', ''))[:40]}”" + (f" ใน {name}" if name else ""),
@@ -426,7 +430,11 @@ def by_names(names, elements):
     """Element numbers for exact control names (case ignored), or a message when one is missing or ambiguous."""
     numbers = []
     for name in names:
-        found = [n for n, item in enumerate(elements, 1) if item.role != "text" and item.name.casefold() == str(name).strip().casefold()]
+        found = [
+            n
+            for n, item in enumerate(elements, 1)
+            if item.role != "text" and item.name.casefold() == str(name).strip().casefold()
+        ]
         if len(found) != 1:
             return f'{"No" if not found else "Several"} control is named "{name}" on this screen; use the exact name from the Elements list, or an id.'
         numbers.append(found[0])
@@ -500,9 +508,14 @@ class Agent:
         previous_lessons=(),
         outcome=None,
         internal=None,
+        preview=None,
     ):
         self.goal = goal
+        # preview(steps) -> bool: shows a plan before a long task and returns the user's yes or no (None: no preview)
+        self.preview = preview
+        self.plan_note = ""
         self.doubted = False
+        self.checked_done = False
         # internal: drives controls through UI Automation patterns first (no mouse), the mouse is the fallback
         self.internal = internal
         self.internal_inputs = 0
@@ -519,6 +532,7 @@ class Agent:
         self.connect = connect or shared.connection
         self.launcher = launcher or launch_app
         self.log = []
+        self.steps = []  # (step, outcome) of every executed step, for saving a routine
         self.bounds = []
         self.look = False
         self.shot = None
@@ -552,6 +566,7 @@ class Agent:
                 text
                 for text in (
                     f"Goal: {self.goal}",
+                    self.plan_note,
                     f"Desktop guidance:\n{self.guidance}",
                     remembered,
                 )
@@ -570,7 +585,9 @@ class Agent:
                     waits = RETRY_WAITS.get(error.code, ())
                     if attempt >= len(waits):
                         raise
-                    LOG.info("Agent model failed (%s), asking again in %ss", error.code, waits[attempt])
+                    LOG.info(
+                        "Agent model failed (%s), asking again in %ss", error.code, waits[attempt]
+                    )
                     await asyncio.sleep(waits[attempt])
         finally:
             LOG.info("Agent model answered in %.1fs", time.perf_counter() - began)
@@ -722,6 +739,16 @@ class Agent:
             if self.displays:
                 await self.choose_displays(mcp)
             history = []
+            if self.preview is not None and plans.wanted(self.goal):
+                steps = await plans.make(self.provider, self.goal)
+                if steps:
+                    if not await self.preview(steps):
+                        raise DesktopError(
+                            "desktop_agent_stuck", "ยกเลิกตามแผนแล้วค่ะ ยังไม่ได้แตะอะไรบนหน้าจอ"
+                        )
+                    self.plan_note = "Approved plan:\n" + "\n".join(
+                        f"{n}. {step}" for n, step in enumerate(steps, 1)
+                    )
             bad = repeats = 0
             last = seen_screen = None
             trimmed = False
@@ -856,6 +883,23 @@ class Agent:
                             )
                             continue
                         self.learned("already_visible")
+                    if (
+                        self.log
+                        and not self.checked_done
+                        and step.get("evidence")
+                        and not visible_evidence(step, front, elements)
+                    ):
+                        # Never take "done" on the model's word: the proof must be on the screen as it is now
+                        self.checked_done = True
+                        history.append(
+                            [
+                                "user",
+                                "Your evidence is not on the current screen. Quote text you can see now that shows the "
+                                "goal is done, or continue working.",
+                                (),
+                            ]
+                        )
+                        continue
                     if not self.log and not visible_evidence(step, front, elements):
                         history.append(
                             [
@@ -959,6 +1003,7 @@ class Agent:
                 outcome = await self.act(mcp, step, elements, front)
                 if not outcome.startswith("Skipped:"):
                     self.log.append(label(step, elements))
+                    self.steps.append((step, outcome))
                 history.append(["user", f"Result: {outcome}", ()])
                 if kind in INPUT_RESULTS and outcome.startswith(INPUT_RESULTS[kind]):
                     pending_page = page_state(front, elements)
@@ -1088,8 +1133,10 @@ class Agent:
 
         Every click is a normal click step (all the usual checks and the stop/takeover check run each time). UI Automation
         confirms that the control at the point still has the expected name, so a screen that moved stops the batch."""
-        if self.internal is None or not 2 <= len(ids) <= MAX_BATCH or not all(
-            isinstance(n, int) and not isinstance(n, bool) for n in ids
+        if (
+            self.internal is None
+            or not 2 <= len(ids) <= MAX_BATCH
+            or not all(isinstance(n, int) and not isinstance(n, bool) for n in ids)
         ):
             return f"Use one id per click, or a list of 2 to {MAX_BATCH} ids when the controls can be pressed without the mouse."
         pressed, state = [], page_state(front, elements)
@@ -1097,7 +1144,11 @@ class Agent:
             step = {"do": "click", "id": number}
             outcome = await self.act(mcp, step, elements, front)
             if not (outcome.startswith("Clicked ") and "without the mouse" in outcome):
-                done = f"Clicked {len(pressed)} of {len(ids)}: {', '.join(pressed)}. " if pressed else ""
+                done = (
+                    f"Clicked {len(pressed)} of {len(ids)}: {', '.join(pressed)}. "
+                    if pressed
+                    else ""
+                )
                 return f"{done}Stopped at id {number}: {outcome}"
             pressed.append(label(step, elements).removeprefix("คลิก "))
             if receipts := self.clicks.get(state):
@@ -1135,6 +1186,27 @@ class Agent:
             return f"Failed: {reason}. {recovery_hint(reason)}"
         self.failures = 0
         return outcome
+
+    async def replay(self, steps):
+        """Repeat saved steps, each on the live screen. Says how far it got; it never claims the goal was reached."""
+        async with asyncio.timeout(TOTAL_TIMEOUT), self.connect() as mcp:
+            self.notify("desktop_connecting")
+            await initial_control(mcp, self.notify, wait=True)
+            for number, step in enumerate(steps, 1):
+                self.notify("desktop_observing")
+                _, front, _, elements = await self.observe_ready(mcp, None)
+                if self.progress is not None:
+                    self.progress(label(step, elements), number, len(steps))
+                outcome = await self.act(mcp, step, elements, front)
+                if outcome.startswith(routines.FAILED):
+                    raise DesktopError(
+                        "desktop_agent_stuck",
+                        f"ทำถึงขั้น {number - 1} จาก {len(steps)} แล้วหยุดค่ะ ({outcome[:80]}) ตรวจหน้าจอด้วยนะคะ",
+                    )
+            return (
+                "desktop_agent_done",
+                f"ทำครบ {len(steps)} ขั้นตามที่บันทึกไว้แล้วค่ะ ยังไม่ได้ตรวจผล ดูที่หน้าจอได้เลย",
+            )
 
     async def run_step(self, mcp, step, elements, front):
         kind = step["do"]
@@ -1375,9 +1447,12 @@ async def run_agent(
     can_ask=True,
     previous_lessons=(),
     outcome=None,
+    preview=None,
+    replay=None,
+    steps_out=None,
 ):
     try:
-        return await Agent(
+        agent = Agent(
             goal,
             provider,
             notify,
@@ -1390,8 +1465,16 @@ async def run_agent(
             can_ask=can_ask,
             previous_lessons=previous_lessons,
             outcome=outcome,
+            preview=preview,
             internal=uia.Internal() if uia.enabled() else None,
-        ).run()
+        )
+        if replay is not None:
+            return await agent.replay(replay)
+        try:
+            return await agent.run()
+        finally:
+            if steps_out is not None:
+                steps_out[:] = agent.steps
     except ControlError:
         raise
     except (TimeoutError, OSError, ValueError, KeyError, TypeError):

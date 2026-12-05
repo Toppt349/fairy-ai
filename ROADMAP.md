@@ -1,5 +1,13 @@
 # Roadmap
 
+### Ten AI helpers — left out on purpose (2026-12-06)
+
+- Semantic (meaning-based) folder search: needs an embedding model; the shipped index matches words only.
+- Inline source links on by default: `research.clean_web_answer` removes citations on purpose; the link mode is opt-in.
+- Automatic switching to a stronger model: it would send the chat to a third party without a click.
+- Deleting a single reminder or routine from the list (only "all" and by name for routines), and a Settings page for jobs.
+- Saving routines whose steps need an element number or screen position.
+
 ### Local engine on 4 GB (2026-12-05)
 - Next: run Gemma 4 E2B/E4B and Qwen 3.5 4B on the real card with and without `-fa`/q8_0; record VRAM, first-token time and speed;
   then decide on thinking-safe JSON-schema output for code and screen control.

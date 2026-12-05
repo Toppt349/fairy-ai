@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from . import errorlog, home_iot, project_tasks, tolerant
+from . import errorlog, home_iot, project_tasks, routines, sources_inline, tolerant
 from .agent import run_agent
 from .attachments import AttachError
 from .brevity import Brake
@@ -152,6 +152,11 @@ class ChatWorker(RequestWorker):
         self.control_marker = control_marker
         self.marker_goal = ""
         self.can_ask = can_ask
+        self.plan_preview = False  # Set by the window from the plan_preview switch
+        self.inline_sources = False  # Set by the window: keep [n] marks and link them at the end
+        self.replay_steps = None  # Saved routine steps to repeat instead of asking the model
+        self.routine_steps = []  # What a finished screen task did, offered to the user as a routine
+        self.plan_title = ""
         self.code = code  # (workspace, task, strings) for a coding-mode turn
         self.pending = None
         self.files = files
@@ -276,6 +281,10 @@ class ChatWorker(RequestWorker):
         try:
             label(provider, "control")
             if plan.action == "agent":
+                if self.replay_steps and not await self.preview_plan(
+                    [routines.describe(step) for step in self.replay_steps]
+                ):
+                    raise DesktopError("desktop_agent_stuck", "ยกเลิกแล้วค่ะ ยังไม่ได้แตะอะไรบนหน้าจอ")
                 key, value = await run_agent(
                     plan.target,
                     provider,
@@ -287,6 +296,9 @@ class ChatWorker(RequestWorker):
                     progress=self.progress.emit,
                     background="\n".join(filter(None, (self.recap, self.screen_context))),
                     can_ask=self.can_ask,
+                    preview=self.preview_plan if self.plan_preview else None,
+                    replay=self.replay_steps,
+                    steps_out=self.routine_steps,
                     previous_lessons=self.previous_desktop_lessons or (),
                     outcome=self.desktop_outcomes.add
                     if self.previous_desktop_lessons is not None
@@ -368,6 +380,15 @@ class ChatWorker(RequestWorker):
         self.research_step.emit("desktop_" + key)
         self.detail.emit(detail)
 
+    async def preview_plan(self, steps):
+        """Show the plan of a long screen task and wait for the user's yes or no."""
+        return await self.ask_user(
+            "project",
+            self.plan_title,
+            "\n".join(f"{n}. {step}" for n, step in enumerate(steps, 1)),
+            False,
+        )
+
     async def ask_user(self, kind, title, detail, warn):
         """Wait for the user's yes or no, given on the Qt thread by `answer_approval`."""
         loop = asyncio.get_running_loop()
@@ -389,7 +410,7 @@ class ChatWorker(RequestWorker):
     async def stream_answer(self, provider, context):
         size = 0
         # Web answers carry no citation numbers: the sources are kept apart from the words.
-        strip = CitationStripper() if self.sources else None
+        strip = CitationStripper() if self.sources and not self.inline_sources else None
         # Until it is clear whether the answer is a [[CONTROL: ...]] request, the first words are held back.
         head, undecided, marked = "", bool(self.control_marker), ""
         brake = Brake(0 if self.sources or self.files else self.limit)
@@ -537,6 +558,8 @@ class ChatWorker(RequestWorker):
 
     def answer(self) -> str:
         text = "".join(self.parts)
+        if self.sources and self.inline_sources:
+            return sources_inline.attach(text, [(item[0], item[1]) for item in self.sources])
         return clean_web_answer(text) if self.sources else text
 
     question = ""  # The user's own words, without anything added for the model

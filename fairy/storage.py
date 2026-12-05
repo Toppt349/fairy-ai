@@ -5,6 +5,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime
 from pathlib import Path
 
+from . import routines
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
 from .desktop_learning import HINTS, TASK_HINTS
 from .memory import MAX_COUNT, MAX_LENGTH, Memory, clean_category
@@ -55,6 +56,16 @@ class Storage:
                 CREATE TABLE IF NOT EXISTS desktop_lessons (
                     task TEXT NOT NULL, outcome TEXT NOT NULL, count INTEGER NOT NULL,
                     PRIMARY KEY (task, outcome)
+                );
+                CREATE TABLE IF NOT EXISTS jobs (
+                    id INTEGER PRIMARY KEY, kind TEXT NOT NULL, text TEXT NOT NULL,
+                    hour INTEGER NOT NULL, minute INTEGER NOT NULL, weekday INTEGER,
+                    once_at TEXT, created TEXT NOT NULL, last_run TEXT,
+                    enabled INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS routines (
+                    name TEXT PRIMARY KEY, goal TEXT NOT NULL, steps TEXT NOT NULL,
+                    uses INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS project_tasks (
                     folder TEXT PRIMARY KEY, report TEXT NOT NULL DEFAULT '',
@@ -390,6 +401,103 @@ class Storage:
             return db.execute(
                 "INSERT INTO conversations(title) VALUES (?)", (title[:72],)
             ).lastrowid
+
+    def untitled(self, conversation: int | None) -> tuple[str, str] | None:
+        """(question, answer) of a chat that is still on its first turn and still named after its first question."""
+        if conversation is None:
+            return None
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT role, content, status FROM messages WHERE conversation = ? ORDER BY id LIMIT 3",
+                (conversation,),
+            ).fetchall()
+            title = db.execute(
+                "SELECT title FROM conversations WHERE id = ?", (conversation,)
+            ).fetchone()
+        if len(rows) != 2 or title is None or rows[1][2] != "complete" or rows[0][0] != "user":
+            return None
+        if title[0] != " ".join(rows[0][1].split())[:72]:
+            return None  # Someone already named it
+        return rows[0][1], rows[1][1]
+
+    def retitle(self, conversation: int, old: str, new: str) -> bool:
+        """Rename only when the name is still the one it was given at the start."""
+        with self.transaction() as db:
+            return bool(
+                db.execute(
+                    "UPDATE conversations SET title = ? WHERE id = ? AND title = ?",
+                    (new[:72], conversation, old[:72]),
+                ).rowcount
+            )
+
+    def add_job(self, job, now) -> int:
+        with self.transaction() as db:
+            row = db.execute(
+                "INSERT INTO jobs(kind, text, hour, minute, weekday, once_at, created) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    job.kind,
+                    job.text[:300],
+                    job.hour,
+                    job.minute,
+                    job.weekday,
+                    job.once_at.isoformat() if job.once_at else None,
+                    now.isoformat(),
+                ),
+            ).lastrowid
+        assert row is not None
+        return row
+
+    def jobs(self) -> list:
+        from datetime import datetime
+
+        from .schedule import Job, JobRow
+
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT id, kind, text, hour, minute, weekday, once_at, created, last_run, enabled FROM jobs ORDER BY id"
+            ).fetchall()
+        return [
+            JobRow(
+                r[0],
+                Job(r[1], r[2], r[3], r[4], r[5], datetime.fromisoformat(r[6]) if r[6] else None),
+                datetime.fromisoformat(r[7]),
+                datetime.fromisoformat(r[8]) if r[8] else None,
+                bool(r[9]),
+            )
+            for r in rows
+        ]
+
+    def mark_job_run(self, job_id: int, when, *, finished: bool = False) -> None:
+        with self.transaction() as db:
+            db.execute(
+                "UPDATE jobs SET last_run = ?, enabled = CASE WHEN ? THEN 0 ELSE enabled END WHERE id = ?",
+                (when.isoformat(), int(finished), job_id),
+            )
+
+    def save_routine(self, name: str, goal: str, steps: list) -> None:
+        with self.transaction() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO routines(name, goal, steps, created) VALUES (?, ?, ?, datetime('now'))",
+                (name[:40], goal[:300], json.dumps(steps, ensure_ascii=False)),
+            )
+
+    def routines(self) -> list[tuple[str, str, list]]:
+        """(name, goal, steps) of each saved routine whose steps still read back as safe."""
+        found = []
+        with self.transaction() as db:
+            rows = db.execute("SELECT name, goal, steps FROM routines ORDER BY name").fetchall()
+        for name, goal, steps in rows:
+            if (kept := routines.loads(steps)) is not None:
+                found.append((name, goal, kept))
+        return found
+
+    def delete_routine(self, name: str) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM routines WHERE name = ?", (name,))
+
+    def delete_job(self, job_id: int) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM jobs WHERE id = ?", (job_id,))
 
     def begin_turn(
         self, conversation: int | None, prompt: str, *, user_status="complete"

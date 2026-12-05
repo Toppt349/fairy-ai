@@ -71,25 +71,35 @@ from . import (
     asking,
     auto_chart,
     brevity,
+    context,
     continuity,
     deck_agent,
     deck_store,
     desktop_control,
+    drafts,
+    escalate,
+    folder_index,
     guess,
     home_iot,
     looking,
+    memory_use,
     nav_order,
     previews,
     project_tasks,
+    quick_text,
+    routines,
     routing,
+    schedule,
     screen_ask,
     screen_translate,
+    titles,
     tolerant,
     translate_overlay,
     translating,
 )
 from . import character as fairy_character
 from . import memory as remembered
+from .agent import RISKY, SECRET
 from .ai_cursor import AICursor
 from .appearance import (
     DARK,
@@ -116,6 +126,7 @@ from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
 from .companion import Companion, blocked
 from .core import (
+    CLOUD_PROVIDERS,
     Failure,
     FairyError,
     Message,
@@ -133,7 +144,7 @@ from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
 from .habits import Habits
 from .hotkey import DEFAULT as DEFAULT_HOTKEY
-from .hotkey import SCREEN_DEFAULT, SCREEN_ID, StopHotkey
+from .hotkey import QUICK_DEFAULT, QUICK_ID, SCREEN_DEFAULT, SCREEN_ID, StopHotkey
 from .hotkey import label as hotkey_label
 from .icons import icon
 from .island import FairyIsland
@@ -225,6 +236,16 @@ class MainWindow(QWidget):
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
         self.screen_consents: set[str] = set()
+        self.turn_memories: list[tuple[int, str]] = []
+        self.last_routine = (
+            None  # (goal, steps) of the last screen task that finished and can be repeated
+        )
+        self.pending_replay = None
+        self.escalate_to = None  # One-shot: the stronger profile for the next chat turn
+        self.job_timer = QTimer(self, interval=30_000)
+        self.job_timer.timeout.connect(self.run_due_jobs)
+        if any(row.enabled for row in self.store.jobs()):
+            self.job_timer.start()
         self.last_route = None  # routing.Route of the latest free-words message
         self.web_declined = (
             False  # The user said no to searching this run: do not ask on every message
@@ -234,6 +255,10 @@ class MainWindow(QWidget):
         )  # Online models the user let see a camera picture, this run
         self.stop_key = StopHotkey(self.stop_desktop_control)
         self.screen_key = StopHotkey(self.ask_screen, SCREEN_ID)
+        self.quick_key = StopHotkey(self.quick_ask, QUICK_ID)
+        self.quick_text = (
+            ""  # Text grabbed by the quick key, kept in memory for "แปลอันนี้" until used
+        )
         self.temp_paths: set[str] = set()
         self.ask_goal = ""  # The screen task Fairy asked a question about, until it is answered
         self.ask_context = ""  # What that task had asked and done before
@@ -250,6 +275,7 @@ class MainWindow(QWidget):
         self.ai_cursor: AICursor | None = None
         QApplication.instance().installNativeEventFilter(self.stop_key)
         QApplication.instance().installNativeEventFilter(self.screen_key)
+        QApplication.instance().installNativeEventFilter(self.quick_key)
         self.worker: ChatWorker | None = None
         self.response_id: int | None = None
         self.closing = False
@@ -344,6 +370,9 @@ class MainWindow(QWidget):
         self.screen_spec = self.store.preference("screen_hotkey", SCREEN_DEFAULT)
         if self.screen_spec == "off" or not self.screen_key.register(self.screen_spec):
             self.screen_key.unregister()
+        quick_spec = self.store.preference("quick_hotkey", QUICK_DEFAULT)
+        if quick_spec == "off" or not self.quick_key.register(quick_spec):
+            self.quick_key.unregister()
         self.motion_enabled = self.store.preference("motion", "1") == "1"
         self.quality = self.store.preference("quality", "Balanced")
         self.glass_alpha = int(self.store.preference("glass", "245"))
@@ -2538,15 +2567,27 @@ class MainWindow(QWidget):
         )
         text.ask_bar = ask_bar = QWidget()
         ask_bar.setProperty("askBar", True)
-        QHBoxLayout(ask_bar).setContentsMargins(0, 4, 0, 0)
-        ask_bar.layout().setSpacing(6)
+        FlowLayout(ask_bar, spacing=6).setContentsMargins(
+            0, 4, 0, 0
+        )  # Wraps, so no button runs off the window
         ask_bar.setVisible(False)
         layout.addWidget(ask_bar)
         if question is not None:
             self.show_question(text, question)
+        text.draft_bar = draft_bar = QWidget()
+        FlowLayout(draft_bar, spacing=6).setContentsMargins(
+            0, 4, 0, 0
+        )  # Wraps, so no button runs off the window
+        draft_bar.setVisible(False)
+        layout.addWidget(draft_bar)
+        if assistant and message.status == "complete":
+            self.show_draft(text, message.content)
         text.usage_line = usage_line = label("", muted=True, usageLine=True)
         usage_line.setVisible(False)
         layout.addWidget(usage_line)
+        text.memory_line = memory_line = label("", muted=True, usageLine=True)
+        memory_line.setVisible(False)
+        layout.addWidget(memory_line)
         if assistant and message.usage:
             self.show_usage_line(text, message.usage)
         if animate:
@@ -2570,12 +2611,11 @@ class MainWindow(QWidget):
                 widget.setParent(None)
                 widget.deleteLater()
         for option in question.options:
-            chip = button(option, quick=True)
+            chip = button(option if len(option) <= 40 else option[:38] + "…", quick=True, ask=True)
             chip.setToolTip(option)
             chip.clicked.connect(lambda _=False, answer=option: self.answer_question(answer))
             layout.addWidget(chip)
         layout.addWidget(label(self.t("ask_hint"), usageLine=True))
-        layout.addStretch()
         bar.setVisible(True)
 
     def answer_question(self, answer) -> None:
@@ -2612,6 +2652,92 @@ class MainWindow(QWidget):
         They are always kept with the saved answer; only listing them is a setting.
         """
         return sources if self.store.preference("show_sources", "0") == "1" else ()
+
+    def show_escalation(self, text, content, state, usage) -> None:
+        """Under a weak reply from a local model: one click to try a stronger cloud model. Never switches by itself."""
+        bar = getattr(text, "draft_bar", None)
+        if (
+            bar is None
+            or not self.profile.local
+            or self.store.preference("escalate_hint", "1") != "1"
+            or self.worker.desktop
+            or not bar.isHidden()
+        ):
+            return
+        _, tokens_out, seconds, _ = usage or (0, 0, 0.0, False)
+        if escalate.weak(content, state, seconds, tokens_out, True) is None:
+            return
+        profiles = [self.store.profile(provider) for provider in CLOUD_PROVIDERS]
+
+        def has_key(profile):
+            try:
+                return bool(self.credentials.read(profile))
+            except FairyError:
+                return False
+
+        found = escalate.target(profiles, self.profile, has_key)
+        if found is None:
+            return
+        chip = button(self.t("escalate_try", model=found.model or found.provider.value), quick=True)
+        chip.clicked.connect(lambda: self.escalate(found))
+        bar.layout().addWidget(chip)
+        bar.setVisible(True)
+
+    def escalate(self, profile) -> None:
+        """Ask the same question again on the stronger profile; the ordinary cloud-consent dialog still decides."""
+        asked = next(
+            (
+                m.content
+                for m in reversed(self.store.messages(self.conversation, limit=6))
+                if m.role == "user"
+            ),
+            "",
+        )
+        if not asked or self.worker is not None:
+            return
+        self.escalate_to = profile
+        self.input.setPlainText(asked)
+        self.send()
+
+    def show_draft(self, text, content) -> None:
+        """Under a reply that holds a ```draft block: copy it, open it in the mail program, or edit it. Never sends."""
+        bar = getattr(text, "draft_bar", None)
+        found = drafts.parse(content)
+        if bar is None or found is None:
+            return
+        layout = bar.layout()
+        while layout.count():
+            widget = layout.takeAt(0).widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)
+                widget.deleteLater()
+        user_text = " ".join(
+            m.content for m in self.store.messages(self.conversation, limit=6) if m.role == "user"
+        )
+        for warning in drafts.warnings(found, user_text):
+            note = label(self.t("draft_warn_" + warning), usageLine=True)
+            note.setStyleSheet(f"color: {self.colors.danger};")
+            layout.addWidget(note)
+        copy = button(self.t("draft_copy"), quick=True)
+        copy.clicked.connect(lambda: QApplication.clipboard().setText(found.body))
+        mail = button(self.t("draft_open"), quick=True)
+        mail.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(drafts.mailto(found))))
+        edit = button(self.t("draft_edit"), quick=True)
+        edit.clicked.connect(lambda: (self.input.setPlainText(found.body), self.input.setFocus()))
+        for widget in (copy, mail, edit):
+            layout.addWidget(widget)
+        bar.setVisible(True)
+
+    def show_memory_line(self, text) -> None:
+        """Under a finished reply: which memories were brought forward for it (the Memory page edits or deletes them)."""
+        shown = memory_use.line(self.turn_memories, self.t.language)
+        line = getattr(text, "memory_line", None)
+        if line is None or not shown or self.store.preference("show_memory_use", "1") != "1":
+            return
+        line.setText(shown)
+        line.setToolTip(self.t("memory_line_tip"))
+        line.setVisible(True)
 
     def show_usage_line(self, text, usage) -> None:
         """The small "in 1,240 · out 310 · 4.2 s" line under a counted reply."""
@@ -2793,6 +2919,36 @@ class MainWindow(QWidget):
         if game:
             direct, looked = False, True
             local_text = self.minecraft_page.order(game)
+        if direct and (action := schedule.manage(prompt)):
+            rows = [row for row in self.store.jobs() if row.enabled]
+            if action == "clear":
+                for row in rows:
+                    self.store.delete_job(row.id)
+                self.job_timer.stop()
+                shown = self.t("jobs_cleared", count=len(rows))
+            else:
+                shown = "\n".join(
+                    f"{n}. {schedule.describe(row.job)} · {row.job.text}"
+                    for n, row in enumerate(rows, 1)
+                ) or self.t("jobs_none")
+            direct, looked, local_text = False, True, shown
+        if direct and (routine_cmd := routines.command(prompt)):
+            replay = self.routine_answer(*routine_cmd)
+            if isinstance(replay, tuple):
+                goal, self.pending_replay = replay
+                return self.send(quick_prompt=goal, forced_plan=Command("agent", goal))
+            direct, looked, local_text = False, True, replay
+        if direct and quick_text.command(prompt) and not self.quick_source():
+            direct, looked, local_text = False, True, self.t("quick_none")
+        if direct and (folder_cmd := folder_index.command(prompt)):
+            direct, looked, local_text = False, True, self.folder_answer(*folder_cmd)
+        if direct and (job := schedule.request(prompt, datetime.now())) is not None:
+            self.store.add_job(job, datetime.now())
+            self.job_timer.start()
+            direct, looked = False, True
+            local_text = self.t(
+                "job_added", when=schedule.describe(job), text=job.text or prompt[:40]
+            )
         lesson = tolerant.teach_command(prompt) if direct else None
         aliases = self.taught_aliases() if direct and not lesson else {}
         command_prompt = taught_phrase(prompt, aliases) if not asking.decision(prompt) else prompt
@@ -3300,6 +3456,10 @@ class MainWindow(QWidget):
     def start_worker(self, prompt, quick_prompt, local) -> None:
         """Connect the new worker, show the turn, and run it."""
         self.worker.approval.connect(self.show_approval)
+        self.worker.plan_preview = self.store.preference("plan_preview", "0") == "1"
+        self.worker.plan_title = self.t("plan_title")
+        self.worker.inline_sources = self.store.preference("inline_sources", "0") == "1"
+        self.worker.replay_steps, self.pending_replay = self.pending_replay, None
         self.worker.progress.connect(self.island.set_progress)
         self.worker.progress.connect(self.note_step)
         self.worker.detail.connect(self.island.set_detail)
@@ -3358,6 +3518,7 @@ class MainWindow(QWidget):
 
     def memory_context(self, prompt, profile) -> str:
         """What the user asked Fairy to remember, for the model's instructions; may be empty."""
+        self.turn_memories = []
         if self.store.preference("memory_on", "1") != "1":
             return ""
         if not self.may_share_memories(profile):
@@ -3377,6 +3538,7 @@ class MainWindow(QWidget):
         budget = remembered.LOCAL_BUDGET if profile.local else remembered.ONLINE_BUDGET
         items = self.store.memory_items()
         picked = remembered.recall(items, prompt, budget)
+        self.turn_memories = [(m.id, m.text) for m in picked]
         if len(picked) < len(items):  # Only when it had to choose does "used" mean something
             self.store.touch_memories([m.id for m in picked])
         return remembered.block([m.text for m in picked])
@@ -3566,8 +3728,116 @@ class MainWindow(QWidget):
         budget = int(self.store.preference("web_budget", "16"))
         return self.research, mode, decision, budget, self.t("web_no_evidence")
 
+    def run_due_jobs(self) -> None:
+        """Every 30 seconds: jobs whose time has come run once; none starts while a question is being answered."""
+        if self.worker is not None or self.capturing or self.closing:
+            return
+        now = datetime.now()
+        try:
+            rows = self.store.jobs()
+            for row in schedule.due(rows, now):
+                if row.job.kind == "ask" and not self.run_scheduled_ask(row):
+                    continue  # Waits for a later tick (cloud not yet allowed) or was refused and switched off
+                self.store.mark_job_run(row.id, now, finished=row.job.once_at is not None)
+                if row.job.kind == "remind":
+                    self.island.say_notice(row.job.text)
+                    if self.store.preference("reply_sound", "1") == "1":
+                        play_reply_sound()
+                if row.job.kind == "ask":
+                    break  # One question at a time
+            if not any(row.enabled for row in self.store.jobs()):
+                self.job_timer.stop()
+        except FairyError as error:
+            self.say_error(error)
+
+    def run_scheduled_ask(self, row) -> bool:
+        """Start a scheduled question as a normal chat turn; False when it must not run now."""
+        text = row.job.text
+        if not schedule.allowed_when_unattended(
+            routing.route(text, routing.Context(attachments=False)).kind
+        ):
+            self.island.say_notice(self.t("job_refused", text=text[:40]))
+            self.store.mark_job_run(row.id, datetime.now(), finished=True)  # Never retried
+            return False
+        profile = self.profile
+        if not profile.local and not any(end == profile.endpoint for _, end in self.cloud_consents):
+            self.island.say_notice(self.t("job_cloud_wait", text=text[:40]))
+            return False
+        self.conversation = None
+        self.cloud_consents.add((None, profile.endpoint))
+        self.send(quick_prompt=text)
+        return self.worker is not None
+
+    def clipboard_text(self) -> str:
+        data = QApplication.clipboard().mimeData()
+        if data is None or not data.hasText():
+            return ""
+        return quick_text.readable(data.formats(), data.text())
+
+    def quick_source(self) -> str:
+        """The text "this" means: what the quick key grabbed, else what is on the clipboard now."""
+        return self.quick_text or self.clipboard_text()
+
+    def quick_ask(self) -> None:
+        """The quick key: take the text selected in the front window (else the clipboard) and wait for "what to do"."""
+        if self.worker is not None:
+            return
+        facts = context.active_window()
+        text = (facts.selected if facts else "") or self.clipboard_text()
+        if not text:
+            self.island.say_notice(self.t("quick_none_notice"))
+            return
+        self.quick_text = text
+        self.island.open_chat()
+        self.island.say_notice(self.t("quick_got", count=len(text)))
+        self.input.setFocus()
+
+    def quick_line(self, prompt, profile, quick_prompt=None) -> str:
+        """The text for "แปลอันนี้", with a question first when it would go to an online model."""
+        if not quick_text.command(prompt):
+            return ""
+        text = self.quick_source()
+        if not text:
+            return ""
+        if not profile.local and profile.endpoint not in self.screen_consents:
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if not self.confirm(
+                self.t("quick_cloud_title"),
+                self.t("quick_cloud_body", host=urlsplit(profile.endpoint).netloc),
+                self.t("allow"),
+            ):
+                return ""
+            self.screen_consents.add(profile.endpoint)
+        self.quick_text = ""  # Used once
+        return quick_text.as_prompt_line(text, self.t.language)
+
+    def window_line(self, prompt, profile, quick_prompt=None) -> str:
+        """The front window's title and selected text for "what is this?", or "" (off, not asked, secret, or refused)."""
+        if (
+            self.store.preference("window_context", "0") != "1"
+            or self.attachments
+            or not context.wanted(prompt)
+        ):
+            return ""
+        facts = context.active_window()
+        if facts is None:
+            return ""
+        if not profile.local and profile.endpoint not in self.screen_consents:
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if not self.confirm(
+                self.t("window_context_cloud_title"),
+                self.t("window_context_cloud_body", host=urlsplit(profile.endpoint).netloc),
+                self.t("allow"),
+            ):
+                return ""
+            self.screen_consents.add(profile.endpoint)
+        return context.as_prompt_line(facts, self.t.language)
+
     def prepare_chat(self, prompt, mode, quick_prompt, *, scoped_window=False):
-        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+        base, self.escalate_to = self.escalate_to or self.profile, None
+        profile = Profile.checked(base.provider, base.endpoint, base.model)
         if mode == "offline" and not profile.local:
             self.status.setText(self.t("web_local_only"))
             return
@@ -3585,6 +3855,9 @@ class MainWindow(QWidget):
             )
             + "\n\n"
             + clock_note()
+            + (f"\n\n{line}" if (line := self.window_line(prompt, profile, quick_prompt)) else "")
+            + (f"\n\n{line}" if (line := self.quick_line(prompt, profile, quick_prompt)) else "")
+            + (f"\n\n{drafts.INSTRUCTION}" if drafts.wanted(prompt) else "")
             + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else ""),  # Only when it could help
             memory_context=memory_context,
         )
@@ -3845,6 +4118,107 @@ class MainWindow(QWidget):
         self.island.show_question(asking.parse(text))
         return True
 
+    def routine_answer(self, name, argument):
+        """Chat commands for saving and repeating screen steps: a text to show, or (goal, steps) to repeat."""
+        if name == "list":
+            rows = self.store.routines()
+            return "\n".join(
+                f"{n}. {row[0]} · {len(row[2])} {self.t('routine_steps')}"
+                for n, row in enumerate(rows, 1)
+            ) or self.t("routine_none")
+        if name == "delete":
+            self.store.delete_routine(argument)
+            return self.t("routine_deleted", name=argument)
+        if name == "save":
+            if self.last_routine is None:
+                return self.t("routine_nothing")
+            self.store.save_routine(argument, *self.last_routine)
+            return self.t("routine_saved", name=argument, count=len(self.last_routine[1]))
+        found = next((row for row in self.store.routines() if row[0] == argument), None)
+        return (found[1], found[2]) if found else self.t("routine_unknown", name=argument)
+
+    def folder_index_file(self) -> Path:
+        return self.code_data_dir().parent / "folder_index.sqlite3"
+
+    def folder_answer(self, name, argument) -> str:
+        """The chat commands for searching one folder's text files. The index is a local file; nothing is sent anywhere."""
+        index = folder_index.FolderIndex(self.folder_index_file())
+        try:
+            if name == "forget":
+                index.forget()
+                return self.t("folder_forgotten")
+            if name == "search":
+                hits = index.search(argument)
+                return "\n".join(
+                    f"{n}. {h.path}\n   {h.snippet}" for n, h in enumerate(hits, 1)
+                ) or self.t("folder_none")
+        finally:
+            index.close()
+        root = Path(argument)
+        if not root.is_dir():
+            return self.t("folder_missing", path=argument)
+        index_file = self.folder_index_file()
+
+        async def work():
+            import asyncio
+
+            def run():
+                found = folder_index.FolderIndex(index_file)
+                try:
+                    return found.build(root)
+                finally:
+                    found.close()
+
+            report = await asyncio.to_thread(run)
+            return self.t("folder_done", count=report.indexed, skipped=report.skipped)
+
+        worker = RequestWorker(work(), self)
+        worker.outcome.connect(
+            lambda state, text: None if self.closing else self.island.say_notice(text)
+        )
+        worker.finished.connect(worker.deleteLater)
+        self.folder_worker = worker
+        worker.start()
+        return self.t("folder_started", path=argument)
+
+    def name_chat(self, conversation) -> None:
+        """Ask the model for a short name once a new chat has its first reply. The chat keeps its first question on any failure."""
+        if self.store.preference("auto_title", "1") != "1":
+            return
+        try:
+            found = self.store.untitled(conversation)
+            if found is None:
+                return
+            old = " ".join(found[0].split())[:72]
+            profile = Profile.checked(
+                self.profile.provider, self.profile.endpoint, self.profile.model
+            )
+            api = ChatProvider(profile, self.credentials.read(profile))
+        except FairyError:
+            return
+        api.kind = "title"
+
+        async def work():
+            return await titles.make(api, *found)
+
+        worker = RequestWorker(work(), self)
+        worker.outcome.connect(
+            lambda state, title: self.chat_named(conversation, old, state, title, api)
+        )
+        worker.finished.connect(worker.deleteLater)
+        self.title_worker = worker
+        worker.start()
+
+    def chat_named(self, conversation, old, state, title, api) -> None:
+        if self.closing:
+            return
+        try:
+            self.store.record_usage(list(api.calls))
+            if state == "complete" and title and self.store.retitle(conversation, old, title):
+                self.refresh_history()
+        except FairyError:
+            pass  # The first question stays as the name
+
     def finalize(self, state: str, result) -> None:
         if self.closing:
             return
@@ -3865,6 +4239,7 @@ class MainWindow(QWidget):
         status = "web_unavailable" if state == "complete" and self.worker.research_failed else state
         self.status.setText(self.t.error(result) if state == "error" else self.t(status))
         reveal_label(self.status, self.motion_enabled)
+        saved_state = ""
         try:
             saved_state = (
                 remembered.LOCAL_RECALL
@@ -3902,6 +4277,21 @@ class MainWindow(QWidget):
         except FairyError as error:
             self.say_error(error)
             calls = []
+        if state == "complete" and saved_state == "complete" and not self.worker.cancelled:
+            self.name_chat(self.conversation)
+        if (
+            self.worker.desktop
+            and self.worker.desktop[0].action == "agent"
+            and self.worker.replay_steps is None
+        ):
+            self.last_routine = None
+            if state == "complete" and not self.worker.desktop_failed:
+                kept = routines.from_log(
+                    self.worker.routine_steps,
+                    lambda text: bool(RISKY.search(text) or SECRET.search(text)),
+                )
+                if kept:
+                    self.last_routine = (self.worker.desktop[0].target, kept)
         if state == "complete" and self.worker.desktop_outcomes:
             try:
                 self.store.record_desktop_lessons(self.worker.desktop_outcomes)
@@ -3909,6 +4299,9 @@ class MainWindow(QWidget):
                 pass  # Optional feedback cannot invalidate an already completed task.
         if self.active_message is not None:
             self.show_usage_line(self.active_message, calls_usage(calls))
+            if state == "complete":
+                self.show_memory_line(self.active_message)
+            self.show_escalation(self.active_message, content, state, calls_usage(calls))
             if state != "complete":
                 content += ("\n\n" if content else "") + self.t(state)
             shown = content
@@ -3917,6 +4310,8 @@ class MainWindow(QWidget):
             elif state == "complete" and (found := asking.parse(content)):
                 shown = asking.as_text(found)  # A second question in a row is only text
             self.active_message.display(shown, markdown=state == "complete")
+            if state == "complete":
+                self.show_draft(self.active_message, content)
             if question is not None:
                 self.show_question(self.active_message, question)
                 if self.worker.desktop and self.worker.desktop[0].action == "agent":
@@ -4172,6 +4567,7 @@ class MainWindow(QWidget):
         self.companion.stop()
         self.stop_key.unregister()
         self.screen_key.unregister()
+        self.quick_key.unregister()
         self.close_translation()
         if self.worker is not None:
             self.worker.cancel()

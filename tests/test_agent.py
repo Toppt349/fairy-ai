@@ -879,6 +879,116 @@ class AimingTests(unittest.TestCase):
         self.assertNotIn("batch", agent.SYSTEM)
 
 
+class FinalCheck(unittest.TestCase):
+    """A done that quotes evidence must quote what is on the screen now."""
+
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control)
+        agent.SETTLE = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(
+            lambda: (
+                setattr(agent, "SETTLE", self.saved[0]),
+                setattr(agent, "initial_control", self.saved[1]),
+            )
+        )
+
+    def test_evidence_that_is_not_on_the_screen_is_pushed_back_once_then_accepted(self):
+        model = FakeModel(
+            '{"do":"click","id":2}',
+            '{"do":"done","evidence":"Display is 100"}',
+            '{"do":"done","evidence":"Display is 100"}',
+        )
+        _, (key, _) = drive(model)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(len(model.seen), 3)
+        self.assertTrue(any("not on the current screen" in m for m in model.seen[2][0]))
+
+    def test_visible_evidence_or_none_is_accepted_at_once(self):
+        for done in ('{"do":"done","evidence":"Search button"}', '{"do":"done","say":"ok"}'):
+            model = FakeModel('{"do":"click","id":2}', done)
+            _, (key, _) = drive(model)
+            self.assertEqual((key, len(model.seen)), ("desktop_agent_done", 2))
+
+
+class PlanPreview(unittest.TestCase):
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control)
+        agent.SETTLE = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(
+            lambda: (
+                setattr(agent, "SETTLE", self.saved[0]),
+                setattr(agent, "initial_control", self.saved[1]),
+            )
+        )
+
+    def run_goal(self, goal, model, preview):
+        desktop = FakeDesktop()
+
+        @asynccontextmanager
+        async def connect():
+            yield desktop
+
+        return desktop, asyncio.run(
+            Agent(goal, model, lambda _: None, connect=connect, preview=preview).run()
+        )
+
+    def test_a_refused_plan_stops_before_anything_is_touched(self):
+        shown = []
+
+        async def preview(steps):
+            shown.append(steps)
+            return False
+
+        model = FakeModel("1. open the app\n2. type the text")
+        with self.assertRaises(DesktopError) as caught:
+            self.run_goal("open Chrome and then search for coffee", model, preview)
+        self.assertEqual(shown, [["open the app", "type the text"]])
+        self.assertIn("ยกเลิกตามแผน", str(caught.exception.value))
+
+    def test_an_approved_plan_is_given_to_the_model_with_the_goal(self):
+        async def preview(steps):
+            return True
+
+        model = FakeModel(
+            "1. click search\n2. type lofi", '{"do":"click","id":2}', '{"do":"done","say":"ok"}'
+        )
+        desktop, (key, _) = self.run_goal("open Chrome and then search for lofi", model, preview)
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertTrue(any("Approved plan" in message for message in model.seen[1][0]))
+
+    def test_a_single_step_goal_or_no_preview_asks_nothing(self):
+        async def never(steps):
+            raise AssertionError("asked")
+
+        model = FakeModel('{"do":"click","id":2}', '{"do":"done","say":"ok"}')
+        self.assertEqual(self.run_goal("open Notepad", model, never)[1][0], "desktop_agent_done")
+        model = FakeModel('{"do":"click","id":2}', '{"do":"done","say":"ok"}')
+        self.assertEqual(
+            self.run_goal("open Chrome and then search coffee", model, None)[1][0],
+            "desktop_agent_done",
+        )
+
+    def test_an_unusable_plan_does_not_block_the_task(self):
+        async def never(steps):
+            raise AssertionError("asked")
+
+        model = FakeModel("I cannot plan this", '{"do":"click","id":2}', '{"do":"done","say":"ok"}')
+        self.assertEqual(
+            self.run_goal("open Chrome and then search coffee", model, never)[1][0],
+            "desktop_agent_done",
+        )
+
+
 class ServiceRetryTests(unittest.TestCase):
     """A busy or rate-limited model service gets another try; a wrong key does not."""
 
@@ -896,7 +1006,9 @@ class ServiceRetryTests(unittest.TestCase):
 
     def run_ask(self, failures):
         fake, calls = self.agent(failures)
-        waits = {code: (0,) * len(tries) for code, tries in agent.RETRY_WAITS.items()}  # Same count, no waiting
+        waits = {
+            code: (0,) * len(tries) for code, tries in agent.RETRY_WAITS.items()
+        }  # Same count, no waiting
         with patch.dict(agent.RETRY_WAITS, waits):
             try:
                 return asyncio.run(fake.ask([])), len(calls)
@@ -904,7 +1016,9 @@ class ServiceRetryTests(unittest.TestCase):
                 return error.code, len(calls)
 
     def test_rate_limit_and_busy_service_are_asked_again(self):
-        self.assertEqual(self.run_ask([Failure.RATE_LIMIT, Failure.UNAVAILABLE]), ('{"do":"done"}', 3))
+        self.assertEqual(
+            self.run_ask([Failure.RATE_LIMIT, Failure.UNAVAILABLE]), ('{"do":"done"}', 3)
+        )
 
     def test_a_wrong_key_or_endless_trouble_is_given_back(self):
         self.assertEqual(self.run_ask([Failure.AUTH]), (Failure.AUTH, 1))
@@ -913,3 +1027,49 @@ class ServiceRetryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Replay(unittest.TestCase):
+    def setUp(self):
+        self.saved = (agent.SETTLE, agent.initial_control)
+        agent.SETTLE = 0
+
+        async def ready(mcp, notify, *, wait):
+            return None
+
+        agent.initial_control = ready
+        self.addCleanup(
+            lambda: (
+                setattr(agent, "SETTLE", self.saved[0]),
+                setattr(agent, "initial_control", self.saved[1]),
+            )
+        )
+
+    def run_replay(self, steps, outcomes):
+        desktop = FakeDesktop()
+
+        @asynccontextmanager
+        async def connect():
+            yield desktop
+
+        subject = Agent("goal", FakeModel(), lambda _: None, connect=connect)
+        done = iter(outcomes)
+
+        async def act(mcp, step, elements, front):
+            return next(done)
+
+        subject.act = act
+        return asyncio.run(subject.replay(steps))
+
+    def test_a_routine_runs_every_step_and_does_not_claim_the_goal_was_reached(self):
+        key, text = self.run_replay(
+            [{"do": "key", "keys": "a"}, {"do": "key", "keys": "b"}], ["Pressed", "Pressed"]
+        )
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertIn("ยังไม่ได้ตรวจผล", text)
+
+    def test_a_failing_step_stops_it_and_says_how_far_it_got(self):
+        steps = [{"do": "key", "keys": k} for k in "abcd"]
+        with self.assertRaises(DesktopError) as caught:
+            self.run_replay(steps, ["Pressed", "Pressed", "Failed: no such button", "Pressed"])
+        self.assertIn("ทำถึงขั้น 2 จาก 4", str(caught.exception.value))

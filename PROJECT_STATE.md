@@ -1,5 +1,53 @@
 # Project state
 
+## Island UX pass (2026-12-06, Claude Code)
+
+Looked at real renders (`tools/ui_snapshots.py --themes dark,light`, 100% and 150%, offscreen, made-up data) before changing anything.
+Fixed: dim answer buttons (`QPushButton[ask]` style), cut-off answer text, notices cut at ~18 characters (tooltip carries the full text,
+new notices shortened), chat question buttons overflowing (FlowLayout). Test: `test_island_answer_buttons_...`, `test_question_buttons_wrap_...`.
+**Seen and left alone:** at 1366×768 and 150% scaling the sidebar leaves a small chat area and the menu scrolls; the long notice still
+cannot be read in full by eye on the pill (only by tooltip or screen reader). **Not checked:** the real screen (these are offscreen renders), mixed-DPI
+monitors, fullscreen behaviour, Narrator speech, other Island states (hand control, music, files list, drag-over).
+
+## Quick key and clipboard commands (2026-12-06, Claude Code)
+
+`fairy/quick_text.py`, `hotkey.QUICK_*`, `MainWindow.quick_ask / quick_source / quick_line`. Tests: `tests/test_quick_text.py` (4) and one
+window test (fakes for the selection and clipboard; confirm dialog patched). **Not checked live:** pressing the real key in other apps
+(Word, a browser, Notepad) to see which give a selection; whether a password manager's copy is really skipped (relies on the
+`ExcludeClipboardContentFromMonitorProcessing` format); whether Ctrl+Alt+Q is taken on the user's PC (registration then fails silently and
+Settings can pick another). A selected text is read through UI Automation only; no simulated Ctrl+C, so the clipboard is never overwritten.
+
+## Ten AI helpers (2026-12-06, Claude Code)
+
+Plan: `docs/superpowers/plans/2026-12-06-fairy-ai-features.md`. New modules: `context.py` (window title and selection), `memory_use.py`,
+`schedule.py` (+ `jobs` table), `plans.py`, `drafts.py`, `folder_index.py`, `routines.py` (+ `routines` table), `escalate.py`,
+`sources_inline.py`. Each has its own tests (`tests/test_<name>.py`) and a window test where it touches the chat.
+**Rulings:** a "done" is doubted only when the model states evidence that is not visible (a blanket rule broke 19 tests and pushed good
+runs back); the window context never reads a clicked-through window and asks before a cloud model; reminders and jobs are chat commands, not
+a Settings list; the plan card reuses the "project" approval dialog; routines refuse any step aimed by element id or position, so a "type"
+step with an element id is not saved (a limit, not a bug); the stronger-model chip is a suggestion, switches for one turn, and the existing
+consent dialog decides; inline sources show raw `[n]` while streaming and become links at the end.
+**Controlled only (fakes and fixtures), not live:** all of the above. **Live not done:** the Calculator replay of a saved routine
+(`125 × 8` → `1,000`), the benchmark after these changes, title/plan quality with local models, a schedule across real sleep/wake.
+**Needs your eyes:** how the new notices and cards look at 1366×768 / 1920×1080 at 100% and 150% scaling, and whether the Thai wording sounds right.
+**Test run 2026-12-06:** `tools
+un_tests.py` 129/131 first time; the 2 failing modules were the new title request counted as an extra model call in old fixtures (fixed: fixtures set `auto_title` 0) and a missing label. After the fix `test_continuity` + `test_desktop` 154 tests: each full run still failed 1–2 different Island focus/timing tests (hit region, tab strip, setup/history) that pass when run alone — a load-sensitive flake, not yet traced; ruff clean.
+**Next acceptance task:** run `python -m fairy.control_bench --provider NVIDIA --model minimaxai/minimax-m3.1-flash --cloud --repeat 2` (expect ≥ 11/12) and the routine replay above.
+
+## Chat titles (2026-12-06, Claude Code)
+
+`fairy/titles.py` (prompt, cleaning, a 25 s limit), `Storage.untitled` / `Storage.retitle` (only a first turn still named after its
+question; the rename is a compare-and-set so a newer name wins), `MainWindow.name_chat` after `finalize`. Tests: `tests/test_titles.py`
+(6) and one window test. **Live, 3 prompts with the user's NVIDIA model:** “สูตรต้มยำกุ้งอร่อย”, “Reverse a Python List”, “เริ่มต้นด้วยการทักทาย” (right language, short). The window path itself is tested with a fake model only; more Thai topics and a local model are **unchecked**. **Not done:** a Settings switch for `auto_title`, and renaming a chat by hand.
+
+## Island speaking bars (2026-12-06, Claude Code)
+
+**Checked first:** of the three animations asked for, spring-eased size changes between states (`Spring` in `fairy/spring.py`) and a
+reply that fills in as the model streams (`append_reply`) already existed; only the speaking bars were missing and are added
+(`ActivityDots.speech_level`, test `test_island_moves_its_bars_while_fairy_reads_aloud`). A paced typewriter was **not** added: chunks
+already arrive live, and pacing would delay the end of every reply and many tests read the text at once. **Not checked:** how it looks at
+1366×768 / 1920×1080, 100% / 150% scaling, or its CPU use on the user's machine (the 34 ms timer already runs for the other dot modes).
+
 ## Control benchmark (2026-12-05, Claude Code)
 
 `fairy/control_bench.py` (3 tests in `tests/test_control_bench.py`). **Live, with the user's NVIDIA `minimaxai/minimax-m3.1-flash`:**

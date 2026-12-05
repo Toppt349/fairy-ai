@@ -250,9 +250,29 @@ class Settings(QDialog):
             )
         )
         form.addRow(t("screen_hotkey"), self.screen_hotkey)
+        self.quick_hotkey = Select()
+        self.quick_hotkey.addItem(t("quick_hotkey_off"), "off")
+        for spec in hotkey.QUICK_CHOICES:
+            self.quick_hotkey.addItem(hotkey.label(spec), spec)
+        self.quick_hotkey.setCurrentIndex(
+            max(0, self.quick_hotkey.findData(store.preference("quick_hotkey", hotkey.QUICK_DEFAULT)))
+        )
+        form.addRow(t("quick_hotkey"), self.quick_hotkey)
         self.screen_auto = Toggle(t("screen_auto"))
         self.screen_auto.setChecked(store.preference("screen_auto", "1") == "1")
         form.addRow(self.screen_auto)
+        self.plan_preview = Toggle(t("plan_preview"))
+        self.plan_preview.setChecked(store.preference("plan_preview", "0") == "1")
+        form.addRow(self.plan_preview)
+        self.inline_sources = Toggle(t("inline_sources"))
+        self.inline_sources.setChecked(store.preference("inline_sources", "0") == "1")
+        form.addRow(self.inline_sources)
+        self.escalate_hint = Toggle(t("escalate_hint"))
+        self.escalate_hint.setChecked(store.preference("escalate_hint", "1") == "1")
+        form.addRow(self.escalate_hint)
+        self.window_context = Toggle(t("window_context"))
+        self.window_context.setChecked(store.preference("window_context", "0") == "1")
+        form.addRow(self.window_context)
         self.screen_translate = Toggle(t("screen_translate"))
         self.screen_translate.setChecked(store.preference("screen_translate", "1") == "1")
         form.addRow(self.screen_translate)
@@ -755,6 +775,7 @@ class Settings(QDialog):
                 ("desktop_prompt", int(self.desktop_prompt.isChecked())),
                 ("desktop_hotkey", self.desktop_hotkey.currentData()),
                 ("screen_hotkey", self.screen_hotkey.currentData()),
+                ("quick_hotkey", self.quick_hotkey.currentData()),
                 ("screen_auto", int(self.screen_auto.isChecked())),
                 ("code_root", self.code_root),
                 ("companion", int(self.companion_on.isChecked())),
@@ -771,6 +792,10 @@ class Settings(QDialog):
                 ("companion_voice", int(self.companion_voice.isChecked())),
                 ("companion_online", int(self.companion_online.isChecked())),
                 ("companion_quiet", int(self.companion_quiet.isChecked())),
+                ("window_context", int(self.window_context.isChecked())),
+                ("plan_preview", int(self.plan_preview.isChecked())),
+                ("escalate_hint", int(self.escalate_hint.isChecked())),
+                ("inline_sources", int(self.inline_sources.isChecked())),
                 ("screen_translate", int(self.screen_translate.isChecked())),
                 ("desktop_cursor", int(self.desktop_cursor.isChecked())),
                 (

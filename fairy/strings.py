@@ -55,13 +55,31 @@ STRINGS = {
         "ส่งคำสั่งเปิด {value} ในเบราว์เซอร์เริ่มต้นแล้วค่ะ",
         "Asked your default browser to open {value}.",
     ),
-    "desktop_media_result": ("ส่งปุ่มสื่อ {value} ให้ Windows แล้วค่ะ", "Sent the {value} media key to Windows."),
-    "desktop_media_none": ("ไม่พบเครื่องเล่นชื่อ {value} ที่เปิดอยู่ค่ะ (หรือยังไม่ได้ติดตั้ง pip install -e \".[music]\")", "No open player named {value} was found (or the music extra is not installed)."),
+    "desktop_media_result": (
+        "ส่งปุ่มสื่อ {value} ให้ Windows แล้วค่ะ",
+        "Sent the {value} media key to Windows.",
+    ),
+    "desktop_media_none": (
+        'ไม่พบเครื่องเล่นชื่อ {value} ที่เปิดอยู่ค่ะ (หรือยังไม่ได้ติดตั้ง pip install -e ".[music]")',
+        "No open player named {value} was found (or the music extra is not installed).",
+    ),
     "desktop_volume_result": ("ตั้งเสียง {value}% แล้วค่ะ", "Set the volume to {value}%."),
-    "desktop_file_path_result": ("ไฟล์ที่เลือกอยู่ใน File Explorer: {value}", "Selected in File Explorer: {value}"),
-    "desktop_volume_none": ("ไม่พบเสียงของ {value} ค่ะ ต้องเปิดแอปและให้มีเสียงออกอยู่ (กำลังเล่นเพลง) ก่อน จึงปรับระดับเสียงรายแอปได้", "No sound from {value} found. The app must be open and playing audio before its volume can be set."),
-    "desktop_filepath_none": ("ไม่พบไฟล์ที่เลือกใน File Explorer ค่ะ เลือกไฟล์ในหน้าต่าง Explorer ก่อน", "No file is selected in File Explorer. Select one first."),
-    "desktop_fast_library": ("ยังไม่ได้ติดตั้งไลบรารี {value} ค่ะ รัน pip install -e \".[control]\"", "The {value} library is not installed. Run pip install -e \".[control]\"."),
+    "desktop_file_path_result": (
+        "ไฟล์ที่เลือกอยู่ใน File Explorer: {value}",
+        "Selected in File Explorer: {value}",
+    ),
+    "desktop_volume_none": (
+        "ไม่พบเสียงของ {value} ค่ะ ต้องเปิดแอปและให้มีเสียงออกอยู่ (กำลังเล่นเพลง) ก่อน จึงปรับระดับเสียงรายแอปได้",
+        "No sound from {value} found. The app must be open and playing audio before its volume can be set.",
+    ),
+    "desktop_filepath_none": (
+        "ไม่พบไฟล์ที่เลือกใน File Explorer ค่ะ เลือกไฟล์ในหน้าต่าง Explorer ก่อน",
+        "No file is selected in File Explorer. Select one first.",
+    ),
+    "desktop_fast_library": (
+        'ยังไม่ได้ติดตั้งไลบรารี {value} ค่ะ รัน pip install -e ".[control]"',
+        'The {value} library is not installed. Run pip install -e ".[control]".',
+    ),
     "desktop_search_result": (
         "เปิดเบราว์เซอร์และค้นหา “{value}” ใน Google แล้วค่ะ",
         "Opened the browser and searched Google for “{value}”.",
@@ -352,6 +370,7 @@ STRINGS = {
     "desktop_code_edit": ("รอคุณอนุมัติการแก้ไฟล์…", "Waiting for your approval of a change…"),
     "desktop_code_ask_command": ("รอคุณอนุญาตให้รันคำสั่ง…", "Waiting for your OK to run a command…"),
     "desktop_code_run": ("กำลังรันคำสั่ง…", "Running a command…"),
+    "usage_kind_title": ("ตั้งชื่อแชต", "Naming chats"),
     "usage_kind_code": ("เขียนโค้ด", "Coding"),
     "nav_code": ("เขียนโค้ด", "Code"),
     "nav_bench": ("ทดสอบโมเดล", "Model tests"),
@@ -497,6 +516,105 @@ STRINGS = {
     "screen_auto": (
         "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
         "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",
+    ),
+    "memory_line_tip": (
+        "ความจำที่ Fairy หยิบมาใช้กับคำตอบนี้ แก้หรือลบได้ที่หน้าความจำ",
+        "The memories Fairy brought forward for this reply. Edit or delete them on the Memory page.",
+    ),
+    "folder_started": (
+        "เริ่มจัดดัชนีโฟลเดอร์แล้วค่ะ เสร็จแล้วจะบอก (ข้อมูลอยู่ในเครื่องนี้เท่านั้น)",
+        "Indexing the folder; I will tell you when it is done (stays on this PC).",
+    ),
+    "folder_done": ("จัดดัชนีเสร็จแล้วค่ะ", "Index ready"),
+    "folder_missing": ("ไม่พบโฟลเดอร์ {path} ค่ะ", "Folder not found: {path}"),
+    "folder_none": (
+        "ไม่เจอไฟล์ที่ตรงค่ะ (ต้องจัดดัชนีโฟลเดอร์ก่อน และคำค้นต้องยาวอย่างน้อย 3 ตัวอักษร)",
+        "No matching file (index a folder first; use at least 3 characters).",
+    ),
+    "folder_forgotten": ("ลืมดัชนีโฟลเดอร์แล้วค่ะ", "Folder index cleared."),
+    "routine_steps": ("ขั้น", "steps"),
+    "routine_none": (
+        "ยังไม่มีขั้นตอนที่บันทึกไว้ค่ะ ทำงานบนหน้าจอให้เสร็จก่อน แล้วพิมพ์ “บันทึกขั้นตอนเป็น ชื่อ”",
+        "No saved routines yet. Finish a screen task, then say “save steps as NAME”.",
+    ),
+    "routine_nothing": (
+        "ไม่มีงานบนหน้าจอที่บันทึกซ้ำได้ค่ะ (ต้องเสร็จสำเร็จ และทุกขั้นระบุชื่อปุ่มหรือแอปได้)",
+        "No finished screen task can be saved (every step must name its app or button).",
+    ),
+    "routine_saved": (
+        "บันทึกขั้นตอน “{name}” แล้วค่ะ ({count} ขั้น) สั่งซ้ำได้ด้วย “ทำขั้นตอน {name}”",
+        "Saved “{name}” ({count} steps). Repeat it with “run routine {name}”.",
+    ),
+    "routine_deleted": ("ลบขั้นตอน “{name}” แล้วค่ะ", "Deleted “{name}”."),
+    "routine_unknown": ("ไม่พบขั้นตอนชื่อ “{name}” ค่ะ", "No routine named “{name}”."),
+    "escalate_try": ("ลองด้วย {model} (ส่งออกนอกเครื่อง)", "Try with {model} (leaves this PC)"),
+    "escalate_hint": (
+        "แนะนำให้ลองโมเดลที่แรงกว่าเมื่อคำตอบจากโมเดลในเครื่องดูอ่อน (ไม่สลับเอง)",
+        "Suggest a stronger model when a local reply looks weak (never switches by itself)",
+    ),
+    "inline_sources": (
+        "แสดงที่มาเป็นลิงก์ตัวเลขในคำตอบจากเว็บ (ตอนพิมพ์จะเห็น [1] ก่อน แล้วเปลี่ยนเป็นลิงก์ตอนจบ)",
+        "Show sources as numbered links inside web answers (raw [1] marks show while it types)",
+    ),
+    "quick_none": (
+        "ยังไม่มีข้อความที่เลือกหรือคัดลอกไว้ค่ะ เลือกข้อความหรือกดคัดลอกก่อน แล้วสั่งอีกครั้ง",
+        "No selected or copied text yet. Select or copy some text, then ask again.",
+    ),
+    "quick_none_notice": ("ไม่มีข้อความที่เลือกไว้ค่ะ", "No text selected"),
+    "quick_got": ("ได้ข้อความแล้วค่ะ", "Got the text"),
+    "quick_cloud_title": ("ส่งข้อความนี้ให้โมเดลออนไลน์?", "Send this text to the online model?"),
+    "quick_cloud_body": (
+        "Fairy จะส่งข้อความที่เลือกหรือคัดลอกไว้ไปที่ {host} เพื่อทำตามคำสั่งนี้",
+        "Fairy will send the selected or copied text to {host} to do this.",
+    ),
+    "quick_hotkey": (
+        "คีย์ลัดจับข้อความที่เลือกแล้วถาม Fairy",
+        "Hotkey: grab the selected text and ask Fairy",
+    ),
+    "quick_hotkey_off": ("ปิด", "Off"),
+    "jobs_none": ("ยังไม่มีงานตั้งเวลาค่ะ", "No scheduled jobs yet."),
+    "jobs_cleared": (
+        "ลบงานตั้งเวลาทั้งหมดแล้วค่ะ ({count} งาน)",
+        "All scheduled jobs removed ({count}).",
+    ),
+    "draft_copy": ("คัดลอกเนื้อความ", "Copy the text"),
+    "draft_open": ("เปิดในโปรแกรมอีเมล", "Open in mail program"),
+    "draft_edit": ("แก้ไขในช่องพิมพ์", "Edit in the input box"),
+    "draft_warn_recipient": (
+        "ผู้รับดูไม่ใช่อีเมลปกติ ตรวจสอบก่อนส่ง (ปุ่มเปิดอีเมลจะไม่ใส่ผู้รับให้)",
+        "The recipient does not look like a plain address; check it (the mail button leaves it out).",
+    ),
+    "draft_warn_link": (
+        "ในร่างมีลิงก์ที่คุณไม่ได้พูดถึง ตรวจดูก่อนส่ง",
+        "The draft has a link you did not mention; check it before sending.",
+    ),
+    "draft_warn_long": (
+        "ร่างยาวมาก ลิงก์เปิดอีเมลจะตัดเหลือบางส่วน ใช้ปุ่มคัดลอกแทน",
+        "The draft is long; the mail link is cut short, so use Copy instead.",
+    ),
+    "plan_title": ("แผนที่ Fairy จะทำ", "The plan Fairy is about to follow"),
+    "plan_preview": (
+        "ให้ Fairy แสดงแผนก่อนเริ่มงานหลายขั้นตอนบนหน้าจอ และรอให้ฉันอนุญาต",
+        "Show me the plan and wait for my yes before a screen task with several steps",
+    ),
+    "job_added": ("ตั้งไว้แล้วค่ะ {when}: {text}", "Set: {when}: {text}"),
+    "job_refused": ("งานตั้งเวลาควบคุมเครื่องไม่ได้ค่ะ", "Scheduled jobs cannot control the PC"),
+    "job_cloud_wait": (
+        "งานตั้งเวลา “{text}” รอก่อน เพราะยังไม่ได้อนุญาตให้ส่งแชทไปยังโมเดลออนไลน์นี้",
+        "The scheduled job “{text}” is waiting: you have not yet allowed this online model to see chats.",
+    ),
+    "job_answer_ready": ("มีคำตอบจากงานตั้งเวลา: {text}", "A scheduled job has an answer: {text}"),
+    "window_context": (
+        "ให้ Fairy รู้ชื่อหน้าต่างที่เปิดอยู่และข้อความที่เลือกไว้ เมื่อฉันถามถึง “อันนี้” (ไม่ถ่ายภาพหน้าจอ)",
+        "Let Fairy know the open window's title and the text I selected when I ask about “this” (no screenshot)",
+    ),
+    "window_context_cloud_title": (
+        "ส่งชื่อหน้าต่างให้โมเดลออนไลน์?",
+        "Send the window name to the online model?",
+    ),
+    "window_context_cloud_body": (
+        "Fairy จะส่งชื่อหน้าต่างและข้อความที่คุณเลือกไว้ไปที่ {host} เพื่อตอบคำถามนี้",
+        "Fairy will send the window title and the text you selected to {host} to answer this.",
     ),
     "screen_translate": (
         "ให้ Fairy แปลข้อความบนหน้าจอทับของเดิมเมื่อฉันสั่ง (เช่น “แปลหน้านี้เป็นไทย”)",
