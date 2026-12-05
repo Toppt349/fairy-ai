@@ -879,5 +879,37 @@ class AimingTests(unittest.TestCase):
         self.assertNotIn("batch", agent.SYSTEM)
 
 
+class ServiceRetryTests(unittest.TestCase):
+    """A busy or rate-limited model service gets another try; a wrong key does not."""
+
+    def agent(self, failures):
+        calls = []
+
+        class Fake(Agent):
+            async def _ask(self, history):
+                calls.append(1)
+                if len(calls) <= len(failures):
+                    raise FairyError(failures[len(calls) - 1])
+                return '{"do":"done"}'
+
+        return Fake("goal", None, lambda *_: None), calls
+
+    def run_ask(self, failures):
+        fake, calls = self.agent(failures)
+        waits = {code: (0,) * len(tries) for code, tries in agent.RETRY_WAITS.items()}  # Same count, no waiting
+        with patch.dict(agent.RETRY_WAITS, waits):
+            try:
+                return asyncio.run(fake.ask([])), len(calls)
+            except FairyError as error:
+                return error.code, len(calls)
+
+    def test_rate_limit_and_busy_service_are_asked_again(self):
+        self.assertEqual(self.run_ask([Failure.RATE_LIMIT, Failure.UNAVAILABLE]), ('{"do":"done"}', 3))
+
+    def test_a_wrong_key_or_endless_trouble_is_given_back(self):
+        self.assertEqual(self.run_ask([Failure.AUTH]), (Failure.AUTH, 1))
+        self.assertEqual(self.run_ask([Failure.TIMEOUT, Failure.TIMEOUT]), (Failure.TIMEOUT, 2))
+
+
 if __name__ == "__main__":
     unittest.main()

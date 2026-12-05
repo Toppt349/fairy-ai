@@ -1,5 +1,132 @@
 # Project state
 
+## Control benchmark (2026-12-05, Claude Code)
+
+`fairy/control_bench.py` (3 tests in `tests/test_control_bench.py`). **Live, with the user's NVIDIA `minimaxai/minimax-m3.1-flash`:**
+baseline 3 of 6 (all three Calculator tasks failed, twice). **Causes found from the prompts the model got:** (1) the UI Automation scan left
+out text, so the model never saw the Calculator display and said `done` blind; (2) it picked wrong numbers from a 40-line id list that
+shifted every turn (a text row such as “Expression is …” appears and moves the ids); (3) a Calculator left open kept its old number.
+**Fixed:** the scan now lists readable text (`text` rows, at most 12, no icon-font glyphs, buttons are not entered); batches can press by
+exact name (`{"do":"click","names":["Nine","Nine","Plus","One","Equals"]}`, a missing or doubled name clicks nothing); a prompt rule says
+to Clear first and compare the display before `done`; a `done` on the first screen of a multi-part goal is doubted once; the benchmark
+clears a Calculator before each round. **Result after the fixes:** 11 of 12 runs (2 rounds; the one miss was a 180 s timeout, 1
+slow-model run). **Controlled vs live:** the pass rate is live and one model on one machine; unit tests are controlled. **Next acceptance:**
+`--repeat 3` on a quiet machine plus a second model, and add tasks that are not Calculator or Notepad (a browser form, Settings).
+
+## Multi-step sentences (2026-12-05, Claude Code)
+
+**Found** from the user's own run: `app_command` took everything after “ค้นหา” (up to 300 characters) as the query, so a request with
+later steps opened one Google search and stopped. **Fixed** with `MORE_STEPS` (a connector such as แล้ว/จากนั้น/and then followed by a verb)
+in `fairy/desktop_control.py`; a plain query or text to type is unchanged. 6 new tests in `tests/test_desktop_control.py`; related suites
+127 pass, evals 8/8, ruff clean. Not run live: the sentence through the real chat and the user's model.
+
+## Batched clicks and scan pause (2026-12-05, Claude Code)
+
+From the real log: 4 UI Automation scans timed out at 1.5 s each (big page) and a Calculator job took 8 model calls of 4-7 s for single clicks.
+Now a scan is cut at 0.8 s and that window is skipped for 60 s; `click` with `ids` presses up to 8 controls from one reading, each as
+a normal click step (checks, stop/takeover check, name check by UI Automation), stopping at the first one that needs the mouse.
+**Live:** real Calculator, real Windows-MCP, scripted model: 125 × 8 = in one step, 6 UI Automation clicks (about 0.5 s each),
+display 1,000, no mouse. `test_uia` 18 tests, evals 8/8, ruff clean. Not run: a real model choosing `ids` by itself; small models may
+still ask for one id at a time.
+
+## Where screen-control time goes (2026-12-05, Claude Code)
+
+`tools/control_timing.py` summarizes `windows-control.log`. On the user's own runs with their online model (24 model calls): mean about 5 s, from 1.2 s to 20 s. The model is the slow part, not the screen (about 0.15 s by UI Automation) or the actions. UI Automation in the same log: 19 actions without the mouse (16 invoke, 3 value), 4 fell back to the mouse.
+
+
+## Local engine on a 4 GB card (2026-12-05, Claude Code)
+
+**Changed.** `local_settings.py`: `flash_attn` (default on) and `kv_cache` (`q8_0` default, or `f16`); context saving 6144, balanced 8192,
+fast 12288. `local_llm.py`: `-fa on`, `--cache-type-k/v q8_0`, `--cache-reuse 256`; `ensure` retries a failed card start once without
+flash attention and the compressed cache, then the CPU. `providers.py`: `SAMPLING` by `kind` and `cache_prompt` for Fairy's own
+model in `stream` and `act` (cloud providers untouched). Settings → Advanced: flash attention box and cache precision.
+
+**Verified (mocked process and HTTP only).** Arguments, retry order, saved settings and request bodies: 75 local tests pass; ruff clean.
+**Not run:** a real model on a real 4 GB card (VRAM saved, speed, accuracy of q8_0 and whether b12774 Vulkan accepts `-fa on` with a
+quantised cache are unmeasured). **Not done:** JSON-schema output for code/control (`act` already forces its schema through a tool
+call; the plain-JSON path is in `agent.py`, left alone, and whether a grammar would cut off `<thought>` needs a real thinking model);
+tool schemas were already per mode (only `act` sends one) so nothing was cut. Next: load Gemma 4 E2B on the card, compare VRAM and tokens/s with
+and without the new flags.
+
+## Direct UI Automation screen reading (2026-12-05, Claude Code)
+
+`uia.Internal.snapshot()` builds a Windows-MCP style snapshot of the front window (interactive controls only, at most 60), so the
+rest of the controller is unchanged; `Agent.observe` tries it first. **Live, end to end** on a new Notepad with the real Windows-MCP
+session and a scripted model: read 0.13-0.15 s, Thai text set through `SetValue`, verified and finished; mouse not used. Earlier
+Windows-MCP reads took 0.45-0.55 s. Tests: 14 in `test_uia`; ruff clean; evals 8/8.
+
+**Not done.** Several actions in one model round (the model answer format is unchanged, `click_and_type` aside). The real NVIDIA model was
+not run. `test_desktop` has two Island-expanded failures (`test_island_tab_traverses_the_tool_strip_and_keeps_it_open` fails the same way
+on a clean checkout of HEAD, so it is not from this work).
+
+## Media commands and step timing (2026-12-05, Claude Code)
+
+**Live, on this machine.** `หยุดเพลง` through `desktop_control.execute` pressed the play/pause key (4 ms) and toggled Chrome, which Windows
+treats as the current player, then back. `เล่นต่อใน Spotify` toggled Spotify's own session PAUSED to PLAYING and back (Windows media session read before
+and after). Tests: `test_sysfast`, `test_desktop_control`, `test_guess`, `test_routing` 55 pass; ruff clean.
+
+**Not run.** The timing lines (`Agent model answered in …`, `Agent read the screen in …`) were not seen in a live AI run; the user's NVIDIA model
+was not driven from here. Next: run a 3-step command in Fairy and read `windows-control.log` to see model time against screen time.
+
+## Screen control: internal path (2026-12-05, Claude Code)
+
+**Changed.** `fairy/uia.py` (new) drives a control by UI Automation pattern, found again from the point and name the
+screen reading gave; it returns nothing (mouse used) if the name differs, the control is disabled/off-screen/password/read-only,
+the pattern is missing, or the library is absent. `agent.py` tries it first for click and type, then polls the screen
+every 0.05 s. `fairy/sysfast.py` (new): per-app volume (pycaw) and the File Explorer selection (pywin32), no Windows-MCP session.
+Same permission gate as other control; Stop and takeover unchanged.
+
+**Verified (controlled only).** `ruff` clean; `test_uia`, `test_sysfast`, `test_desktop_evals`, `test_agent`, `test_desktop*`,
+`test_guess`, `test_tolerant` pass (255 tests; `test_desktop_setup_chat_switch_cancel_and_history` failed once in the batch
+on Island state, passed alone). `python -m fairy.desktop_evals`: 8/8; mouse inputs 0 for internal click and type, 1 for the
+canvas fallback (the 5 older cases are unchanged). **Live:** patterns on a window of our own: Invoke and Thai `SetValue` worked
+and read back; point lookup (`ControlFromPoint`) returned “Access denied” while an elevated game was in front, so the code
+falls back to the mouse there. Not tried: volume and Explorer path on the real machine, a browser text box (React inputs may
+ignore `SetValue` events), mixed DPI.
+
+**Live check 2026-12-05.** On the real machine: Notepad text box set with Thai text through `SetValue` (value read back, 0.5 s) and the Calculator “Five” button pressed through `Invoke` (display 55 after two presses). This found a bug the fakes could not: real typed controls lack some getters (`ButtonControl` has no `GetSelectionItemPattern`), so every click fell back to the mouse; fixed with a regression test. Each UIA attempt and its reason is now written to `windows-control.log`. No model was reachable (LM Studio off), so the multi-step AI path was not run live.
+
+**Not done.** The screen is still read through Windows-MCP `Snapshot`, not a direct UI Automation scan of the foreground window.
+The full test run is longer than 10 minutes here; `test_code_page` failed in it (not touched by this work, not investigated).
+
+**Next acceptance.** On a normal (non-elevated) window: “เปิด Notepad แล้วพิมพ์สวัสดี” with `mouse_inputs=0`; “ลดเสียง Chrome เหลือ 20%” while Chrome plays sound.
+
+## Qwen3-ASR restored (2026-11-30, Claude Code)
+
+With the user's yes, `Qwen3-ASR-0.6B-Q8_0.gguf` and its mmproj (1.02 GB, `unslothai/Qwen3-ASR-0.6B-GGUF`, revision
+`9045ad9c16021af1f08a4862a9a13d56177eec24`, Apache-2.0) were downloaded to `%LOCALAPPDATA%\Fairy AI\asr\assets`; size
+and SHA-256 matched the repository listing. The b11669 engine was copied from another app's folder on this computer;
+it has no recorded checksum. `local_asr.asr_root()` now also looks in that place.
+
+**Measured**, same 18 clips for both, local Thai voice, 3.9 GB RAM free: Qwen mean 1.4 s (0.7-2.5), 0 empty, 80% of
+characters right; Whisper after today's change mean 3.7 s, 4 empty, 73%. Engine load 2.8 s. Both misread the one- and
+two-word clips (“หยุด”, “ถึงไหนแล้ว”). `test_voice` and ruff passed. Not tried with the user's voice or microphone.
+
+## Slow and vanishing speech to text (2026-11-30, Claude Code)
+
+**Found.** The Qwen3-ASR files are no longer on this computer (`D:\Myprogarm\FAIRY` is gone; only an engine folder
+remains in another app), so every phrase went to Whisper turbo on the CPU. Whisper padded each phrase to 30 s, and
+phrases it was unsure of, or too weak for the noise gate, disappeared with no message.
+
+**Changed.** A Whisper final gets 10 s of context (or the phrase plus 1 s); an unsure language is read as Thai; no
+Whisper previews; one thread per real core; “ฟังไม่ชัด” and “เสียงเบาเกินไป” are shown on the status line and Island.
+
+**Measured**, 18 clips from the local Thai voice, old and new code on identical audio, 4 threads: mean 12.0 s to
+3.5 s; empty results 6 to 3; characters right 73% both. A separate run with 8 threads took 2.7-3.6 s on 6 clips.
+Synthetic noise and a tone gave no text. `test_voice`, `test_busy_voice`, `test_desktop`, `test_tool_check`,
+`test_wake_judge`, `test_routing` and ruff passed. Not tried with the user's voice, microphone or room.
+
+**Still open.** Accuracy and speed need Qwen3-ASR back (about 1 GB, needs the user's yes to download) or CUDA
+libraries for Whisper on the GPU (`cublas64_12.dll` is missing). A failed Qwen request still turns Qwen off until
+the voice process restarts. Speech said while a phrase is being transcribed is not heard.
+
+## Fewer remarks about electricity (2026-11-30, Claude Code)
+
+The persona instructions no longer mention power use or teasing about waste (the likely source of a repeated remark
+from the small local model), and electricity jokes stay under the “power” topic only. 202 related tests passed
+(3 skipped); the full suite and a live model were not run. Old chats that contain the remark may still lead the model
+to repeat it.
+
 ## Short answers to small talk (2026-11-29, Claude Code)
 
 `brevity.py` bounds chat answers in the worker (PC and phone tools chat; a controlling phone uses the PC path): 200

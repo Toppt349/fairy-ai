@@ -34,6 +34,8 @@ files = ["pypdf>=5,<7"]
 vision = ["opencv-python-headless>=4.10,<5", "onnxruntime", "tokenizers", "pillow"]
 # Hands, pose and face points: install `mediapipe` itself with `pip install --no-deps mediapipe` (it pulls a second OpenCV)
 vision-landmarks = ["absl-py", "matplotlib", "flatbuffers", "certifi"]
+# Driving controls without the mouse (UI Automation), per-app volume and the File Explorer selection
+control = ["uiautomation>=2.0,<3", "pycaw>=20260927", "pywin32>=312"]
 dev = ["ruff>=0.15,<0.16"]
 
 [tool.setuptools.package-data]

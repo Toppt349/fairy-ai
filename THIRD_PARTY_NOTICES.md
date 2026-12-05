@@ -27,7 +27,7 @@ The native welcome panel combines original procedural graphics with the user's l
 
 ## Optional local voice components
 
-Fairy can use the existing `D:\FAIRY\assets\asr-code-switch` Qwen3-ASR-0.6B GGUF and the `engine-b11669` llama.cpp runtime. No runtime or weights are copied into this checkout. Model source and verification hashes are in the installed `asr-code-switch\PROVENANCE.json`. The installed runtime includes llama.cpp and OpenMP license notices. [Qwen3-ASR and Apache-2.0 license](https://github.com/QwenLM/Qwen3-ASR) · [llama.cpp and MIT license](https://github.com/ggml-org/llama.cpp).
+Fairy can use a user-downloaded copy in `%LOCALAPPDATA%\Fairy AI\asr\assets` (from [unslothai/Qwen3-ASR-0.6B-GGUF](https://huggingface.co/unslothai/Qwen3-ASR-0.6B-GGUF), source recorded in its `PROVENANCE.json`) or the existing `D:\FAIRY\assets\asr-code-switch` Qwen3-ASR-0.6B GGUF and the `engine-b11669` llama.cpp runtime. No runtime or weights are copied into this checkout. Model source and verification hashes are in the installed `asr-code-switch\PROVENANCE.json`. The installed runtime includes llama.cpp and OpenMP license notices. [Qwen3-ASR and Apache-2.0 license](https://github.com/QwenLM/Qwen3-ASR) · [llama.cpp and MIT license](https://github.com/ggml-org/llama.cpp).
 
 The voice extra and downloaded models are installed separately. This checkout contains no model weights, recordings or redistributed voices.
 
@@ -37,6 +37,7 @@ The voice extra and downloaded models are installed separately. This checkout co
 | python-sounddevice and PortAudio | Native capture and playback. [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) · [PortAudio license](https://www.portaudio.com/license.html) |
 | faster-whisper, CTranslate2 and Whisper | Offline multilingual STT. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [CTranslate2](https://github.com/OpenNMT/CTranslate2) · [Whisper](https://github.com/openai/whisper) · [Converted turbo weights](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) |
 | Silero VAD and ONNX Runtime | Local speech filtering and optional speech synthesis. [Silero VAD](https://github.com/snakers4/silero-vad) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) |
+| uiautomation, pycaw, pywin32, comtypes, psutil | With the optional `control` extra: UI Automation patterns to click and fill controls without the mouse, per-app volume, and the File Explorer selection. MIT or PSF/BSD-style licenses. |
 | PyWinRT | Access to installed Windows speech voices and, with the optional `translate` extra, to Windows' own text recognition (OCR) for screen translation, and with the optional `music` extra to the title of the music playing. MIT. [PyWinRT](https://github.com/pywinrt/pywinrt) |
 | python-pptx | Writes the .pptx presentations (optional `deck` extra). MIT. [python-pptx](https://github.com/scanny/python-pptx); it brings lxml (BSD), Pillow (HPND) and XlsxWriter (BSD). |
 | Wikipedia, Wikimedia Commons, World Bank Open Data, OpenAlex | Read through their public APIs for presentations: Wikipedia text CC BY-SA 4.0, only freely licensed Commons pictures (CC BY, CC BY-SA, CC0, public domain) with credits, World Bank data CC BY 4.0, OpenAlex data CC0. Each deck lists what it used and the licence on its sources slide. |

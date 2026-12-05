@@ -686,3 +686,32 @@ print(control_hooks.physical_mouse.__name__)
         self.assertEqual(done.returncode, 0, done.stderr)
         # Frozen before (1), passed through now (0), and the protection flag is put back.
         self.assertEqual(done.stdout.splitlines(), ["1 0 True", "wrapper"])
+
+
+class SeveralSteps(unittest.TestCase):
+    """A sentence with more steps is a job for the agent, never one search or one text to type."""
+
+    def plan(self, text):
+        from fairy import desktop_control as desktop
+
+        return desktop.command(text, apps=[App("Google Chrome", "c"), App("Notepad", "n")])
+
+    def test_later_steps_make_it_an_agent_job(self):
+        for text in (
+            'เปิด Chrome ค้นหา "ราคาทองวันนี้" อ่านราคาจากผลลัพธ์ แล้วเปิด Notepad พิมพ์ว่า "ราคาทอง:" ตามด้วยราคาที่เห็น',
+            'เปิด Chrome ค้นหา "สภาพอากาศกรุงเทพ" แล้วเปิดผลลัพธ์แรก',
+            "เปิด Notepad แล้วพิมพ์สวัสดี แล้วบันทึก",
+            "open Chrome and search android and then open Notepad",
+        ):
+            plan = self.plan(text)
+            self.assertEqual((plan.action, plan.target), ("agent", text), text)
+
+    def test_one_search_or_one_text_is_still_done_directly(self):
+        for text, action in (
+            ("เปิด Chrome ค้นหา python tutorial", "search"),
+            ("เปิด Chrome ค้นหา ราคาทองและน้ำมัน", "search"),
+            ("open Chrome search for sandwiches and shops", "search"),
+            ("open Chrome search for android and opening hours", "search"),
+            ("เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์", "launch"),
+        ):
+            self.assertEqual(self.plan(text).action, action, text)

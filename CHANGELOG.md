@@ -1,5 +1,71 @@
 # Changelog
 
+## 2026-12-05 — A real-computer benchmark for screen control
+
+- `python -m fairy.control_bench --provider NVIDIA --model <model> --cloud --repeat 3` runs six real tasks (Notepad, Calculator,
+  File Explorer, and a Calculator-to-Notepad job) and checks each result in the window itself, not from the model's own claim.
+  It writes the pass rate and times to `%LOCALAPPDATA%\Fairy AI\evals\control-*.json`.
+- First live baseline with the NVIDIA model: 3 of 6. Fixes: the fast screen reading now includes readable text (a calculator display),
+  several controls can be pressed by exact name instead of shifting ids, the prompt tells the model to clear a calculator and check
+  the display before finishing, and a first-screen `done` on a multi-part goal is doubted once. After that: 11 of 12 runs.
+
+## 2026-12-05 — A sentence with several steps is no longer one search
+
+- “เปิด Chrome ค้นหา … แล้วเปิด Notepad พิมพ์ …” used to be read as one Google search for the whole sentence (and “เปิด Notepad
+  พิมพ์ … แล้วบันทึก” as text to type, including “แล้วบันทึก”). If later steps follow, the sentence now goes to the screen-control agent.
+
+## 2026-12-05 — Several keys in one step, and no wasted scans
+
+- The model can press several controls of one screen in a single step (`{"do":"click","ids":[3,4,5]}`, up to 8): Calculator
+  “125 × 8 =” is one model call instead of six. It stops at the first control that cannot be pressed without the mouse.
+- A window that cannot be read through UI Automation within 0.8 s (a big web page) goes straight to Windows-MCP for the next minute.
+
+## 2026-12-05 — Local engine tuned for a 4 GB card
+
+- llama-server now starts with flash attention (`-fa on`), a q8_0 key/value cache and `--cache-reuse 256`; a failed start gets one
+  plain retry on the same card before the CPU. Settings → Advanced has the two new options.
+- Default context: saving 6144, balanced 8192 (was 12288), fast unchanged.
+- Requests to Fairy's own model send `cache_prompt` and a temperature/top_p by kind: code, screen control and routing 0.15/0.85,
+  web and files 0.25/0.90, everything else 0.65/0.95.
+
+## 2026-12-05 — Faster screen reading through UI Automation
+
+- Fairy reads the front window straight through UI Automation (about 0.15 s against 0.48 s for the Windows-MCP snapshot) and
+  falls back to Windows-MCP when nothing is readable, the window is elevated, or a display limit is set.
+
+## 2026-12-05 — Media commands without the AI, and step timing
+
+- “เพลงถัดไป”, “เพลงก่อนหน้า”, “หยุดเพลง/เล่นต่อ”, “ปิดเสียง”, “เบาลง”, “เพิ่มเสียงขึ้น” are sent as Windows media keys (about 4 ms, no model).
+  Add the app to reach one player: “เพลงถัดไปใน Spotify”, “เล่นต่อใน Spotify” (needs the `music` extra).
+- The control log now records how long the model took and how long reading the screen took at every step.
+- Fixed: a real button has no `GetSelectionItemPattern`, which made every UI Automation click fall back to the mouse.
+
+## 2026-12-05 — Screen control: internal first, mouse as fallback
+
+- Fairy now presses buttons, picks tabs/list items, flips switches and fills text boxes through Windows UI Automation
+  (Invoke, SelectionItem, Toggle, Value) when the control accepts it. Thai text goes in with one `SetValue`. Games,
+  canvases, password boxes and anything that does not accept a pattern still use the mouse and keyboard as before.
+- `click_and_type` is accepted as one action (click or fill the box, then Enter).
+- The screen is re-read every 0.05 s after an action instead of waiting for a fixed pause.
+- New quick commands that skip the screen entirely: “ลดเสียง Chrome เหลือ 20%” (per-app volume) and “ไฟล์ที่เลือกอยู่ที่ไหน”
+  (path of the file selected in File Explorer). Optional extra: `pip install -e .[control]`. `FAIRY_UIA=0` turns the internal path off.
+
+## 2026-11-30 — Faster Whisper, and no more silent misses
+
+- Qwen3-ASR, if placed in `%LOCALAPPDATA%\Fairy AIsrssets`, is found and used.
+- Speech to text with Whisper is about three times faster on this computer and reads more short phrases.
+- When a phrase is too quiet or cannot be read, Fairy says so instead of just listening again.
+
+## 2026-11-30 — Fewer remarks about electricity
+
+- Fairy's instructions no longer ask her to talk about her power use or tease about waste, which a small model repeated
+  often. Her own electricity jokes now appear only when the user brings up power.
+
+## 2026-11-30 — No talk about answering briefly
+
+- The personality instructions now say to follow length and style settings without mentioning them (no "I will try
+  to keep it short"). Checked by unit tests only; not yet tried with a model.
+
 ## 2026-11-29 — Short answers to small talk
 
 - Greetings, thanks and other small talk are answered briefly: past about 200 characters the answer ends at the next

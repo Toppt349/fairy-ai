@@ -32,6 +32,8 @@ class Case:
     replies: tuple[dict, ...]
     success_label: str
     moved: Control | None = None
+    # Names of controls the stand-in for UI Automation can drive without the mouse; None: no such path at all
+    drivable: tuple[str, ...] | None = None
 
 
 CASES = (
@@ -92,6 +94,37 @@ CASES = (
             {"do": "done", "evidence": "Project Atlas"},
         ),
         "",
+    ),
+)
+
+# The same controller with the internal (UI Automation) path: the mouse is only used where a pattern is missing.
+INTERNAL_CASES = (
+    Case(
+        "internal-click",
+        "กดปุ่ม Open",
+        (Control("button", "Open", 220, 140),),
+        (("Invoke", 220, 140),),
+        ({"do": "click", "id": 1}, {"do": "done", "evidence": "Open ready"}),
+        "Open ready",
+        drivable=("Open",),
+    ),
+    Case(
+        "internal-type",
+        "พิมพ์ สวัสดี Fairy ในช่อง Query",
+        (Control("edit", "Query", 180, 185, " [focused]"),),
+        (("SetValue", 180, 185, "สวัสดี Fairy"),),
+        ({"do": "type", "id": 1, "text": "สวัสดี Fairy"}, {"do": "done", "evidence": "สวัสดี Fairy"}),
+        "",
+        drivable=("Query",),
+    ),
+    Case(
+        "internal-fallback",
+        "กดพื้นที่ Canvas",
+        (Control("button", "Canvas", 300, 260),),
+        (("Click", 300, 260),),
+        ({"do": "click", "id": 1}, {"do": "done", "evidence": "Canvas ready"}),
+        "Canvas ready",
+        drivable=("Open",),
     ),
 )
 
@@ -170,6 +203,26 @@ class FixtureDesktop:
         }
 
 
+class FakeInternal:
+    """Stands in for UI Automation: drives only the named controls, and records what it did as input."""
+
+    def __init__(self, desktop, names):
+        self.desktop, self.names = desktop, names
+
+    async def click(self, name, x, y):
+        if name not in self.names:
+            return None
+        self.desktop.actions.append(("Invoke", x, y))
+        return "invoke"
+
+    async def type(self, name, x, y, text, *, clear):
+        if name not in self.names:
+            return None
+        self.desktop.actions.append(("SetValue", x, y, text))
+        self.desktop.value = text if clear else self.desktop.value + text
+        return "value"
+
+
 class ScriptedModel:
     can_see = False
 
@@ -218,6 +271,7 @@ async def run_case(case: Case, provider=None, *, timeout=60.0) -> dict:
         offline=True,
         can_ask=False,
         move_target=case.moved is not None,
+        internal=None if case.drivable is None else FakeInternal(desktop, case.drivable),
     )
     try:
         async with asyncio.timeout(timeout):
@@ -241,6 +295,10 @@ async def run_case(case: Case, provider=None, *, timeout=60.0) -> dict:
         "seconds": round(time.perf_counter() - started, 3),
         "turns": agent.turns,
         "outcome": outcome,
+        # What moved the real mouse or typed through the keyboard: the inputs the internal path is meant to save
+        "mouse_inputs": sum(
+            action[0] in {"Click", "Type", "Move", "Scroll"} for action in desktop.actions
+        ),
         **metrics,
     }
 
@@ -251,7 +309,7 @@ def main(argv=None) -> int:
         "--model", help="Local LM Studio model. Omit for scripted controller cases."
     )
     parser.add_argument("--endpoint", default="http://127.0.0.1:1234/v1")
-    parser.add_argument("--case", choices=[case.id for case in CASES])
+    parser.add_argument("--case", choices=[case.id for case in CASES + INTERNAL_CASES])
     parser.add_argument("--seconds", type=float, default=60.0)
     args = parser.parse_args(argv)
     if args.model and urlsplit(args.endpoint).hostname not in {"127.0.0.1", "::1", "localhost"}:
@@ -267,7 +325,7 @@ def main(argv=None) -> int:
     async def run():
         return [
             await run_case(case, provider, timeout=args.seconds)
-            for case in CASES
+            for case in CASES + INTERNAL_CASES
             if not args.case or case.id == args.case
         ]
 

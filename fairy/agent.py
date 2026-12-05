@@ -7,15 +7,18 @@ and feeds that back. Fairy, not the model, reports what was really done.
 
 import asyncio
 import json
+import logging
 import os
 import re
+import time
 from dataclasses import dataclass
 
-from . import asking
+from . import asking, uia
 from .apps import installed, resolve
 from .apps import launch as launch_app
-from .core import FairyError, Message
+from .core import Failure, FairyError, Message
 from .desktop_control import (
+    MORE_STEPS,
     Command,
     ControlError,
     DesktopError,
@@ -31,15 +34,21 @@ from .vision import cell_box, grid_size, screenshot_jpeg
 
 MAX_STEPS = 40  # Screen control keeps trying: a goal often needs a second and third way
 MAX_ELEMENTS = 50
+MAX_BATCH = 8  # Clicks in one step
 MODEL_TIMEOUT = 120
+# Seconds to wait before asking again after a service hiccup (rate limit, a busy or slow service); a bad key or model is not retried
+RETRY_WAITS = {Failure.RATE_LIMIT: (8, 20), Failure.UNAVAILABLE: (2, 6), Failure.TIMEOUT: (1,)}
 TOTAL_TIMEOUT = 900
 MAX_FAILURES = 5  # Tool errors in a row (any step that works starts the count again)
 MAX_PUSHBACKS = 2  # Times a "stuck" is answered with "try another way" before it is believed
 MAX_NUDGES = 3  # Times a repeated step is answered with "do something different"
 MAX_HISTORY = 50
-SETTLE = 0.9  # Observe briefly for a delayed result when the page still looks the same.
+SETTLE = 1.5  # Look at most this long for a result when the page still looks the same; a change ends the wait
 LOADING_TIMEOUT = 4.0
-FIRST_RECHECK = 0.12
+FIRST_RECHECK = (
+    0.05  # Then the screen is read again every 50 ms or so, as fast as the reading itself allows
+)
+RECHECK_EVERY = 0.05
 GLIDE = 0.065  # A short cursor preview before input, without waiting for its animation to finish.
 CLICK_SNAPSHOT_AGE = 2.0
 DIRECT_TAB = re.compile(
@@ -102,6 +111,8 @@ ACT_SCHEMA = {
         "name": {"type": "string"},
         "url": {"type": "string"},
         "id": {"type": "integer"},
+        "ids": {"type": "array", "items": {"type": "integer"}},
+        "names": {"type": "array", "items": {"type": "string"}},
         "x": {"type": "integer"},
         "y": {"type": "integer"},
         "image": {"type": "boolean"},
@@ -126,6 +137,7 @@ ACT_SCHEMA = {
     "required": ["do"],
 }
 
+LOG = logging.getLogger("fairy.desktop_control")  # The Windows control log
 SYSTEM = """You control a Windows PC for the user. You see the screen as text and reply with ONE JSON object per turn, nothing else.
 
 Actions:
@@ -133,6 +145,7 @@ Actions:
 {"do":"open_url","url":"https://www.youtube.com/"}  open a website (https only)
 {"do":"switch","name":"Chrome"}                     bring an open window to the front
 {"do":"click","id":3}                               click element 3 (add "double":true or "right":true)
+{"do":"click","names":["Nine","Nine","Plus","One","Equals"]}   press several controls of THIS screen in order by their exact names (calculator keys, a row of buttons); it stops at the first one it cannot press safely, and you then see the new screen. Prefer this to a list of ids
 {"do":"type","id":5,"text":"hello","enter":true}    click text box 5, type, optional Enter. "id" is required unless a box is already focused. Add "clear":true to replace old text
 {"do":"key","keys":"ctrl+l"}                        press a shortcut: ctrl+l, ctrl+t, enter, tab, esc, alt+left, win ...
 {"do":"click","x":960,"y":540}                      click a screen point when no element fits (video, game, canvas)
@@ -159,6 +172,7 @@ Rules:
 - A click receipt says the input was sent. Use the following screen to decide whether it worked.
   If the same control is still present and the page did not change, do not click it again. For a
   loading screen, wait or look. On an active tab, continue with the controls on that tab.
+- A calculator keeps its last number: press Clear first, then press every digit of every number one by one (99 is two nines), then Equals. Before done, compare the display with what the goal should give; if it differs, press Clear and enter it again.
 - Prefer open_app / open_url over clicking around. To search a site, open its search URL, e.g. https://www.youtube.com/results?search_query=mister+beat then click the result.
 - Keep going until the goal is really reached. When a step fails or nothing changes, try another way: a keyboard shortcut, a different element, scroll, a search URL with open_url, another app. Reply stuck only after several different ways failed, or when only the user can go on (a login, a captcha, a password, a payment).
 - Never delete, buy, pay, send messages, change settings or enter passwords. Reply stuck instead.
@@ -373,7 +387,10 @@ def parse_action(text):
                         except ValueError:
                             continue
                         if isinstance(data, dict) and isinstance(data.get("do"), str):
-                            return data
+                            # "click and type" in one step is what "type" with an id already is
+                            return (
+                                {**data, "do": "type"} if data["do"] == "click_and_type" else data
+                            )
                     break
         start = text.find("{", start + 1)
     return None
@@ -395,7 +412,7 @@ def label(step, elements):
         "open_app": lambda: f"เปิดแอป “{step.get('name', '')}”",
         "open_url": lambda: f"เปิดเว็บ {step.get('url', '')}",
         "switch": lambda: f"สลับไป “{step.get('name', '')}”",
-        "click": lambda: f"คลิก {name or spot(step)}",
+        "click": lambda: f"คลิก {name or spot(step)}" if "ids" not in step and "names" not in step else f"คลิก {len(step.get('ids') or step['names'])} ปุ่มต่อกัน",
         "drag": lambda: f"ลากเมาส์จาก {step.get('from')} ไป {step.get('to')}",
         "hover": lambda: f"วางเมาส์บน {name or spot(step)}",
         "type": lambda: f"พิมพ์ “{str(step.get('text', ''))[:40]}”" + (f" ใน {name}" if name else ""),
@@ -403,6 +420,17 @@ def label(step, elements):
         "scroll": lambda: f"เลื่อน{'ลง' if step.get('dir') != 'up' else 'ขึ้น'}",
         "wait": lambda: "รอโหลด",
     }.get(kind, lambda: kind)()
+
+
+def by_names(names, elements):
+    """Element numbers for exact control names (case ignored), or a message when one is missing or ambiguous."""
+    numbers = []
+    for name in names:
+        found = [n for n, item in enumerate(elements, 1) if item.role != "text" and item.name.casefold() == str(name).strip().casefold()]
+        if len(found) != 1:
+            return f'{"No" if not found else "Several"} control is named "{name}" on this screen; use the exact name from the Elements list, or an id.'
+        numbers.append(found[0])
+    return numbers
 
 
 def pick(step, elements):
@@ -471,8 +499,14 @@ class Agent:
         can_ask=True,
         previous_lessons=(),
         outcome=None,
+        internal=None,
     ):
         self.goal = goal
+        self.doubted = False
+        # internal: drives controls through UI Automation patterns first (no mouse), the mouse is the fallback
+        self.internal = internal
+        self.internal_inputs = 0
+        self.fast_reads = 0  # Screen readings answered by UI Automation instead of Windows-MCP
         self.can_ask = can_ask  # False right after the user answered a question: do not ask again
         self.background = background  # A short recap of the chat, for words like "that one"
         self.task_family = task_family(goal)
@@ -527,6 +561,21 @@ class Agent:
         )
 
     async def ask(self, history):
+        began = time.perf_counter()
+        try:
+            for attempt in range(3):
+                try:
+                    return await self._ask(history)
+                except FairyError as error:
+                    waits = RETRY_WAITS.get(error.code, ())
+                    if attempt >= len(waits):
+                        raise
+                    LOG.info("Agent model failed (%s), asking again in %ss", error.code, waits[attempt])
+                    await asyncio.sleep(waits[attempt])
+        finally:
+            LOG.info("Agent model answered in %.1fs", time.perf_counter() - began)
+
+    async def _ask(self, history):
         messages = [Message(role, text, images=tuple(pictures)) for role, text, pictures in history]
         try:
             return await self.request(messages)
@@ -577,6 +626,11 @@ class Agent:
 
     async def observe(self, mcp):
         """The screen as text. A failing snapshot is tried again before the turn gives up."""
+        scan = getattr(self.internal, "snapshot", None)
+        if scan is not None and not self.indices:  # A display limit needs the Windows-MCP snapshot
+            if text := await scan():
+                self.fast_reads += 1
+                return text
         for attempt in range(3):
             try:
                 return snapshot_text(await mcp.call("Snapshot", **self.snapshot_arguments()))
@@ -625,7 +679,7 @@ class Agent:
                 waiting = True
             until = loading_until if loading_until is not None else unchanged_until
             await asyncio.sleep(min(delay, max(0.0, until - now)))
-            delay = min(0.4, delay * 1.7)
+            delay = RECHECK_EVERY
 
     async def run(self):
         try:
@@ -674,8 +728,15 @@ class Agent:
             pending_page = grace = None
             for _ in range(MAX_STEPS):
                 self.notify("desktop_observing")
+                began = time.perf_counter()
                 snapshot, front, others, elements = await self.observe_ready(
                     mcp, pending_page, grace=grace
+                )
+                LOG.info(
+                    "Agent read the screen in %.2fs (%d chars, %d by UI Automation)",
+                    time.perf_counter() - began,
+                    len(snapshot),
+                    self.fast_reads,
                 )
                 pending_page = grace = None
                 self.observed_at = asyncio.get_running_loop().time()
@@ -782,6 +843,18 @@ class Agent:
                 say = str(step.get("say") or "").strip()[:600]
                 if kind == "done":
                     if not self.log and visible_evidence(step, front, elements):
+                        if not self.doubted and MORE_STEPS.search(self.goal):
+                            # A goal with several parts is rarely done before any action: check every part once
+                            self.doubted = True
+                            history.append(
+                                [
+                                    "user",
+                                    "Nothing was done yet and the goal has several parts. Check each part against the screen: "
+                                    "if one is not visible, continue with it. Finish with done only when all are visible.",
+                                    (),
+                                ]
+                            )
+                            continue
                         self.learned("already_visible")
                     if not self.log and not visible_evidence(step, front, elements):
                         history.append(
@@ -1010,6 +1083,27 @@ class Agent:
                     "desktop_agent_risky", self.report(f"ขั้นที่หยุด: คลิก “{element.name}”")
                 )
 
+    async def click_many(self, mcp, ids, elements, front):
+        """Several clicks from one reading of the screen, kept only while each one is pressed through UI Automation.
+
+        Every click is a normal click step (all the usual checks and the stop/takeover check run each time). UI Automation
+        confirms that the control at the point still has the expected name, so a screen that moved stops the batch."""
+        if self.internal is None or not 2 <= len(ids) <= MAX_BATCH or not all(
+            isinstance(n, int) and not isinstance(n, bool) for n in ids
+        ):
+            return f"Use one id per click, or a list of 2 to {MAX_BATCH} ids when the controls can be pressed without the mouse."
+        pressed, state = [], page_state(front, elements)
+        for number in ids:
+            step = {"do": "click", "id": number}
+            outcome = await self.act(mcp, step, elements, front)
+            if not (outcome.startswith("Clicked ") and "without the mouse" in outcome):
+                done = f"Clicked {len(pressed)} of {len(ids)}: {', '.join(pressed)}. " if pressed else ""
+                return f"{done}Stopped at id {number}: {outcome}"
+            pressed.append(label(step, elements).removeprefix("คลิก "))
+            if receipts := self.clicks.get(state):
+                receipts.pop()  # Pressing the same key twice on purpose (5 5) is not a repeated click
+        return f"Clicked {', '.join(pressed)} (without the mouse: batch of {len(ids)})"
+
     async def guard(self, mcp):
         if self.pause:
             await self.pause(mcp)
@@ -1017,6 +1111,13 @@ class Agent:
 
     async def act(self, mcp, step, elements, front):
         """Run one step. A tool error is given back to the model so it can try something else."""
+        ids = step.get("ids")
+        if step.get("do") == "click" and isinstance(step.get("names"), list) and "id" not in step:
+            ids = by_names(step["names"], elements)
+            if isinstance(ids, str):
+                return ids
+        if step.get("do") == "click" and isinstance(ids, list) and "id" not in step:
+            return await self.click_many(mcp, ids, elements, front)
         try:
             outcome = await self.run_step(mcp, step, elements, front)
         except DesktopError as error:
@@ -1152,6 +1253,20 @@ class Agent:
                 ):
                     self.learned("repeat_blocked")
                     return "Skipped: this target already received a click on the same visible page. Check the result, wait, or choose another control."
+            if (
+                kind == "click"
+                and self.internal is not None
+                and item
+                and step.get("double") is not True
+                and not right
+                and (receipt := await self.internal.click(item.name, item.x, item.y))
+            ):
+                self.point("click", where)
+                self.internal_inputs += 1
+                self.last_point = (int(where[0]), int(where[1]))
+                receipts.append((right, label_key, *self.last_point))
+                self.last_click_receipt = state, item.name
+                return f"Clicked {item.name} (without the mouse: {receipt})"
             await self.glide(where)
             if kind == "hover":
                 await mcp.call("Move", loc=where)
@@ -1206,6 +1321,22 @@ class Agent:
             if self.last_typed == signature or (target.note == text and not press_enter):
                 self.learned("repeat_blocked")
                 return "Skipped: this field already received the same text. Verify the visible value before entering it again."
+            if (
+                self.internal is not None
+                and item
+                and (
+                    receipt := await self.internal.type(
+                        item.name, item.x, item.y, text, clear=step.get("clear") is True
+                    )
+                )
+            ):
+                self.point("click", [target.x, target.y])
+                self.internal_inputs += 1
+                self.last_point = (target.x, target.y)
+                if press_enter:
+                    await mcp.call("Shortcut", shortcut="enter")
+                self.last_typed = signature
+                return f"Typed (without the mouse: {receipt})"
             await self.glide([target.x, target.y])
             self.point("click", [target.x, target.y])
             self.last_point = (target.x, target.y)
@@ -1259,6 +1390,7 @@ async def run_agent(
             can_ask=can_ask,
             previous_lessons=previous_lessons,
             outcome=outcome,
+            internal=uia.Internal() if uia.enabled() else None,
         ).run()
     except ControlError:
         raise

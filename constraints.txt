@@ -7,6 +7,7 @@ certifi==2026.11.20
 cffi==2.1.1
 click==8.5.1
 colorama==0.4.6
+comtypes==1.5.0
 contourpy==1.4.0
 cryptography==50.0.2
 ctranslate2==4.9.0
@@ -35,12 +36,15 @@ packaging==26.3
 pillow==13.0.0
 pocketsphinx==5.1.1
 protobuf==7.36.2
+psutil==7.2.2
+pycaw==20260927
 pycparser==3.12
 pyparsing==3.3.3
 pypdf==6.21.4
 PySide6_Essentials==6.11.3
 python-dateutil==4.0.0
 python-pptx==1.0.2
+pywin32==312
 PyYAML==6.0.3
 ruff==0.15.22
 shiboken6==6.11.3
@@ -50,6 +54,7 @@ tqdm==4.70.1
 truststore==0.10.5
 typing_extensions==4.16.0
 tzdata==2026.6
+uiautomation==2.0.29
 winrt-runtime==4.2.0
 winrt-Windows.Foundation==4!10.0.28000.2957
 winrt-Windows.Foundation.Collections==4!10.0.28000.2957

@@ -19,7 +19,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import tolerant
+from . import sysfast, tolerant
 from .apps import BROWSERS, App, installed, key, known, resolve, search_url, words
 from .apps import launch as launch_app
 from .research import public_url
@@ -58,6 +58,13 @@ FOLLOW_UP = re.compile(
     r"\s*,?\s*(?:แล้ว|และ|(?:and\s+)?then\b|and\b)?\s*"
     r"(?:(?P<type>พิมพ์|type\b)|(?P<search>ค้นหา|ค้น|search(?:\s+for)?\b|google\b))\s*"
     r"(?:คำว่า|ข้อความ(?:ว่า)?|ว่า|for\b)?\s*",
+    re.I,
+)
+# "... แล้วเปิด Notepad พิมพ์ ...": more steps follow, so the tail is not just the text to type or search for
+MORE_STEPS = re.compile(
+    r"(?:แล้วก็|แล้ว|จากนั้น|หลังจากนั้น|ต่อจากนั้น|และ|,|(?:and )?then\b|after that\b|and\b)\s*"
+    r"(?:เปิด|กด|คลิก|พิมพ์|ไปที่|ไป|เลือก|อ่าน|ดู|สลับ|เลื่อน|บันทึก|คัดลอก|วาง|ปิด|ลาก|ค้นหา|"
+    r"(?:open|click|press|type|go|select|read|switch|scroll|save|copy|paste|close|drag|search)\b)",
     re.I,
 )
 POLITE = re.compile(
@@ -291,6 +298,8 @@ def app_command(text, apps, aliases=None):
             return None if kind else Command("switch", app.name, app_id=app.app_id)
         if kind is None:
             return Command("launch", app.name, app_id=app.app_id)
+        if kind and MORE_STEPS.search(value):
+            return Command("agent", text)  # A job with several steps, not a text to type or a query
         if kind == "type":
             if app.name.casefold() != "notepad" or not value or len(value) > 1000:
                 return Command("unsupported")
@@ -360,6 +369,12 @@ def _command(text, apps=None, aliases=None):
         plan = app_command(text, installed.get() if apps is None else apps, aliases)
         if plan is not None:
             return plan
+    if media := sysfast.media_request(POLITE.sub("", text)):
+        return Command("media", media[0], (media[1],))
+    if volume := sysfast.volume_request(POLITE.sub("", text)):
+        return Command("volume", volume[0], (volume[1],))
+    if sysfast.asks_selected_file(POLITE.sub("", text)):
+        return Command("filepath")
     if SCREEN_COMMAND.fullmatch(POLITE.sub("", text)):
         return Command("screen")
     if SCREENSHOT_COMMAND.fullmatch(POLITE.sub("", text)):
@@ -1083,6 +1098,25 @@ async def execute(
         except OSError:
             raise DesktopError("desktop_launch_failed", plan.target) from None
         return "desktop_website_result", plan.target
+    if plan.action == "media":
+        notify("desktop_acting")
+        try:
+            await sysfast.run(sysfast.press_media, plan.target, plan.value[0])
+        except sysfast.Unavailable as error:
+            raise DesktopError("desktop_media_none", str(error)) from None
+        return "desktop_media_result", plan.target
+    if plan.action in {"volume", "filepath"}:
+        # Windows answers these itself: no Windows-MCP session, no screen reading, no mouse.
+        notify("desktop_acting")
+        try:
+            if plan.action == "volume":
+                await sysfast.run(sysfast.set_app_volume, plan.target, plan.value[0])
+                return "desktop_volume_result", f"{plan.target} {plan.value[0]}"
+            return "desktop_file_path_result", "; ".join(await sysfast.run(sysfast.selected_files))
+        except sysfast.Unavailable as error:
+            library = str(error) in {"pycaw", "pywin32"}
+            reason = "desktop_fast_library" if library else f"desktop_{plan.action}_none"
+            raise DesktopError(reason, str(error)) from None
     if plan.opens_app:
         # Opening an app is not input: no Windows-MCP session, and the result is read from Windows.
         return await open_app(plan, notify, launcher)

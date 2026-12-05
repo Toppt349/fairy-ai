@@ -55,6 +55,13 @@ STRINGS = {
         "ส่งคำสั่งเปิด {value} ในเบราว์เซอร์เริ่มต้นแล้วค่ะ",
         "Asked your default browser to open {value}.",
     ),
+    "desktop_media_result": ("ส่งปุ่มสื่อ {value} ให้ Windows แล้วค่ะ", "Sent the {value} media key to Windows."),
+    "desktop_media_none": ("ไม่พบเครื่องเล่นชื่อ {value} ที่เปิดอยู่ค่ะ (หรือยังไม่ได้ติดตั้ง pip install -e \".[music]\")", "No open player named {value} was found (or the music extra is not installed)."),
+    "desktop_volume_result": ("ตั้งเสียง {value}% แล้วค่ะ", "Set the volume to {value}%."),
+    "desktop_file_path_result": ("ไฟล์ที่เลือกอยู่ใน File Explorer: {value}", "Selected in File Explorer: {value}"),
+    "desktop_volume_none": ("ไม่พบเสียงของ {value} ค่ะ ต้องเปิดแอปและให้มีเสียงออกอยู่ (กำลังเล่นเพลง) ก่อน จึงปรับระดับเสียงรายแอปได้", "No sound from {value} found. The app must be open and playing audio before its volume can be set."),
+    "desktop_filepath_none": ("ไม่พบไฟล์ที่เลือกใน File Explorer ค่ะ เลือกไฟล์ในหน้าต่าง Explorer ก่อน", "No file is selected in File Explorer. Select one first."),
+    "desktop_fast_library": ("ยังไม่ได้ติดตั้งไลบรารี {value} ค่ะ รัน pip install -e \".[control]\"", "The {value} library is not installed. Run pip install -e \".[control]\"."),
     "desktop_search_result": (
         "เปิดเบราว์เซอร์และค้นหา “{value}” ใน Google แล้วค่ะ",
         "Opened the browser and searched Google for “{value}”.",
@@ -819,6 +826,10 @@ STRINGS = {
     "voice_nearmiss": (
         "ได้ยินคล้ายเรียก Fairy แต่ยังไม่แน่ใจ ลองเรียกอีกครั้งได้เลย พูดปกติก็พอ ไม่ต้องชัดมาก",
         "That sounded like Fairy but I am not sure. Say it once more, normally.",
+    ),
+    "voice_quiet": (
+        "เสียงเบาเกินไป ลองพูดใกล้ไมค์ขึ้นอีกนิด",
+        "Too quiet. Please speak closer to the microphone.",
     ),
     "voice_unclear": ("ฟังไม่ชัด ลองพูดอีกครั้ง", "Speech was unclear. Please try again."),
     "voice_setup": (
@@ -1727,6 +1738,22 @@ STRINGS = {
     "perf_save": (
         "บันทึก",
         "Save",
+    ),
+    "perf_flash": (
+        "Flash Attention (เร็วขึ้น ใช้หน่วยความจำน้อยลง)",
+        "Flash attention (faster, less memory)",
+    ),
+    "perf_kv": (
+        "ความแม่นของแคชความจำ",
+        "Memory cache precision",
+    ),
+    "perf_kv_q8_0": (
+        "บีบอัด q8_0 (ประหยัด VRAM)",
+        "Compressed q8_0 (saves video memory)",
+    ),
+    "perf_kv_f16": (
+        "เต็ม f16",
+        "Full f16",
     ),
     "perf_keep": (
         "ค้างโมเดลไว้",

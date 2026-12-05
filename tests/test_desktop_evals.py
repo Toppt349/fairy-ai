@@ -3,7 +3,7 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from fairy import agent
-from fairy.desktop_evals import CASES, FixtureDesktop, ScriptedModel, run_case
+from fairy.desktop_evals import CASES, INTERNAL_CASES, FixtureDesktop, ScriptedModel, run_case
 
 
 class DesktopEvaluationTests(unittest.IsolatedAsyncioTestCase):
@@ -15,6 +15,35 @@ class DesktopEvaluationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             sum(result["wrong_inputs"] + result["repeated_inputs"] for result in results), 0
         )
+
+    async def test_internal_path_saves_the_mouse_and_falls_back_where_it_cannot_act(self):
+        with patch.object(agent, "SETTLE", 0):
+            click, typing, fallback = [await run_case(case, timeout=2) for case in INTERNAL_CASES]
+        for result in (click, typing, fallback):
+            self.assertTrue(result["passed"], result)
+        self.assertEqual((click["mouse_inputs"], typing["mouse_inputs"]), (0, 0))
+        self.assertEqual(
+            fallback["mouse_inputs"], 1
+        )  # No pattern for that control: the mouse clicks it
+
+    async def test_the_same_goals_without_the_internal_path_use_the_mouse(self):
+        from dataclasses import replace
+
+        with patch.object(agent, "SETTLE", 0):
+            results = [
+                await run_case(
+                    replace(
+                        case,
+                        drivable=None,
+                        expected=(("Click", *case.expected[0][1:3]),)
+                        if case.id == "internal-click"
+                        else (("Type", *case.expected[0][1:]),),
+                    ),
+                    timeout=2,
+                )
+                for case in INTERNAL_CASES[:2]
+            ]
+        self.assertEqual([result["mouse_inputs"] for result in results], [1, 1])
 
     async def test_model_cannot_launch_real_apps_or_websites(self):
         case = replace(CASES[0], goal="ตรวจสอบสถานะ Downloads")

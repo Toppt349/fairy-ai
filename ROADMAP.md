@@ -1,5 +1,13 @@
 # Roadmap
 
+### Local engine on 4 GB (2026-12-05)
+- Next: run Gemma 4 E2B/E4B and Qwen 3.5 4B on the real card with and without `-fa`/q8_0; record VRAM, first-token time and speed;
+  then decide on thinking-safe JSON-schema output for code and screen control.
+
+### Screen control (2026-12-05)
+- Next: replace the Windows-MCP `Snapshot` text with a direct UI Automation scan of the foreground window (only interactive
+  controls, short IDs) and measure the token and latency drop; test internal control on real apps and a browser box.
+
 ### Phone (2026-11-29)
 
 - Live acceptance with a real phone on the home Wi-Fi: certificate warning, home-screen app, a screen task, the
@@ -33,6 +41,8 @@ Next for the Island header, test the model link, hand pause/resume and push-to-t
 Next for live hand diagnostics, rehearse angled index pinch, ring right-click and fist drag on the physical webcam at 15 and 30 fps, with brief occlusion. Use the observed losses and unintended actions to decide which gesture thresholds need tuning.
 
 Next for the portable launcher, run first and second launch on a clean Windows x64 machine with no Python, including the WinGet prompt, then make and verify one edit in the copied checkout.
+
+Next for screen control, run `python -m fairy.control_bench --repeat 3` on a quiet machine with a second model (the NVIDIA model passed 11 of 12 runs after the fixes in PROJECT_STATE.md), and add benchmark tasks that are not Calculator or Notepad (a browser form, Settings).
 
 Next, measure adaptive desktop timing with a reversible task in a real Windows app. Include a fast screen change, a loading screen and cancellation during loading. Record input count, snapshot time and model time separately. Then add held-out layouts and benchmark at least two local models before deciding whether a reviewed fine-tuning dataset is warranted. Physical webcam tilt and latency verification remain pending.
 
