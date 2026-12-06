@@ -4,8 +4,8 @@ Every card is built from one plain event (see `CodeAgent.send`), so the same car
 saved session. Edits and commands that need the user's yes show their buttons inside the card.
 """
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtCore import QPointF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -18,15 +18,58 @@ from PySide6.QtWidgets import (
 from .code_ui import DiffColors
 from .widgets import button, label
 
-GLYPHS = {
-    "running": "◔",
-    "asking": "?",
-    "ok": "✓",
-    "fail": "✗",
-    "rejected": "✗",
-    "refused": "⊘",
-    "auto": "✓",
+# Drawn, not typed: the fonts on a PC may not have a symbol such as ◔, and it then shows as an empty box.
+ICON_COLORS = {
+    "running": "#2AA7C9",
+    "asking": "#E0A030",
+    "ok": "#2FA866",
+    "fail": "#E5484D",
+    "refused": "#8A94A6",
 }
+ICON_KINDS = {"rejected": "fail", "auto": "ok"}
+
+
+class StatusIcon(QWidget):
+    """A small drawn mark for a step: a dot while it runs, ? while it asks, a tick, a cross, or a bar when refused."""
+
+    def __init__(self, kind="running"):
+        super().__init__()
+        self.setObjectName("codeGlyph")
+        self.setFixedSize(QSize(18, 18))
+        self.kind = "running"
+        self.set(kind)
+
+    def set(self, kind: str) -> None:
+        self.kind = ICON_KINDS.get(kind, kind)
+        self.setAccessibleName(self.kind)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color = QColor(ICON_COLORS.get(self.kind, ICON_COLORS["ok"]))
+        pen = QPen(color, 2.0)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        c = QPointF(9, 9)
+        if self.kind == "running":
+            painter.setBrush(color)
+            painter.drawEllipse(c, 4.0, 4.0)
+        elif self.kind == "ok":
+            painter.drawPolyline([QPointF(4, 9.5), QPointF(7.7, 13), QPointF(14, 5.5)])
+        elif self.kind == "fail":
+            painter.drawLine(QPointF(5, 5), QPointF(13, 13))
+            painter.drawLine(QPointF(13, 5), QPointF(5, 13))
+        elif self.kind == "refused":
+            painter.drawEllipse(c, 6.0, 6.0)
+            painter.drawLine(QPointF(5, 13), QPointF(13, 5))
+        else:  # asking
+            painter.drawEllipse(c, 6.5, 6.5)
+            painter.drawLine(QPointF(9, 6.5), QPointF(9, 9.5))
+            painter.drawPoint(QPointF(9, 12.2))
+
+
 TOOLS = {"list": "ดูโครงสร้าง", "read": "อ่าน", "search": "ค้น", "edit": "แก้", "run": "รัน"}
 MAX_DIFF = 14_000
 
@@ -129,8 +172,7 @@ class ToolCard(Card):
         self.step, self.tool = step, tool
         head = QHBoxLayout()
         head.setSpacing(8)
-        self.glyph = QLabel(GLYPHS["running"])
-        self.glyph.setObjectName("codeGlyph")
+        self.glyph = StatusIcon("running")
         self.title = label(title, strong=True)
         self.title.setWordWrap(True)
         self.status = label("", muted=True)
@@ -160,6 +202,15 @@ class ToolCard(Card):
         self.deny = button("ไม่อนุญาต")
         self.allow = button("อนุญาต", primary=True)
         self.deny.setAutoDefault(True)
+        self.deny.setToolTip("ไม่อนุญาต (Esc)")
+        self.allow.setToolTip("อนุญาต (Ctrl+Enter)")
+        for keys, allowed in (("Ctrl+Return", True), ("Ctrl+Enter", True), ("Esc", False)):
+            # Active while focus is anywhere in the card (the page puts it on the buttons when a yes is needed)
+            QShortcut(
+                QKeySequence(keys),
+                self,
+                activated=lambda a=allowed: self.asking.isVisible() and self.reply(a),
+            ).setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
         self.deny.clicked.connect(lambda: self.reply(False))
         self.allow.clicked.connect(lambda: self.reply(True))
         row.addWidget(self.deny)
@@ -187,7 +238,7 @@ class ToolCard(Card):
     def decision(self, state: str, warn=False) -> None:
         if state == "asking":
             self.mark("asking")
-            self.glyph.setText(GLYPHS["asking"])
+            self.glyph.set("asking")
             self.status.setText("รอคุณอนุญาต")
             if warn:
                 self.warn.setText("คำสั่งนี้อาจเปลี่ยนไฟล์หรือเครื่อง ตรวจให้ดีก่อนอนุญาต")
@@ -197,7 +248,7 @@ class ToolCard(Card):
             self.decided = True
             self.asking.hide()
             self.mark("fail")
-            self.glyph.setText(GLYPHS[state])
+            self.glyph.set(state)
             self.status.setText(
                 "ไม่ได้รับอนุญาต" if state == "rejected" else "ปฏิเสธ (ไม่ปลอดภัย/อ่านอย่างเดียว)"
             )
@@ -207,13 +258,13 @@ class ToolCard(Card):
         elif state == "running":
             self.asking.hide()
             self.mark("running")
-            self.glyph.setText(GLYPHS["running"])
+            self.glyph.set("running")
             self.status.setText("กำลังรัน…")
 
     def result(self, ok: bool, summary: str, output: str) -> None:
         if self.property("state") != "fail" or ok:
             self.mark("ok" if ok else "fail")
-            self.glyph.setText(GLYPHS["ok" if ok else "fail"])
+            self.glyph.set("ok" if ok else "fail")
         if summary and not self.decided:
             self.status.setText(summary)
         self.show_output(output)
@@ -225,8 +276,11 @@ class EditCard(ToolCard):
     def __init__(
         self, step: int, path: str, diff: str, added: int, removed: int, new: bool, test_file=False
     ):
-        super().__init__(step, "edit", f"{'สร้าง' if new else 'แก้'} {path}", expanded=True)
+        super().__init__(
+            step, "edit", f"{'สร้าง' if new else 'แก้'} {path}  +{added} −{removed}", expanded=True
+        )
         self.path = path
+        self.added, self.removed = added, removed
         self.test_file = test_file
         if test_file:
             self.warn.setText("นี่คือไฟล์เทสต์ ตรวจให้ดีว่าไม่ได้แก้เพื่อให้เทสต์ผ่านเฉย ๆ (ควรแก้โค้ดที่ถูกทดสอบ)")
@@ -236,14 +290,24 @@ class EditCard(ToolCard):
         )
         self.body_layout.addWidget(self.diff)
 
+    def decision(self, state: str, warn=False) -> None:
+        super().decision(state, warn)
+        if state in {"applied", "auto"}:
+            # Once it is done the diff is a record: fold it so a long job stays readable (one click opens it again).
+            self.body.setVisible(False)
+            self.toggle.setText("▸")
+            self.status.setText(
+                f"แก้แล้ว  +{self.added} −{self.removed}" + (" (อัตโนมัติ)" if state == "auto" else "")
+            )
+
     def result(self, ok: bool, summary: str, output: str) -> None:
         # The result of an edit is its decision; the diff already says what changed.
         if ok:
             self.mark("ok")
-            self.glyph.setText(GLYPHS["ok"])
+            self.glyph.set("ok")
         elif self.property("state") != "fail":
             self.mark("fail")
-            self.glyph.setText(GLYPHS["fail"])
+            self.glyph.set("fail")
 
 
 class CommandCard(ToolCard):
@@ -266,7 +330,7 @@ class AskCard(Card):
         row = QHBoxLayout()
         row.setSpacing(6)
         for option in options:
-            chip = button(option, quick=True)
+            chip = button(option, quick=True, ask=True)
             chip.clicked.connect(lambda _=False, o=option: self.chosen.emit(o))
             row.addWidget(chip)
         row.addStretch()

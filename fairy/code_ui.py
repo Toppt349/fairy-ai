@@ -9,14 +9,25 @@ from .widgets import button, label
 
 
 class DiffColors(QSyntaxHighlighter):
-    """Added lines green, removed lines red, the rest as is."""
+    """Added lines green, removed lines red, the rest as is. The shades follow the theme (`light` is set by the page)."""
+
+    light = False
+    SHADES = {
+        False: ("#3FB67A", "#FF6E7C", "#8FA0C0"),
+        True: ("#16794A", "#B4232F", "#566384"),
+    }
 
     def __init__(self, document):
         super().__init__(document)
         self.added, self.removed, self.header = (QTextCharFormat() for _ in range(3))
-        self.added.setForeground(QColor("#3FB67A"))
-        self.removed.setForeground(QColor("#FF6E7C"))
-        self.header.setForeground(QColor("#8FA0C0"))
+        self.apply()
+
+    def apply(self) -> None:
+        for fmt, color in zip(
+            (self.added, self.removed, self.header), self.SHADES[type(self).light], strict=True
+        ):
+            fmt.setForeground(QColor(color))
+        self.rehighlight()
 
     def highlightBlock(self, text):
         if text.startswith(("+++", "---", "@@")):

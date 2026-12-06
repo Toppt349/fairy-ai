@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 from random import Random
 from unittest.mock import patch
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QScrollArea
 
 from fairy import character
 from fairy.apps import App, Catalog
@@ -167,6 +167,119 @@ class InTheApp(unittest.TestCase):
         self.assertEqual(window.mind.reasons, [])
         dialog.mind_on.setChecked(False)
         self.assertEqual(self.store.preference("mind_on"), "0")
+
+
+class NatureInTheApp(unittest.TestCase):
+    """The nature, wishes and memory care as the window uses them."""
+
+    setUpClass = InTheApp.setUpClass
+    setUp = desktop.DesktopTests.setUp
+    window = desktop.DesktopTests.window
+    chat_model = desktop.DesktopTests.chat_model
+    ready = InTheApp.ready
+    say = InTheApp.say
+    at_the_pc = staticmethod(InTheApp.at_the_pc)
+
+    def lonely(self, window):
+        window.mind.heard("สวัสดี", NOW - timedelta(hours=9))
+
+    def test_she_never_starts_a_message_unless_the_user_switched_it_on(self):
+        window = self.ready()
+        self.lonely(window)
+        with self.at_the_pc():
+            self.assertIsNone(window.offer_nudge(NOW))
+        self.assertEqual(window.island.notice, "")
+
+    def test_with_it_on_a_lonely_fairy_says_one_short_line_and_then_waits(self):
+        self.store.set_preference("initiative_on", "1")
+        window = self.ready()
+        self.lonely(window)
+        with self.at_the_pc():
+            self.assertEqual(window.offer_nudge(NOW), "social")
+            self.assertTrue(window.island.notice)
+            self.assertIsNone(window.offer_nudge(NOW + timedelta(hours=1)))
+
+    def test_she_stays_quiet_while_the_user_is_typing_or_away_or_the_mind_is_off(self):
+        self.store.set_preference("initiative_on", "1")
+        window = self.ready()
+        self.lonely(window)
+        window.input.setPlainText("กำลังพิมพ์อยู่")
+        with self.at_the_pc():
+            self.assertIsNone(window.offer_nudge(NOW))
+        window.input.clear()
+        with self.at_the_pc(idle=3600.0):
+            self.assertIsNone(window.offer_nudge(NOW))
+        self.store.set_preference("mind_on", "0")
+        with self.at_the_pc():
+            self.assertIsNone(window.offer_nudge(NOW))
+
+    def test_the_tone_note_reaches_the_model_only_while_the_mind_is_on(self):
+        window = self.ready()
+        window.mind.closeness = 0.9
+        self.assertIn("สนิท", window.mind_note())
+        self.store.set_preference("mind_on", "0")
+        self.assertEqual(window.mind_note(), "")
+
+    def test_the_voice_is_a_little_slower_at_night_and_untouched_when_the_mind_is_off(self):
+        window = self.ready()
+        with patch("fairy.window.datetime") as clock:
+            clock.now.return_value = NOW.replace(hour=3)
+            self.assertLess(window.mood_pace(1.0), 1.0)
+        self.store.set_preference("mind_on", "0")
+        self.assertEqual(window.mood_pace(1.0), 1.0)
+
+    def test_the_page_shows_wishes_and_nature_and_the_switch_is_off_by_default(self):
+        window = self.ready()
+        dialog = MindDialog(window)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.assertEqual(
+            set(dialog.meters),
+            {"energy", "cheer", "closeness", "focus", "social", "curious", "helpful"},
+        )
+        self.assertEqual(
+            set(dialog.trait_meters), {"warmth", "playfulness", "curiosity", "directness"}
+        )
+        self.assertEqual(dialog.trait_meters["warmth"].bar.value(), 50)
+        self.assertFalse(dialog.initiative.isChecked())
+        dialog.initiative.setChecked(True)
+        self.assertEqual(self.store.preference("initiative_on"), "1")
+
+    def test_the_page_shows_percent_dims_when_off_and_fits_without_sideways_scrolling(self):
+        window = self.ready()
+        dialog = MindDialog(window)
+        self.addCleanup(dialog.close)
+        dialog.show()
+        self.assertTrue(dialog.meters["energy"].percent.text().endswith("%"))
+        self.assertTrue(dialog.initiative.isEnabled())
+        dialog.mind_on.setChecked(False)
+        self.assertEqual(dialog.meters["energy"].percent.text(), "–")
+        self.assertFalse(dialog.initiative.isEnabled())
+        self.assertEqual(dialog.dot.on, False)
+        area = dialog.findChild(QScrollArea)
+        self.assertEqual(area.horizontalScrollBar().maximum(), 0)
+
+    def test_tidying_memories_deletes_the_weaker_repeat_only_after_a_yes(self):
+        window = self.ready()
+        self.store.add_memory("ชอบกาแฟดำไม่ใส่น้ำตาล", importance=2)
+        self.store.add_memory("ชอบกาแฟดำไม่ใส่น้ำตาลเลย", importance=4)
+        self.store.add_memory("แมวชื่อมะลิ")
+        with patch.object(window, "confirm", return_value=False):
+            self.assertEqual(window.tidy_memories(), window.t("tidy_declined"))
+        self.assertEqual(len(self.store.memory_items()), 3)
+        with patch.object(window, "confirm", return_value=True):
+            self.assertIn("1", window.tidy_memories())
+        left = [m.text for m in self.store.memory_items()]
+        self.assertEqual(sorted(left), ["ชอบกาแฟดำไม่ใส่น้ำตาลเลย", "แมวชื่อมะลิ"])
+        self.assertEqual(window.tidy_memories(), window.t("tidy_none"))
+
+    def test_the_tidy_command_works_from_the_chat(self):
+        window = self.ready()
+        self.store.add_memory("ชอบกาแฟดำไม่ใส่น้ำตาล", importance=2)
+        self.store.add_memory("ชอบกาแฟดำไม่ใส่น้ำตาลเลย", importance=4)
+        with patch.object(window, "confirm", return_value=True):
+            self.say(window, "จัดระเบียบความจำ")
+        self.assertEqual(len(self.store.memory_items()), 1)
 
 
 if __name__ == "__main__":

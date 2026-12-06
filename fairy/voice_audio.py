@@ -186,7 +186,7 @@ def speech_model():
         os.getenv("FAIRY_STT_MODEL") or "turbo",
         device="cpu",
         compute_type="int8",
-        cpu_threads=4,
+        cpu_threads=max(4, (os.cpu_count() or 8) // 2),  # About one per real core
         num_workers=1,
         local_files_only=True,
     )
@@ -200,17 +200,17 @@ def transcript(model, pcm, partial=False):
     audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
     if not get_speech_timestamps(audio, VadOptions(min_speech_duration_ms=120)):
         return ""
-    # The language detector and decoder can share one encoder pass. Keep the
-    # full Whisper context for finals and use a shorter context for previews.
+    # The language detector and decoder share one encoder pass. Padding to Whisper's full 30 s took 9-10 s a phrase
+    # here and left short phrases unreadable, so a final gets 10 s, or the phrase plus 1 s when that is longer.
     features = model.feature_extractor(audio)
-    width = max(features.shape[-1], 600 if partial else 3000)
+    width = max(features.shape[-1] + (0 if partial else 100), 600 if partial else 1000)
     encoded = model.encode(np.pad(features, ((0, 0), (0, width - features.shape[-1]))))
     languages = model.model.detect_language(encoded)[0]
     language, confidence = next(
         (tag, probability) for tag, probability in languages if tag in ("<|th|>", "<|en|>")
     )
-    if confidence < 0.35:
-        return ""
+    if language == "<|en|>" and confidence < 0.35:
+        language = "<|th|>"  # Thai first; the score checks below still reject noise
     prefix = ("<|startoftranscript|>", language, "<|transcribe|>", "<|notimestamps|>")
     tokens = [model.hf_tokenizer.token_to_id(t) for t in prefix]
     result = model.model.generate(
@@ -467,6 +467,19 @@ MIN_SPEECH = 0.35  # Seconds of real speech sound a request must have
 LOUD_FLOOR = 350  # Lowest frame loudness (16-bit RMS) that can be speech
 LOUD_PEAK = 600  # A request's loudest part must reach at least this
 OVER_ROOM = 2.5  # ... and be this many times the room's usual level
+
+
+def faint_speech(pcm):
+    """A second or more with something voice-loud in it: too weak to take, but worth telling the speaker."""
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    frame = RATE // 50
+    count = len(samples) // frame
+    if count < 50:
+        return False
+    loudness = np.sqrt((samples[: count * frame].reshape(count, frame) ** 2).mean(1))
+    return float(loudness.max()) >= 300
 
 
 def plausible_speech(pcm, ambient=0.0):

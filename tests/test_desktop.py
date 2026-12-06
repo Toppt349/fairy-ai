@@ -1523,7 +1523,7 @@ class DesktopTests(unittest.TestCase):
         window.worker = SimpleNamespace(desktop=None, desktop_paused=False, cancel=Mock())
         self.addCleanup(setattr, window, "worker", None)
         island.sync()
-        stoppable = (island.q_hand, island.q_hand_pause)  # Stopping hand control is never blocked
+        stoppable = (island.q_hand, island.q_hand_pause, island.q_music)  # Stopping is never blocked; the music box can be switched
         self.assertFalse(
             any(chip.isEnabled() for chip in island.quick_buttons if chip not in stoppable)
         )
@@ -2605,6 +2605,7 @@ class DesktopTests(unittest.TestCase):
 
         window = self.window()
         window.motion_enabled = False
+        window.music_on = True  # The ♪ chip may give way on a narrow island; the rest must never be covered
         island = window.island
         island.expand(True)
         hands = SimpleNamespace(
@@ -2623,12 +2624,18 @@ class DesktopTests(unittest.TestCase):
                         targets = (
                             island.summary,
                             island.q_models,
-                            *island.tool_buttons,
+                            *(b for b in island.tool_buttons if b is not island.q_music),
                             island.mic,
                         )
-                        visible = [button for button in targets if button.isVisibleTo(island)]
+                        visible = [
+                            button
+                            for button in (*targets, island.q_music)
+                            if button.isVisibleTo(island) and (button is not island.q_music or phase == 1.0)
+                        ]
                         if phase == 1.0:
-                            self.assertEqual(visible, list(targets))
+                            self.assertEqual(
+                                [b for b in visible if b is not island.q_music], list(targets)
+                            )
                         bounds = [QRect(b.mapTo(island, QPoint()), b.size()) for b in visible]
                         for a, b in combinations(bounds, 2):
                             self.assertFalse(a.intersects(b), (a, b))
@@ -3060,6 +3067,7 @@ class DesktopTests(unittest.TestCase):
         shown = self.scripted_code_model(
             {"do": "read", "path": "calc.py"},
             {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            {"do": "run", "command": "python -m compileall -q ."},  # A change is checked before done
             {"do": "done", "say": "แก้แล้ว"},
         )
         asked = []
@@ -3088,7 +3096,7 @@ class DesktopTests(unittest.TestCase):
         reply = self.store.messages(window.conversation)[-1].content
         self.assertIn("แก้ไขแล้ว: calc.py", reply)
         self.assertIn("โค้ด: ย้อนกลับ", reply)
-        self.assertEqual(len(shown), 3)
+        self.assertEqual(len(shown), 4)
         window.input.setPlainText("โค้ด: ย้อนกลับ")
         self.assertTrue(window.send())
         until(lambda: window.worker is None and "a - b" in (project / "calc.py").read_text())

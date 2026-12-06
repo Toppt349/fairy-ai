@@ -13,7 +13,7 @@ import httpx
 
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
 from .local_asr import LocalASR, asr_root
-from .voice_audio import junk_transcript, mostly_rumble, plausible_speech
+from .voice_audio import faint_speech, junk_transcript, mostly_rumble, plausible_speech
 from .wake_judge import WakeJudge, level
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
@@ -266,7 +266,12 @@ class Conversation:
             self.quiet_frames += 1
             if self.quiet_frames >= 25:
                 self.finish()
-        elif partial and self.partial_job is None and duration >= self.part_at:
+        elif (
+            partial
+            and self.local_asr is not None  # A Whisper preview would only make the final text wait
+            and self.partial_job is None
+            and duration >= self.part_at
+        ):
             self.part_at = duration + 2.5
             self.partial_job = self.executor.submit(
                 self.decode, bytes(self.audio), self.generation, True
@@ -338,6 +343,8 @@ class Conversation:
         ):
             # Wind, a breath, a click, a chair or a quiet sound far away while waiting for a request: ignore it
             # and keep waiting until the window closes, instead of typing it or giving up.
+            if faint_speech(pcm) and not mostly_rumble(pcm):
+                self.notify("notice", "voice_quiet")
             self.audio.clear()
             self.quiet_frames = 0
             return

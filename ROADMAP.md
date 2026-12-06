@@ -1,5 +1,28 @@
 # Roadmap
 
+### Hologram mode (2026-12-06)
+
+Done: full-screen projection look, glowing hands, tags, four movable cards, floating real windows (move, scale, close, press named buttons). Next, in this order:
+typing into a card (needs a clear focus and consent design), file and folder cards with confirm and undo, translated text over camera text, AR notes, rotating 3D-looking object cards, sound cues.
+Left on purpose: true depth (a webcam has none) and any deleting by hand.
+
+### Hand magnet (2026-12-06)
+
+Done: cursor settles on nearby controls. Left on purpose: dragging files and folders by hand (needs a confirm and undo design), a ring drawn on the
+locked control, desktop icons (they are not in the top window's tree), full-screen camera background.
+
+### AR (2026-12-06)
+
+Done: ring and label over a control or text on another window; AR window over the camera with Thai labels and "point at the cup".
+Left on purpose: AR glasses or a phone camera, 3D anchoring, arrows that follow a moving window (the ring is a snapshot), reading text inside the camera
+picture. Next: real-hardware pass (see PROJECT_STATE), then maybe pick the monitor holding the target window for the OCR fallback.
+
+### Synthetic mind (2026-12-06)
+
+Done: traits, wishes, tone note, voice pace, optional own messages, memory strength, duplicate tidy. Left on purpose: memory that summarises
+itself while idle (needs a model and the user's yes), tone linked to the speech model's voice style, and any claim that Fairy truly feels.
+Next: days of real use to tune how often and what she says on her own.
+
 ### Ten AI helpers — left out on purpose (2026-12-06)
 
 - Semantic (meaning-based) folder search: needs an embedding model; the shipped index matches words only.

@@ -33,8 +33,10 @@ def style_titlebar(window, colors):
 def apply_backdrop(window):
     if sys.getwindowsversion().build < 22621:
         return
-    # DWMWA_SYSTEMBACKDROP_TYPE: NONE (1) or TRANSIENTWINDOW (3).
-    material = ctypes.c_int(3 if window.quality == "Premium" else 1)
+    # DWMWA_SYSTEMBACKDROP_TYPE: NONE (1) or TRANSIENTWINDOW (3). The acrylic fills the whole rectangle, which would show
+    # square corners behind the window's own rounded ones, so it is used only where the corners are square anyway.
+    square = window.isMaximized() or window.isFullScreen()
+    material = ctypes.c_int(3 if window.quality == "Premium" and square else 1)
     ctypes.windll.dwmapi.DwmSetWindowAttribute(
         wintypes.HWND(int(window.winId())), 38, ctypes.byref(material), ctypes.sizeof(material)
     )

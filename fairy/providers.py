@@ -35,6 +35,15 @@ def safe_errors():
         raise FairyError(Failure.PROTOCOL) from None
 
 
+# Sampling for Fairy's own small models, by what the request is for: (temperature, top_p).
+SAMPLING = {
+    **dict.fromkeys(
+        ("code", "control", "other"), (0.15, 0.85)
+    ),  # Exact work; "other" is a one-word routing answer
+    **dict.fromkeys(("search", "files"), (0.25, 0.90)),  # Answers kept to the sources
+}
+CHAT_SAMPLING = (0.65, 0.95)
+
 QUICK_KINDS = ("chat", "other", "search", "memory")  # Requests whose thinking can be chosen
 EFFORTS = ("none", "low", "medium", "high", "xhigh")
 
@@ -223,6 +232,9 @@ class ChatProvider:
             payload["stream_options"] = {"include_usage": True}
         if level := self._effort():
             payload["reasoning_effort"] = level
+        if self.profile.provider is Provider.FAIRY:
+            payload["temperature"], payload["top_p"] = SAMPLING.get(self.kind, CHAT_SAMPLING)
+            payload["cache_prompt"] = True  # Keep the persona prompt's cache between turns
         try:
             with safe_errors():
                 async with self.client(120) as client:
@@ -359,6 +371,9 @@ class ChatProvider:
             }
             if not self.ollama:
                 payload["tool_choice"] = "required"
+            if self.profile.provider is Provider.FAIRY:
+                payload["temperature"], payload["top_p"] = SAMPLING.get(self.kind, CHAT_SAMPLING)
+                payload["cache_prompt"] = True
             path = "api/chat" if self.ollama else "chat/completions"
             if self.profile.provider is Provider.GEMINI:
                 path = "openai/chat/completions"

@@ -212,6 +212,39 @@ def _path(name):
         f.lineTo(15, 10)
         f.lineTo(7, 15)
         f.closeSubpath()
+    elif name in ("next", "previous"):
+        sign = 1 if name == "next" else -1
+        mid = 10 - sign * 1.2
+        f.moveTo(mid - sign * 3.4, 5.2)
+        f.lineTo(mid + sign * 3.6, 10)
+        f.lineTo(mid - sign * 3.4, 14.8)
+        f.closeSubpath()
+        f.addRoundedRect(QRectF(mid + sign * 4.4 - (0 if sign > 0 else 1.6), 5, 1.6, 10), 0.8, 0.8)
+    elif name in ("volume", "mute"):
+        s.moveTo(4, 8)
+        s.lineTo(7.4, 8)
+        s.lineTo(11, 4.8)
+        s.lineTo(11, 15.2)
+        s.lineTo(7.4, 12)
+        s.lineTo(4, 12)
+        s.closeSubpath()
+        if name == "volume":
+            s.arcMoveTo(QRectF(8.4, 6.4, 6, 7.2), -60)
+            s.arcTo(QRectF(8.4, 6.4, 6, 7.2), -60, 120)
+            s.arcMoveTo(QRectF(7.2, 4.4, 9.6, 11.2), -55)
+            s.arcTo(QRectF(7.2, 4.4, 9.6, 11.2), -55, 110)
+        else:
+            s.moveTo(13.4, 7.8)
+            s.lineTo(17.2, 12.2)
+            s.moveTo(17.2, 7.8)
+            s.lineTo(13.4, 12.2)
+    elif name == "music":
+        s.moveTo(8, 14.4)
+        s.lineTo(8, 5.2)
+        s.lineTo(15, 3.8)
+        s.lineTo(15, 12.8)
+        f.addEllipse(QPointF(6.2, 14.6), 2.2, 1.8)
+        f.addEllipse(QPointF(13.2, 13), 2.2, 1.8)
     elif name == "copy":
         s.addRoundedRect(QRectF(7, 7, 9, 9.5), 2, 2)
         s.moveTo(13, 4.6)

@@ -849,3 +849,58 @@ class ChromeTests(PageCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CardLook(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_a_step_mark_is_drawn_not_typed_and_follows_the_state(self):
+        from fairy.code_cards import StatusIcon
+
+        icon = StatusIcon()
+        for kind, drawn in (
+            ("ok", "ok"),
+            ("auto", "ok"),
+            ("rejected", "fail"),
+            ("refused", "refused"),
+            ("asking", "asking"),
+        ):
+            icon.set(kind)
+            self.assertEqual(icon.kind, drawn)
+        self.assertFalse(icon.grab().isNull())  # It paints without a font
+
+    def test_an_applied_edit_folds_its_diff_keeps_its_counts_and_opens_again(self):
+        card = EditCard(1, "app.py", "--- a\n+++ b\n-x\n+y\n", 1, 1, False)
+        card.show()
+        self.assertTrue(card.body.isVisible())
+        self.assertIn("+1 −1", card.title.text())
+        card.decision("asking")
+        self.assertTrue(card.body.isVisible())  # Still open while it waits for a yes
+        card.decision("applied")
+        self.assertFalse(card.body.isVisible())
+        self.assertIn("+1 −1", card.status.text())
+        card.flip()
+        self.assertTrue(card.body.isVisible())
+
+    def test_ctrl_enter_allows_and_escape_denies_a_waiting_card(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+
+        card = ToolCard(1, "run", "$ x")
+        card.show()
+        card.activateWindow()
+        QTest.qWait(50)
+        answers = []
+        card.answered.connect(answers.append)
+        card.decision("asking")
+        card.deny.setFocus()
+        QTest.keyClick(card.deny, Qt.Key.Key_Return, Qt.KeyboardModifier.ControlModifier)
+        self.assertEqual(answers, [True])
+        card.decision("asking")
+        card.deny.setFocus()
+        QTest.keyClick(card.deny, Qt.Key.Key_Escape)
+        self.assertEqual(answers, [True, False])
+        QTest.keyClick(card.deny, Qt.Key.Key_Escape)  # Nothing is waiting any more
+        self.assertEqual(answers, [True, False])

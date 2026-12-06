@@ -93,7 +93,7 @@ class EngineTests(unittest.TestCase):
         text = " ".join(args)
         for part in (
             "--host 127.0.0.1 --port 5000",
-            "-np 1 -c 12288 --jinja --reasoning off --no-ui --offline",
+            "-np 1 -c 8192 --jinja --reasoning off --no-ui --offline",
             "--sleep-idle-seconds 600",
             "--device Vulkan1",
         ):
@@ -138,15 +138,22 @@ class EngineTests(unittest.TestCase):
         self.engine.ensure("one")
         self.assertEqual(len(self.started), 2)
 
-    def test_falls_back_to_cpu_once(self):
+    def test_plain_retry_on_the_card_before_the_cpu(self):
         self.dead = 1
+        self.assertNotEqual(self.engine.ensure("one").device, "CPU")
+        self.assertIn("-fa", self.started[0].args)
+        self.assertNotIn("-fa", self.started[1].args)
+        self.assertNotIn("--cache-type-k", self.started[1].args)
+
+    def test_falls_back_to_cpu_once(self):
+        self.dead = 2
         self.assertEqual(self.engine.ensure("one").device, "CPU")
-        self.assertIn("none", self.started[1].args)
+        self.assertIn("none", self.started[2].args)
 
     def test_both_failing_is_a_start_error(self):
-        self.dead = 2
+        self.dead = 4
         self.fails("start", "one")
-        self.assertEqual(len(self.started), 2)
+        self.assertEqual(len(self.started), 4)
         self.assertIsNone(self.engine.status())
 
     def test_cancel_kills_the_process_and_next_call_works(self):

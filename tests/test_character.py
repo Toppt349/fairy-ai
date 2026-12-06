@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication
 
 from fairy import character
 from fairy.core import Message, Profile, Provider
+from fairy.persona import Persona
 from fairy.providers import ChatProvider
 from fairy.worker import ChatWorker
 from tests import test_desktop as desktop
@@ -25,6 +26,16 @@ def pick(prompt, reply="ได้ค่ะ", humor="balanced", seed=1, recent=No
 
 
 class PickTests(unittest.TestCase):
+    def test_electricity_comes_up_only_when_the_user_brings_it_up(self):
+        # A small model repeats whatever its instructions mention, so they leave the subject out.
+        for humor in ("balanced", "light"):
+            text = Persona(humor=humor).instructions()
+            for word in ("ค่าไฟ", "ไม่มีประสิทธิภาพ"):
+                self.assertNotIn(word, text)
+        for topic, lines in LINES.items():
+            if topic != "power":
+                self.assertEqual([x for x in lines if "ค่าไฟ" in x], [], topic)
+
     def test_every_topic_has_several_lines(self):
         topics = {name for name, _ in character.TOPICS} | {"general", "greet_close"}
         self.assertEqual(set(LINES), topics)

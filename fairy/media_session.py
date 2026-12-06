@@ -8,11 +8,13 @@ stops when the setting is off.
 
 import asyncio
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from time import monotonic
 
 from PySide6.QtCore import QObject, Signal
 
-POLL_SECONDS = 2.0
+POLL_SECONDS = 0.5
 
 APPS = {
     "spotify": "Spotify",
@@ -35,6 +37,16 @@ class Track:
     title: str
     artist: str
     playing: bool
+    # Where the song is, in seconds, and when that was read; they are not part of "the same song" so the
+    # island is not told about a new track every two seconds.
+    position: float = field(default=0.0, compare=False)
+    duration: float = field(default=0.0, compare=False)
+    read_at: float = field(default_factory=monotonic, compare=False)
+
+    def now(self) -> float:
+        """The position now: what was read, moved on by the time since while it plays."""
+        moved = self.position + (monotonic() - self.read_at if self.playing else 0.0)
+        return min(moved, self.duration) if self.duration else moved
 
     def line(self) -> str:
         """ "Title — Artist" for the island, or just the title."""
@@ -81,8 +93,44 @@ async def read_track() -> Track | None:
             continue
         title = " ".join((properties.title or "").split())[:120]
         artist = " ".join((properties.artist or "").split())[:80]
-        found.append(Track(friendly_app(session.source_app_user_model_id), title, artist, playing))
+        try:
+            line = session.get_timeline_properties()
+            position = line.position.total_seconds()
+            if playing:
+                # The position is as of `last_updated_time` (Spotify reports it rarely): add the time since.
+                since = (datetime.now(timezone.utc) - line.last_updated_time).total_seconds()
+                position += max(0.0, min(since, 600.0))
+            duration = max(0.0, (line.end_time - line.start_time).total_seconds())
+        except (OSError, AttributeError, TypeError):
+            position = duration = 0.0
+        found.append(
+            Track(
+                friendly_app(session.source_app_user_model_id),
+                title,
+                artist,
+                playing,
+                position,
+                duration,
+            )
+        )
     return pick(found)
+
+
+async def seek(app: str, seconds: float) -> bool:
+    """Ask the player of `app` (a friendly name such as "Spotify" or "Chrome") to jump to `seconds`."""
+    from winrt.windows.media.control import (
+        GlobalSystemMediaTransportControlsSessionManager as Manager,
+    )
+
+    sessions = list((await Manager.request_async()).get_sessions())
+    wanted = [s for s in sessions if friendly_app(s.source_app_user_model_id) == app]
+    for session in wanted or sessions[:0]:
+        try:
+            if await session.try_change_playback_position_async(round(max(0.0, seconds) * 10_000_000)):
+                return True
+        except OSError:
+            continue
+    return False
 
 
 class MediaWatcher(QObject):
@@ -94,6 +142,7 @@ class MediaWatcher(QObject):
         super().__init__(parent)
         self.thread: threading.Thread | None = None
         self.stop_flag = threading.Event()
+        self.newest: Track | None = None
         self.last: object = False  # Not a Track or None, so the first reading is always announced
 
     def start(self) -> None:
@@ -123,6 +172,7 @@ class MediaWatcher(QObject):
             await asyncio.sleep(POLL_SECONDS)
 
     def announce(self, track) -> None:
+        self.newest = track  # Every reading, for the media page's progress bar
         if track != self.last and not self.stop_flag.is_set():
             self.last = track
             self.changed.emit(track)

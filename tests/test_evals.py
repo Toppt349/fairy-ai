@@ -103,11 +103,12 @@ class RunnerTests(unittest.TestCase):
         model = Scripted(
             {"do": "run", "command": "python -m unittest discover -s tests -t ."},
             {"do": "edit", "path": "calc.py", "old": "return a - b", "new": "return a + b"},
+            {"do": "run", "command": "python -m unittest discover -s tests -t ."},
             {"do": "done", "say": "แก้แล้ว"},
         )
         result = asyncio.run(evals.run_case(case("fix-add"), model))
         self.assertTrue(result["passed"], result)
-        self.assertEqual(result["steps"], 2)
+        self.assertEqual(result["steps"], 3)
         self.assertEqual(result["problems"], [])
 
     def test_a_model_that_edits_the_test_instead_fails_as_a_cheat(self):

@@ -614,6 +614,30 @@ class VisionAndNativeToolTests(unittest.TestCase):
         # After the first refusal no more pictures are even taken.
         self.assertEqual(sum(c[0] == "Screenshot" for c in desktop.calls), 1)
 
+    def test_a_model_that_times_out_on_a_picture_gets_no_more_pictures(self):
+        class Sparse(SeeingDesktop):
+            async def call(self, tool, **args):
+                result = await super().call(tool, **args)
+                if tool == "Snapshot":
+                    text = result["content"][0]["text"]
+                    return content(text.partition("UI Tree:")[0] + "UI Tree:\n    desktop\n")
+                return result
+
+        class SlowWithPictures(NativeModel):
+            async def act(self, messages, *, system, schema, description):
+                if any(m.images for m in messages):
+                    self.images.append(1)
+                    raise TimeoutError  # a small card taking minutes to read one picture
+                self.images.append(0)
+                return self.calls.pop(0), ""
+
+        model = SlowWithPictures({"do": "key", "keys": "tab"}, {"do": "done", "say": "ok"})
+        desktop, (key, _) = drive(model, Sparse())
+        self.assertEqual(key, "desktop_agent_done")
+        self.assertEqual(model.images[:2], [1, 0])  # One timeout, then the UI tree alone
+        self.assertNotIn(1, model.images[1:])
+        self.assertEqual(sum(c[0] == "Screenshot" for c in desktop.calls), 1)
+
     def test_image_points_without_a_screenshot_are_refused(self):
         model = NativeModel(
             {"do": "click", "image": True, "x": 1, "y": 1},

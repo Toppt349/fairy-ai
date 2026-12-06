@@ -7,12 +7,13 @@ from .model_files import Library
 
 # fit: free video memory (MiB) left unused; None keeps the engine's own 1024.
 MODES = {
-    "saving": {"context": 8192, "fit": 1536, "idle": 120, "low_priority": True, "cache": 256},
-    "balanced": {"context": 12288, "fit": None, "idle": 600, "low_priority": True, "cache": 1024},
+    "saving": {"context": 6144, "fit": 1536, "idle": 120, "low_priority": True, "cache": 256},
+    "balanced": {"context": 8192, "fit": None, "idle": 600, "low_priority": True, "cache": 1024},
     "fast": {"context": 12288, "fit": 256, "idle": 1800, "low_priority": False, "cache": 2048},
 }
 DEVICES = ("auto", "gpu", "cpu")
 CONTEXTS = (4096, 8192, 12288, 16384, 32768)
+KV_CACHES = ("q8_0", "f16")  # q8_0 halves the attention cache; f16 is the engine's own
 KEEPS = (120, 600, 1800, 3600, -1)  # Seconds a model stays loaded; -1: until Fairy closes
 
 
@@ -25,10 +26,17 @@ class EngineSettings:
     threads: int | None = None  # None: the engine chooses
     keep: int | None = None  # None: the mode's own
     preload: bool = False  # Load the model when Fairy opens
+    flash_attn: bool = True  # Needed for a compressed cache, and faster on a small card
+    kv_cache: str = "q8_0"
 
     @property
     def context_size(self) -> int:
         return self.context or MODES[self.mode]["context"]
+
+    @property
+    def kv_type(self) -> str:
+        """Cache type for keys and values; a compressed value cache needs flash attention."""
+        return self.kv_cache if self.flash_attn else "f16"
 
     @property
     def fit_margin(self) -> int | None:
@@ -53,7 +61,9 @@ def _valid(name: str, value) -> bool:
         return value in MODES
     if name == "device":
         return value in DEVICES
-    if name == "preload":
+    if name == "kv_cache":
+        return value in KV_CACHES
+    if name in ("preload", "flash_attn"):
         return type(value) is bool
     if type(value) is not int:
         return False

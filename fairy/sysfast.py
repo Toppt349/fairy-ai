@@ -115,6 +115,17 @@ def set_app_volume(app: str, percent: int, sessions=None) -> list[str]:
     return changed
 
 
+def get_app_volume(app: str, sessions=None) -> float | None:
+    """The loudest volume (0..1) among the audio sessions of the program named `app`; None when it makes no sound."""
+    wanted, levels = app.casefold().removesuffix(".exe"), []
+    for session in _sessions() if sessions is None else sessions:
+        process = session.Process
+        name = process.name() if process else ""
+        if name and wanted in name.casefold():
+            levels.append(session.SimpleAudioVolume.GetMasterVolume())
+    return max(levels) if levels else None
+
+
 def selected_files(shell=None, foreground=None) -> list[str]:
     """Paths selected in File Explorer: the front Explorer window first, else the first one with a selection."""
     try:

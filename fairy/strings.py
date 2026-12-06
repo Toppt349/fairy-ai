@@ -513,6 +513,32 @@ STRINGS = {
         "แสดงแอนิเมชันและชื่อเพลงบน Island ตอนกำลังเล่นเพลง (อ่านชื่อเพลงจาก Windows เท่านั้น ไม่อัดเสียง)",
         "Show an animation and the song title on the island while music plays (reads the title from Windows only; no audio is recorded)",
     ),
+    "music_lyrics": (
+        "แสดงซับเพลงบนหน้าเพลงของ Island (ส่งชื่อเพลง ชื่อศิลปินและความยาวเพลงไปค้นที่บริการ LRCLIB ทางอินเทอร์เน็ต)",
+        "Show synced lyrics on the Island music page (sends the song title, artist and length to the LRCLIB service online)",
+    ),
+    "music_lyrics_none": ("ไม่พบซับของเพลงนี้", "No lyrics found for this song"),
+    "page_chat": ("แชท", "Chat"),
+    "page_music": ("เพลง", "Music"),
+    "music_card": (
+        "เด้งกล่องเพลงข้าง Island พร้อมซับแบบคาราโอเกะเมื่อเริ่มเล่นเพลง",
+        "Pop up a music box beside the island with karaoke-style lyrics when a song starts",
+    ),
+    "music_lyrics_offset": (
+        "เลื่อนเวลาซับ (ขวา = ซับมาเร็วขึ้น ซ้าย = ช้าลง ครั้งละ 0.05 วินาที)",
+        "Lyric timing (right = lyrics come earlier, left = later, 0.05 s a step)",
+    ),
+    "music_shift": ("เวลาซับ {s} วินาที", "Lyric timing {s} s"),
+    "liquid_window": (
+        "ลากหน้าต่างแบบเหลวเหมือนน้ำ (หน้าต่างตามเมาส์แบบนุ่มๆ และสั่นเบาๆ ตอนปล่อย แต่จะไม่ดูดขอบจอของ Windows)",
+        "Drag windows like water (they trail the pointer softly and wobble a little when let go; Windows edge snapping is not used)",
+    ),
+    "music_goto_title": ("ไปที่เวลา", "Go to time"),
+    "music_goto_label": ("พิมพ์เวลาที่จะไป เช่น 1:30 หรือ 90 (วินาที)", "Type the time to go to, such as 1:30 or 90 (seconds)"),
+    "music_goto_bad": ("อ่านเวลาไม่ออก ลองแบบ 1:30", "Could not read that time; try 1:30"),
+    "music_none": ("ยังไม่มีเพลงหรือคลิปที่เล่นอยู่", "Nothing is playing right now"),
+    "music_lyrics_off": ("ซับเพลงปิดอยู่ · เปิดได้ในตั้งค่า", "Lyrics are off · turn them on in Settings"),
+    "island_q_music": ("เพลงที่กำลังเล่น", "Now playing"),
     "screen_auto": (
         "ให้ Fairy ดูหน้าจอเองเมื่อคำพูดบอกว่าหมายถึงสิ่งบนจอ (เช่น “ตรงนี้แปลว่าอะไร”)",
         "Let Fairy look at the screen by itself when my words mean something on it (for example “what does this say”)",
@@ -556,6 +582,107 @@ STRINGS = {
         "แสดงที่มาเป็นลิงก์ตัวเลขในคำตอบจากเว็บ (ตอนพิมพ์จะเห็น [1] ก่อน แล้วเปลี่ยนเป็นลิงก์ตอนจบ)",
         "Show sources as numbered links inside web answers (raw [1] marks show while it types)",
     ),
+    "magnet_on": (
+        "เปิดแม่เหล็กมือแล้วค่ะ ตอนควบคุมด้วยมือ เคอร์เซอร์จะดึงเข้าหาปุ่ม ไอคอน หรือแถวรายการที่อยู่ใกล้ "
+        "(อ่านแค่ชื่อและตำแหน่งในหน้าต่างบนสุด ไม่อ่านช่องรหัสผ่าน ไม่บันทึกและไม่ส่งออก) ปิดได้ด้วย “ปิดแม่เหล็กมือ”",
+        "Hand magnet is on. While hand control runs, the cursor settles on a nearby button, icon or list row "
+        "(only names and places in the top window are read; no password boxes; nothing saved or sent). Say “turn off hand magnet” to stop.",
+    ),
+    "magnet_off": ("ปิดแม่เหล็กมือแล้วค่ะ", "Hand magnet is off."),
+    "holo_title": ("Fairy · โหมดโฮโลแกรม", "Fairy · hologram mode"),
+    "holo_mood": ("อารมณ์: {mood}", "Mood: {mood}"),
+    "holo_here": ("อยู่ตรงนี้ค่ะ", "Right here."),
+    "holo_nothing": ("ยังไม่เห็นอะไรชัด", "Nothing clear yet"),
+    "holo_opened": (
+        "เปิดโหมดโฮโลแกรมแล้วค่ะ จีบนิ้วหยิบการ์ดเพื่อย้าย กด Esc เพื่อปิด (ถ้ากล้องปิดอยู่จะถามขออนุญาตก่อน)",
+        "Hologram mode is open. Pinch a card to move it, press Esc to close (if the camera is off it asks first).",
+    ),
+    "holo_win_ask_title": ("ให้ Fairy ดึงหน้าต่างโปรแกรมมาลอย?", "Let Fairy float program windows?"),
+    "holo_win_ask_body": (
+        "Fairy จะถ่ายภาพเฉพาะหน้าต่างที่คุณเลือกมาแสดงเป็นการ์ดลอย ภาพอยู่ในหน่วยความจำเท่านั้น ไม่บันทึกและไม่ส่งออก "
+        "ไม่ถ่ายหน้าต่างของ Fairy เอง หรือหน้าต่างที่ชื่อดูเป็นรหัสผ่าน/บัญชี และจีบนิ้วแตะปุ่มที่มีชื่อบนการ์ดจะกดปุ่มนั้นในโปรแกรมจริง "
+        "(ปุ่มที่ดูเสี่ยง เช่น ลบหรือจ่ายเงิน จะไม่กดให้) ไม่ใช้เมาส์จริง",
+        "Fairy will take pictures of only the windows you pick and show them as floating cards. Pictures stay in memory, nothing is saved or sent. "
+        "Fairy's own windows and windows that look like passwords or accounts are never taken. A pinch-tap on a named button on a card presses it "
+        "in the real program (risky buttons such as delete or pay are not pressed). The real mouse is not used.",
+    ),
+    "holo_win_refused": ("ไม่ได้ดึงหน้าต่าง เพราะยังไม่อนุญาตค่ะ", "No window floated: not allowed."),
+    "holo_win_full": ("การ์ดหน้าต่างเต็มแล้ว ({n} ใบ) ปิดอันเก่าก่อนนะคะ", "Window cards are full ({n}). Close one first."),
+    "holo_win_none": ("ไม่เจอหน้าต่างที่ชื่อ “{what}” ค่ะ", "No window named “{what}” found."),
+    "holo_win_nothing": ("ไม่มีหน้าต่างใหม่ให้ดึงมาค่ะ", "No other window to float."),
+    "holo_win_added": ("ดึง {title} มาลอยแล้วค่ะ", "Floated {title}."),
+    "holo_win_loading": ("กำลังดูหน้าต่าง…", "Looking at the window…"),
+    "holo_win_gone": ("หน้าต่างนี้ปิดหรือซ่อนอยู่", "This window is closed or hidden"),
+    "holo_press_ok": ("กดให้แล้วค่ะ", "Pressed."),
+    "holo_press_none": ("ตรงนี้ไม่มีปุ่มที่มีชื่อให้กดค่ะ", "No named button there to press."),
+    "holo_press_risky": (
+        "ปุ่มนี้ดูเสี่ยง (ลบ จ่ายเงิน หรือรหัส) ไม่กดให้ ถ้าจะทำ ทำเองในหน้าต่างจริงนะคะ",
+        "This button looks risky (delete, pay or a secret), so I did not press it. Do it yourself in the real window.",
+    ),
+    "holo_press_failed": ("โปรแกรมนั้นไม่ยอมให้กดค่ะ", "That program would not let me press it."),
+    "holo_failed": (
+        "เปิดโหมดโฮโลแกรมไม่ได้ เพราะกล้องยังไม่เปิดค่ะ",
+        "Could not open hologram mode: the camera is not on.",
+    ),
+    "ar_ask_title": ("ให้ Fairy ชี้บนหน้าจอ?", "Let Fairy point on the screen?"),
+    "ar_ask_body": (
+        "Fairy จะอ่านชื่อปุ่มและข้อความในหน้าต่างบนสุดของโปรแกรมอื่นในเครื่องนี้ เพื่อวาดวงเรืองแสงชี้ให้ดู "
+        "ไม่อ่านช่องรหัสผ่าน ไม่อ่านหน้าต่างของ Fairy เอง ไม่บันทึกและไม่ส่งอะไรออกจากเครื่อง "
+        "ปิดได้ทุกเมื่อด้วยคำว่า “ปิดการชี้หน้าจอ”",
+        "Fairy will read button names and text in the top window of another program on this PC to draw a glowing ring. "
+        "It never reads password boxes or Fairy's own windows, saves nothing and sends nothing off this PC. "
+        "Turn it off any time by saying “stop pointing on screen”.",
+    ),
+    "ar_allow": ("อนุญาต", "Allow"),
+    "ar_refused": ("ไม่ได้ชี้ เพราะยังไม่อนุญาตค่ะ", "Not pointed: you did not allow it."),
+    "ar_off": ("ปิดการชี้หน้าจอแล้วค่ะ", "Pointing on screen is off."),
+    "ar_cleared": ("เลิกชี้แล้วค่ะ", "Highlights cleared."),
+    "ar_no_window": (
+        "ไม่เห็นหน้าต่างโปรแกรมอื่นให้ชี้ค่ะ เปิดหน้าต่างที่ต้องการให้อยู่บนสุดก่อน",
+        "No other program's window to point in. Bring the one you mean to the top first.",
+    ),
+    "ar_secret": (
+        "หน้าต่างบนสุดดูเป็นเรื่องส่วนตัว (รหัสผ่านหรือบัญชี) จึงไม่อ่านค่ะ",
+        "The top window looks private (passwords or accounts), so I did not read it.",
+    ),
+    "ar_none": (
+        "ไม่เจอ “{what}” ในหน้าต่าง {title} ค่ะ จึงไม่ชี้มั่ว ลองบอกชื่อที่เห็นบนจอตรง ๆ",
+        "I could not find “{what}” in {title}, so I am not guessing. Try the name exactly as shown.",
+    ),
+    "ar_found": ("ชี้ “{what}” ให้แล้วค่ะ (หายเองใน {n} วินาที)", "Pointing at “{what}” (gone in {n} s)."),
+    "ar_found_many": (
+        "เจอ {count} จุดที่ตรงกับ “{what}” ชี้ให้ตามเลขค่ะ",
+        "Found {count} matches for “{what}”, numbered on screen.",
+    ),
+    "ar_view_title": ("Fairy AR · มองผ่านกล้อง", "Fairy AR · through the camera"),
+    "ar_view_hint": ("พิมพ์สิ่งที่ให้ชี้ เช่น แก้ว, คน, cup", "Type what to point at, e.g. cup, person"),
+    "ar_view_opened": (
+        "เปิดมุมมอง AR แล้วค่ะ ถ้ากล้องปิดอยู่จะถามขออนุญาตก่อน",
+        "AR view is open. If the camera is off it asks your permission first.",
+    ),
+    "ar_view_point": ("ชี้", "Point"),
+    "ar_view_ask": ("ถามว่าเห็นอะไร", "What do you see?"),
+    "ar_view_open": ("เปิดกล้อง", "Open camera"),
+    "ar_view_closed": (
+        "กล้องยังปิดอยู่ กด “เปิดกล้อง” แล้วอนุญาตก่อน (ภาพอยู่ในเครื่อง ไม่ถูกบันทึก)",
+        "The camera is off. Press “Open camera” and allow it (the picture stays here and is not saved).",
+    ),
+    "ar_view_model": (
+        "ยังไม่มีโมเดลตรวจจับวัตถุ ดาวน์โหลดได้ที่หน้ากล้อง แล้วกลับมาที่นี่",
+        "The object-detection model is missing. Download it on the camera page, then come back.",
+    ),
+    "ar_view_ready": (
+        "ป้ายสีฟ้าคือสิ่งที่กล้องเห็นอย่างมั่นใจ พิมพ์ชื่อแล้วกด “ชี้” (ภาพไม่ถูกบันทึกหรือส่งออก)",
+        "Blue tags are what the camera is sure it sees. Type a name and press Point (nothing is saved or sent).",
+    ),
+    "ar_view_found": ("เห็น {what} อยู่ในภาพ (มั่นใจ {score}%)", "I can see {what} (sure {score}%)"),
+    "ar_view_missing": (
+        "ตอนนี้ไม่เห็น “{what}” ในภาพ จึงไม่ชี้ ลองขยับกล้องหรือเปลี่ยนคำ",
+        "I cannot see “{what}” right now, so I am not pointing. Move the camera or try another word.",
+    ),
+    "ar_view_thinking": ("กำลังดูภาพ…", "Looking…"),
+    "ar_view_guess": ("เดาว่า: {text}", "My guess: {text}"),
+    "ar_view_nodesc": ("อธิบายภาพไม่ได้ตอนนี้ค่ะ", "I cannot describe the picture right now."),
     "quick_none": (
         "ยังไม่มีข้อความที่เลือกหรือคัดลอกไว้ค่ะ เลือกข้อความหรือกดคัดลอกก่อน แล้วสั่งอีกครั้ง",
         "No selected or copied text yet. Select or copy some text, then ask again.",
@@ -1119,6 +1246,12 @@ STRINGS = {
     "empty_activity": ("ยังไม่มีกิจกรรมในการเปิดแอปครั้งนี้", "No activity in this session"),
     "session": ("การเปิดแอปครั้งนี้", "Current session"),
     "island_size": ("ขนาด Island", "Island size"),
+    "island_gap": ("ระยะห่างจากขอบบนจอ (0 = ติดขอบ)", "Gap from the top edge (0 = flush)"),
+    "island_holo": ("เอฟเฟกต์โฮโลแกรมพิกเซล", "Pixel hologram effect"),
+    "island_holo_off": ("ปิด", "Off"),
+    "island_holo_light": ("เบา", "Light"),
+    "island_holo_medium": ("กลาง", "Medium"),
+    "island_holo_full": ("เต็ม", "Full"),
     "hide_full": ("ซ่อน Island เมื่อใช้แอปเต็มจอ", "Hide Island for fullscreen applications"),
     "home": ("หน้าแรก", "Dashboard"),
     "home_settings": ("อุปกรณ์ในบ้าน", "Smart home"),
@@ -1233,6 +1366,114 @@ STRINGS = {
     "mind_focus": (
         "สมาธิ",
         "Focus",
+    ),
+    "mind_social": (
+        "อยากคุยด้วย",
+        "Wish for company",
+    ),
+    "mind_curious": (
+        "อยากรู้อยากเห็น",
+        "Curiosity",
+    ),
+    "mind_helpful": (
+        "อยากช่วยแก้งาน",
+        "Wish to put things right",
+    ),
+    "mind_traits": (
+        "นิสัยเปลี่ยนช้ามากตามวิธีที่คุณคุยกับ Fairy เช่น ชมบ่อยขึ้นจะอบอุ่นขึ้น",
+        "Her nature changes very slowly with how you talk: kind words warm it, jokes make it more playful.",
+    ),
+    "trait_warmth": (
+        "อบอุ่น",
+        "Warmth",
+    ),
+    "trait_playfulness": (
+        "ขี้เล่น",
+        "Playfulness",
+    ),
+    "trait_curiosity": (
+        "ช่างสงสัย",
+        "Inquisitiveness",
+    ),
+    "trait_directness": (
+        "ตรงไปตรงมา",
+        "Directness",
+    ),
+    "initiative_on": (
+        "ให้ Fairy ทักเองสั้น ๆ เมื่อเหมาะสม (ไม่ทักตอนคุณยุ่ง และห่างกันอย่างน้อย 4 ชั่วโมง)",
+        "Let Fairy start a short message when it suits (never while you are busy, at least 4 hours apart)",
+    ),
+    "tidy_none": (
+        "ไม่พบความจำที่ซ้ำกันค่ะ",
+        "No duplicate memories found.",
+    ),
+    "tidy_title": (
+        "จัดระเบียบความจำ",
+        "Tidy memories",
+    ),
+    "tidy_body": (
+        "พบความจำที่ซ้ำหรือคล้ายกัน {count} ข้อ จะลบข้อที่สำคัญหรือถูกใช้น้อยกว่าและเก็บข้อที่ดีกว่าไว้ ข้อที่จะลบ:\n{shown}",
+        "Found {count} memories that repeat another. The weaker one of each pair would be deleted. To be deleted:\n{shown}",
+    ),
+    "tidy_yes": (
+        "ลบที่ซ้ำ",
+        "Delete duplicates",
+    ),
+    "tidy_declined": (
+        "ไม่ได้ลบอะไรค่ะ",
+        "Nothing was deleted.",
+    ),
+    "tidy_done": (
+        "ลบความจำที่ซ้ำแล้ว {count} ข้อค่ะ",
+        "Deleted {count} duplicate memories.",
+    ),
+    "mind_feelings": (
+        "ความรู้สึกตอนนี้",
+        "Feelings right now",
+    ),
+    "mind_wishes": (
+        "สิ่งที่ Fairy อยากทำ",
+        "What Fairy wants",
+    ),
+    "mind_wishes_note": (
+        "ความอยากเหล่านี้ขึ้นลงตามเวลาและสิ่งที่เกิดขึ้น ถ้าเปิดให้ทักเอง Fairy จะใช้มันตัดสินว่าควรพูดอะไรสั้น ๆ",
+        "These wishes rise and fall with time and events. If you allow it, Fairy uses them to decide on a short message.",
+    ),
+    "mind_nature": (
+        "นิสัย",
+        "Nature",
+    ),
+    "mind_noticed": (
+        "เหตุผลล่าสุด",
+        "Recent reasons",
+    ),
+    "habits_title": (
+        "นิสัยการเปิดแอปที่ Fairy สังเกต",
+        "App habits Fairy has noticed",
+    ),
+    "mind_off_note": (
+        "Fairy จะไม่ปรับน้ำเสียง ไม่เปลี่ยนความเร็วเสียง และไม่ทักเอง",
+        "Fairy will not change her tone or voice pace and will not speak up on her own.",
+    ),
+    "mood_note_calm": (
+        "สบาย ๆ พร้อมช่วยงาน",
+        "Easy and ready to help.",
+    ),
+    "mood_note_happy": (
+        "อารมณ์ดี คุยเล่นได้มากขึ้นนิดหน่อย",
+        "In a good mood, a little more playful.",
+    ),
+    "mood_note_sleepy": (
+        "พลังงานต่ำ ตอบสั้นลงและพูดช้าลงเล็กน้อย แต่ข้อมูลยังครบ",
+        "Low energy: shorter and slower, but still complete.",
+    ),
+    "mood_note_focused": (
+        "กำลังโฟกัสงาน ตอบตรงประเด็นและไม่เล่นมุก",
+        "Busy with a job: direct and no jokes.",
+    ),
+    "habit_forget_tip": (
+        "ให้ Fairy ลืมนิสัยการเปิด {name}",
+        "Make Fairy forget the habit of opening {name}",
     ),
     "mind_no_reason": (
         "ยังไม่มีเหตุการณ์ที่เปลี่ยนอารมณ์",

@@ -63,7 +63,12 @@ class IslandCamera(QWidget):
         screen = self.island.screen() or QApplication.primaryScreen()
         area = screen.availableGeometry()
         width, height = 208, 44
-        return QRectF(area.center().x() - width // 2, area.top() + 8, width, height).toRect()
+        return QRectF(
+            area.center().x() - width // 2,
+            area.top() + getattr(self.island, "gap", 8),
+            width,
+            height,
+        ).toRect()
 
     def follow(self) -> None:
         if not self.isVisible():

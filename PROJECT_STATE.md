@@ -1,5 +1,54 @@
 # Project state
 
+## Hologram phase 1: window cards (2026-12-06, Claude Code)
+
+Built (see CHANGELOG). Verified live on this PC only: window picture and UIA tree reading; nothing was pressed and no real hand or webcam was used.
+Not verified: pinch-tap pressing a real button, two-hand scaling with a real webcam, apps that block PrintWindow (some games and browsers may give a black picture, which
+the picture check rejects as "gone"), 150 % and two monitors.
+Next exact acceptance: open Notepad and Settings, "ดึง Settings ขึ้นโฮโลแกรม", pinch-tap a harmless named button (e.g. a tab), confirm it changes in the real window; try a
+button called Delete and check it is refused.
+
+## Hologram mode (2026-12-06, Claude Code)
+
+Built and drawn with fake data only (see CHANGELOG). Not tried with a real webcam, real hand, a second monitor or 150 % scaling.
+Next exact acceptance: camera page -> download the hand and object models -> "โฮโลแกรม"; pinch the "เวลา" card with a real hand and move it; check lag, that
+a pinch does not move the real mouse, Esc closes it and the camera goes off if the window opened it.
+
+## Hand magnet (2026-12-06, Claude Code)
+
+Built on the existing hand control; tested with fakes only (see CHANGELOG). Not tried with a real hand and webcam.
+Next exact acceptance: open the camera, switch hand control on, say "เปิดแม่เหล็กมือ", and with a real hand aim at small buttons in Explorer and
+Settings at 100 % and 150 %: check the cursor lands on the control, does not stick to the wrong neighbour, and lets go when the hand moves away.
+
+## AR (2026-12-06, Claude Code)
+
+Screen pointing and the camera AR window are in (controlled tests with fakes, plus pictures from `tools/ar_snapshots.py`); see CHANGELOG.
+Not verified on real hardware: a real window with a real UIA tree, OCR fallback on a real screen, two monitors with different scaling, the real
+webcam with the object model downloaded.
+Next exact acceptance: open Notepad or Settings, say "ชี้ปุ่ม …" and check the ring lands on the control on each monitor at 100 % and 150 %; open the
+camera page, download the object model, press "มุมมอง AR" and say "ชี้แก้ว" with a real cup.
+
+## Synthetic mind v2 (2026-12-06, Claude Code)
+
+Traits, wishes, tone note, voice pace, optional own messages (off by default), memory strength and duplicate tidy are in; see CHANGELOG.
+Next exact acceptance: use it for a few days on the real PC with "ให้ Fairy ทักเอง" on, check the notices are not annoying, the sleepy
+tone at night still gives complete answers, and the voice pace sounds natural on the user's speakers.
+
+## Code agent planning (2026-12-06, Claude Code)
+
+Plan tracking, plan-before-first-edit, verify-before-done (max 2 bounces) and replan-after-two-failures are in `fairy/coder.py`, covered by
+scripted unit tests. Live check on NVIDIA minimax-m3.1-flash was inconclusive (rate limits). Next exact acceptance: run
+`python -m fairy.evals --planning --provider NVIDIA --model <model> --cloud` and the standard suite on a model with no rate limit, old
+code (git stash) vs new, and record both here.
+
+## Code page UX pass (2026-12-06, Claude Code)
+
+Method: draw the page (`tools/code_snapshots.py`), read the pictures, fix, draw again — three rounds. Fixed as listed in CHANGELOG. Tests:
+`tests.test_code_page` (46 + 3 new `CardLook`), `test_coder`, `test_code_examples`, `test_code_tools` all pass (104 together, ~4.7 min).
+**Seen and left:** at 1366×768 with 150 % scaling the header takes three rows and the file pane 210 px, so the transcript is about 200 px
+tall; no side-by-side diff, no line numbers, no "allow all edits for this task" button. **Not checked:** the real agent (no model run in this
+pass, so how well it codes is untested here), a real project with long output, mixed-DPI, Narrator.
+
 ## Island UX pass (2026-12-06, Claude Code)
 
 Looked at real renders (`tools/ui_snapshots.py --themes dark,light`, 100% and 150%, offscreen, made-up data) before changing anything.

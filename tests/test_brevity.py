@@ -70,6 +70,12 @@ class InFull(unittest.TestCase):
 
     def test_the_short_setting_still_allows_long_explanations(self):
         self.assertIn("ละเอียดครบถ้วน", Persona(detail="short").instructions())
+        for detail in (
+            "short",
+            "adaptive",
+            "detailed",
+        ):  # Fairy answers that way without announcing it
+            self.assertIn("ห้ามบอกว่าจะตอบสั้น", Persona(detail=detail).instructions())
 
 
 class Cutting(unittest.TestCase):

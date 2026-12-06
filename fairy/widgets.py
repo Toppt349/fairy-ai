@@ -59,6 +59,7 @@ from PySide6.QtWidgets import (
 from .eye_motion import AnimatedEye
 from .icons import icon, pixmap
 from .liquid import Flow, paint_glass, paint_ripple
+from .liquid_drag import LiquidMover
 from .research import public_url
 from .rich_text import show_markdown
 from .spring import Spring
@@ -626,11 +627,47 @@ def center_labels(form):
 
 
 class TitleBar(QWidget):
+    def liquid(self):
+        """The window's water-like mover, when the setting is on and the window is in its normal state."""
+        window = self.window()
+        main = getattr(window, "main", window)
+        store = getattr(main, "store", None)
+        if (
+            store is None
+            or window.isMaximized()
+            or window.isFullScreen()
+            or not getattr(main, "motion_enabled", False)
+        ):
+            return None
+        try:
+            if store.preference("liquid_window", "1") != "1":
+                return None
+        except Exception:  # noqa: BLE001 (a closing store must never stop a window being moved)
+            return None
+        if not hasattr(window, "liquid_mover"):
+            window.liquid_mover = LiquidMover(window)
+        return window.liquid_mover
+
     def mousePressEvent(self, event) -> None:
-        if event.button() == Qt.MouseButton.LeftButton:
-            handle = self.window().windowHandle()
-            if handle is not None:
-                handle.startSystemMove()
+        if event.button() != Qt.MouseButton.LeftButton:
+            return
+        mover = self.liquid()
+        if mover is not None:
+            mover.begin(event.globalPosition().toPoint())
+            return
+        handle = self.window().windowHandle()
+        if handle is not None:
+            handle.startSystemMove()
+
+    def mouseMoveEvent(self, event) -> None:
+        mover = getattr(self.window(), "liquid_mover", None)
+        if mover is not None and mover.active and event.buttons() & Qt.MouseButton.LeftButton:
+            mover.drag(event.globalPosition().toPoint())
+
+    def mouseReleaseEvent(self, event) -> None:
+        mover = getattr(self.window(), "liquid_mover", None)
+        if mover is not None:
+            mover.end()
 
     def mouseDoubleClickEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton:

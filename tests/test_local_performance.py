@@ -31,7 +31,7 @@ class SettingsTests(unittest.TestCase):
         settings = load_settings(self.library)
         self.assertEqual(settings, EngineSettings())
         text = args_for(settings)
-        self.assertIn("-c 12288", text)
+        self.assertIn("-c 8192", text)
         self.assertIn("--sleep-idle-seconds 600", text)
         self.assertNotIn("--fit-target", text)
         self.assertNotIn("-ngl", text)
@@ -44,9 +44,22 @@ class SettingsTests(unittest.TestCase):
         self.assertIn("--sleep-idle-seconds 1800", args_for(fast))
         self.assertFalse(fast.low_priority)
         saving = EngineSettings(mode="saving")
-        self.assertIn("-c 8192", args_for(saving))
+        self.assertIn("-c 6144", args_for(saving))
         self.assertIn("--fit-target 1536", args_for(saving))
         self.assertIn("--sleep-idle-seconds 120", args_for(saving))
+
+    def test_small_card_defaults_compress_the_cache(self):
+        text = args_for(EngineSettings())
+        for part in ("-fa on", "--cache-type-k q8_0", "--cache-type-v q8_0", "--cache-reuse 256"):
+            self.assertIn(part, text)
+        full = args_for(EngineSettings(kv_cache="f16"))
+        self.assertIn("-fa on", full)
+        self.assertNotIn("--cache-type", full)
+        plain = args_for(
+            EngineSettings(flash_attn=False)
+        )  # No flash attention, so no compressed cache
+        self.assertNotIn("-fa", plain)
+        self.assertNotIn("--cache-type", plain)
 
     def test_manual_values_win_over_the_mode(self):
         text = args_for(EngineSettings(mode="saving", context=16384, gpu_layers=20, threads=6))

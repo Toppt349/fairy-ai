@@ -38,6 +38,10 @@ vision-landmarks = ["absl-py", "matplotlib", "flatbuffers", "certifi"]
 control = ["uiautomation>=2.0,<3", "pycaw>=20260927", "pywin32>=312"]
 dev = ["ruff>=0.15,<0.16"]
 
+# `plugins/` holds the Minecraft bot (JavaScript), not Python: without this, pip refuses to install ("multiple top-level packages")
+[tool.setuptools.packages.find]
+include = ["fairy*"]
+
 [tool.setuptools.package-data]
 fairy = ["assets/*.json", "assets/*.html", "assets/*.png", "assets/*.webmanifest", "assets/fonts/*.ttf", "assets/fonts/OFL.txt"]
 

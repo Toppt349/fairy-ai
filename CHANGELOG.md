@@ -1,5 +1,235 @@
 # Changelog
 
+## 2026-12-07 — Starts on a fresh PC (`pyproject.toml`)
+- Cause: `pip install -e .` failed on any machine without a ready `.venv` ("Multiple top-level packages discovered: fairy, plugins": the Minecraft bot's `plugins/` folder is JavaScript, but setuptools tried to package it), so `Start Fairy.cmd` stopped at "ติดตั้งส่วนประกอบไม่สำเร็จ". Now `[tool.setuptools.packages.find] include = ["fairy*"]`.
+- Checked: a clean Python 3.12 venv with only the core packages installs, imports every `fairy` module (only the optional `pptx` is missing), builds the full window and passes the island/music tests; `start_fairy.ps1 -Check` on a fresh copy of the folder (no `.venv`) ends with "Fairy AI environment OK". Not checked: a machine with no Python at all (the WinGet branch), Python 3.13/3.14, offline installs, other Windows versions.
+
+## 2026-12-06 — Volume and seeking in the music box (`music_card.py`, `island_music.py`, `media_session.py`)
+
+- Volume: a row of − / speaker / + under the lyrics; − and + send three Windows volume keys (about 6 %), the speaker is mute. It changes the system volume, not one app's (per-app volume needs the optional `pycaw`).
+- Seeking: click or drag anywhere on the progress line to jump there (the time follows the pointer while dragging); click the elapsed time to type an exact place ("1:30", "90", "1m30", "1:02:03"). It asks the player through Windows' media session (`try_change_playback_position_async`); the box shows the new place at once and the real position is read back within 0.5 s. Checked on this PC that a Chrome media session accepts a seek; a seek to the same place returned success. Not heard with a real Spotify or YouTube jump.
+- Card height 150 → 172 for the new row.
+
+## 2026-12-06 — Window drag: quicker to follow
+- Felt sluggish: spring stiffness 170 → 420 (damping 38, still a hint of overshoot) and the aim point follows at 60/s, so the picture trails the pointer by roughly 40 ms instead of ~150 ms; smooth pixmap scaling is only used while it is stretched.
+
+## 2026-12-06 — Window drag: sub-pixel motion, no flash
+- The ghost's picture is drawn shifted by the fractional pixel, so slow movement is no longer 1 px steps; it is painted before the real window is hidden and the real window is shown before the ghost is hidden, so the swap cannot flash.
+
+## 2026-12-06 — Window drag: no jolt on a sudden turn
+- The jolt came from the spring chasing the raw pointer (stepwise mouse reports) and a hard 240 px clamp. The spring now chases a smoothed aim point (26/s), the clamp is gone, and the stretch is drawn from a smoothed motion (12/s), so reversing direction is a curve and the shape fades through zero instead of flipping.
+
+## 2026-12-06 — Smoother window drag, slider folds away
+- Window drag: the spring now runs on the real elapsed time in ≤8 ms steps at ~120 Hz, the picture is taken when the button goes down (no stall at the first move), the stretch is eased, and damping was raised (DAMP 23, stretch ≤ 8 %).
+- The volume slider sits at the bottom left, 40 px; it is only the speaker icon until the pointer comes near, and folds back about 2 s after last use.
+
+## 2026-12-06 — Music volume slider per player
+- The music box volume is now a slider (press or drag; speaker icon mutes/restores) that sets the volume of the playing app only (Spotify, the browser playing YouTube) through its Windows audio session (`sysfast.set_app_volume/get_app_volume`, pycaw), not the whole PC. The slider reads the player's real level every ~1.5 s.
+
+## 2026-12-06 — Liquid window drag, take 2: a stretching ghost
+- A rigid window that only trailed did not look liquid. While the title bar is dragged the window is now swapped for a click-through picture of itself that trails on the spring and stretches (up to 10 %) along its motion, thinning across it, and wobbles back when let go; the real window waits unseen under the pointer and reappears when it settles. The content is frozen during the drag. The music-box volume slider was also shortened (104 px).
+
+## 2026-12-06 — Liquid window drag (first version) (`fairy/liquid_drag.py`, `widgets.py`, `settings.py`)
+
+- Dragging the Fairy window (and dialogs) by its title bar now follows the pointer on a soft under-damped spring (retuned 520/34 → 170/15 after it was too subtle to see, with a 240 px lag cap): it clearly trails a hard drag, swings past and wobbles back. Setting "liquid_window" (default on) turns it off.
+- It is not used on a maximized/full-screen window or with animation off (those keep the system move). Cost: Windows' edge snapping (half/quarter screen) does not happen while it is on; the title bar is kept below the top of the screen.
+- The Dynamic Island already had its own stretch-and-wobble pull and the music box got a stretching one; the small camera box is not draggable, so it was left alone.
+
+## 2026-12-06 — Better lyric timing; liquid drag of the music box (`music_card.py`, `island_music.py`, `media_session.py`)
+
+- Timing: words of a line were spread at 0.3 s a character, far slower than singing, so the last words arrived after the next line began. Now about 0.085 s a character (+0.5 s), never beyond 85 % of the gap to the next line. The Windows position is read every 0.5 s (was 1 s). Scroll the wheel over the box to move the lyrics 0.05 s a notch earlier (up) or later (down); it says the value for a moment and remembers it (same value as the Settings slider).
+- Liquid drag: while the box is dragged it trails the pointer on a soft spring, stretches along its speed (up to 16 %, text too) and thins across, then settles with a small wobble when let go. The window got an 18 px clear margin to stretch into. With animation off it moves directly.
+- Honest limit: lyric lines are only as exact as the lyrics file and the position Windows reports; word times inside a line are estimates.
+
+## 2026-12-06 — Smoother, gentler lyric motion and lower cost (`music_card.py`)
+
+- Words now ease in (cubic ease-out, no overshoot, only a 4 % swell; rise 4 px, scale 0.88 → 1, fade in over 0.18 s) with a softer, single-stroke glow that settles in 0.9 s; the old line lifts 7 px and fades in 0.2 s.
+- Cost: the lyric layout (fit, word paths) is cached per line instead of rebuilt each frame, one glow stroke instead of three, and a 16 ms timer repaints only the lyric area while a word is moving; otherwise the card repaints about 4 times a second (progress line). Not measured on the real machine.
+
+## 2026-12-06 — Lyrics pop in word by word (`music_card.py`, `island_music.py`)
+
+- The sentence no longer appears whole: its words spring in one after another (each pops past full size and settles, with a flash of glow), the unsung ones waiting as a faint outline. Thai is cut into words with the existing ICU word breaker.
+- Timing is still per line (the lyrics have no word times): the words are spread over the line, weighted by letters, at most ~0.3 s a character (+1 s) and never past the next line. So the order is right, the exact moment of each word is an estimate.
+
+## 2026-12-06 — Lyrics only in the music box; ♪ chip switches the box (`island.py`)
+
+- The island's own status line shows "♪ title — artist" again; lyrics appear only in the music box.
+- A ♪ chip in the island's tool strip turns the music box on/off (`music_card`). The box follows whatever Windows reports as playing, so Spotify and a YouTube tab both show it; lyrics are looked up by title/artist, so a non-music video may get no lyrics or a wrong match.
+
+## 2026-12-06 — Music box: sentence pop, fold, drag; no music page inside the island (`music_card.py`, `island.py`, `island_music.py`)
+
+- Lyrics no longer sweep: each new sentence springs in whole (0.72 → a little over 1 → 1 in 0.38 s) with a flash of glow that settles in 0.7 s.
+- The box folds to a round ♪ button (the "–" at its top left; click the round button to open it again; remembered as `music_card_mini`).
+- Drag the box anywhere (remembered as `music_card_pos`, kept on a screen); double-click it to send it back beside the island.
+- Removed from the island itself: the ♪ chip, the music page, the page dots and the swipe/wheel paging. The folded island still shows the lyric being sung. `MusicPage` became the invisible `MusicState`.
+- Controlled tests and offscreen snapshots only; not tried with a real mouse, a second monitor or a playing song.
+
+## 2026-12-06 — Music box beside the island with karaoke lyrics (`fairy/music_card.py`, `island_music.py`, `window.py`, `settings.py`)
+
+- When a song starts, a small box springs out (0.42 s, a little overshoot) beside the Dynamic Island: on the right, on the left when the camera box is already there or there is no room, and under the island on a narrow screen. It shows title, artist, previous / play-pause / next, a bigger lyric and the next line dim, and the progress line. It stays 6 s after the music pauses or stops, so a pause does not make it flicker. Setting "music_card" (default on) turns it off.
+- Karaoke: the current line is dim and fills with a glowing accent colour from left to right as it is sung, drawn about 30 times a second from the song position. The fill speed is about 0.3 s a character (plus 1 s), never longer than the time to the next line, because the lyrics have no word timings; it is line-accurate, not word-accurate.
+- Sync: a new setting "music_lyrics_offset" (−1.5 s … +1.5 s, steps of 0.05 s) moves the lyrics earlier or later, for the player's own delay. Settings are read every 2 s, not on every tick.
+- Controlled tests and offscreen snapshots only; not watched with a real playing Spotify, and "exactly in sync" cannot be promised: it depends on the position Windows reports.
+
+## 2026-12-06 — Swipe between pages, lyrics on the folded island, true song position (`island.py`, `island_music.py`, `media_session.py`)
+
+- The "แชท | เพลง" text switch is gone: swipe sideways (drag ≥48 px, mostly horizontal, on the body or the music card; or a sideways touchpad swipe) to turn the page — left for music, right back. Two small page dots remain under the body and can be clicked; the wheel still works.
+- The folded island shows the lyric being sung (instead of "title — artist") while music plays; the lyric is found in the background even when the music page was never opened.
+- Sync: Windows' timeline position is as of `last_updated_time` (Spotify updates it rarely), so the time since is now added; before, lyrics ran behind by the whole gap. Polling is every second now. Checked against a real (paused) Spotify reading only: position and length are read; a playing song's sync is not yet watched live.
+
+## 2026-12-06 — Easier way to the music page; prettier lyrics (`island.py`, `island_music.py`)
+
+- A big "แชท | เพลง" switch (two 64×20 halves, 6 px of extra grab room) sits under the body of the open island, and the mouse wheel over the island also turns the page. The small ♪ chip is still there.
+- Lyrics fade in (0.28 s) one line at a time with the next line small and dim under it; "no lyrics found" is said when the service has none. Page is 12 px taller (104).
+- Controlled tests and an offscreen snapshot only; not tried with a real mouse, Spotify or LRCLIB.
+
+## 2026-12-06 — Island closes by itself; stop bubble can be pressed; lyrics on by default (`island.py`, `island_music.py`)
+
+- Collapse: the island used to stay open when a leave event was missed or an empty prompt kept the focus. Now a timer keeps checking while it is open (re-armed every 0.38 s), and an empty focused prompt keeps it open only 6 s after the pointer was last on it; a half-written message, a question or an attention notice still keep it open.
+- Stop bubble: while Fairy works (not "thinking" only) hovering opened the island, which hid the bubble under the pointer. The pointer on or next to the bubble (`over_bud`) no longer opens it, and aiming at it cancels a pending hover-open.
+- Lyrics: the "music_lyrics" setting now defaults to on, as the user asked (it still sends title, artist and length to LRCLIB; off in Settings).
+- Music page: soft card, filled round play button, a little larger lyric line.
+- Controlled tests only (`tests/test_island_music.py`); not tried with a real mouse on the real desktop.
+
+## 2026-12-06 — Music page in the Dynamic Island (`fairy/island_music.py`, `island.py`, `media_session.py`)
+
+- A ♪ chip in the Island's tool strip (shown while "music on the island" is on) turns to a second page: title, artist · app, previous / play-pause / next (the Windows media keys), a thin progress line with both times, and one small lyric line. It closes back to the first page with the island.
+- `Track` now carries the position and length from Windows' media session (not part of equality, so no extra island updates).
+- Synced lyrics come only from LRCLIB and only when the new Settings toggle "music_lyrics" is on (default off): it sends the title, artist and length online. Off, the page says so instead of asking.
+- Controlled tests only (`tests/test_island_music.py`): lyric timing, page switch, keys, lyrics not requested unless allowed; offscreen snapshot checked. Not tried with real Spotify/YouTube playback or the LRCLIB service.
+
+## 2026-12-06 — Island distance from the top edge (`island.py`, `settings.py`)
+
+- Settings → Fairy Island → "ระยะห่างจากขอบบนจอ": a 0–48 px slider (default 8, what it always was; saved as `island_gap`). At 0 the island is flush with the top
+  of the usable screen area with square top corners, so it grows out of the edge; pressing or stretching it changes its height only, and dragging it down makes
+  it a floating capsule again. The camera chip's fallback position follows the same gap.
+- Measured from the top of the *usable* area, so a taskbar docked at the top keeps the island below it. Not tried on the real desktop with a top taskbar, two
+  monitors or 150 % scaling; offscreen render at 100 % only.
+
+## 2026-12-06 — Rounded main window (`window.py`, `material.py`)
+
+- The big window (frameless and translucent, but painted as a plain rectangle) now has 26 px rounded corners, a thin glass edge (lit cyan top left → violet
+  bottom right) and a faint inner highlight along the top. Square again when maximised or full screen.
+- Found on this PC (Windows build 26300) that the Windows acrylic backdrop used by Premium quality fills the whole rectangle and shows square grey corners behind
+  any rounded shape (also with the DWM corner preference, which rounds only ~8 px). So acrylic is now applied only while maximised or full screen; otherwise the
+  window's own painted glass is used. Checked on the real desktop with a real `MainWindow` in Premium: corners clean and round. Premium therefore loses the
+  blurred-desktop look in a normal window; maximise to get it.
+- Not checked: 150 % scaling, two monitors, dragging between monitors of different scale, the corner grip and edge resizing by hand.
+
+## 2026-12-06 — Pixel-hologram shimmer on the Dynamic Island (`fairy/island_pixels.py`, `island.py`)
+
+- While Fairy works, the island's header shows lit pixels that are brightest at the capsule's ends and calm in the middle (where the words are), twinkle
+  slowly, and are swept by one soft light every ~4 s; a short glitch every 7 s. Under the pointer a softer version (40 %) shows; an open island (reading a reply)
+  steps back to 35 %. Idle: nothing. It rises and fades over about a third of a second. Only the header strip is drawn (a few hundred small squares a frame, 33 ms
+  timer, running only while the island is visible).
+- Settings → Fairy Island → "เอฟเฟกต์โฮโลแกรมพิกเซล": off / light / medium (default) / full; also off in Eco quality and with motion off.
+- The eye artwork, text and spring interaction are untouched (the shimmer is under the child widgets).
+- Fixed in the hologram view: hand points of two numbers crashed every frame (`errors.log`), and the camera that was only "opening" was refused.
+- Screen control: after the model times out on a picture, the rest of the job uses the UI tree only (it used to resend the picture three times and give up).
+- Checked offscreen at 100 % (idle / working / hover); not at 150 %, two monitors, or on the real desktop.
+
+## 2026-12-06 — Hologram smoother (`fairy/camera/holo.py`)
+
+- Profiled at 1920×1080: 46 ms/frame, 33 ms of it the scan lines redrawn every frame. Scan lines and vignette are now one cached picture (rebuilt only on resize);
+  a 33 ms timer eases cards, hand lines and the pinch point toward the newest camera result instead of jumping at camera rate. Now 9.2 ms/frame (offscreen render,
+  controlled). With motion off nothing glides. Not tried with a real webcam/hand.
+
+## 2026-12-06 — Hologram phase 1: real program windows as floating cards (`fairy/camera/holo_windows.py`, `holo.py`)
+
+- "ดึง Chrome ขึ้นโฮโลแกรม" / "float Chrome in hologram" / key W (next window on top): a picture of that window floats as a card (refreshed every 1.5 s in a
+  thread per card; pictures stay in memory). Move it by pinch or mouse; two pinching hands carry it by their middle and scale it by their spread (0.4x–2.5x), wheel or +/-
+  also scale; a cross on the card (tap) or Delete/X closes it; a closed or minimised window leaves a "gone" card that disappears after 4 s. At most 4 cards.
+- A short pinch or click that did not travel (under 0.4 s, 14 px) on the picture presses the named button under it in the real program through UI Automation
+  `Invoke`/`Select`/`Toggle`: no real mouse. Controls whose name looks risky or secret (delete, pay, password …) are never pressed ("do it yourself" note).
+  Fairy's own windows, secret-looking titles and password boxes are never taken. Asks once (`holo_windows_on`).
+- Tests: `tests/test_holo_windows.py` (taps vs carries, point mapping, finding windows, pressing with fake controls, consent, scale clamp, gone cards, 4-card limit,
+  a late picture after closing). Live smoke on this PC: picture of a real window taken (1920x1080), a minimised one reported as no picture, a real Explorer tree read (7 controls, 5 named); nothing was pressed.
+
+## 2026-12-06 — Hologram mode (`fairy/camera/holo.py`)
+
+- "เปิดโหมดโฮโลแกรม" / "hologram mode" / a "โฮโลแกรม" button on the camera page: the camera picture full screen with a cyan projection tint, scan lines and
+  vignette, Fairy's eye in slowly turning rings, glowing hands, Thai tags with brackets on what the object layer sees steadily, and four floating cards (time, this PC,
+  Fairy's mood, what the camera sees). A pinch of the real hand (thumb and index) takes the card under it, carries it and drops it on release; the mouse moves
+  cards too. The hand only moves cards inside this window: it never touches the real mouse or other programs. Esc closes. Motion off = no scan sweep or turning rings.
+- The camera is opened through its own question and log; hands and objects layers are switched on only when their models are there, and the window switches off
+  only what it switched on (and closes the camera only if it opened it). Nothing is saved or sent.
+- Tests: `tests/test_holo.py` (grab/carry/drop, bounds and front order, pinch point, words, camera that does not open, live fake camera with a fake pinch).
+  `tools/ar_snapshots.py` now also draws the hologram; looked at it at 100 %.
+
+## 2026-12-06 — Hand magnet (`fairy/camera/magnet.py`, hooked into `handservice.py`)
+
+- Hand control (cursor, pinch click, drag, scroll, stop key, HUD) already existed. New: while it runs, the cursor can settle on the nearest button, icon or
+  list row of the top window (UI Automation names and places, refreshed every 2 s off the UI thread; no password boxes, no Fairy windows, nothing saved
+  or sent). The smallest control under the hand wins, a held control is not dropped by tremor (hysteresis), wide rows are only aligned in height, scroll and
+  zoom are not moved. It only moves the cursor and never clicks. Off by default; "เปิดแม่เหล็กมือ" / "ปิดแม่เหล็กมือ" (preference `hand_magnet`).
+- Tests: `tests/test_magnet.py` (pure snapping, unit conversion, the app switch and the action hook). Dragging files was left out on purpose.
+
+## 2026-12-06 — AR: pointing on the screen and an AR window over the camera (`fairy/ar_screen.py`, `fairy/camera/ar_view.py`)
+
+- "ชี้ปุ่มบันทึก" / "point to Save" / "หา X บนจอ": Fairy finds the control by name in the top window of another program through UI Automation
+  (OCR of the screen when no control has that name), and draws a glowing ring with a label over it. The overlay ignores mouse and keys, goes away
+  after 10 s, on "เลิกชี้" or on the next command, and does not pulse when motion is off. Weak matches are not drawn ("not found" is said instead).
+  Password boxes, Fairy's own windows and windows whose title looks secret are never read. Nothing is saved, sent or given to a model.
+  Off until the user says yes once (`ar_screen_on`); "ปิดการชี้หน้าจอ" turns it off. Physical pixels are converted for scaled monitors.
+- "ชี้แก้วในกล้อง" / "เปิดมุมมอง AR" / a button on the camera page: an AR window over the live camera with Thai labels on what the object layer sees
+  steadily, Fairy's eye on a line to the thing pointed at, a caption, and a "what do you see?" button when the local vision model is on. The camera is
+  opened through its own permission question and audit log; the object layer is switched back off and the camera closed when the window closes (only if it
+  opened them). "ชี้แจง/ชี้แนะ/ชี้นำ" are not commands.
+- Tests: `tests/test_ar_screen.py`, `tests/test_ar_app.py`, `tests/test_ar_view.py` (fakes only). `tools/ar_snapshots.py` draws both views with made-up
+  data; looked at dark/light at 100 % and 150 %.
+
+## 2026-12-06 — The feelings and habits window, redrawn (`fairy/mind_ui.py`, `tools/mind_snapshots.py`)
+
+- `tools/mind_snapshots.py` draws the window with made-up feelings (dark and light, 100 % / 150 %, and with the feelings off).
+- Found by looking: one long flat list of bars with no values, long check box text running off the side with a sideways scroll bar, a
+  white unthemed check box, and the cut-off bottom.
+- Now: a top card with a glowing ball in the mood's colour, the mood in large type and a line on what it means, then cards for feelings,
+  wishes (with the switch for her own messages), nature, recent reasons and app habits; every bar shows its percent; switch texts wrap and
+  clicking the text toggles; with the feelings off the bars are dimmed with a dash and the own-messages switch is disabled; the two
+  throw-away buttons sit together at the end.
+
+## 2026-12-06 — A fuller simulated mind: nature, wishes, tone, memory care
+
+- `fairy/mind.py`: four slow **traits** (warmth, playfulness, curiosity, directness: start at 0.5, move at most 0.0005 per message, stay between
+  0.2 and 0.8) and three **wishes** (company, curiosity, putting a failed job right). Warmth scales how much kind words cheer her, playfulness
+  how often she jokes in ordinary talk. Company grows 0.1 per hour away (never makes her sad); curiosity and the wish to help fade with a
+  6-hour half-life. Old `mind.json` files without these load fine.
+- `fairy/mind_style.py`: a short **tone note** for the model from closeness (stranger / familiar / close), a sleepy or focused mood and a
+  direct nature; only tone and length, facts must stay complete. The voice speaks a little slower when sleepy and quicker when cheerful.
+- **Her own short messages** from a wish (Settings of the Mind page, **off by default**): at most one per 4 hours, never while you type,
+  answer a question, are away, in a full-screen app, or within 10 minutes of your last message. Shown as an Island notice.
+- `fairy/memory_care.py`: memory **strength** (importance, recency, use) dims weak memories in the brain picture; the chat command
+  "จัดระเบียบความจำ" finds repeats and deletes the weaker of each pair **only after a yes**.
+- The Mind page shows the three wishes and four traits and has the switch for her own messages. The plan is in
+  `docs/superpowers/plans/2026-12-06-synthetic-mind.md`.
+- This is a simulation of behaviour, not feeling; nothing here changes an answer's facts, a permission, or whether she helps.
+- Tests: `tests/test_mind.py` (+9), `tests/test_mind_style.py` (12), `tests/test_mind_app.py` (+8). Controlled tests only; not judged by a
+  person over days of real use, and the voice pace hook is one line in `voice_ui.py` (a file the other session also changes).
+
+## 2026-12-06 — The Code agent plans, checks its work, and replans (`fairy/coder.py`)
+
+- The agent keeps its own checklist (`plan`) and shows "Plan: 1/4 done. Next: ..." after every step, so the plan survives the dropped
+  old messages. A first edit with no plan after two steps of looking around is held back once ("send your plan first").
+- "done" is sent back (at most twice) when files were changed but no test/check ran since, or when the last command failed. The closing
+  report still comes from the record, not from the model.
+- Two failing runs in a row tell the model to stop editing, reread the test and the code, and send a revised plan.
+- The prompt now spells out explore → plan → one step at a time → verify → finish.
+- New `python -m fairy.evals --planning`: three multi-step made-up cases (bugs that hide each other, a rename across files, a feature over
+  three files). Unit tests: `PlanningTests` in `tests/test_coder.py` (7 tests, scripted model); older tests now run a check before "done".
+- **Not proven on a real model.** Live runs with NVIDIA `minimaxai/minimax-m3.1-flash` (old code, then new code) were cut short by
+  `rate_limit` errors and timeouts, even when run one after another, so the pass counts (old 0/3, new 1/3) mean nothing and were not saved.
+  A clean comparison needs another model or a quieter time.
+
+## 2026-12-06 — The Code page, after looking at it drawn (`tools/code_snapshots.py`)
+
+- New `tools/code_snapshots.py` draws the Code page with a made-up project and transcript (empty, edit waiting for a yes, command waiting
+  for a yes, running, answer, history) at 100 % / 150 %, dark / light, 1366×768 and 1920×1080.
+- Fixed what the pictures showed: the "running" mark ◔ was an empty box on this PC (step marks are now drawn, not typed);
+  an applied edit now folds its diff and keeps `+n −m` in the title; the Stop button is clear and red; the key hint is small and muted
+  instead of looking like typed text; answer buttons of a question stand out; the empty history message no longer sits under a blank box;
+  the diff box and its green/red follow a light theme; on a short window the message box is smaller so the transcript has room.
+- Keyboard: while a card waits for a yes, Ctrl+Enter allows and Esc declines (Decline stays the default for Enter).
+
 ## 2026-12-06 — Island questions and notices are easier to see and use
 
 - Found by drawing the Island in its states (`tools/ui_snapshots.py` now also draws a question, a long question and a long notice, and

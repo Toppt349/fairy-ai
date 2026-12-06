@@ -17,7 +17,9 @@ from urllib.parse import urlsplit
 
 from PySide6.QtCore import (
     QElapsedTimer,
+    QEvent,
     QPoint,
+    QRectF,
     QSize,
     QStandardPaths,
     Qt,
@@ -33,7 +35,9 @@ from PySide6.QtGui import (
     QKeySequence,
     QLinearGradient,
     QPainter,
+    QPainterPath,
     QPalette,
+    QPen,
     QPixmap,
     QRadialGradient,
     QShortcut,
@@ -68,6 +72,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import (
+    ar_screen,
     asking,
     auto_chart,
     brevity,
@@ -82,7 +87,9 @@ from . import (
     guess,
     home_iot,
     looking,
+    memory_care,
     memory_use,
+    mind_style,
     nav_order,
     previews,
     project_tasks,
@@ -91,6 +98,7 @@ from . import (
     routing,
     schedule,
     screen_ask,
+    screen_ocr,
     screen_translate,
     titles,
     tolerant,
@@ -100,7 +108,7 @@ from . import (
 from . import character as fairy_character
 from . import memory as remembered
 from .agent import RISKY, SECRET
-from .ai_cursor import AICursor
+from .ai_cursor import AICursor, physical_to_logical
 from .appearance import (
     DARK,
     LIGHT,
@@ -114,9 +122,12 @@ from .appearance import (
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
 from .bench_page import BenchPage
+from .camera import magnet as hand_magnet
 from .camera import router as vision_router
+from .camera.ar_view import ArView
 from .camera.camera import to_image
 from .camera.handservice import SENSITIVITY_STEP
+from .camera.holo import HoloView
 from .camera.hud import HandHud
 from .camera.island_camera import IslandCamera
 from .camera.page import VisionPage
@@ -159,6 +170,7 @@ from .mind import Mind
 from .minecraft_page import LOCAL_STATUS as GAME_STATUS
 from .minecraft_page import MinecraftPage, game_order
 from .model_browser import ModelBrowser
+from .music_card import MusicCard
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
 from .phone_bridge import PhoneBridge
 from .phone_ui import PhoneDialog
@@ -201,6 +213,7 @@ from .workspace import Hardware, memory
 
 CONVERSATION_ROWS = 4  # Conversations the sidebar list always has room for
 SHORT_WINDOW = 820  # Window height under which the menu starts with the system group folded
+WINDOW_RADIUS = 26  # Corner radius of the main window; square when maximised or full screen
 SUGGESTIONS = (
     ("draft", "spark"),
     ("explain", "spark"),
@@ -232,6 +245,7 @@ class MainWindow(QWidget):
         self.mind = Mind(store.folder / "mind.json")
         self.habits = Habits(store.folder / "habits.json")
         self.feeling = "calm"
+        self.last_nudge: datetime | None = None
         self.refresh_feeling()
         self.conversation: int | None = None
         self.cloud_consents: set[tuple[int, str]] = set()
@@ -268,6 +282,12 @@ class MainWindow(QWidget):
         self.capturing = False  # A screen picture is being taken for a message about to be sent
         self.voice_window_worker = None
         self.translation = None  # The translation drawn over the screen, while it is up
+        self.ar_overlays: list[
+            ar_screen.Overlay
+        ] = []  # Rings drawn over the screen, while they are up
+        self.ar_worker: ar_screen.ArWorker | None = None
+        self.ar_view: ArView | None = None  # The AR window over the camera, while it is open
+        self.holo: HoloView | None = None  # The full-screen hologram, while it is open
         self.code_workspace = None  # The project folder of the coding mode, with its undo record
         self.code_goal = ""  # The coding task Fairy asked a question about, until it is answered
         self.code_consents: set[tuple[str, str]] = set()
@@ -332,6 +352,7 @@ class MainWindow(QWidget):
         self.island_camera = IslandCamera(
             self.island, self.camera
         )  # The small camera beside the island
+        self.music_card = MusicCard(self.island)  # The box with the song and karaoke lyrics beside it
         self.setAcceptDrops(True)
         self.voice = Voice(self)
         self.companion = Companion(self)
@@ -377,6 +398,9 @@ class MainWindow(QWidget):
         self.quality = self.store.preference("quality", "Balanced")
         self.glass_alpha = int(self.store.preference("glass", "245"))
         self.motion_enabled = self.motion_enabled and self.quality != "Eco"
+        self.island_holo = self.store.preference(
+            "island_holo", "medium"
+        )  # off, light, medium or full
         self.t = Strings(self.store.preference("language", "th"))
         self.persona = self.store.persona()
         self.colors = replace(
@@ -905,7 +929,8 @@ class MainWindow(QWidget):
     def paintEvent(self, event):
         # The ambient backdrop is cached per size and appearance; children repaint over it.
         dpr = self.devicePixelRatioF()
-        key = (self.size(), self.colors, self.quality, self.glass_alpha, dpr)
+        radius = 0 if self.isMaximized() or self.isFullScreen() else WINDOW_RADIUS
+        key = (self.size(), self.colors, self.quality, self.glass_alpha, dpr, radius)
         if key != self.backdrop_key:
             self.backdrop_key = key
             alpha = 255 if self.quality == "Eco" else self.glass_alpha
@@ -913,6 +938,12 @@ class MainWindow(QWidget):
             self.backdrop.setDevicePixelRatio(dpr)
             self.backdrop.fill(Qt.GlobalColor.transparent)
             p = QPainter(self.backdrop)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            outline = QPainterPath()
+            outline.addRoundedRect(
+                QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius
+            )
+            p.setClipPath(outline)
             gradient = QLinearGradient(0, 0, self.width(), self.height())
             for point, value in (
                 (0.0, self.colors.shell),
@@ -942,8 +973,42 @@ class MainWindow(QWidget):
                     tone.setAlpha(0)
                     glow.setColorAt(1, tone)
                     p.fillRect(self.rect(), glow)
+            if radius:
+                # A thin glass edge: lit at the top left, violet at the bottom right, with a faint inner highlight along the top.
+                p.setClipping(False)
+                edge = QLinearGradient(0, 0, self.width(), self.height())
+                for point, value, strength in (
+                    (0.0, self.colors.accent, 150),
+                    (0.5, self.colors.line, 90),
+                    (1.0, self.colors.violet, 150),
+                ):
+                    tone = QColor(value)
+                    tone.setAlpha(strength)
+                    edge.setColorAt(point, tone)
+                p.setPen(QPen(edge, 1.2))
+                p.drawPath(outline)
+                if self.quality != "Eco":
+                    shine = QLinearGradient(0, 0, 0, 90)
+                    shine.setColorAt(0, QColor(196, 241, 255, 34))
+                    shine.setColorAt(1, QColor(196, 241, 255, 0))
+                    inner = QPainterPath()
+                    inner.addRoundedRect(
+                        QRectF(self.rect()).adjusted(1.6, 1.6, -1.6, -1.6),
+                        radius - 1.5,
+                        radius - 1.5,
+                    )
+                    p.setPen(QPen(shine, 1.0))
+                    p.drawPath(inner)
             p.end()
         QPainter(self).drawPixmap(0, 0, self.backdrop)
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.Type.WindowStateChange and not self.closing:
+            apply_backdrop(
+                self
+            )  # Acrylic only while the corners are square (maximised or full screen)
+            self.update()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
@@ -2124,6 +2189,141 @@ class MainWindow(QWidget):
         self.capturing = False
         self.send(quick_prompt=quick_prompt, looked=True, local_text=text)
 
+    def start_ar(self, quick_prompt, query) -> bool:
+        """Find `query` in the top window of another program and draw a ring over it. Asks once before the first use."""
+        if self.store.preference("ar_screen_on", "0") != "1":
+            if quick_prompt is not None:
+                self.island.open_chat()
+            if not self.confirm(self.t("ar_ask_title"), self.t("ar_ask_body"), self.t("ar_allow")):
+                return self.send(
+                    quick_prompt=quick_prompt, looked=True, local_text=self.t("ar_refused")
+                )
+            self.store.set_preference("ar_screen_on", "1")
+        self.clear_ar()
+        window, why = ar_screen.top_window(screen_ask.window_targets())
+        if window is None:
+            return self.send(
+                quick_prompt=quick_prompt,
+                looked=True,
+                local_text=self.t("ar_secret" if why == "secret" else "ar_no_window"),
+            )
+        self.capturing = True
+        self.status.setText(self.t("translate_reading"))
+        self.run_ar(
+            quick_prompt, query, window.title, lambda: ar_screen.scan_window(window.handle), None
+        )
+        return True
+
+    def run_ar(self, quick_prompt, query, title, scan, ocr) -> None:
+        worker = ar_screen.ArWorker(query, scan, ocr, self)
+        worker.done.connect(
+            lambda found, why: self.ar_found(
+                quick_prompt, query, title, found, why, ocr is not None
+            )
+        )
+        worker.finished.connect(worker.deleteLater)
+        self.ar_worker = worker
+        worker.start()
+
+    def ar_found(self, quick_prompt, query, title, found, why, read_text) -> None:
+        if self.closing:
+            return
+        if not found and not read_text and screen_ocr.available_languages():
+            # No control has that name: the words may be text inside a picture or a page, so read the screen.
+            hidden = [w for w in (self, self.island) if w.isVisible() and w.windowOpacity() > 0.0]
+            for window in hidden:
+                window.setWindowOpacity(0.0)
+            QTimer.singleShot(220, lambda: self.ar_read_screen(hidden, quick_prompt, query, title))
+            return
+        self.capturing = False
+        if not found:
+            text = self.t("ar_none", what=query, title=title)
+        else:
+            text = self.draw_ar(found, query)
+        self.send(quick_prompt=quick_prompt, looked=True, local_text=text)
+
+    def ar_read_screen(self, hidden, quick_prompt, query, title) -> None:
+        screen = screen_ask.screen_under_cursor()
+        image = screen_ask.grab(screen)
+        for window in hidden:
+            window.setWindowOpacity(1.0)
+        if image is None:
+            return self.ar_found(quick_prompt, query, title, [], "x", True)
+        scale = screen.geometry().width() / max(1, image.width())
+        origin = (screen.geometry().x(), screen.geometry().y())
+        language = ar_screen.ocr_language(query, screen_ocr.available_languages())
+
+        async def read():
+            return ar_screen.ocr_targets(
+                await screen_ocr.read_lines(image, language), scale, origin
+            )
+
+        self.run_ar(quick_prompt, query, title, list, read)
+
+    def draw_ar(self, found, query) -> str:
+        """Rings over what was found (UI Automation ones come in physical pixels); the text to say about it."""
+        found = [
+            t
+            for t in ar_screen.to_logical(
+                [t for t in found if t.source == "ui"], physical_to_logical
+            )
+        ] + [t for t in found if t.source != "ui"]
+        motion = self.motion_enabled
+        for screen in QApplication.screens():
+            here = [
+                t
+                for t in found
+                if screen.geometry().contains(int(t.x + t.w / 2), int(t.y + t.h / 2))
+            ]
+            if here:
+                overlay = ar_screen.Overlay(screen.geometry(), here, motion=motion)
+                overlay.destroyed.connect(
+                    lambda *_, o=overlay: (
+                        self.ar_overlays.remove(o) if o in self.ar_overlays else None
+                    )
+                )
+                self.ar_overlays.append(overlay)
+                overlay.show()
+        if not self.ar_overlays:
+            return self.t("ar_none", what=query, title="")
+        if len(found) == 1:
+            return self.t("ar_found", what=found[0].name, n=ar_screen.SECONDS)
+        return self.t("ar_found_many", what=query, count=len(found))
+
+    def open_ar_view(self, query: str = "") -> None:
+        """The AR window over the live camera; `query` is pointed at once when the camera is already on."""
+        if getattr(self, "ar_view", None) is None or not self.ar_view.isVisible():
+            self.ar_view = ArView(self)
+            self.ar_view.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+            self.ar_view.destroyed.connect(lambda *_: setattr(self, "ar_view", None))
+        self.ar_view.show()
+        self.ar_view.raise_()
+        self.ar_view.search.setText(query)
+        if query:
+            self.ar_view.point(query)
+        else:
+            self.ar_view.refresh()
+
+    def open_holo(self) -> bool:
+        """The full-screen hologram over the camera; False when the camera could not be opened."""
+        if self.holo is not None:
+            self.holo.close()
+        view = HoloView(self)
+        view.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        view.destroyed.connect(lambda *_: setattr(self, "holo", None))
+        self.holo = view
+        if not view.start():
+            view.release()
+            view.deleteLater()
+            self.holo = None
+            return False
+        return True
+
+    def clear_ar(self) -> None:
+        for overlay in list(self.ar_overlays):
+            overlay.close()
+        self.ar_overlays.clear()
+
     def close_translation(self) -> None:
         if self.translation is not None:
             self.translation.close()
@@ -2940,6 +3140,44 @@ class MainWindow(QWidget):
             direct, looked, local_text = False, True, replay
         if direct and quick_text.command(prompt) and not self.quick_source():
             direct, looked, local_text = False, True, self.t("quick_none")
+        if direct and memory_care.command(prompt):
+            direct, looked, local_text = False, True, self.tidy_memories()
+        if direct and (magnet_cmd := hand_magnet.command(prompt)) is not None:
+            self.camera.hands.set_magnet(magnet_cmd)
+            direct, looked, local_text = (
+                False,
+                True,
+                self.t("magnet_on" if magnet_cmd else "magnet_off"),
+            )
+        if direct and (ar_cmd := ar_screen.command(prompt)):
+            kind, query = ar_cmd
+            if kind == "screen":
+                return self.start_ar(quick_prompt, query)
+            if kind in ("holo", "holo_window"):
+                direct, looked = False, True
+                opened = self.holo is not None or self.open_holo()
+                if opened and kind == "holo_window":
+                    opened = self.holo.add_window(query)
+                    local_text = (
+                        self.t("holo_win_added", title=query)
+                        if opened
+                        else self.t("holo_win_none", what=query)
+                    )
+                else:
+                    local_text = self.t("holo_opened" if opened else "holo_failed")
+            if kind in ("camera", "view"):
+                self.open_ar_view(query)
+                direct, looked, local_text = False, True, self.t("ar_view_opened")
+        if direct and ar_cmd and ar_cmd[0] in ("clear", "off"):
+            kind = ar_cmd[0]
+            self.clear_ar()
+            if kind == "off":
+                self.store.set_preference("ar_screen_on", "0")
+            direct, looked, local_text = (
+                False,
+                True,
+                self.t("ar_off" if kind == "off" else "ar_cleared"),
+            )
         if direct and (folder_cmd := folder_index.command(prompt)):
             direct, looked, local_text = False, True, self.folder_answer(*folder_cmd)
         if direct and (job := schedule.request(prompt, datetime.now())) is not None:
@@ -3855,6 +4093,7 @@ class MainWindow(QWidget):
             )
             + "\n\n"
             + clock_note()
+            + (f"\n\n{note}" if (note := self.mind_note()) else "")
             + (f"\n\n{line}" if (line := self.window_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{line}" if (line := self.quick_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{drafts.INSTRUCTION}" if drafts.wanted(prompt) else "")
@@ -4033,11 +4272,13 @@ class MainWindow(QWidget):
                 self.said_lines,
                 mood=mood,
                 closeness=closeness,
+                playful=playful,
             )
 
         mind_on = self.store.preference("mind_on", "1") == "1"
         mood = self.feeling if mind_on else "calm"
         closeness = self.mind.closeness if mind_on else 0.0
+        playful = self.mind.playful_factor if mind_on else 1.0
 
         return line
 
@@ -4083,15 +4324,15 @@ class MainWindow(QWidget):
     def tick_mind(self) -> None:
         try:
             self.refresh_feeling()
-            self.offer_habit()
+            if not self.offer_habit():
+                self.offer_nudge()
         except FairyError as error:
             self.say_error(error)
 
-    def offer_habit(self, now: datetime | None = None) -> bool:
-        """Ask whether to open what the user usually opens about now. Nothing opens without a yes."""
+    def can_interrupt(self) -> bool:
+        """False while the user is busy, typing, answering, away, or watching something full screen."""
         if (
-            self.store.preference("habits_on", "1") != "1"
-            or self.guessed
+            self.guessed
             or self.ask_goal
             or self.island.question is not None
             or self.input.toPlainText().strip()
@@ -4100,7 +4341,39 @@ class MainWindow(QWidget):
             return False
         facts = self.companion.facts()
         facts.update(enabled=True, has_model=True, online=False, quiet_full_screen=True)
-        if blocked(**facts):  # Busy, talking, away from the PC, or watching something full screen
+        return not blocked(**facts)
+
+    def offer_nudge(self, now: datetime | None = None) -> str | None:
+        """A short message of her own from a wish (company, curiosity, helping). Off unless the user switched it on."""
+        now = now or datetime.now()
+        if (
+            self.store.preference("mind_on", "1") != "1"
+            or self.store.preference("initiative_on", "0") != "1"
+            or not self.can_interrupt()
+        ):
+            return None
+        kind = self.mind.initiative(now, self.last_nudge)
+        if kind is None:
+            return None
+        self.last_nudge = now
+        text = mind_style.nudge(kind, self.t.language)
+        self.island.say_notice(text)
+        return kind
+
+    def mood_pace(self, speed: float) -> float:
+        if self.store.preference("mind_on", "1") != "1":
+            return speed
+        return mind_style.pace(self.mind.feel(datetime.now()), speed)
+
+    def mind_note(self) -> str:
+        """Tone for the model from her feelings and how close she is to the user; "" when off."""
+        if self.store.preference("mind_on", "1") != "1":
+            return ""
+        return mind_style.style_note(self.mind.feel(datetime.now()), self.mind.traits)
+
+    def offer_habit(self, now: datetime | None = None) -> bool:
+        """Ask whether to open what the user usually opens about now. Nothing opens without a yes."""
+        if self.store.preference("habits_on", "1") != "1" or not self.can_interrupt():
             return False
         name = self.habits.offer(now or datetime.now())
         if not name:
@@ -4139,6 +4412,22 @@ class MainWindow(QWidget):
 
     def folder_index_file(self) -> Path:
         return self.code_data_dir().parent / "folder_index.sqlite3"
+
+    def tidy_memories(self) -> str:
+        """Find memories that say the same thing and, after a yes, delete the weaker of each pair."""
+        pairs = memory_care.duplicates(self.store.memory_items())
+        if not pairs:
+            return self.t("tidy_none")
+        shown = "\n".join(f"• {drop.text}" for _, drop in pairs[:5])
+        if not self.confirm(
+            self.t("tidy_title"),
+            self.t("tidy_body", count=len(pairs), shown=shown),
+            self.t("tidy_yes"),
+        ):
+            return self.t("tidy_declined")
+        for _, drop in pairs:
+            self.store.delete_memory(drop.id)
+        return self.t("tidy_done", count=len(pairs))
 
     def folder_answer(self, name, argument) -> str:
         """The chat commands for searching one folder's text files. The index is a local file; nothing is sent anywhere."""
@@ -4569,6 +4858,11 @@ class MainWindow(QWidget):
         self.screen_key.unregister()
         self.quick_key.unregister()
         self.close_translation()
+        self.clear_ar()
+        if self.ar_view is not None:
+            self.ar_view.close()
+        if self.holo is not None:
+            self.holo.close()
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()

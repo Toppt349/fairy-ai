@@ -8,6 +8,8 @@ from fairy import coder
 from fairy.code_tools import Workspace
 from fairy.coder import CodeAgent, CodeError
 
+PASS = {"do": "run", "command": 'python -c "print(1)"'}  # A check that passes
+
 
 class FakeModel:
     """Replies with canned text, one reply per turn, and records what it was shown."""
@@ -201,7 +203,9 @@ class CodeAgentTests(CoderCase):
 
     def test_a_new_file_can_be_written_and_the_change_is_in_the_report(self):
         model = FakeModel(
-            {"do": "write", "path": "pkg/new.py", "content": "x = 1\n"}, {"do": "done", "say": "ok"}
+            {"do": "write", "path": "pkg/new.py", "content": "x = 1\n"},
+            PASS,
+            {"do": "done", "say": "ok"},
         )
         text = self.run_agent(model)
         self.assertEqual((self.root / "pkg" / "new.py").read_text(), "x = 1\n")
@@ -210,6 +214,7 @@ class CodeAgentTests(CoderCase):
     def test_the_edit_can_be_undone_afterwards(self):
         model = FakeModel(
             {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            PASS,
             {"do": "done", "say": "ok"},
         )
         self.run_agent(model)
@@ -369,6 +374,7 @@ class SmallModelHelpTests(CoderCase):
         model = FakeModel(
             {"do": "stuck", "say": "ไม่แน่ใจ"},
             {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
+            PASS,
             {"do": "done", "say": "x"},
         )
         self.run_agent(model)
@@ -421,6 +427,7 @@ class SmallModelHelpTests(CoderCase):
                 "old": "add(2, 3), 5",
                 "new": "add(2, 3), -1",
             },
+            PASS,
             {"do": "done", "say": "x"},
         )
         events = []
@@ -460,3 +467,70 @@ class StatusTextTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PlanningTests(CoderCase):
+    EDIT = {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"}
+
+    def test_done_is_sent_back_when_the_change_was_never_run(self):
+        model = FakeModel(self.EDIT, {"do": "done", "say": "x"}, PASS, {"do": "done", "say": "y"})
+        self.run_agent(model)
+        self.assertIn("have not run the tests", model.seen[2][-1][1])
+        self.assertEqual(self.agent.bounces, 1)
+
+    def test_done_is_sent_back_while_the_last_run_fails_and_only_twice(self):
+        fail = {"do": "run", "command": 'python -c "import sys; sys.exit(3)"'}
+        model = FakeModel(self.EDIT, fail, *[{"do": "done", "say": "x"}] * 3)
+        text = self.run_agent(model)
+        self.assertIn("last command you ran failed", model.seen[3][-1][1])
+        self.assertEqual(self.agent.bounces, 2)
+        self.assertIn("ยังไม่ผ่าน", text)  # The third try is let through, and the report still says so
+
+    def test_a_read_only_answer_or_a_run_with_no_changes_is_never_sent_back(self):
+        self.run_agent(FakeModel({"do": "done", "say": "x"}))
+        self.assertEqual(self.agent.bounces, 0)
+
+    def test_the_first_edit_without_a_plan_is_held_back_once_after_looking_around(self):
+        model = FakeModel(
+            {"do": "list"}, {"do": "read", "path": "calc.py"}, self.EDIT, self.EDIT, PASS,
+            {"do": "done", "say": "x"},
+        )  # fmt: skip
+        self.run_agent(model)
+        self.assertIn("send your plan", model.seen[3][-1][1])
+        self.assertIn("a + b", (self.root / "calc.py").read_text())
+        self.assertEqual(self.agent.changes[0][0], "calc.py")
+        self.assertEqual(
+            len(self.agent.changes), 1
+        )  # The held edit was resent and the repeat refused to apply twice
+
+    def test_a_plan_before_the_edit_is_not_asked_for_again(self):
+        model = FakeModel(
+            {"do": "list"}, {"do": "read", "path": "calc.py"},
+            {"do": "plan", "steps": ["fix add", "run tests"], "done": []},
+            self.EDIT, PASS, {"do": "done", "say": "x"},
+        )  # fmt: skip
+        self.run_agent(model)
+        self.assertFalse(any("send your plan" in m[1] for seen in model.seen for m in seen))
+
+    def test_the_plan_and_what_is_next_follow_every_result(self):
+        model = FakeModel(
+            {"do": "plan", "steps": ["fix add", "run tests"], "done": []},
+            {"do": "list"},
+            {"do": "plan", "steps": ["fix add", "run tests"], "done": [0]},
+            {"do": "list", "path": "tests"},
+            {"do": "done", "say": "x"},
+        )
+        self.run_agent(model)
+        self.assertIn("0/2 done. Next: fix add", model.seen[2][-1][1])
+        self.assertIn("1/2 done. Next: run tests", model.seen[4][-1][1])
+
+    def test_after_two_failed_runs_the_model_is_told_to_step_back_and_replan(self):
+        fail1 = {"do": "run", "command": 'python -c "import sys; sys.exit(1)"'}
+        fail2 = {"do": "run", "command": 'python -c "import sys; sys.exit(2)"'}
+        model = FakeModel(
+            fail1, fail2, *[{"do": "stuck", "say": "x"}] * 2
+        )  # The first giving up is pushed back
+        with self.assertRaises(CodeError):
+            self.run_agent(model)
+        self.assertNotIn("revised", model.seen[1][-1][1])
+        self.assertIn('revised "plan"', model.seen[2][-1][1])

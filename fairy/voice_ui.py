@@ -114,6 +114,7 @@ class Voice(QObject):
             speed = float(store.preference("voice_speed", "1.0"))
         except ValueError:
             speed = 1.0
+        speed = getattr(self.main, "mood_pace", lambda value: value)(speed)  # A little slower when sleepy
         return {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
 
     def write(self, action, value=None):
@@ -338,6 +339,8 @@ class Voice(QObject):
                 return
             if event in ("partial", "standby"):
                 return
+            if value == "voice_quiet":
+                return  # Still waiting: the command can be said again
             if event in ("notice", "error"):
                 self.expire_command()
         elif event == "wake" and self.armed and self.main.busy():
@@ -406,11 +409,8 @@ class Voice(QObject):
                     and self.main.store.preference("voice_auto") == "1"
                 )
                 self.original = self.preview = None
-                if not value:
-                    if (
-                        not self.armed
-                    ):  # While it waits for a request, noise is passed over without a word
-                        self.say(self.main.t("voice_unclear"))
+                if not value:  # Never let a spoken sentence vanish without a word
+                    self.tell("voice_unclear")
                 elif self.pending:
                     self.say(self.main.t("voice_review"))
                 if (
@@ -433,7 +433,16 @@ class Voice(QObject):
         elif event in ("notice", "error"):
             if value in ("voice_overflow", "voice_long"):
                 self.cancel_draft()
-            self.say(self.main.t(value))
+            if value == "voice_quiet":
+                self.tell(value)
+            else:
+                self.say(self.main.t(value))
+
+    def tell(self, key):
+        """Why nothing was typed, where the user is looking: the status line and the Island."""
+        self.say(self.main.t(key))
+        if self.target is None:
+            self.main.island.say_notice(self.main.t(key))
 
     def clear_window(self):
         self.window_target = self.window_endpoint = None

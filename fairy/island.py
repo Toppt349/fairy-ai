@@ -3,6 +3,7 @@
 import ctypes
 from ctypes import wintypes
 from math import acos, atan2, ceil, cos, hypot, pi, sin, tanh, tau
+from time import monotonic
 from types import SimpleNamespace
 
 from PySide6.QtCore import (
@@ -46,12 +47,13 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop_control as control
-from . import loader25d, previews
+from . import island_pixels, loader25d, previews
 from .appearance import stylesheet
 from .attachments import chip_text
 from .core import FairyError
 from .eye_motion import AnimatedEye
 from .icons import icon
+from .island_music import MusicState
 from .liquid import paint_drop_glass
 from .rich_text import show_markdown
 from .spring import Spring
@@ -60,6 +62,7 @@ from .widgets import append_sources, button, enable_source_links
 
 COLLAPSED_WIDTH = 208
 EXPANDED_WIDTH = 384
+FOCUS_GRACE = 6.0  # Seconds an empty, focused prompt keeps the island open once the pointer has left
 ENTRY_HEIGHT = 38
 QUICK_HEIGHT = 28
 QUICK_ROW = QUICK_HEIGHT + 7  # Height of the quick-action chips plus the gap above them
@@ -68,6 +71,8 @@ DROP_WIDTH = 132  # How much wider and taller the pill stretches to take a dropp
 DROP_HEIGHT = 30
 MAGNET_RANGE = 140  # Pixels around the island where a dragged file makes it open early
 NOTICE_SECONDS = 2600
+TOP_GAP = 8  # Default space between the screen's top edge and the island; 0 is flush with the edge
+TOP_GAP_MAX = 48
 HEADER_HEIGHT = 44
 CORNER_RADIUS = 21
 HOVER_MARGIN = 8
@@ -370,6 +375,9 @@ class ActivityDots(QWidget):
 
 
 class FairyIsland(QWidget):
+    gap = TOP_GAP  # Space above the island, from the "island_gap" setting
+    flush = False  # Touching the screen's top edge: the top corners are square so it grows out of the edge
+
     def __init__(self, main):
         super().__init__(
             None,
@@ -386,6 +394,7 @@ class FairyIsland(QWidget):
         self.expanded = False
         self.phase = 0.0
         self.dismissed_cursor = None
+        self.idle_since = 0.0
         self.hover_timer = QTimer(self, singleShot=True)
         self.hover_timer.timeout.connect(self.open_on_hover)
         self.collapse_timer = QTimer(self, singleShot=True, interval=380)
@@ -472,6 +481,9 @@ class FairyIsland(QWidget):
         self.drop_tick.timeout.connect(self.update)
         self.magnet = QTimer(self, interval=60)
         self.magnet.timeout.connect(self.poll_magnet)
+        self.holo_level = 0.0  # Pixel-hologram shimmer strength, eased toward holo_goal()
+        self.holo_tick = QTimer(self, interval=33)
+        self.holo_tick.timeout.connect(self.advance_holo)
         self.motion = QTimer(self, interval=16, timerType=Qt.TimerType.PreciseTimer)
         self.clock = QElapsedTimer()
         self.motion.timeout.connect(self.advance_motion)
@@ -569,6 +581,7 @@ class FairyIsland(QWidget):
             ("q_mic", "listen", lambda: self.main.toggle_mic()),
             ("q_control", "desktop", lambda: self.main.toggle_desktop_control()),
             ("q_web", "web", lambda: self.main.toggle_web()),
+            ("q_music", "music", lambda: self.toggle_music_box()),
         ):
             chip = button("", qbtn=True)
             chip.setCheckable(True)
@@ -588,7 +601,16 @@ class FairyIsland(QWidget):
         self.q_models.clicked.connect(lambda: self.open_models())
         self.q_models.hide()
         self.quick_buttons.append(self.q_models)
-        self.tool_buttons = (self.q_hand_pause, self.q_hand, self.q_mic, self.q_control, self.q_web)
+        self.tool_buttons = (
+            self.q_hand_pause,
+            self.q_hand,
+            self.q_mic,
+            self.q_control,
+            self.q_web,
+            self.q_music,
+        )
+        self.music = MusicState(self)  # What is playing and its lyrics; the box beside the island shows them
+        self.music.line_changed.connect(self.sync)
         self.file_bar = QWidget()
         self.file_bar.setObjectName("islandFileBar")
         QHBoxLayout(self.file_bar).setContentsMargins(0, 0, 0, 0)
@@ -636,6 +658,7 @@ class FairyIsland(QWidget):
             self.reply_copy,
             self.files_button,
             self.tool_strip,
+            self.bud_button,
             *self.quick_buttons,
             self.reply.viewport(),
         ):
@@ -672,6 +695,12 @@ class FairyIsland(QWidget):
     def configure(self):
         self.align = int(self.main.store.preference("align", "1"))
         self.scale = int(self.main.store.preference("island_scale", "100")) / 100
+        try:
+            self.gap = max(
+                0, min(TOP_GAP_MAX, int(self.main.store.preference("island_gap", str(TOP_GAP))))
+            )
+        except ValueError:
+            self.gap = TOP_GAP
         enabled = self.main.store.preference("pin", "1") == "1"
         visible = self.isVisible()
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, enabled)
@@ -829,6 +858,7 @@ class FairyIsland(QWidget):
             (self.q_mic, "island_q_mic", mic_on),
             (self.q_control, "island_q_control", self.pref("desktop_control") == "1"),
             (self.q_web, "island_q_web", self.pref("web_mode", "auto") != "offline"),
+            (self.q_music, "island_q_music", self.pref("music_card", "1") == "1"),
             (
                 self.q_hand,
                 "island_q_hand_resume"
@@ -852,8 +882,8 @@ class FairyIsland(QWidget):
                 glyph = "play"
             chip.setIcon(icon(glyph, color, 16, dpr))
             chip.setEnabled(
-                idle or chip in (self.q_hand, self.q_hand_pause)
-            )  # Stopping is never blocked
+                idle or chip in (self.q_hand, self.q_hand_pause, self.q_music)
+            )  # Stopping is never blocked; the music box can be switched any time
         self.tool_strip.setAccessibleName(t("island_tools"))
         self.q_models.setEnabled(idle)
         if not self.copy_flash.isActive():
@@ -1574,6 +1604,15 @@ class FairyIsland(QWidget):
     def toggle(self):
         self.expand(not self.expanded)
 
+    def toggle_music_box(self) -> None:
+        """The ♪ chip: show or hide the music box beside the island (it still only appears while something plays)."""
+        on = self.pref("music_card", "1") == "1"
+        self.main.store.set_preference("music_card", "0" if on else "1")
+        self.music.prefs_at = -10.0
+        self.music.refresh()
+        self.main.music_card.check()
+        self.sync()
+
     def show_model_line(self):
         text = self.model_title
         if self.main.worker is not None and self.task_clock.isValid():
@@ -1652,7 +1691,7 @@ class FairyIsland(QWidget):
         ):
             # Windows can coalesce enter events during consecutive native resizes.
             cursor = QCursor.pos()
-            if self.hit(cursor):
+            if self.hit(cursor) and not self.over_bud(cursor):
                 self.expand(True)
         dt = min(self.clock.restart() / 1000, 0.08)
         glowing = not self.glow.settled
@@ -1669,6 +1708,9 @@ class FairyIsland(QWidget):
         self.collapse_timer.stop()
         self.expanded = expanded
         if expanded:
+            self.idle_since = monotonic()
+            if self.isVisible() and self.hit(QCursor.pos()):
+                self.collapse_timer.start()  # Opened under the pointer: a missed leave event must not leave it open
             self.dismissed_cursor = None
         else:
             self.attention = ""
@@ -1740,10 +1782,17 @@ class FairyIsland(QWidget):
         total = width + extra
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
         x = max(area.left(), min(area.right() - total + 1, x - left + round(self.offset_x.value)))
+        self.flush = (
+            self.gap == 0 and self.offset_y.value < 1
+        )  # Dragged down, it is a floating capsule again
         y = max(
             area.top(),
-            area.top() + 8 + round(self.offset_y.value) + round((base_height - height) / 2),
+            area.top() + self.gap + round(self.offset_y.value) + round((base_height - height) / 2),
         )
+        if self.flush:
+            y = (
+                area.top()
+            )  # Pressing or stretching changes the height only; the island stays on the edge
         resized = self.width() != total or self.height() != height
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, total, height)
@@ -1771,7 +1820,7 @@ class FairyIsland(QWidget):
         self.reveal.setOpacity(max(0.0, min(1.0, (phase - 0.12) / 0.8)))
         self.reveal.setEnabled(self.reveal.opacity() < 1.0)
         self.details.setVisible(phase > 0 or self.expanded)
-        key = (total, height, left, round(self.bud_center.x(), 1), round(r2, 1))
+        key = (total, height, left, round(self.bud_center.x(), 1), round(r2, 1), self.flush)
         if key == self.mask_key and not self.mask().isEmpty():
             return
         self.mask_key = key
@@ -1785,11 +1834,21 @@ class FairyIsland(QWidget):
     def place_header(self, left, width, phase):
         header_open = phase >= 0.78
         hands_on = self.hand_control().enabled
-        count = len(self.tool_buttons) - int(not hands_on)
-        strip_width = count * QUICK_ICON + (count - 1) * TOOL_GAP + 2 * TOOL_PADDING
+        music_on = bool(getattr(self.main, "music_on", False))
         mic_left = left + width - HEADER_RIGHT - ActivityDots.WIDTH
-        strip_left = mic_left - 7 - strip_width
         text_left = left + HEADER_LEFT
+
+        def strip_for(count):
+            wide = count * QUICK_ICON + (count - 1) * TOOL_GAP + 2 * TOOL_PADDING
+            return wide, mic_left - 7 - wide
+
+        count = len(self.tool_buttons) - int(not hands_on) - int(not music_on)
+        strip_width, strip_left = strip_for(count)
+        if music_on and strip_left - text_left < 50:
+            # Narrow island: the ♪ chip gives way so the model name and the other tools keep their room.
+            music_on = False
+            strip_width, strip_left = strip_for(count - 1)
+        self.q_music.setVisible(music_on)
         tools_open = header_open and self.expanded and strip_left - text_left >= 50
 
         self.q_hand_pause.setVisible(hands_on)
@@ -1834,6 +1893,16 @@ class FairyIsland(QWidget):
             CORNER_RADIUS - inset,
             CORNER_RADIUS - inset,
         )
+        if self.flush:  # Square top corners: the capsule is attached to the screen edge
+            top = QRectF(
+                self.pill.left() + inset,
+                self.pill.top() + inset,
+                self.pill.width() - 2 * inset,
+                CORNER_RADIUS,
+            )
+            flat = QPainterPath()
+            flat.addRect(top.intersected(self.pill.adjusted(inset, inset, -inset, -inset)))
+            shape = shape.united(flat)
         if self.bud_radius:
             radius = self.bud_radius - inset
             bubble = QPainterPath()
@@ -1925,6 +1994,11 @@ class FairyIsland(QWidget):
             QEvent.Type.MouseButtonRelease,
         ):
             return True  # Padding inside the toolbar is inert, like the disabled tools.
+        if obj is self.bud_button and event.type() in (
+            QEvent.Type.Enter,
+            QEvent.Type.MouseMove,
+        ):
+            self.hover_timer.stop()  # Aiming at stop: the island must not open and take the button away
         if event.type() == QEvent.Type.MouseMove:
             self.eye.look_at(event.globalPosition().toPoint())
         return super().eventFilter(obj, event)
@@ -1962,6 +2036,16 @@ class FairyIsland(QWidget):
     def hit(self, cursor):
         return self.mask().contains(self.mapFromGlobal(cursor))
 
+    def over_bud(self, cursor) -> bool:
+        """The pointer is on (or just next to) the red stop bubble. Opening the island there would make the
+        bubble vanish under the pointer, so the island stays closed until the pointer moves off it."""
+        if not self.bud_radius or self.bud_button.isHidden():
+            return False
+        point = QPointF(self.mapFromGlobal(cursor))
+        reach = self.bud_radius + 6
+        centre = self.bud_center
+        return hypot(point.x() - centre.x(), point.y() - centre.y()) <= reach
+
     def enterEvent(self, event):
         self.set_drowsy(False)  # The pointer arriving wakes it at once
         self.hover_feedback(True)
@@ -1991,6 +2075,8 @@ class FairyIsland(QWidget):
         cursor = QCursor.pos()
         if self.press_at is not None or not self.isVisible() or not self.hit(cursor):
             return
+        if self.over_bud(cursor):
+            return
         if self.expanded:
             self.collapse_timer.stop()
         elif self.state != "waiting" and cursor != self.dismissed_cursor:
@@ -1999,6 +2085,8 @@ class FairyIsland(QWidget):
     def collapse_if_outside(self):
         if not self.expanded or self.reply_peek or self.press_at is not None:
             return
+        if self.attention or not self.ask_bar.isHidden():
+            return  # Waiting for an answer: it stays until the user deals with it
         voice = getattr(self.main, "voice", None)
         if (
             voice
@@ -2008,10 +2096,24 @@ class FairyIsland(QWidget):
             self.collapse_timer.start()
             return
         focus = QApplication.focusWidget()
-        if self.isActiveWindow() and focus is not None and self.isAncestorOf(focus):
-            return
         cursor = QCursor.pos()
         if self.hit(cursor):
+            self.idle_since = monotonic()
+            self.collapse_timer.start()  # Still under the pointer: look again, never wait for a click
+            return
+        # A half-written message keeps it open; a focused but empty box only for a few seconds after the
+        # pointer was last here (long enough to start typing after a shortcut), so it never pins it open.
+        if (
+            self.isActiveWindow()
+            and focus is not None
+            and self.isAncestorOf(focus)
+            and (
+                focus is not self.entry
+                or self.entry.text().strip()
+                or monotonic() - self.idle_since < FOCUS_GRACE
+            )
+        ):
+            self.collapse_timer.start()
             return
         margin = HOVER_MARGIN
         outline = QPainterPath()
@@ -2026,7 +2128,44 @@ class FairyIsland(QWidget):
             return
         self.expand(False)
 
+    def holo_goal(self) -> float:
+        """Full shimmer while Fairy works, a softer one under the pointer, none when idle, off, in Eco or with motion off."""
+        if (
+            not self.main.motion_enabled
+            or self.main.quality == "Eco"
+            or self.main.island_holo not in island_pixels.INTENSITY
+        ):
+            return 0.0
+        calm = (
+            0.35 if self.phase >= 0.78 else 1.0
+        )  # An open island is for reading: the shimmer steps back
+        if self.main.worker is not None:
+            return calm
+        return 0.4 * calm * max(0.0, min(1.0, self.glow.value))
+
+    def advance_holo(self) -> None:
+        goal, before = self.holo_goal(), self.holo_level
+        self.holo_level += (goal - before) * 0.12  # About a third of a second to rise or fade
+        if abs(goal - self.holo_level) < 0.01:
+            self.holo_level = goal
+        if self.holo_level > 0 or before > 0:
+            self.update()
+
+    def paint_holo(self, p, shape, rect) -> None:
+        header = QRectF(rect.left(), rect.top(), rect.width(), min(rect.height(), HEADER_HEIGHT))
+        island_pixels.paint(
+            p,
+            shape,
+            header,
+            QColor(self.main.colors.accent),
+            monotonic(),
+            self.holo_level,
+            self.main.island_holo,
+        )
+
     def hideEvent(self, event):
+        self.holo_tick.stop()
+        self.holo_level = 0.0
         self.sleep_timer.stop()
         self.magnet.stop()
         self.drop_hint = self.drop_over = False
@@ -2048,6 +2187,7 @@ class FairyIsland(QWidget):
 
     def showEvent(self, event):
         self.magnet.start()
+        self.holo_tick.start()
         self.sleep_timer.start()
         super().showEvent(event)
         self.sync()
@@ -2109,6 +2249,8 @@ class FairyIsland(QWidget):
             p.setPen(QPen(rim, 3.5))
             p.drawPath(shape)
             p.restore()
+        if self.holo_level > 0.01:
+            self.paint_holo(p, shape, rect)
         p.setPen(QPen(edge, 1.0 + 0.4 * tint))
         p.drawPath(shape)
         if self.shine.state() == QVariantAnimation.State.Running:

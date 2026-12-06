@@ -5,6 +5,7 @@ of everything whenever the camera, the hand, Windows-MCP or the user's stop key 
 import json
 import math
 import time
+from dataclasses import replace
 from datetime import datetime
 
 from PySide6.QtCore import QObject, Qt, QTimer, Signal
@@ -23,7 +24,10 @@ from .handcontrol import (
     ControlSettings,
     HandController,
 )
+from .magnet import Magnet, MagnetScan
 from .mouse import DesktopArea, DryRunMouse, InputCoordinator, WindowsMouse
+
+SNAPPED = ("move", "down", "up", "click", "double_click", "right")  # Actions the magnet may nudge onto a control
 
 HAND_ID = 0x46414954
 HAND_KEYS = ("Ctrl+Alt+H", "Ctrl+Alt+Q", "Ctrl+Alt+F10")
@@ -139,6 +143,8 @@ class HandControl(QObject):
         self.glide_timer.setTimerType(Qt.TimerType.PreciseTimer)
         self.glide_timer.timeout.connect(self.glide_step)
         self.stats = {}
+        self.magnet = Magnet()
+        self.magnet_scan = MagnetScan(self.magnet, self)
         self.inspection: HandDiagnostics | None = None
         self.trial: Trial | None = None
         self.trial_summary = None
@@ -245,6 +251,16 @@ class HandControl(QObject):
         return (
             self.store.preference("hand_dry_run", "0") == "1"
         )  # Real by default: switching it on is the opt-in
+
+    @property
+    def magnet_on(self) -> bool:
+        return self.store.preference("hand_magnet", "0") == "1"  # Off until the user asks for it
+
+    def set_magnet(self, on: bool) -> None:
+        self.store.set_preference("hand_magnet", "1" if on else "0")
+        if self.enabled and self.inspection is None:
+            self.magnet_scan.start() if on else self.magnet_scan.stop()
+        self.changed.emit()
 
     def hud_on(self) -> bool:
         return self.store.preference("hand_hud", "1") == "1"
@@ -362,6 +378,8 @@ class HandControl(QObject):
         self.target = self.shown = None
         self.glide_clock = time.monotonic()
         self.glide_timer.start()
+        if self.magnet_on and self.inspection is None:
+            self.magnet_scan.start()
         self.camera.log(
             "analysis",
             source,
@@ -390,6 +408,7 @@ class HandControl(QObject):
         self.stop_trial(finished=False)
         self.clear_inspection()
         self.glide_timer.stop()
+        self.magnet_scan.stop()
         self.target = self.shown = None
         self.view = None
         self.hotkey.unregister()
@@ -412,6 +431,7 @@ class HandControl(QObject):
         self.stop_trial(finished=False)
         self.clear_inspection()
         self.glide_timer.stop()
+        self.magnet_scan.stop()
         self.target = self.shown = None
         self.view = None
         self.hotkey.unregister()
@@ -560,6 +580,8 @@ class HandControl(QObject):
                 continue
             if action.kind == "lost":
                 self.note.emit("ไม่เห็นมือ ปล่อยปุ่มเมาส์แล้ว")
+            if action.kind in SNAPPED and self.magnet.spots and self.magnet_on:
+                action = replace(action, **dict(zip("xy", self.magnet.snap_unit(self.desktop, action.x, action.y), strict=True)))
             self.count(action)
             if action.kind == "move" and self.glide:
                 if self.shown is None:

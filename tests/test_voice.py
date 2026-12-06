@@ -234,6 +234,70 @@ class VoiceTests(unittest.TestCase):
             self.assertFalse(session.audio)
         self.assertFalse([e for e in self.events if e[0] in ("final", "partial", "notice")])
 
+    def test_a_quiet_sentence_is_reported_instead_of_vanishing(self):
+        session = self.session(True)
+        session.command("listen")
+        session.audio.extend(self.sound(1.5, 330))
+        session.finish()
+        self.assertEqual(session.mode, "listening")
+        self.assertIn(("notice", "voice_quiet"), self.events)
+
+    @staticmethod
+    def whisper(seen, language="<|en|>", confidence=0.1):
+        """A stand-in for the Whisper model that records the width and language it was asked to use."""
+        import numpy as np
+
+        model = Mock()
+        model.feature_extractor.side_effect = lambda audio: np.zeros((80, len(audio) // 160))
+        model.encode.side_effect = lambda features: seen.update(width=features.shape[-1])
+        other = "<|th|>" if language == "<|en|>" else "<|en|>"
+        model.model.detect_language.return_value = [[(language, confidence), (other, 0.05)]]
+        model.hf_tokenizer.token_to_id.side_effect = lambda token: seen.setdefault(
+            "tokens", []
+        ).append(token)
+        model.hf_tokenizer.decode.return_value = "เปิดเพลง"
+        model.model.generate.return_value = [
+            Mock(scores=[-0.3], no_speech_prob=0.0, sequences_ids=[[1]])
+        ]
+        return model
+
+    def test_a_short_phrase_is_not_padded_to_thirty_seconds(self):
+        from fairy.voice_audio import transcript
+
+        for seconds, partial, width in ((2, False, 1000), (15, False, 1600), (2, True, 600)):
+            seen = {}
+            with patch("faster_whisper.vad.get_speech_timestamps", return_value=[1]):
+                transcript(self.whisper(seen), bytes(32000 * seconds), partial)
+            self.assertEqual(seen["width"], width, (seconds, partial))
+
+    def test_an_unsure_language_is_read_as_thai_instead_of_dropped(self):
+        from fairy.voice_audio import transcript
+
+        for language, confidence, expected in (
+            ("<|en|>", 0.1, "<|th|>"),
+            ("<|th|>", 0.2, "<|th|>"),
+            ("<|en|>", 0.9, "<|en|>"),
+        ):
+            seen = {}
+            with patch("faster_whisper.vad.get_speech_timestamps", return_value=[1]):
+                text = transcript(self.whisper(seen, language, confidence), bytes(64000))
+            self.assertEqual(text, "เปิดเพลง")
+            self.assertIn(expected, seen["tokens"], (language, confidence))
+
+    def test_previews_are_skipped_when_only_the_slow_model_is_there(self):
+        for engine, wanted in ((None, False), (LocalASR(None, None, None), True)):
+            session = self.session()
+            session.local_asr = engine
+            session.endpoint = Mock(in_speech=True, process=Mock(return_value=bytes(96000)))
+            with (
+                patch.object(session, "decode", return_value=(0, "")),
+                patch.object(LocalASR, "start"),
+                patch.object(LocalASR, "close"),
+            ):
+                session.feed(bytes(960))
+                self.assertEqual(session.partial_job is not None, wanted)
+                session.executor.shutdown()
+
     def test_a_real_request_still_gets_through_the_gate(self):
         session = self.session(True)
         session.command("listen")
@@ -400,6 +464,9 @@ class LocalASRTests(unittest.TestCase):
             self.assertEqual(Path(local_asr.asr_root()), beside)
             installed.side_effect = lambda root: True
             self.assertEqual(Path(local_asr.asr_root()), Path("D:/FAIRY"))
+            own = Path(os.environ["LOCALAPPDATA"]) / "Fairy AI" / "asr"
+            installed.side_effect = lambda root: Path(root) == own
+            self.assertEqual(Path(local_asr.asr_root()), own)  # Fairy's own copy
             installed.side_effect = lambda root: False
             self.assertEqual(Path(local_asr.asr_root()), Path("D:/FAIRY"))
             for chosen in ("off", "", "E:/speech"):

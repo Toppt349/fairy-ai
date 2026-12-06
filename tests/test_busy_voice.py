@@ -265,6 +265,23 @@ class ListeningWhileBusyTests(BusyCase):
         self.assertFalse(worker.desktop_paused)
         self.assertFalse(voice.commanding)
 
+    def test_words_that_could_not_be_read_are_said_to_be_unclear(self):
+        window, voice, worker, write = self.listening()
+        window.worker = None
+        voice.handle_event("begin", "")
+        voice.handle_event("final", "")
+        self.assertEqual(window.status.text(), window.t("voice_unclear"))
+        self.assertEqual(window.island.notice, window.t("voice_unclear"))
+        voice.handle_event("notice", "voice_quiet")
+        self.assertEqual(window.island.notice, window.t("voice_quiet"))
+
+    def test_a_quiet_notice_does_not_end_the_wait_for_a_command(self):
+        window, voice, worker, write = self.listening()
+        voice.handle_event("wake", "")
+        voice.handle_event("notice", "voice_quiet")
+        self.assertTrue(voice.commanding)
+        self.assertTrue(worker.desktop_paused)
+
     def test_without_a_wake_speech_during_work_is_still_dropped(self):
         window, voice, worker, write = self.listening()
         voice.handle_event("begin", "")

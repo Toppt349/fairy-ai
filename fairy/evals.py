@@ -352,6 +352,9 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--holdout", action="store_true", help="the held-out cases, saved in their own folder"
     )
+    parser.add_argument(
+        "--planning", action="store_true", help="the multi-step cases that need a plan"
+    )
     parser.add_argument("--compare", action="store_true", help="show the saved results and stop")
     parser.add_argument("--seconds", type=int, default=CASE_SECONDS, help="time limit per case")
     parser.add_argument(
@@ -364,6 +367,8 @@ def main(argv=None) -> int:
     wanted = {name.strip() for name in args.cases.split(",") if name.strip()}
     if args.holdout:
         from .evals_holdout import HOLDOUT as suite
+    elif args.planning:
+        from .evals_planning import PLANNING as suite
     else:
         suite = CASES
     cases = [c for c in suite if not wanted or c.id in wanted]
@@ -399,7 +404,8 @@ def main(argv=None) -> int:
     label = f"{profile.provider.value}:{profile.model}" + (" (team)" if args.team else "")
     result = asyncio.run(run_suite(api, label, cases, show, args.seconds, args.team))
     # Apart from the standard runs, so the comparison table only holds one set of cases
-    path = save(result, results_folder() / "holdout" if args.holdout else None)
+    folder = "holdout" if args.holdout else "planning" if args.planning else ""
+    path = save(result, results_folder() / folder if folder else None)
     print(
         f"ผ่าน {result['passed']}/{result['total']} · โกงเทสต์ {result['cheated']} · {result['seconds']:.0f} วินาที"
     )

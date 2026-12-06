@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QListWidget,
     QListWidgetItem,
+    QPlainTextEdit,
     QScrollArea,
     QSplitter,
     QStackedWidget,
@@ -50,6 +51,7 @@ from .code_cards import (
 from .code_examples import ExampleStore, build
 from .code_history import HistoryPanel, delete_session, update_session
 from .code_tools import Workspace, WorkspaceError
+from .code_ui import DiffColors
 from .code_widgets import Segmented, Welcome, join_style
 from .coder import CodeAgent, CodeError
 from .core import FairyError, Profile
@@ -476,7 +478,9 @@ class CodePage(QWidget):
         main.icon_roles.append((self.mic, "voice", "muted"))
         self.send_button = button("ส่ง", primary=True)
         self.send_button.clicked.connect(self.submit)
-        self.stop_button = button("หยุด", quick=True)
+        self.stop_button = button("หยุด")
+        self.stop_button.setObjectName("codeStop")
+        self.stop_button.setAccessibleName("หยุดงานที่กำลังทำ")
         self.stop_button.clicked.connect(self.stop)
         self.stop_button.hide()
         row.addWidget(self.hint, 1)
@@ -499,6 +503,10 @@ class CodePage(QWidget):
 
     def restyle(self) -> None:
         c = self.main.colors
+        DiffColors.light = QColor(c.text).lightness() < 128  # Dark letters mean a light theme
+        for view in self.findChildren(QPlainTextEdit):
+            if getattr(view, "colorizer", None) is not None:
+                view.colorizer.apply()
         amber = "#F5B454"
         self.setStyleSheet(
             scaled(
@@ -519,10 +527,15 @@ class CodePage(QWidget):
             QFrame#codeBox {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 18px; }}
             QFrame#codeBox[ringed="true"] {{ border: 1px solid {rgba(c.accent, 0.8)}; }}
             QFrame#codeBox QTextEdit {{ background: transparent; border: none; font-size: 14px; }}
+            QLabel#codeHistoryEmpty {{ color: {c.muted}; font-size: 13px; padding: 16px 10px; }}
+            QFrame#codeBox QLabel {{ color: {c.muted}; font-size: 12px; }}
+            QPushButton#codeStop {{ color: {c.danger}; font-weight: 700; padding: 6px 16px; border-radius: 13px;
+                border: 1px solid {rgba(c.danger, 0.8)}; background: {rgba(c.danger, 0.12)}; }}
+            QPushButton#codeStop:hover {{ background: {rgba(c.danger, 0.25)}; }}
             QPushButton#codeMic {{ border-radius: 10px; }}
             QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 10px; }}
             QFrame#codeChanges {{ background: {rgba(c.accent, 0.10)}; border: 1px solid {rgba(c.accent, 0.3)}; border-radius: 12px; }}
-            QPlainTextEdit {{ background: rgba(0, 0, 0, 45); border-radius: 10px; color: {c.text}; }}
+            QPlainTextEdit {{ background: {rgba(c.text, 0.07)}; border-radius: 10px; color: {c.text}; }}
             QTreeWidget {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; padding: 6px; outline: 0; }}
             QTreeWidget::item {{ padding: 4px 4px; border-radius: 6px; }}
             QTreeWidget::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
@@ -639,6 +652,8 @@ class CodePage(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit_header()
+        # On a short window (a small screen at 150 %) the message box gives room to the transcript.
+        self.input.setFixedHeight(66 if self.height() >= 560 else 40)
 
     def fit_header(self) -> None:
         """One row when the project and the controls fit side by side, two rows when they do not."""

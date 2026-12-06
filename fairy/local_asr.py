@@ -87,12 +87,14 @@ def transcript_text(raw):
 
 
 def asr_root():
-    """FAIRY_ASR_ROOT if set, else the older project's install: D:/FAIRY or beside this project."""
+    """FAIRY_ASR_ROOT if set, else D:/FAIRY, FAIRY beside this project, or asr in Fairy's data folder."""
     chosen = os.getenv("FAIRY_ASR_ROOT")
     if chosen is not None:
         return chosen
     beside = Path(__file__).resolve().parents[2] / "FAIRY"
-    return next((str(p) for p in (Path("D:/FAIRY"), beside) if LocalASR.installed(p)), "D:/FAIRY")
+    own = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Fairy AI" / "asr"
+    places = (Path("D:/FAIRY"), beside, own)
+    return next((str(p) for p in places if LocalASR.installed(p)), "D:/FAIRY")
 
 
 class LocalASR:

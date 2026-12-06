@@ -65,7 +65,16 @@ def server_args(
     args += ["-a", model.name, "--host", "127.0.0.1", "--port", str(port)]
     args += ["-np", "1", "-c", str(settings.context_size), "--jinja", "--reasoning", "off"]
     args += ["--no-ui", "--offline", "--sleep-idle-seconds", str(settings.idle_seconds)]
-    args += ["--cache-ram", str(settings.cache_ram)]
+    args += [
+        "--cache-ram",
+        str(settings.cache_ram),
+        "--cache-reuse",
+        "256",
+    ]  # Reuse the shared prompt start
+    if settings.flash_attn:
+        args += ["-fa", "on"]
+    if settings.kv_type != "f16":
+        args += ["--cache-type-k", settings.kv_type, "--cache-type-v", settings.kv_type]
     args += ["-lv", "4"]  # The level that says how many layers reached the card
     if settings.threads:
         args += ["-t", str(settings.threads)]
@@ -163,9 +172,13 @@ class LocalEngine:
                 attempts.insert(0, (card, False, label))
             if settings.device == "gpu":
                 attempts = [a for a in attempts if not a[1]]  # No silent move to the CPU
-            for device, cpu, label in attempts:
+            # A build that cannot compress the cache or use flash attention gets one plain try on the same device.
+            plain = replace(settings, flash_attn=False)
+            if settings.flash_attn:
+                attempts = [x for a in attempts for x in (a, (*a, plain))]
+            for device, cpu, label, *other in attempts:
                 began = monotonic()
-                running = self._start(exe, model, device, cpu, label, cancel, settings)
+                running = self._start(exe, model, device, cpu, label, cancel, *other or [settings])
                 if running:
                     self.settings, self.load_seconds = settings, monotonic() - began
                     self.exe = exe

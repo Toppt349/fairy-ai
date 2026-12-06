@@ -48,8 +48,15 @@ Actions:
 
 Every action may also carry a short "thought": one plain sentence saying why you do this (shown to the user).
 
+How to work, in this order:
+1. Explore: list, search and read until you understand what the task touches. Do not guess file names or contents.
+2. Plan: for any task that needs more than two steps, send a "plan" of 3 to 6 short steps BEFORE the first edit. Each step is one concrete thing (which file, what change), and the last step is always running the tests or checks.
+3. Do one plan step at a time. When you finish a step, send "plan" again with "done" updated, before starting the next one.
+4. Verify: after the last change, run the tests or checks and read the result. If they fail, go back: find out why, change your plan if it was wrong, and fix the code.
+5. Finish with "done" only when the plan is finished and you saw the checks pass.
+
 Rules:
-- For any task that needs more than two steps, begin with a "plan" of 3 to 6 short steps, and send "plan" again with "done" updated as you finish steps.
+- If two runs in a row fail, stop editing: read the failing test and the code again and send a revised "plan".
 - Look before you change: list or search, then read the file. Make small edits. "old" must be copied exactly from what you read and must appear once; add surrounding lines if it does not.
 - The user approves every change and most commands. If a change is rejected, do not repeat it: adjust or ask.
 - After changing code, run the project's tests or checks if there are any, read the result, and fix what is wrong. Never say tests pass unless you saw them pass.
@@ -119,6 +126,14 @@ class CodeAgent:
         self.changes: list[tuple[str, int, int]] = []  # (path, added, removed) for what was applied
         self.rejected: list[str] = []
         self.commands: list[tuple[str, int]] = []  # (command, exit code)
+        self.plan: list[
+            str
+        ] = []  # The model's own checklist, kept here because old messages are dropped
+        self.plan_done: set[int] = set()
+        self.dirty = False  # Something was changed after the last command ran
+        self.fails = 0  # Failing commands in a row
+        self.asked_plan = False  # The model was told once to plan before editing
+        self.bounces = 0  # Times "done" was sent back for being too early
 
     def send(self, **event) -> None:
         """Tell whoever is showing the work (the Code page) what is happening, as plain data."""
@@ -160,6 +175,8 @@ class CodeAgent:
         if kind == "plan":
             steps = [short(x, 120) for x in action.get("steps", []) if isinstance(x, str | int)][:8]
             done = [n for n in action.get("done", []) if isinstance(n, int) and 0 <= n < len(steps)]
+            if steps:
+                self.plan, self.plan_done = steps, set(done)
             self.send(type="plan", steps=steps, done=done)
             return "Plan shown to the user. Carry on with the next step.", None
         step = 0
@@ -258,6 +275,7 @@ class CodeAgent:
             )
         self.workspace.apply(change)
         self.changes.append((change.path, added, removed))
+        self.dirty = True
         self.send(type="decision", id=step, state="auto" if auto else "applied")
         return self.finish(
             step, f"Applied to {change.path} (+{added} -{removed}).", summary=f"+{added} −{removed}"
@@ -302,6 +320,8 @@ class CodeAgent:
         self.notify("code_run", command)
         code, output = self.workspace.run(command)
         self.commands.append((command, code))
+        self.dirty = False
+        self.fails = self.fails + 1 if code else 0
         text = f"exit code {code}\n{output}" if output else f"exit code {code}\n(no output)"
         self.send(
             type="result",
@@ -347,6 +367,41 @@ class CodeAgent:
                 + "\n\nYou did exactly this before and got exactly this result. Do something different: read the file, make an edit, or reply stuck."
             )
         return observation
+
+    def progress(self) -> str:
+        """One line the model sees after every step, since the message that held its plan may be dropped."""
+        if not self.plan:
+            return ""
+        left = [step for i, step in enumerate(self.plan) if i not in self.plan_done]
+        if not left:
+            return f"\n\nPlan: all {len(self.plan)} steps done."
+        return f"\n\nPlan: {len(self.plan) - len(left)}/{len(self.plan)} done. Next: {left[0]}"
+
+    def advice(self) -> str:
+        """Hints that keep a model on a plan: plan before editing, step back after repeated failures."""
+        if self.fails >= 2:
+            return (
+                "\n\nTwo commands in a row failed. Do not edit again yet: read the failing test and the code it "
+                'checks, work out what is really wrong, and send a revised "plan".'
+            )
+        return ""
+
+    def too_early(self) -> str:
+        """Why "done" is sent back (at most twice): changes that were never run, or a last run that failed."""
+        if self.bounces >= 2 or self.mode == "read" or not self.changes:
+            return ""
+        if self.dirty:
+            return "You changed files but have not run the tests or checks since. Run them now, read the result, then finish."
+        if self.commands and self.commands[-1][1] != 0:
+            return "The last command you ran failed. Fix the cause (in the code, not the tests) and run it again, or reply stuck."
+        return ""
+
+    def needs_plan(self, kind: str) -> bool:
+        """A first edit with no plan, after the model has had a look around: ask for the plan once."""
+        if kind not in {"edit", "write"} or self.plan or self.asked_plan or self.mode == "read":
+            return False
+        self.asked_plan = self.steps >= 2 and not self.changes
+        return self.asked_plan
 
     def mode_note(self) -> str:
         if self.mode == "read":
@@ -401,6 +456,13 @@ class CodeAgent:
                 thought := short(action.get("thought", ""), 300)
             ):
                 self.send(type="thought", text=thought)
+            if action["do"] == "done" and (early := self.too_early()):
+                self.bounces += 1
+                history += [
+                    Message("assistant", short(json.dumps(action, ensure_ascii=False), 600)),
+                    Message("user", f"Not yet. {early}{self.progress()}\n\nNext action as JSON."),
+                ]
+                continue
             if action["do"] == "done":
                 self.send(type="done", say=say)
                 return "\n\n".join(part for part in (say, self.report()) if part)
@@ -425,10 +487,18 @@ class CodeAgent:
             if action["do"] == "stuck":
                 self.send(type="stuck", say=say)
                 raise CodeError("stuck", "\n\n".join(part for part in (say, self.report()) if part))
-            observation, final = await self.act(action)
+            if self.needs_plan(action["do"]):
+                observation, final = (
+                    'Before you change anything, send your plan: {"do":"plan","steps":["...","..."],"done":[]} '
+                    "with 3 to 6 concrete steps, the last one being to run the tests. Then do the first step.",
+                    None,
+                )
+            else:
+                observation, final = await self.act(action)
             if final is not None:
                 return final
             observation = self.stuck_in_a_loop(action, observation)
+            observation += self.advice() + self.progress()
             history.append(
                 Message("assistant", short(json.dumps(action, ensure_ascii=False), 1500))
             )

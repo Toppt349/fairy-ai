@@ -134,11 +134,13 @@ class HistoryPanel(QWidget):
         self.list.customContextMenuRequested.connect(self.menu)
         self.list.itemClicked.connect(self.clicked)
         self.empty = label("", note=True)
+        self.empty.setObjectName("codeHistoryEmpty")
         self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignTop)
         column.addWidget(self.search)
         column.addWidget(self.here)
         column.addWidget(self.list, 1)
-        column.addWidget(self.empty)
+        column.addWidget(self.empty, 1)
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -198,6 +200,10 @@ class HistoryPanel(QWidget):
             if entry["id"] == current:
                 item.setSelected(True)
                 self.list.setCurrentItem(item)
+        self.list.setVisible(
+            bool(entries)
+        )  # With nothing to list, the message fills the pane instead of sitting under an empty box
+        self.empty.setVisible(not entries)
         if entries:
             self.empty.setText("")
         else:

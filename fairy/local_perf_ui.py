@@ -15,6 +15,7 @@ from .local_settings import (
     CONTEXTS,
     DEVICES,
     KEEPS,
+    KV_CACHES,
     MODES,
     EngineSettings,
     load_settings,
@@ -89,6 +90,11 @@ class PerformanceDialog(Embeddable):
             [(None, self.t("perf_by_mode"))] + [(k, self.t(f"perf_keep_{k}")) for k in KEEPS],
             saved.keep,
         )
+        self.kv_cache = self.choice(
+            [(k, self.t("perf_kv_" + k)) for k in KV_CACHES], saved.kv_cache
+        )
+        self.flash = QCheckBox(self.t("perf_flash"))
+        self.flash.setChecked(saved.flash_attn)
         self.preload = QCheckBox(self.t("perf_preload"))
         self.preload.setChecked(saved.preload)
         for key, field in (
@@ -97,9 +103,11 @@ class PerformanceDialog(Embeddable):
             ("perf_layers", self.layers),
             ("perf_threads", self.threads),
             ("perf_keep", self.keep_loaded),
+            ("perf_kv", self.kv_cache),
         ):
             field.setAccessibleName(self.t(key))
             form.addRow(self.t(key), field)
+        form.addRow(self.flash)
         everyday.addWidget(self.preload)
         note = label(self.t("perf_note"), muted=True)
         note.setWordWrap(True)
@@ -197,6 +205,8 @@ class PerformanceDialog(Embeddable):
             self.threads.value() or None,
             self.keep_loaded.currentData(),
             self.preload.isChecked(),
+            self.flash.isChecked(),
+            self.kv_cache.currentData(),
         )
 
     def refresh(self):

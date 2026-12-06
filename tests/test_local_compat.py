@@ -74,6 +74,34 @@ class SlowLoadTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(await ChatWorker.control_intent(api, "x"))
 
 
+class SamplingTests(unittest.IsolatedAsyncioTestCase):
+    async def sent(self, kind):
+        bodies = []
+
+        def route(request):
+            bodies.append(json.loads(request.content))
+            return says("a")(request)
+
+        api = fairy_api(route)
+        api.kind = kind
+        async for _ in api.stream([Message("user", "x")]):
+            pass
+        return bodies[0]
+
+    async def test_sampling_follows_what_the_request_is_for(self):
+        for kind, expected in (
+            ("control", (0.15, 0.85)),
+            ("code", (0.15, 0.85)),
+            ("search", (0.25, 0.90)),
+            ("files", (0.25, 0.90)),
+            ("chat", (0.65, 0.95)),
+            ("companion", (0.65, 0.95)),
+        ):
+            body = await self.sent(kind)
+            self.assertEqual((body["temperature"], body["top_p"]), expected, kind)
+            self.assertTrue(body["cache_prompt"])
+
+
 class ContextTooLongTests(unittest.IsolatedAsyncioTestCase):
     async def test_stream_says_the_chat_is_too_long(self):
         calls = []

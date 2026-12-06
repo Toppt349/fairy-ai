@@ -20,6 +20,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
+from . import memory_care
 from . import memory_graph as graph
 
 CAMERA = 2.7  # Distance of the viewer from the middle of the brain, in brain units
@@ -61,6 +62,7 @@ class BrainView(QWidget):
         self.shell = graph.brain_points()
         self.wire = graph.brain_wire()
         self.by_id = {}
+        self.strong: dict[int, float] = {}
         self.yaw, self.pitch, self.zoom = 0.6, 0.18, 1.0
         self.hover = self.chosen = 0
         self.only: set[str] | None = None  # Categories to show bright; None = all
@@ -83,6 +85,11 @@ class BrainView(QWidget):
         self.items = list(items)
         self.by_id = {item.id: item for item in self.items}
         self.positions = {item.id: graph.place(item) for item in self.items}
+        # A memory that was long unused and is minor looks a little fainter; nothing is deleted
+        self.strong = {
+            item.id: memory_care.strength(item) if hasattr(item, "last_used") else 1.0
+            for item in self.items
+        }
         self.links = graph.links(self.items)
         if self.chosen not in self.by_id:
             self.chosen = 0
@@ -264,7 +271,8 @@ class BrainView(QWidget):
                 muted = True
             depth = 0.45 + 0.55 * (0.5 + 0.5 * z / 0.8)
             tone = QColor(CATEGORY_COLORS[item.category])
-            tone.setAlpha(round((55 if muted else 255) * min(1.0, depth)))
+            faint = 0.6 + 0.4 * self.strong.get(item_id, 1.0)
+            tone.setAlpha(round((55 if muted else 255 * faint) * min(1.0, depth)))
             if item_id in (self.chosen, self.hover) or item_id in near:
                 halo = QColor(tone)
                 halo.setAlpha(round(60 + 50 * pulse) if item_id == self.chosen else 55)

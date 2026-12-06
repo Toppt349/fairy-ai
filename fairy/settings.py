@@ -21,6 +21,7 @@ from . import companion, deck_model, displays, home_iot, hotkey
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
+from .island import TOP_GAP, TOP_GAP_MAX
 from .material import style_titlebar
 from .persona import ADDRESS, DETAIL, HUMOR, Persona
 from .providers import ChatProvider
@@ -255,7 +256,10 @@ class Settings(QDialog):
         for spec in hotkey.QUICK_CHOICES:
             self.quick_hotkey.addItem(hotkey.label(spec), spec)
         self.quick_hotkey.setCurrentIndex(
-            max(0, self.quick_hotkey.findData(store.preference("quick_hotkey", hotkey.QUICK_DEFAULT)))
+            max(
+                0,
+                self.quick_hotkey.findData(store.preference("quick_hotkey", hotkey.QUICK_DEFAULT)),
+            )
         )
         form.addRow(t("quick_hotkey"), self.quick_hotkey)
         self.screen_auto = Toggle(t("screen_auto"))
@@ -365,6 +369,23 @@ class Settings(QDialog):
         self.music_island = Toggle(t("music_island"))
         self.music_island.setChecked(store.preference("music_island", "1") == "1")
         form.addRow(self.music_island)
+        self.music_lyrics = Toggle(t("music_lyrics"))
+        self.music_lyrics.setChecked(store.preference("music_lyrics", "1") == "1")
+        form.addRow(self.music_lyrics)
+        self.liquid_window = Toggle(t("liquid_window"))
+        self.liquid_window.setChecked(store.preference("liquid_window", "1") == "1")
+        form.addRow(self.liquid_window)
+        self.music_card = Toggle(t("music_card"))
+        self.music_card.setChecked(store.preference("music_card", "1") == "1")
+        form.addRow(self.music_card)
+        self.lyric_shift = QSlider(Qt.Orientation.Horizontal)
+        self.lyric_shift.setRange(-30, 30)  # Steps of 50 ms: -1.5 s .. +1.5 s
+        try:
+            self.lyric_shift.setValue(int(store.preference("music_lyrics_offset", "0")) // 50)
+        except ValueError:
+            self.lyric_shift.setValue(0)
+        self.lyric_shift.setToolTip(t("music_lyrics_offset"))
+        form.addRow(t("music_lyrics_offset"), self.lyric_shift)
         self.magnet_open = Toggle(t("island_drop_magnet"))
         self.magnet_open.setChecked(store.preference("island_magnet", "1") == "1")
         form.addRow(self.magnet_open)
@@ -380,6 +401,18 @@ class Settings(QDialog):
         self.island_size.setRange(90, 125)
         self.island_size.setValue(int(store.preference("island_scale", "100")))
         form.addRow(t("island_size"), self.island_size)
+        self.island_gap = QSlider(Qt.Orientation.Horizontal)
+        self.island_gap.setRange(0, TOP_GAP_MAX)
+        self.island_gap.setValue(int(store.preference("island_gap", str(TOP_GAP))))
+        self.island_gap.setToolTip(t("island_gap"))
+        form.addRow(t("island_gap"), self.island_gap)
+        self.island_holo = Select()
+        for key in ("off", "light", "medium", "full"):
+            self.island_holo.addItem(t(f"island_holo_{key}"), key)
+        self.island_holo.setCurrentIndex(
+            max(0, self.island_holo.findData(store.preference("island_holo", "medium")))
+        )
+        form.addRow(t("island_holo"), self.island_holo)
         reset = button(t("reset_ui"), flat=True)
         reset.clicked.connect(self.reset_appearance)
         form.addRow(reset)
@@ -675,6 +708,9 @@ class Settings(QDialog):
         self.pin.setChecked(True)
         self.align.setCurrentIndex(1)
         self.island_size.setValue(100)
+        self.island_gap.setValue(TOP_GAP)
+        self.lyric_shift.setValue(0)
+        self.island_holo.setCurrentIndex(self.island_holo.findData("medium"))
         self.full.setChecked(False)
 
     def companion_range(self, number):
@@ -759,9 +795,15 @@ class Settings(QDialog):
                 ("pin", int(self.pin.isChecked())),
                 ("align", self.align.currentIndex()),
                 ("island_scale", self.island_size.value()),
+                ("island_gap", self.island_gap.value()),
+                ("island_holo", self.island_holo.currentData()),
                 ("hide_full", int(self.full.isChecked())),
                 ("island_magnet", int(self.magnet_open.isChecked())),
                 ("music_island", int(self.music_island.isChecked())),
+                ("music_lyrics", int(self.music_lyrics.isChecked())),
+                ("music_card", int(self.music_card.isChecked())),
+                ("liquid_window", int(self.liquid_window.isChecked())),
+                ("music_lyrics_offset", self.lyric_shift.value() * 50),
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),
                 ("image_auto", int(self.image_auto.isChecked())),
