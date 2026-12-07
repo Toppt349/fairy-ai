@@ -18,7 +18,9 @@ NOTES = WindowTarget(12, 4002, "notes.txt - Notepad")
 
 
 def card():
-    return holo.WindowCard("window", "Notes", 0.5, 0.5, w=452, h=300, target=NOTES, where=(100, 200, 1100, 800))
+    return holo.WindowCard(
+        "window", "Notes", 0.5, 0.5, w=452, h=300, target=NOTES, where=(100, 200, 1100, 800)
+    )
 
 
 class TapTests(unittest.TestCase):
@@ -66,7 +68,9 @@ class FindTests(unittest.TestCase):
 
     def test_words(self):
         self.assertEqual(ar_screen.command("ดึง Chrome ขึ้นโฮโลแกรม"), ("holo_window", "Chrome"))
-        self.assertEqual(ar_screen.command("เอา Notepad มาลอยในโฮโลแกรม"), ("holo_window", "Notepad"))
+        self.assertEqual(
+            ar_screen.command("เอา Notepad มาลอยในโฮโลแกรม"), ("holo_window", "Notepad")
+        )
         self.assertEqual(ar_screen.command("float Chrome in hologram"), ("holo_window", "Chrome"))
         self.assertIsNone(ar_screen.command("ดึงเงินออกมา"))
 
@@ -86,18 +90,30 @@ def rows(*items):
 class PressTests(unittest.TestCase):
     def test_the_smallest_named_control_under_the_point_is_pressed(self):
         save = Control("Save", (10, 10, 90, 40))
-        self.assertEqual(holo_windows.invoke_at(1, 50, 20, None, rows(Control("Toolbar", (0, 0, 400, 100), False), save)), "ok")
+        self.assertEqual(
+            holo_windows.invoke_at(
+                1, 50, 20, None, rows(Control("Toolbar", (0, 0, 400, 100), False), save)
+            ),
+            "ok",
+        )
         self.assertEqual(save.log, ["invoke"])
 
     def test_risky_names_are_refused_and_nothing_is_pressed(self):
         for name in ("Delete", "Password"):
             button = Control(name, (0, 0, 80, 30))
-            self.assertIn(holo_windows.invoke_at(1, 5, 5, None, rows(button)), ("risky", "none"), name)
+            self.assertIn(
+                holo_windows.invoke_at(1, 5, 5, None, rows(button)), ("risky", "none"), name
+            )
             self.assertEqual(button.log, [], name)
 
     def test_nothing_there_or_nothing_pressable_says_none(self):
-        self.assertEqual(holo_windows.invoke_at(1, 500, 500, None, rows(Control("Save", (0, 0, 80, 30)))), "none")
-        self.assertEqual(holo_windows.invoke_at(1, 5, 5, None, rows(Control("Label", (0, 0, 80, 30), False))), "none")
+        self.assertEqual(
+            holo_windows.invoke_at(1, 500, 500, None, rows(Control("Save", (0, 0, 80, 30)))), "none"
+        )
+        self.assertEqual(
+            holo_windows.invoke_at(1, 5, 5, None, rows(Control("Label", (0, 0, 80, 30), False))),
+            "none",
+        )
 
 
 class InTheApp_(unittest.TestCase):
@@ -115,7 +131,9 @@ class InTheApp_(unittest.TestCase):
         patches = [
             patch.object(window.camera.vision, "missing_for", return_value=[]),
             patch.object(window.camera.vision, "set_layer"),
-            patch.object(holo.HoloView, "showFullScreen", lambda self: self.resize(1000, 600) or self.show()),
+            patch.object(
+                holo.HoloView, "showFullScreen", lambda self: self.resize(1000, 600) or self.show()
+            ),
             patch("fairy.screen_ask.window_targets", return_value=[NOTES, CHROME]),
             patch.object(holo.ShotWorker, "run", lambda self: None),  # No real window is painted
         ]
@@ -147,7 +165,10 @@ class InTheApp_(unittest.TestCase):
             pressed.append((handle, x, y))
             return NS(done=NS(connect=lambda f: None))
 
-        with patch.object(holo, "InvokeWorker", fake_worker), patch.object(holo, "run_worker", lambda w: None):
+        with (
+            patch.object(holo, "InvokeWorker", fake_worker),
+            patch.object(holo, "run_worker", lambda w: None),
+        ):
             box = c.content(view.size_pair())
             view.on_tap(c, box.center().x(), box.center().y())
         self.assertEqual(pressed, [(CHROME.handle, 400.0, 200.0)])
@@ -193,13 +214,18 @@ class InTheApp_(unittest.TestCase):
         window = self.ready()
         view = self.view(window)
         windows = [WindowTarget(100 + n, 900 + n, f"App {n} window") for n in range(6)]
-        with patch.object(window, "confirm", return_value=True), patch("fairy.screen_ask.window_targets", return_value=windows):
+        with (
+            patch.object(window, "confirm", return_value=True),
+            patch("fairy.screen_ask.window_targets", return_value=windows),
+        ):
             added = [view.add_window(f"App {n}") for n in range(6)]
         self.assertEqual(added.count(True), holo_windows.MAX_CARDS)
         c = view.cards()[0]
         worker = c.worker
         view.close()
-        view.on_shot(c, worker, QImage(10, 10, QImage.Format.Format_RGB32), (0, 0, 10, 10))  # No error after close
+        view.on_shot(
+            c, worker, QImage(10, 10, QImage.Format.Format_RGB32), (0, 0, 10, 10)
+        )  # No error after close
 
 
 if __name__ == "__main__":

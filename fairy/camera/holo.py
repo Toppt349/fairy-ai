@@ -48,7 +48,9 @@ class Panel:
     h: float = PANEL[1]
     lines: list = field(default_factory=list)
     scale: float = 1.0
-    sx: float | None = None  # What is drawn: eases toward cx, cy, scale between the hand's (slower) pictures
+    sx: float | None = (
+        None  # What is drawn: eases toward cx, cy, scale between the hand's (slower) pictures
+    )
     sy: float | None = None
     ss: float | None = None
 
@@ -90,7 +92,9 @@ class WindowCard(Panel):
         if self.where is None or not box.contains(x, y):
             return None
         left, top, right, bottom = self.where
-        return left + (x - box.left()) / box.width() * (right - left), top + (y - box.top()) / box.height() * (bottom - top)
+        return left + (x - box.left()) / box.width() * (right - left), top + (
+            y - box.top()
+        ) / box.height() * (bottom - top)
 
 
 def clamp_scale(value: float) -> float:
@@ -100,7 +104,11 @@ def clamp_scale(value: float) -> float:
 def panel_at(panels, x: float, y: float, size) -> Panel | None:
     """The topmost panel under a point (later panels are on top)."""
     for panel in reversed(panels):
-        if panel.rect(size).adjusted(-GRAB_MARGIN, -GRAB_MARGIN, GRAB_MARGIN, GRAB_MARGIN).contains(x, y):
+        if (
+            panel.rect(size)
+            .adjusted(-GRAB_MARGIN, -GRAB_MARGIN, GRAB_MARGIN, GRAB_MARGIN)
+            .contains(x, y)
+        ):
             return panel
     return None
 
@@ -117,10 +125,16 @@ class Grabber:
         self.last = (0.0, 0.0)
         self.travel = 0.0
 
-    def step(self, x: float, y: float, down: bool, panels: list, size, now: float | None = None) -> Panel | None:
+    def step(
+        self, x: float, y: float, down: bool, panels: list, size, now: float | None = None
+    ) -> Panel | None:
         now = time.monotonic() if now is None else now
         if not down:
-            if self.panel is not None and now - self.began <= TAP_SECONDS and self.travel <= TAP_PIXELS:
+            if (
+                self.panel is not None
+                and now - self.began <= TAP_SECONDS
+                and self.travel <= TAP_PIXELS
+            ):
                 self.tap = (self.panel, *self.last)
             self.panel = None
             return None
@@ -178,7 +192,9 @@ class HoloView(QWidget):
         self.grabber = Grabber()
         self.pointer = None  # The hand's pinch point in window pixels, for drawing
         self.note, self.note_until = "", 0.0  # A short line at the bottom (what a tap did, why not)
-        self.spread = None  # (distance between two pinching hands, card scale) when the scaling began
+        self.spread = (
+            None  # (distance between two pinching hands, card scale) when the scaling began
+        )
         self.opened_here = self.released = False
         self.layers_here: list[str] = []
         self.eye = mascot.eye_image()
@@ -202,7 +218,9 @@ class HoloView(QWidget):
         """Open the camera through its usual question, switch on the layers that are there, then go full screen."""
         if not self.camera.active:
             self.opened_here = self.camera.open(SOURCE)
-        if not self.camera.active:  # open() only starts the camera: it is "opening" for a moment, "live" a bit later
+        if (
+            not self.camera.active
+        ):  # open() only starts the camera: it is "opening" for a moment, "live" a bit later
             return False
         vision = self.camera.vision
         for layer in ("hands", "objects"):
@@ -228,7 +246,10 @@ class HoloView(QWidget):
         self.released = True
         self.timer.stop()
         self.sweep.stop()
-        for signal, slot in ((self.camera.frame, self.on_frame), (self.camera.vision.result, self.on_result)):
+        for signal, slot in (
+            (self.camera.frame, self.on_frame),
+            (self.camera.vision.result, self.on_result),
+        ):
             try:
                 signal.disconnect(slot)
             except (RuntimeError, TypeError):
@@ -260,10 +281,13 @@ class HoloView(QWidget):
         self.found = found
         self.hand_goal = [list(h.points) for h in found.hands]
         spots = [
-            (place(fingertip(h), self.camera.mirror, *self.picture_rect()), bool(h.pinching)) for h in found.hands[:2]
+            (place(fingertip(h), self.camera.mirror, *self.picture_rect()), bool(h.pinching))
+            for h in found.hands[:2]
         ]
         pinching = [point for point, down in spots if down]
-        if len(pinching) == 2:  # Two pinching hands carry the card by their middle and scale it by their spread
+        if (
+            len(pinching) == 2
+        ):  # Two pinching hands carry the card by their middle and scale it by their spread
             (ax, ay), (bx, by) = pinching
             x, y, down = (ax + bx) / 2, (ay + by) / 2, True
             self.pointer = (x, y)
@@ -333,7 +357,9 @@ class HoloView(QWidget):
             self.say(t("holo_win_full", n=MAX_CARDS))
             return False
         if self.main.store.preference("holo_windows_on", "0") != "1":
-            if not self.main.confirm(t("holo_win_ask_title"), t("holo_win_ask_body"), t("ar_allow")):
+            if not self.main.confirm(
+                t("holo_win_ask_title"), t("holo_win_ask_body"), t("ar_allow")
+            ):
                 self.say(t("holo_win_refused"))
                 return False
             self.main.store.set_preference("holo_windows_on", "1")
@@ -343,7 +369,9 @@ class HoloView(QWidget):
             self.say(t("holo_win_none", what=query) if query else t("holo_win_nothing"))
             return False
         n = len(self.cards())
-        card = WindowCard("window", target.title, 0.5 + 0.05 * n, 0.55 + 0.04 * n, w=452, h=300, target=target)
+        card = WindowCard(
+            "window", target.title, 0.5 + 0.05 * n, 0.55 + 0.04 * n, w=452, h=300, target=target
+        )
         self.panels.append(card)
         self.take_shot(card)
         self.say(t("holo_win_added", title=target.title[:40]))
@@ -366,7 +394,9 @@ class HoloView(QWidget):
             card.gone_since = card.gone_since or time.monotonic()
         else:
             card.gone_since, card.image, card.where = None, image, where
-            card.h = (card.w - 12) * image.height() / image.width() + 38  # The card follows the window's shape
+            card.h = (
+                card.w - 12
+            ) * image.height() / image.width() + 38  # The card follows the window's shape
         self.update()
 
     def refresh_windows(self) -> None:
@@ -414,7 +444,9 @@ class HoloView(QWidget):
         elif key in (Qt.Key.Key_Delete, Qt.Key.Key_X) and cards:
             self.remove_card(cards[-1])
         elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus) and cards:
-            cards[-1].scale = clamp_scale(cards[-1].scale * (0.9 if key == Qt.Key.Key_Minus else 1.1))
+            cards[-1].scale = clamp_scale(
+                cards[-1].scale * (0.9 if key == Qt.Key.Key_Minus else 1.1)
+            )
             self.update()
         else:
             super().keyPressEvent(event)
@@ -425,7 +457,9 @@ class HoloView(QWidget):
         t = self.main.t
         now = datetime.now()
         cpu, ram = stats()
-        seen = [o.label_th.split("/")[0] for o in (self.found.objects if self.found else []) if o.stable][:6]
+        seen = [
+            o.label_th.split("/")[0] for o in (self.found.objects if self.found else []) if o.stable
+        ][:6]
         text = {
             "time": [now.strftime("%H:%M:%S"), now.strftime("%d/%m/%Y")],
             "pc": [f"CPU {cpu}", f"RAM {ram}"],
@@ -451,7 +485,9 @@ class HoloView(QWidget):
             painter.fillRect(self.rect(), QColor(0, 70, 105, 120))  # The projection tint
         else:
             painter.setPen(QColor(CYAN))
-            painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.main.t("ar_view_closed"))
+            painter.drawText(
+                self.rect(), int(Qt.AlignmentFlag.AlignCenter), self.main.t("ar_view_closed")
+            )
         painter.drawPixmap(0, 0, self.static_layer())
         self.sweep_band(painter)
         if live and self.found is not None:
@@ -490,9 +526,14 @@ class HoloView(QWidget):
         for panel in self.panels:
             panel.ease(k)
         goal = self.hand_goal
-        if len(self.hand_now) == len(goal) and all(len(a) == len(b) for a, b in zip(self.hand_now, goal, strict=True)):
+        if len(self.hand_now) == len(goal) and all(
+            len(a) == len(b) for a, b in zip(self.hand_now, goal, strict=True)
+        ):
             self.hand_now = [
-                [tuple(u + (v - u) * k for u, v in zip(p, q, strict=False)) for p, q in zip(a, b, strict=False)]
+                [
+                    tuple(u + (v - u) * k for u, v in zip(p, q, strict=False))
+                    for p, q in zip(a, b, strict=False)
+                ]
                 for a, b in zip(self.hand_now, goal, strict=True)
             ]
         else:
@@ -502,7 +543,9 @@ class HoloView(QWidget):
         elif self.pointer_now is None:
             self.pointer_now = self.pointer
         else:
-            self.pointer_now = tuple(a + (b - a) * k for a, b in zip(self.pointer_now, self.pointer, strict=True))
+            self.pointer_now = tuple(
+                a + (b - a) * k for a, b in zip(self.pointer_now, self.pointer, strict=True)
+            )
         self.update()
 
     def things(self, painter, rect) -> None:
@@ -510,7 +553,10 @@ class HoloView(QWidget):
         for points in self.hand_now:
             painter.setPen(QPen(QColor(150, 240, 255, 235), 2.4))
             for start, end in lines()["hand"]:
-                painter.drawLine(QPointF(*place(points[start], mirrored, *rect)), QPointF(*place(points[end], mirrored, *rect)))
+                painter.drawLine(
+                    QPointF(*place(points[start], mirrored, *rect)),
+                    QPointF(*place(points[end], mirrored, *rect)),
+                )
             painter.setBrush(QColor(255, 255, 255, 230))
             painter.setPen(Qt.PenStyle.NoPen)
             for point in points:
@@ -523,13 +569,19 @@ class HoloView(QWidget):
                 continue
             box = anchor(info.box, mirrored, rect)
             Canvas.brackets(self, painter, box, False)
-            Canvas.tag(self, painter, box, f"{info.label_th.split('/')[0]} {info.score * 100:.0f}%", False)
+            Canvas.tag(
+                self, painter, box, f"{info.label_th.split('/')[0]} {info.score * 100:.0f}%", False
+            )
 
     def reactor(self, painter) -> None:
         """Fairy's eye inside slowly turning rings, top centre."""
         centre = QPointF(self.width() / 2, 74)
         turn = (time.monotonic() - self.started) * 40 if self.motion else 0.0
-        for radius, span, speed, alpha in ((54, 80, 1.0, 220), (44, 120, -1.6, 170), (34, 60, 2.2, 130)):
+        for radius, span, speed, alpha in (
+            (54, 80, 1.0, 220),
+            (44, 120, -1.6, 170),
+            (34, 60, 2.2, 130),
+        ):
             painter.setPen(QPen(QColor(61, 224, 255, alpha), 2.2))
             box = QRectF(centre.x() - radius, centre.y() - radius, radius * 2, radius * 2)
             for k in range(3):
@@ -538,8 +590,15 @@ class HoloView(QWidget):
         painter.setPen(QPen(CYAN, 1.5))
         painter.drawEllipse(centre, 26, 26)
         if not self.eye.isNull():
-            image = self.eye.scaled(44, 44, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-            painter.drawPixmap(QPointF(centre.x() - image.width() / 2, centre.y() - image.height() / 2), image)
+            image = self.eye.scaled(
+                44,
+                44,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+            painter.drawPixmap(
+                QPointF(centre.x() - image.width() / 2, centre.y() - image.height() / 2), image
+            )
         painter.setBrush(Qt.BrushStyle.NoBrush)
 
     def window_card(self, painter, card: WindowCard) -> None:
@@ -555,7 +614,9 @@ class HoloView(QWidget):
         font.setBold(True)
         painter.setFont(font)
         painter.setPen(QColor(120, 235, 255))
-        title = painter.fontMetrics().elidedText(card.title, Qt.TextElideMode.ElideRight, int(box.width() - 52))
+        title = painter.fontMetrics().elidedText(
+            card.title, Qt.TextElideMode.ElideRight, int(box.width() - 52)
+        )
         painter.drawText(QPointF(box.left() + 12, box.top() + 22 * card.scale), title)
         cross = card.close_box(size, True)  # A small cross: a tap on it closes the card
         painter.setPen(QPen(QColor(255, 140, 140), 2.0))
@@ -567,11 +628,15 @@ class HoloView(QWidget):
             painter.fillRect(content, QColor(0, 80, 120, 28))
         else:
             painter.setPen(QColor(200, 240, 250))
-            painter.drawText(content, int(Qt.AlignmentFlag.AlignCenter), self.main.t("holo_win_loading"))
+            painter.drawText(
+                content, int(Qt.AlignmentFlag.AlignCenter), self.main.t("holo_win_loading")
+            )
         if card.gone_since is not None:
             painter.fillRect(content, QColor(0, 10, 18, 190))
             painter.setPen(QColor(255, 190, 120))
-            painter.drawText(content, int(Qt.AlignmentFlag.AlignCenter), self.main.t("holo_win_gone"))
+            painter.drawText(
+                content, int(Qt.AlignmentFlag.AlignCenter), self.main.t("holo_win_gone")
+            )
 
     def card(self, painter, panel: Panel) -> None:
         if isinstance(panel, WindowCard):
@@ -587,9 +652,15 @@ class HoloView(QWidget):
         title.setBold(True)
         painter.setFont(title)
         painter.setPen(QColor(120, 235, 255))
-        painter.drawText(box.adjusted(14, 8, -10, 0), int(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft), panel.title.upper())
+        painter.drawText(
+            box.adjusted(14, 8, -10, 0),
+            int(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft),
+            panel.title.upper(),
+        )
         painter.setPen(QPen(QColor(61, 224, 255, 120), 1))
-        painter.drawLine(QPointF(box.left() + 12, box.top() + 30), QPointF(box.right() - 12, box.top() + 30))
+        painter.drawLine(
+            QPointF(box.left() + 12, box.top() + 30), QPointF(box.right() - 12, box.top() + 30)
+        )
         body = QFont(self.font())
         body.setPixelSize(16)
         painter.setFont(body)
@@ -601,7 +672,9 @@ class HoloView(QWidget):
         font = QFont(self.font())
         font.setPixelSize(16)
         painter.setFont(font)
-        box = painter.boundingRect(QRectF(0, 0, min(self.width() - 80, 760), 200), int(Qt.TextFlag.TextWordWrap), text)
+        box = painter.boundingRect(
+            QRectF(0, 0, min(self.width() - 80, 760), 200), int(Qt.TextFlag.TextWordWrap), text
+        )
         box = box.adjusted(-16, -9, 16, 9)
         box.moveTo((self.width() - box.width()) / 2, self.height() - box.height() - 28)
         painter.setPen(QPen(CYAN, 1.3))
@@ -622,4 +695,6 @@ class HoloView(QWidget):
         if self.motion:
             wobble = 2.0 * math.sin((time.monotonic() - self.started) * 8)
             painter.setPen(QPen(QColor(61, 224, 255, 150), 1.2))
-            painter.drawEllipse(QPointF(*self.pointer_now), radius + 7 + wobble, radius + 7 + wobble)
+            painter.drawEllipse(
+                QPointF(*self.pointer_now), radius + 7 + wobble, radius + 7 + wobble
+            )

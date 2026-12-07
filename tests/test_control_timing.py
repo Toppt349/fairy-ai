@@ -19,7 +19,9 @@ class Timing(unittest.TestCase):
         times, uia = summarize(LOG)
         self.assertEqual(times["model"], [4.0, 6.0])
         self.assertEqual(times["screen"], [0.15])
-        self.assertEqual(times["windows-mcp"], [0.25])  # ControlStatus and the session lines are not actions
+        self.assertEqual(
+            times["windows-mcp"], [0.25]
+        )  # ControlStatus and the session lines are not actions
         self.assertEqual(uia, {"without the mouse": 1, "mouse": 1})
 
     def test_the_report_says_what_it_found_and_what_is_missing(self):

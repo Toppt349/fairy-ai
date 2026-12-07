@@ -27,7 +27,14 @@ from .handcontrol import (
 from .magnet import Magnet, MagnetScan
 from .mouse import DesktopArea, DryRunMouse, InputCoordinator, WindowsMouse
 
-SNAPPED = ("move", "down", "up", "click", "double_click", "right")  # Actions the magnet may nudge onto a control
+SNAPPED = (
+    "move",
+    "down",
+    "up",
+    "click",
+    "double_click",
+    "right",
+)  # Actions the magnet may nudge onto a control
 
 HAND_ID = 0x46414954
 HAND_KEYS = ("Ctrl+Alt+H", "Ctrl+Alt+Q", "Ctrl+Alt+F10")
@@ -581,7 +588,16 @@ class HandControl(QObject):
             if action.kind == "lost":
                 self.note.emit("ไม่เห็นมือ ปล่อยปุ่มเมาส์แล้ว")
             if action.kind in SNAPPED and self.magnet.spots and self.magnet_on:
-                action = replace(action, **dict(zip("xy", self.magnet.snap_unit(self.desktop, action.x, action.y), strict=True)))
+                action = replace(
+                    action,
+                    **dict(
+                        zip(
+                            "xy",
+                            self.magnet.snap_unit(self.desktop, action.x, action.y),
+                            strict=True,
+                        )
+                    ),
+                )
             self.count(action)
             if action.kind == "move" and self.glide:
                 if self.shown is None:

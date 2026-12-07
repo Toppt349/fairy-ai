@@ -55,7 +55,9 @@ class MusicCard(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setMouseTracking(True)
-        self.drag_from = None  # While the box is being dragged: where inside it the pointer holds it
+        self.drag_from = (
+            None  # While the box is being dragged: where inside it the pointer holds it
+        )
         self.moved = False
         self.free = None  # (x, y) once the user has dragged it somewhere; None: beside the island
         try:
@@ -87,13 +89,18 @@ class MusicCard(QWidget):
         self.pos_f = (0.0, 0.0)
         self.vel = (0.0, 0.0)
         self.volume_drag, self.volume_before = False, 0.6
-        self.volume_open, self.volume_until = 0.0, 0.0  # How far the slider is out (0..1), and until when it is kept out
+        self.volume_open, self.volume_until = (
+            0.0,
+            0.0,
+        )  # How far the slider is out (0..1), and until when it is kept out
         self.scrub = None  # While the progress line is being dragged: the share (0..1) it points at
         self.toast_text = ""
         self.toast_until = 0.0  # The wheel nudges the lyric timing and says so for a moment
         self.animating = False  # Set while painting: a word is still easing in, or a line is fading
         self.ticks = 0
-        self.frames = QTimer(self, interval=16)  # ~60 fps, but it only repaints while something moves
+        self.frames = QTimer(
+            self, interval=16
+        )  # ~60 fps, but it only repaints while something moves
         self.frames.timeout.connect(self.frame)
         self.layouts = {}  # (line, width) -> its words laid out once, not on every frame
         self.watch = QTimer(self, interval=250)
@@ -174,7 +181,9 @@ class MusicCard(QWidget):
                 self.frames.stop()
                 self.hide()
             return
-        self.slide = eased  # OutBack overshoots a little: the box springs out past its place and settles
+        self.slide = (
+            eased  # OutBack overshoots a little: the box springs out past its place and settles
+        )
         self.setWindowOpacity(max(0.0, min(1.0, eased * 1.6)))
         self.follow()
 
@@ -186,7 +195,10 @@ class MusicCard(QWidget):
         rect = self.island.frameGeometry()
         screen = self.island.screen() or QApplication.primaryScreen()
         area = screen.availableGeometry()
-        bw, bh = self.width() - 2 * PAD, self.height() - 2 * PAD  # The box itself, without its clear margin
+        bw, bh = (
+            self.width() - 2 * PAD,
+            self.height() - 2 * PAD,
+        )  # The box itself, without its clear margin
         if self.free is not None:  # Put there by hand: stays there, kept on a screen
             for other in QApplication.screens():
                 if other.availableGeometry().contains(QPointF(*self.free).toPoint()):
@@ -242,7 +254,12 @@ class MusicCard(QWidget):
         vy += (stiff * (ty - py) - damp * vy) * dt
         px, py = px + vx * dt, py + vy * dt
         self.pos_f, self.vel = (px, py), (vx, vy)
-        if abs(tx - px) < 0.3 and abs(ty - py) < 0.3 and abs(vx) + abs(vy) < 6 and self.drag_from is None:
+        if (
+            abs(tx - px) < 0.3
+            and abs(ty - py) < 0.3
+            and abs(vx) + abs(vy) < 6
+            and self.drag_from is None
+        ):
             self.liquid = False
             self.vel = (0.0, 0.0)
             px, py = tx, ty
@@ -263,7 +280,9 @@ class MusicCard(QWidget):
     def apply_fold(self) -> None:
         full = (CARD_WIDTH + 12 + 2 * PAD, CARD_HEIGHT + 12 + 2 * PAD)
         mini = (MINI + 12 + 2 * PAD, MINI + 12 + 2 * PAD)
-        self.setFixedSize(*(round(a + (b - a) * self.fold) for a, b in zip(full, mini, strict=True)))
+        self.setFixedSize(
+            *(round(a + (b - a) * self.fold) for a, b in zip(full, mini, strict=True))
+        )
 
     def fold_moved(self, value) -> None:
         self.fold = float(value)
@@ -362,7 +381,10 @@ class MusicCard(QWidget):
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 (Qt name)
         if self.drag_from is not None and event.buttons() & Qt.MouseButton.LeftButton:
             here = event.globalPosition().toPoint()
-            if self.moved or (here - self.drag_from - self.frameGeometry().topLeft()).manhattanLength() > 4:
+            if (
+                self.moved
+                or (here - self.drag_from - self.frameGeometry().topLeft()).manhattanLength() > 4
+            ):
                 self.moved = True
                 self.setCursor(Qt.CursorShape.ClosedHandCursor)
                 target = here - self.drag_from
@@ -383,16 +405,21 @@ class MusicCard(QWidget):
         here = self.local(event)
         found = next((n for n, r in self.buttons().items() if r.contains(here)), None)
         if found is None and (
-            (self.volume_open > 0.5 and self.volume_rect().contains(here)) or self.volume_icon_rect().contains(here)
+            (self.volume_open > 0.5 and self.volume_rect().contains(here))
+            or self.volume_icon_rect().contains(here)
         ):
             found = "volume"
-        if found is None and (self.rail_rect().contains(here) or self.elapsed_rect().contains(here)):
+        if found is None and (
+            self.rail_rect().contains(here) or self.elapsed_rect().contains(here)
+        ):
             found = "rail"
         if found is None and self.fold_rect().contains(self.local(event)):
             found = "fold"
         if found != self.hover:
             self.hover = found
-            self.setCursor(Qt.CursorShape.PointingHandCursor if found else Qt.CursorShape.OpenHandCursor)
+            self.setCursor(
+                Qt.CursorShape.PointingHandCursor if found else Qt.CursorShape.OpenHandCursor
+            )
             self.update()
 
     def leaveEvent(self, event) -> None:  # noqa: N802 (Qt name)
@@ -530,7 +557,9 @@ class MusicCard(QWidget):
             painter.setBrush(ring)
             painter.drawEllipse(rect.center(), MINI / 2 - 7 + 3 * breath, MINI / 2 - 7 + 3 * breath)
             pic = icon("music", colors.accent, 20, self.devicePixelRatioF())
-            pic.paint(painter, QRectF(rect.center().x() - 11, rect.center().y() - 11, 22, 22).toRect())
+            pic.paint(
+                painter, QRectF(rect.center().x() - 11, rect.center().y() - 11, 22, 22).toRect()
+            )
             return
         if self.fold > 0.0 or track is None or not track.title:
             return
@@ -542,13 +571,30 @@ class MusicCard(QWidget):
             soft.setAlpha(30)
             painter.setBrush(soft)
             painter.drawEllipse(fold)
-        painter.setPen(QPen(QColor(colors.muted), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawLine(QPointF(fold.center().x() - 4, fold.center().y()), QPointF(fold.center().x() + 4, fold.center().y()))
+        painter.setPen(
+            QPen(QColor(colors.muted), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
+        painter.drawLine(
+            QPointF(fold.center().x() - 4, fold.center().y()),
+            QPointF(fold.center().x() + 4, fold.center().y()),
+        )
         text_left = 46
         text_right = min(r.left() for r in self.buttons().values()) - 8
-        self.elided(painter, track.title, QRectF(text_left, 17, text_right - text_left, 18), self.font_of(13, True), colors.text)
+        self.elided(
+            painter,
+            track.title,
+            QRectF(text_left, 17, text_right - text_left, 18),
+            self.font_of(13, True),
+            colors.text,
+        )
         by = " · ".join(p for p in (track.artist, track.app) if p)
-        self.elided(painter, by, QRectF(text_left, 35, text_right - text_left, 15), self.font_of(11), colors.muted)
+        self.elided(
+            painter,
+            by,
+            QRectF(text_left, 35, text_right - text_left, 15),
+            self.font_of(11),
+            colors.muted,
+        )
         for name, button in self.buttons().items():
             main = name == "playpause"
             if main or self.hover == name:
@@ -585,7 +631,9 @@ class MusicCard(QWidget):
         painter.setFont(font)
         painter.setPen(QColor(color))
         shown = QFontMetrics(font).elidedText(text, Qt.TextElideMode.ElideRight, int(rect.width()))
-        painter.drawText(rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown)
+        painter.drawText(
+            rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown
+        )
 
     def paint_lyrics(self, painter, track, rect) -> None:
         colors = self.main.colors
@@ -600,13 +648,18 @@ class MusicCard(QWidget):
         words, elapsed, span = line_timing(lines, now)
         clock_now = monotonic()
         if words != self.shown:
-            self.before, self.before_at = self.shown, clock_now  # The old line fades out as the new one starts
+            self.before, self.before_at = (
+                self.shown,
+                clock_now,
+            )  # The old line fades out as the new one starts
             self.shown = words
         fading = self.before and clock_now - self.before_at < FADE
         line_area = QRectF(area.left(), area.top(), area.width(), 34)
         if fading:
             gone = (clock_now - self.before_at) / FADE
-            self.rest_line(painter, self.before, line_area.translated(0, -7 * gone), 0.6 * (1.0 - gone) ** 2)
+            self.rest_line(
+                painter, self.before, line_area.translated(0, -7 * gone), 0.6 * (1.0 - gone) ** 2
+            )
         if not words:
             self.elided_center(painter, "♪", area, self.font_of(20, True), colors.muted)
         else:
@@ -627,7 +680,11 @@ class MusicCard(QWidget):
             dim = QColor(colors.muted)
             dim.setAlphaF(0.8)
             self.elided_center(
-                painter, ahead, QRectF(area.left(), area.top() + 40, area.width(), 20), self.font_of(12), dim
+                painter,
+                ahead,
+                QRectF(area.left(), area.top() + 40, area.width(), 20),
+                self.font_of(12),
+                dim,
             )
 
     def elided_center(self, painter, text, rect, font, color) -> None:
@@ -649,7 +706,9 @@ class MusicCard(QWidget):
             font = self.font_of(size, True)
         metrics = QFontMetrics(font)
         text = "".join(split_words(words))
-        if metrics.horizontalAdvance(text) > width:  # Still too long: the end is cut, the words keep their places
+        if (
+            metrics.horizontalAdvance(text) > width
+        ):  # Still too long: the end is cut, the words keep their places
             text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, int(width))
         total = metrics.horizontalAdvance(text)
         baseline = (metrics.ascent() - metrics.descent()) / 2
@@ -706,11 +765,24 @@ class MusicCard(QWidget):
             painter.setOpacity(min(1.0, age / 0.18))
             halo = QColor(accent)
             halo.setAlphaF(0.10 + 0.22 * flash)
-            painter.setPen(QPen(halo, 5.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+            painter.setPen(
+                QPen(
+                    halo,
+                    5.0,
+                    Qt.PenStyle.SolidLine,
+                    Qt.PenCapStyle.RoundCap,
+                    Qt.PenJoinStyle.RoundJoin,
+                )
+            )
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.drawPath(path)
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.fillPath(path, QColor(colors.text).lighter(100 + round(25 * flash)) if flash < 0.3 else accent.lighter(112))
+            painter.fillPath(
+                path,
+                QColor(colors.text).lighter(100 + round(25 * flash))
+                if flash < 0.3
+                else accent.lighter(112),
+            )
             painter.restore()
         painter.restore()
 
@@ -724,26 +796,45 @@ class MusicCard(QWidget):
         rail.setAlpha(60)
         painter.setBrush(rail)
         thick = 5.0 if scrubbing or self.hover == "rail" else 3.0
-        painter.drawRoundedRect(QRectF(left, y - thick / 2, right - left, thick), thick / 2, thick / 2)
+        painter.drawRoundedRect(
+            QRectF(left, y - thick / 2, right - left, thick), thick / 2, thick / 2
+        )
         share = self.scrub if scrubbing else min(1.0, track.now() / track.duration)
         painter.setBrush(QColor(colors.accent))
-        painter.drawRoundedRect(QRectF(left, y - thick / 2, (right - left) * share, thick), thick / 2, thick / 2)
+        painter.drawRoundedRect(
+            QRectF(left, y - thick / 2, (right - left) * share, thick), thick / 2, thick / 2
+        )
         if scrubbing or self.hover == "rail":
             painter.drawEllipse(QPointF(left + (right - left) * share, y), 5.5, 5.5)
         shown = self.scrub * track.duration if scrubbing else track.now()
         painter.setPen(QColor(colors.accent if scrubbing else colors.muted))
         painter.setFont(self.font_of(10, scrubbing))
-        painter.drawText(QRectF(rect.left() + 8, y - 8, 34, 16), int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter), clock(shown))
+        painter.drawText(
+            QRectF(rect.left() + 8, y - 8, 34, 16),
+            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
+            clock(shown),
+        )
         painter.setPen(QColor(colors.muted))
         painter.setFont(self.font_of(10))
-        painter.drawText(QRectF(right + 6, y - 8, 36, 16), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), clock(track.duration))
+        painter.drawText(
+            QRectF(right + 6, y - 8, 36, 16),
+            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
+            clock(track.duration),
+        )
 
     def paint_volume(self, painter) -> None:
         colors = self.main.colors
         level = self.page.level
         icon_rect = self.volume_icon_rect()
-        pic = icon("mute" if level == 0 else "volume", colors.accent if self.hover == "volume" else colors.muted, 16, self.devicePixelRatioF())
-        pic.paint(painter, QRectF(icon_rect.center().x() - 9, icon_rect.center().y() - 9, 18, 18).toRect())
+        pic = icon(
+            "mute" if level == 0 else "volume",
+            colors.accent if self.hover == "volume" else colors.muted,
+            16,
+            self.devicePixelRatioF(),
+        )
+        pic.paint(
+            painter, QRectF(icon_rect.center().x() - 9, icon_rect.center().y() - 9, 18, 18).toRect()
+        )
         if self.volume_open < 0.05:
             return
         painter.save()
@@ -755,9 +846,13 @@ class MusicCard(QWidget):
         painter.setPen(QPen(faint, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
         x = rect.left() + rect.width() * level
-        painter.setPen(QPen(QColor(colors.accent), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setPen(
+            QPen(QColor(colors.accent), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
         painter.drawLine(QPointF(rect.left(), y), QPointF(x, y))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(colors.text))
-        painter.drawEllipse(QPointF(x, y), 5.5 if self.volume_drag else 4.5, 5.5 if self.volume_drag else 4.5)
+        painter.drawEllipse(
+            QPointF(x, y), 5.5 if self.volume_drag else 4.5, 5.5 if self.volume_drag else 4.5
+        )
         painter.restore()

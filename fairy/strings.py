@@ -55,6 +55,14 @@ STRINGS = {
         "ส่งคำสั่งเปิด {value} ในเบราว์เซอร์เริ่มต้นแล้วค่ะ",
         "Asked your default browser to open {value}.",
     ),
+    "desktop_play_result": (
+        "ส่งคลิป “{value}” ให้เบราว์เซอร์เล่นบน YouTube แล้วค่ะ",
+        "Asked your browser to play “{value}” on YouTube.",
+    ),
+    "desktop_play_search_result": (
+        "หาคลิปให้เล่นเองไม่ได้ เลยเปิดหน้าค้นหา “{value}” บน YouTube ไว้ให้ค่ะ",
+        "Could not pick a video, so I opened the YouTube search for “{value}”.",
+    ),
     "desktop_media_result": (
         "ส่งปุ่มสื่อ {value} ให้ Windows แล้วค่ะ",
         "Sent the {value} media key to Windows.",
@@ -534,7 +542,10 @@ STRINGS = {
         "Drag windows like water (they trail the pointer softly and wobble a little when let go; Windows edge snapping is not used)",
     ),
     "music_goto_title": ("ไปที่เวลา", "Go to time"),
-    "music_goto_label": ("พิมพ์เวลาที่จะไป เช่น 1:30 หรือ 90 (วินาที)", "Type the time to go to, such as 1:30 or 90 (seconds)"),
+    "music_goto_label": (
+        "พิมพ์เวลาที่จะไป เช่น 1:30 หรือ 90 (วินาที)",
+        "Type the time to go to, such as 1:30 or 90 (seconds)",
+    ),
     "music_goto_bad": ("อ่านเวลาไม่ออก ลองแบบ 1:30", "Could not read that time; try 1:30"),
     "music_none": ("ยังไม่มีเพลงหรือคลิปที่เล่นอยู่", "Nothing is playing right now"),
     "music_lyrics_off": ("ซับเพลงปิดอยู่ · เปิดได้ในตั้งค่า", "Lyrics are off · turn them on in Settings"),
@@ -607,7 +618,10 @@ STRINGS = {
         "in the real program (risky buttons such as delete or pay are not pressed). The real mouse is not used.",
     ),
     "holo_win_refused": ("ไม่ได้ดึงหน้าต่าง เพราะยังไม่อนุญาตค่ะ", "No window floated: not allowed."),
-    "holo_win_full": ("การ์ดหน้าต่างเต็มแล้ว ({n} ใบ) ปิดอันเก่าก่อนนะคะ", "Window cards are full ({n}). Close one first."),
+    "holo_win_full": (
+        "การ์ดหน้าต่างเต็มแล้ว ({n} ใบ) ปิดอันเก่าก่อนนะคะ",
+        "Window cards are full ({n}). Close one first.",
+    ),
     "holo_win_none": ("ไม่เจอหน้าต่างที่ชื่อ “{what}” ค่ะ", "No window named “{what}” found."),
     "holo_win_nothing": ("ไม่มีหน้าต่างใหม่ให้ดึงมาค่ะ", "No other window to float."),
     "holo_win_added": ("ดึง {title} มาลอยแล้วค่ะ", "Floated {title}."),

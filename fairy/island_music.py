@@ -115,7 +115,9 @@ def fetch_lyrics(title: str, artist: str, duration: float) -> list[tuple[float, 
         query["duration"] = str(round(duration))
     url = LYRICS_URL + "?" + parse.urlencode(query)
     try:
-        with request.urlopen(request.Request(url, headers={"User-Agent": "FairyAI"}), timeout=6) as page:
+        with request.urlopen(
+            request.Request(url, headers={"User-Agent": "FairyAI"}), timeout=6
+        ) as page:
             return parse_lrc(json.load(page).get("syncedLyrics") or "")
     except (error.URLError, OSError, ValueError, AttributeError):
         return []
@@ -165,7 +167,11 @@ class MusicState(QObject):
         self.current = ""  # The lyric being sung now, for the folded island too
         self.allowed, self.card_on, self.offset = True, True, 0.0  # The settings, read every 2 s
         self.prefs_at = -10.0
-        self.level, self.level_until, self.wanted_level = 1.0, 0.0, None  # The player's own volume (0..1)
+        self.level, self.level_until, self.wanted_level = (
+            1.0,
+            0.0,
+            None,
+        )  # The player's own volume (0..1)
         self.setting = self.reading = False
         self.read_at = -10.0
         self.tick.start()
@@ -194,7 +200,11 @@ class MusicState(QObject):
             self.read_volume()
         allowed = playing and self.allowed
         self.lyrics.want(track if playing else None, allowed)
-        line = lyric_at(self.lyrics.lines, track.now() + self.offset) if playing and track and self.lyrics.lines else ""
+        line = (
+            lyric_at(self.lyrics.lines, track.now() + self.offset)
+            if playing and track and self.lyrics.lines
+            else ""
+        )
         if line != self.current:
             self.current = line
             self.line_changed.emit()
@@ -210,7 +220,9 @@ class MusicState(QObject):
 
         moved = replace(track, position=seconds, read_at=monotonic())
         self.main.media.newest = moved
-        threading.Thread(target=self.run_seek, args=(track.app, seconds), name="fairy-seek", daemon=True).start()
+        threading.Thread(
+            target=self.run_seek, args=(track.app, seconds), name="fairy-seek", daemon=True
+        ).start()
 
     def run_seek(self, app: str, seconds: float) -> None:
         import asyncio
@@ -228,11 +240,15 @@ class MusicState(QObject):
         """Set the volume of the player itself (YouTube's browser or Spotify), not the whole PC; the slider moves at once."""
         share = max(0.0, min(1.0, share))
         self.level = share
-        self.level_until = monotonic() + 3.0  # Ignore older readings while the new one is being applied
+        self.level_until = (
+            monotonic() + 3.0
+        )  # Ignore older readings while the new one is being applied
         self.wanted_level = share
         if not self.setting:
             self.setting = True
-            threading.Thread(target=self.run_volume, args=(self.player_app(),), name="fairy-volume", daemon=True).start()
+            threading.Thread(
+                target=self.run_volume, args=(self.player_app(),), name="fairy-volume", daemon=True
+            ).start()
 
     def run_volume(self, app: str) -> None:
         try:
@@ -253,7 +269,9 @@ class MusicState(QObject):
         if not app or self.reading:
             return
         self.reading = True
-        threading.Thread(target=self.run_read, args=(app,), name="fairy-volume-read", daemon=True).start()
+        threading.Thread(
+            target=self.run_read, args=(app,), name="fairy-volume-read", daemon=True
+        ).start()
 
     def run_read(self, app: str) -> None:
         try:

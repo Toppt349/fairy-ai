@@ -487,6 +487,11 @@ class LocalASRTests(unittest.TestCase):
             "ช่วยอธิบาย Python",
         )
         self.assertEqual(transcript_text("language None<asr_text>"), "")
+        words = local_asr.VOCABULARY
+        self.assertEqual(
+            transcript_text(f"language Thai<asr_text>{words}"), ""
+        )  # an echo, not speech
+        self.assertEqual(transcript_text("language Thai<asr_text>วิธีคราฟต์คบเพลิง"), "วิธีคราฟต์คบเพลิง")
         with self.assertRaises(ValueError):
             transcript_text("unexpected reply")
 

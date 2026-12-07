@@ -352,7 +352,9 @@ class MainWindow(QWidget):
         self.island_camera = IslandCamera(
             self.island, self.camera
         )  # The small camera beside the island
-        self.music_card = MusicCard(self.island)  # The box with the song and karaoke lyrics beside it
+        self.music_card = MusicCard(
+            self.island
+        )  # The box with the song and karaoke lyrics beside it
         self.setAcceptDrops(True)
         self.voice = Voice(self)
         self.companion = Companion(self)
@@ -433,7 +435,7 @@ class MainWindow(QWidget):
         track = self.track
         return track if self.music_on and track is not None and track.playing else None
 
-    def minecraft_said(self, text: str) -> None:
+    def minecraft_said(self, text: str, quiet: bool = False) -> None:
         """The bot answered an order that came from here: show it in that chat and on the Island."""
         if self.game_conversation is None:
             return
@@ -449,7 +451,10 @@ class MainWindow(QWidget):
             and self.worker is None
         ):
             self.render_chat()
-        self.island.say_notice(line)
+        if (
+            not quiet
+        ):  # playing with the mod: the answer is shown in the game, the Island stays down
+            self.island.say_notice(line)
 
     def say_remark(self, text: str) -> None:
         """Fairy started a chat by itself (companion mode): keep it in the chat, show it, maybe say it."""
@@ -3116,6 +3121,15 @@ class MainWindow(QWidget):
         # A question Fairy is waiting on keeps its answer, even one that reads like a bot order
         if direct and not game and not self.latest_question() and self.minecraft_page.takes(prompt):
             game = prompt.strip()
+        if game and self.minecraft_page.mod_ready():
+            # Said while playing: no chat turn and nothing pops up; the game shows that it heard and what it did
+            self.game_conversation = self.conversation
+            self.minecraft_page.order(game)
+            if quick_prompt is None:
+                self.input.clear()
+            self.voice.submitted(quick_prompt is None)
+            self.island.set_state("complete")
+            return True
         if game:
             direct, looked = False, True
             local_text = self.minecraft_page.order(game)

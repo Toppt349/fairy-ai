@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-07 — Play a song or clip by name (`fairy/play_media.py`)
+- "เปิดเพลง …", "เล่นคลิป …", "play the song …" now find the first YouTube result and open that video in the default browser, which starts it. No screen control, no API key; the name goes to YouTube as a search would. Offline mode and the launch permission apply as for websites. If no video can be read, the search page is opened and Fairy says so. Spotify requests are left to the existing path.
+- Checked: unit tests, the control/routing tests (166) and desktop evals; live search returned the expected video for one English and one Thai song. Not checked: autoplay in the user's browser, ads, the phone page (still only apps and named sites).
+
 ## 2026-12-07 — Starts on a fresh PC (`pyproject.toml`)
 - Cause: `pip install -e .` failed on any machine without a ready `.venv` ("Multiple top-level packages discovered: fairy, plugins": the Minecraft bot's `plugins/` folder is JavaScript, but setuptools tried to package it), so `Start Fairy.cmd` stopped at "ติดตั้งส่วนประกอบไม่สำเร็จ". Now `[tool.setuptools.packages.find] include = ["fairy*"]`.
 - Checked: a clean Python 3.12 venv with only the core packages installs, imports every `fairy` module (only the optional `pptx` is missing), builds the full window and passes the island/music tests; `start_fairy.ps1 -Check` on a fresh copy of the folder (no `.venv`) ends with "Fairy AI environment OK". Not checked: a machine with no Python at all (the WinGet branch), Python 3.13/3.14, offline installs, other Windows versions.

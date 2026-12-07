@@ -24,20 +24,43 @@ SELECTED_FILE = re.compile(
 )
 
 # Windows media keys: they act on whatever player owns the media session (Spotify, a browser tab, ...)
-MEDIA_KEYS = {"next": 0xB0, "previous": 0xB1, "playpause": 0xB3, "mute": 0xAD, "down": 0xAE, "up": 0xAF}
+MEDIA_KEYS = {
+    "next": 0xB0,
+    "previous": 0xB1,
+    "playpause": 0xB3,
+    "mute": 0xAD,
+    "down": 0xAE,
+    "up": 0xAF,
+}
 MEDIA = (
-    ("next", r"(?:เล่น)?เพลงถัดไป|เพลงต่อไป|ข้ามเพลง|ข้ามไปเพลงถัดไป|(?:play )?(?:the )?next (?:song|track)|skip(?: (?:this|the) (?:song|track))?"),
-    ("previous", r"(?:เล่น)?เพลงก่อนหน้า|ย้อนเพลง|(?:play )?(?:the )?(?:previous|last) (?:song|track)|go back a (?:song|track)"),
-    ("playpause", r"หยุดเพลง|พักเพลง|หยุดเล่น(?:เพลง)?|เล่นเพลงต่อ|เล่นต่อ|เล่นเพลง|ปิดเพลงชั่วคราว|pause(?: (?:the )?(?:music|song))?|resume(?: (?:the )?music)?|play(?: (?:the )?music)?"),
+    (
+        "next",
+        r"(?:เล่น)?เพลงถัดไป|เพลงต่อไป|ข้ามเพลง|ข้ามไปเพลงถัดไป|(?:play )?(?:the )?next (?:song|track)|skip(?: (?:this|the) (?:song|track))?",
+    ),
+    (
+        "previous",
+        r"(?:เล่น)?เพลงก่อนหน้า|ย้อนเพลง|(?:play )?(?:the )?(?:previous|last) (?:song|track)|go back a (?:song|track)",
+    ),
+    (
+        "playpause",
+        r"หยุดเพลง|พักเพลง|หยุดเล่น(?:เพลง)?|เล่นเพลงต่อ|เล่นต่อ|เล่นเพลง|ปิดเพลงชั่วคราว|pause(?: (?:the )?(?:music|song))?|resume(?: (?:the )?music)?|play(?: (?:the )?music)?",
+    ),
     ("mute", r"ปิดเสียง|เปิดเสียง|mute|unmute"),
     ("down", r"ลดเสียงลง|เบาเสียงลง|เบาลง|volume down|turn (?:the )?volume down"),
     ("up", r"เพิ่มเสียงขึ้น|เร่งเสียง|เสียงดังขึ้น|volume up|turn (?:the )?volume up"),
 )
 MEDIA_PATTERNS = tuple(
-    (name, re.compile(f"(?:{pattern})" + r"(?:\s*(?:ใน|ของ|บน|on|in)\s*(?P<app>[\w.]+))?[.!?]?", re.I))
+    (
+        name,
+        re.compile(f"(?:{pattern})" + r"(?:\s*(?:ใน|ของ|บน|on|in)\s*(?P<app>[\w.]+))?[.!?]?", re.I),
+    )
     for name, pattern in MEDIA
 )
-SESSION_CALLS = {"next": "try_skip_next_async", "previous": "try_skip_previous_async", "playpause": "try_toggle_play_pause_async"}
+SESSION_CALLS = {
+    "next": "try_skip_next_async",
+    "previous": "try_skip_previous_async",
+    "playpause": "try_toggle_play_pause_async",
+}
 
 
 def media_request(text: str):

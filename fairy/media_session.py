@@ -126,7 +126,9 @@ async def seek(app: str, seconds: float) -> bool:
     wanted = [s for s in sessions if friendly_app(s.source_app_user_model_id) == app]
     for session in wanted or sessions[:0]:
         try:
-            if await session.try_change_playback_position_async(round(max(0.0, seconds) * 10_000_000)):
+            if await session.try_change_playback_position_async(
+                round(max(0.0, seconds) * 10_000_000)
+            ):
                 return True
         except OSError:
             continue

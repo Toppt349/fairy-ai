@@ -32,8 +32,12 @@ class Task:
 
 
 TASKS = (
-    Task("notepad-type", "เปิด Notepad แล้วพิมพ์ว่า สวัสดีมาสเตอร์ Fairy", "notepad", ("สวัสดีมาสเตอร์ Fairy",)),
-    Task("notepad-two", 'เปิด Notepad พิมพ์ว่า "รายการซื้อของ: นม ไข่ ขนมปัง"', "notepad", ("นม ไข่ ขนมปัง",)),
+    Task(
+        "notepad-type", "เปิด Notepad แล้วพิมพ์ว่า สวัสดีมาสเตอร์ Fairy", "notepad", ("สวัสดีมาสเตอร์ Fairy",)
+    ),
+    Task(
+        "notepad-two", 'เปิด Notepad พิมพ์ว่า "รายการซื้อของ: นม ไข่ ขนมปัง"', "notepad", ("นม ไข่ ขนมปัง",)
+    ),
     Task("calc-times", "เปิด Calculator แล้วคำนวณ 125 คูณ 8", "calculator", ("1000", "1,000")),
     Task("calc-plus", "เปิด Calculator แล้วคำนวณ 99 บวก 1", "calculator", ("100",)),
     Task(
@@ -42,15 +46,28 @@ TASKS = (
         "notepad",
         ("ผลลัพธ์คือ 1000", "ผลลัพธ์คือ 1,000", "ผลลัพธ์คือ1000", "ผลลัพธ์คือ1,000"),
     ),
-    Task("explorer-downloads", "เปิด File Explorer แล้วไปที่โฟลเดอร์ Downloads", "explorer", ("Downloads", "ดาวน์โหลด")),
+    Task(
+        "explorer-downloads",
+        "เปิด File Explorer แล้วไปที่โฟลเดอร์ Downloads",
+        "explorer",
+        ("Downloads", "ดาวน์โหลด"),
+    ),
 )
-KINDS = {"notepad": ("Notepad", None), "calculator": ("ApplicationFrameWindow", "Calculator"), "explorer": ("CabinetWClass", None)}
+KINDS = {
+    "notepad": ("Notepad", None),
+    "calculator": ("ApplicationFrameWindow", "Calculator"),
+    "explorer": ("CabinetWClass", None),
+}
 
 
 def windows(ua, where):
     """Top-level windows of one kind, as UI Automation controls."""
     klass, word = KINDS[where]
-    return [w for w in ua.GetRootControl().GetChildren() if w.ClassName == klass and (not word or word in w.Name)]
+    return [
+        w
+        for w in ua.GetRootControl().GetChildren()
+        if w.ClassName == klass and (not word or word in w.Name)
+    ]
 
 
 def read(ua, where):
@@ -71,7 +88,11 @@ def read(ua, where):
 def passed(task, texts):
     """Whether the window shows the answer (commas and spaces are ignored in numbers)."""
     squeezed = [text.replace(",", "").replace(" ", "") for text in texts]
-    return any(want in text or want.replace(",", "").replace(" ", "") in squeeze for want in task.expect for text, squeeze in zip(texts, squeezed, strict=True))
+    return any(
+        want in text or want.replace(",", "").replace(" ", "") in squeeze
+        for want in task.expect
+        for text, squeeze in zip(texts, squeezed, strict=True)
+    )
 
 
 def close_new(ua, before):
@@ -100,7 +121,9 @@ async def attempt(task, provider, seconds):
             if plan is None:
                 outcome = "not_a_command"
             elif plan.action == "agent":
-                agent = Agent(plan.target, provider, lambda *_: None, can_ask=False, internal=uia.Internal())
+                agent = Agent(
+                    plan.target, provider, lambda *_: None, can_ask=False, internal=uia.Internal()
+                )
                 outcome, _ = await agent.run()
             else:
                 outcome, _ = await desktop.execute(plan, lambda *_: None)
@@ -124,7 +147,9 @@ async def attempt(task, provider, seconds):
 async def run_task(ua, task, provider, seconds):
     with ua.UIAutomationInitializerInThread():
         before = {w.NativeWindowHandle for where in KINDS for w in windows(ua, where)}
-    if task.where == "calculator":  # A Calculator left open keeps its last number; every round starts from zero
+    if (
+        task.where == "calculator"
+    ):  # A Calculator left open keeps its last number; every round starts from zero
         with ua.UIAutomationInitializerInThread():
             for window in windows(ua, "calculator"):
                 button = window.ButtonControl(AutomationId="clearButton")
@@ -171,14 +196,18 @@ def summarize(results):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="python -m fairy.control_bench", description=__doc__.split("\n\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m fairy.control_bench", description=__doc__.split("\n\n")[0]
+    )
     parser.add_argument("--provider", default="NVIDIA")
     parser.add_argument("--model", required=True)
     parser.add_argument("--endpoint", default="")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--task", choices=[task.id for task in TASKS])
     parser.add_argument("--seconds", type=int, default=TASK_SECONDS)
-    parser.add_argument("--cloud", action="store_true", help="allow a remote model to see the window text")
+    parser.add_argument(
+        "--cloud", action="store_true", help="allow a remote model to see the window text"
+    )
     args = parser.parse_args(argv)
     kind = next((p for p in Provider if p.value.lower() == args.provider.lower()), None)
     if kind is None:
@@ -206,7 +235,10 @@ def main(argv=None):
                 result = await run_task(ua, task, provider, args.seconds)
                 results.append(result)
                 mark = "PASS" if result["checked"] else "FAIL"
-                print(f"  {mark} {task.id:<20} {result['seconds']:>6}s {result['steps']:>2} steps  {result['outcome']}", flush=True)
+                print(
+                    f"  {mark} {task.id:<20} {result['seconds']:>6}s {result['steps']:>2} steps  {result['outcome']}",
+                    flush=True,
+                )
 
     asyncio.run(go())
     summary = summarize(results)
@@ -217,7 +249,14 @@ def main(argv=None):
     folder = results_folder()
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"control-{datetime.now():%Y%m%d-%H%M%S}.json"
-    path.write_text(json.dumps({"model": f"{kind.value}:{args.model}", "summary": summary, "runs": results}, ensure_ascii=False, indent=2), encoding="utf-8")
+    path.write_text(
+        json.dumps(
+            {"model": f"{kind.value}:{args.model}", "summary": summary, "runs": results},
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     print("บันทึกผลที่", path)
     return 0 if summary["passed"] == summary["runs"] else 1
 

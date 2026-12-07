@@ -136,9 +136,13 @@ class ArView(QWidget):
 
     def point(self, query: str) -> None:
         self.query = query.strip()
-        if not self.start_camera():  # opens it through the usual question, and turns the object layer on
+        if (
+            not self.start_camera()
+        ):  # opens it through the usual question, and turns the object layer on
             return
-        self.caption = "" if self.camera.vision.missing_for("objects") or not self.query else self.say_target()
+        self.caption = (
+            "" if self.camera.vision.missing_for("objects") or not self.query else self.say_target()
+        )
         self.canvas.update()
 
     def describe(self) -> None:
@@ -150,12 +154,19 @@ class ArView(QWidget):
         self.status.setText(self.main.t("ar_view_thinking"))
         answer, _error = ask_in_background(self.camera.vision.models, frame[:, :, ::-1])
         if answer:
-            self.camera.log("analysis", SOURCE, "ใช้โมเดลมองภาพในเครื่องดูภาพหนึ่งภาพ (ภาพไม่ออกจากเครื่อง ไม่ถูกบันทึก)")
-        self.caption = self.main.t("ar_view_guess", text=answer) if answer else self.main.t("ar_view_nodesc")
+            self.camera.log(
+                "analysis", SOURCE, "ใช้โมเดลมองภาพในเครื่องดูภาพหนึ่งภาพ (ภาพไม่ออกจากเครื่อง ไม่ถูกบันทึก)"
+            )
+        self.caption = (
+            self.main.t("ar_view_guess", text=answer) if answer else self.main.t("ar_view_nodesc")
+        )
         self.refresh()
 
     def closeEvent(self, event) -> None:
-        for signal, slot in ((self.camera.frame, self.on_frame), (self.camera.vision.result, self.on_result)):
+        for signal, slot in (
+            (self.camera.frame, self.on_frame),
+            (self.camera.vision.result, self.on_result),
+        ):
             try:
                 signal.disconnect(slot)
             except (RuntimeError, TypeError):
@@ -182,10 +193,14 @@ class Canvas(QWidget):
         painter.fillRect(self.rect(), QColor(colors.sidebar))
         if view.image is None or view.camera.state != "live":
             painter.setPen(QColor(colors.muted))
-            painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignCenter), view.main.t("ar_view_closed"))
+            painter.drawText(
+                self.rect(), int(Qt.AlignmentFlag.AlignCenter), view.main.t("ar_view_closed")
+            )
             return
         fitted = view.image.scaled(
-            self.size(), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            self.size(),
+            Qt.AspectRatioMode.KeepAspectRatio,
+            Qt.TransformationMode.SmoothTransformation,
         )
         left, top = (self.width() - fitted.width()) / 2, (self.height() - fitted.height()) / 2
         painter.drawImage(QPointF(left, top), fitted)
@@ -205,7 +220,9 @@ class Canvas(QWidget):
     def brackets(self, painter, box: QRectF, strong: bool) -> None:
         tone = QColor(CYAN)
         tone.setAlpha(255 if strong else 150)
-        painter.setPen(QPen(tone, 3.0 if strong else 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setPen(
+            QPen(tone, 3.0 if strong else 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
+        )
         arm = max(8.0, min(box.width(), box.height()) * 0.22)
         for cx, cy, dx, dy in (
             (box.left(), box.top(), 1, 1), (box.right(), box.top(), -1, 1),
@@ -232,7 +249,10 @@ class Canvas(QWidget):
         """Fairy's eye beside the thing she is pointing at, joined to it by a line."""
         left, top, width, height = rect
         size = 46.0
-        centre = QPointF(min(max(box.right() + 44, left + size), left + width - size), max(box.top() - 26, top + size))
+        centre = QPointF(
+            min(max(box.right() + 44, left + size), left + width - size),
+            max(box.top() - 26, top + size),
+        )
         painter.setPen(QPen(CYAN, 1.6, Qt.PenStyle.DashLine))
         painter.drawLine(centre, box.center())
         painter.setBrush(QColor(10, 18, 30, 235))
@@ -240,9 +260,14 @@ class Canvas(QWidget):
         painter.drawEllipse(centre, size / 2, size / 2)
         if not self.view.eye.isNull():
             image = self.view.eye.scaled(
-                int(size - 10), int(size - 10), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+                int(size - 10),
+                int(size - 10),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
             )
-            painter.drawPixmap(QPointF(centre.x() - image.width() / 2, centre.y() - image.height() / 2), image)
+            painter.drawPixmap(
+                QPointF(centre.x() - image.width() / 2, centre.y() - image.height() / 2), image
+            )
         else:
             painter.setPen(Qt.PenStyle.NoPen)
             painter.setBrush(CYAN)
@@ -254,10 +279,16 @@ class Canvas(QWidget):
         font.setPixelSize(15)
         painter.setFont(font)
         inner = QRectF(0, 0, min(width - 40, 560), 400)
-        box = painter.boundingRect(inner, int(Qt.TextFlag.TextWordWrap), text).adjusted(-14, -8, 14, 8)
+        box = painter.boundingRect(inner, int(Qt.TextFlag.TextWordWrap), text).adjusted(
+            -14, -8, 14, 8
+        )
         box.moveTo(left + (width - box.width()) / 2, top + height - box.height() - 14)
         painter.setPen(QPen(CYAN, 1.2))
         painter.setBrush(QColor(10, 18, 30, 230))
         painter.drawRoundedRect(box, 14, 14)
         painter.setPen(QColor("#FFFFFF"))
-        painter.drawText(box.adjusted(14, 8, -14, -8), int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignCenter), text)
+        painter.drawText(
+            box.adjusted(14, 8, -14, -8),
+            int(Qt.TextFlag.TextWordWrap | Qt.AlignmentFlag.AlignCenter),
+            text,
+        )

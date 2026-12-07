@@ -21,10 +21,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import apps, minecraft_eye
 from .appearance import glass, glass_edge, rgba, scaled
 from .core import FairyError
 from .minecraft import Plugin, PluginError, Session, describe
 from .minecraft_brain import answer, by_heart, suggest
+from .minecraft_link import ModLink
+from .minecraft_mod import DEFAULT_PORT, about_game
 from .providers import ChatProvider
 from .widgets import button, label
 
@@ -207,6 +210,14 @@ class MinecraftPage(QWidget):
             "ข้อความที่เป็นคำสั่งบอตที่ Fairy รู้จัก เช่น ตามมา หรือ หยุด จะส่งเข้าเกม ข้อความอื่นยังเป็นแชตปกติ"
         )
         inside.addWidget(self.easy)
+        self.mod_box = QCheckBox("เชื่อมม็อด Fabric ในเกม (พิมพ์คุยกับม็อดจาก Dynamic Island ได้เลย)")
+        self.mod_box.setToolTip(
+            "Fairy เปิดช่องคุยเฉพาะในเครื่องนี้ (127.0.0.1) ให้ม็อด Fairy Bridge ต่อเข้ามา ไม่ส่งข้อมูลเกมออกเน็ต"
+        )
+        inside.addWidget(self.mod_box)
+        self.mod_status = label("", note=True)
+        self.mod_status.setWordWrap(True)
+        inside.addWidget(self.mod_status)
         self.status = label("", strong=True)
         self.status.setWordWrap(True)
         inside.addWidget(self.status)
@@ -240,6 +251,10 @@ class MinecraftPage(QWidget):
         self.easy.toggled.connect(
             lambda on: main.store.set_preference("minecraft_easy", "1" if on else "0")
         )
+        self.link: ModLink | None = None
+        self.link_port, self.link_pairing = DEFAULT_PORT, None  # tests use their own
+        self.mod_box.setChecked(main.store.preference("minecraft_mod") == "1")
+        self.mod_box.toggled.connect(self.mod_switched)
         self.enabled.toggled.connect(self.switched)
         self.join_button.clicked.connect(self.join)
         self.leave_button.clicked.connect(self.leave)
@@ -248,6 +263,8 @@ class MinecraftPage(QWidget):
         self.input.returnPressed.connect(self.send)
         self.restyle()
         self.refresh()
+        if self.mod_box.isChecked():
+            self.mod_start()
 
     def model(self):
         """The chat model, only when it runs on this computer."""
@@ -369,9 +386,50 @@ class MinecraftPage(QWidget):
             self.input.clear()
             self.worker.send("you", text)
 
+    def mod_switched(self, on: bool) -> None:
+        self.main.store.set_preference("minecraft_mod", "1" if on else "0")
+        self.mod_start(on)
+
+    def mod_start(self, on: bool = True) -> None:
+        """Open or close the link the Fabric mod connects to."""
+        if self.link is not None:
+            self.link.stop()
+            self.link.wait(3000)
+            self.link = None
+        if not on:
+            self.mod_status.setText("")
+            return
+        try:
+            minecraft_eye.export()  # the mod reads the eye pictures from the data folder when the game starts
+        except OSError:
+            pass
+        self.link = ModLink(self.model, port=self.link_port, pairing=self.link_pairing)
+        self.link.answered.connect(self.mod_said)
+        self.link.changed.connect(lambda _on, line: self.mod_status.setText(line))
+        self.link.start()
+
+    def mod_said(self, text: str) -> None:
+        self.log.appendPlainText(f"{SPEAKERS['fairy']}: {text}")
+        self.main.minecraft_said(text, quiet=True)
+
+    def voice_state(self, state: str) -> None:
+        """Voice listening started or ended: the eye in the game shows it."""
+        if self.link is not None and self.link.connected:
+            self.link.listen(state == "listening")
+
+    def mod_ready(self) -> bool:
+        """The mod is connected and the bot is not the one in the game: orders go to the mod."""
+        return self.link is not None and self.link.connected and self.state != "joined"
+
+    def playing(self) -> bool:
+        """The game with the mod is the window in front: Fairy keeps out of the way."""
+        return self.mod_ready() and apps.window_title(apps.foreground()).startswith("Minecraft")
+
     def takes(self, text: str) -> bool:
         """Whether a message with no "เกม" in front is for the bot: it must be in the game, and the words an order
         Fairy knows, one it nearly knows, or the answer to the bot's question."""
+        if self.mod_ready() and self.easy.isChecked() and about_game(text):
+            return True  # said any way; everything that is not about the game stays with Fairy as usual
         if not self.easy.isChecked() or self.state != "joined":
             return False
         if self.asking and answer(text, 3) is not None:
@@ -380,6 +438,9 @@ class MinecraftPage(QWidget):
 
     def order(self, text: str) -> str:
         """An order typed in Fairy's chat or on the Island. Returns what to answer right away."""
+        if self.mod_ready():
+            self.link.ask(text)
+            return "[Minecraft] ส่งให้ม็อดแล้ว"
         if self.worker is None or self.state != "joined":
             return "[Minecraft] บอตยังไม่อยู่ในเกม เปิดหน้า Minecraft แล้วกด เข้าเกม ก่อน"
         self.worker.send("chat", text)
@@ -407,6 +468,7 @@ class MinecraftPage(QWidget):
 
     def shutdown(self) -> None:
         """Fairy is closing: the bot leaves first."""
+        self.mod_start(False)
         if self.worker is not None:
             self.worker.leave()
             self.worker.wait(8000)

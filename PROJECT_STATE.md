@@ -2471,3 +2471,124 @@ The Qt app now prefers the installed Llama.cpp b11669 runtime and Qwen3-ASR-0.6B
 With preloaded engines on this host, the same synthetic Thai-English clip took 2.30 s with Qwen and 15.61 s with Whisper in the comparison run. Qwen transcribed “ช่วยอธิบาย Python ให้หน่อยค่ะ” with the expected spelling. Across the same three FLEURS recordings, Qwen made 38 character edits out of 355 (10.7%) while Whisper made 63 (17.7%), ignoring spaces, punctuation and capitalization. Timing excludes endpointing, queueing and chat generation. Qwen still misrecognized proper names and some Thai words. Next, record the time from end of speech to editable text across first and follow-up turns with the user's microphone.
 
 All 35 tests passed with live LM Studio, hardware microphone checks and the installed Qwen engine. The dedicated voice checks also passed after validating path overrides. A process-lifetime smoke check confirmed that forcible worker termination also stops the Qwen server. Ruff, dependency validation and diff whitespace checks passed.
+
+## Minecraft Fabric mod: step 0 (2026-12-07, Claude Code)
+
+- Plan: `docs/superpowers/plans/2026-12-07-minecraft-fabric-mod.md` (approved, target Minecraft 26.3). Mod skeleton `plugins/minecraft-mod/` (client-only, id `fairy_bridge`, from the official Fabric example, branch 26.3): Loader 0.20.1, Loom 1.19.7, Fabric API 0.169.0+26.3, Gradle 9.8.2, Java 25 JDK.
+- Real result: `gradlew build` passed; `gradlew runClient` started Minecraft 26.3 and the log showed `fairy_bridge 1.0.0` loaded. No feature yet; no screenshots.
+- Installed with the user's yes: Temurin JDK 25.0.5.102 (the machine had only a JRE). Not yet: `websockets` for Fairy (user said yes in principle, added at step 1), nothing committed.
+- Next: step 1, the bridge and pairing (`fairy/minecraft_mod.py`, `tests/test_minecraft_mod.py`).
+
+## Minecraft Fabric mod: step 1, bridge and pairing (2026-12-07, Claude Code)
+
+- Built: `fairy/minecraft_mod.py` (WebSocket server on 127.0.0.1 only, Origin/Host guard, 6-digit pairing code then a saved token in `%LOCALAPPDATA%\Fairy AI\minecraft-mod\token`, `call()` waits for the mod's own `result`); mod `Bridge.java`/`Protocol.java`, commands `/fairy pair <code>` and `/fairy status`. New dependency `websockets` 15.0.1 (pyproject, constraints) and JUnit 5 for the mod.
+- Controlled: 13 Python tests (fake mod) and 4 JUnit tests passed; `gradlew build` passed.
+- Real (user played, Minecraft 26.3 dev client, singleplayer): `/fairy pair` gave "connected"; Fairy logged the hello; after restarting the Fairy side the mod reconnected by itself with the saved token. Fixed after that run, not re-run in the game: `mc_version` was reported as "Fabric" (now read from the Fabric loader).
+- Not done: the switch and code on the Fairy Minecraft page (step 6), a server (non-singleplayer) run, Fairy closed while the game starts. Nothing committed.
+- Next: step 2, state, chat prefix and `say`.
+
+## Minecraft Fabric mod: step 2, state, chat prefix, say (2026-12-07, Claude Code)
+
+- Built: `StateReporter.java` (1 s, only changed fields: position, dimension, look, health, food, held item, rain/thunder; no day time yet, 26.3 uses a clock manager), chat lines starting `!f ` or `ฟ ` go to Fairy and never to the server, `say` shows a line to this player only; the mod answers every command that has an id with `result`. `Bridge.say()` in `fairy/minecraft_mod.py`.
+- Controlled: 16 Python tests, 7 JUnit tests, `gradlew build` passed.
+- Real (user, 26.3 singleplayer): found a deadlock first run (a chat handler waiting for `say`'s result blocked the reader, so `say` timed out); fixed by running handlers beside the reader; second run the log showed `chat:` then `say result ... ok: True` three times and the user saw the reply. Thai "ฟ " prefix typing not tried; not checked that the original line is absent from the world chat of a second player; no server run.
+- Next: step 3, time and weather (read the 26.3 clock API first). Nothing committed.
+
+## Minecraft Fabric mod: step 3, time and weather (2026-12-07, Claude Code)
+
+- Built: `World.java` (allowed values only: day/noon/night/midnight, 0-240000 ticks, clear/rain/thunder), `WorldCommands.java` (checks game-master rights, types the game's `/time set` or `/weather`, then waits up to 3 s for the world to really change and answers `ok`, `no_permission`, `not_changed`, `bad_value`, `not_in_world`, `busy`); `day_time` added to the state. Fairy: `world_order()` (Thai/English phrases), `handle_chat()`, `reply_for()` in `fairy/minecraft_mod.py`; unknown lines get "ไม่เข้าใจ" until the local model joins in step 5.
+- Controlled: 21 Python tests, 11 JUnit tests, `gradlew build` passed.
+- Real (user, 26.3 singleplayer with cheats): "เปลี่ยนเป็นกลางวัน" gave ok and `day_time` 1097; "ทำให้ฝนตก" gave ok and `raining: True`.
+- Not tried: a world without cheats (the `no_permission` answer), noon/night/midnight (ticks 6000/13000/18000 are from older versions, unchecked in 26.3), "หยุดฝน", thunder, a server where the user is not an operator. Nothing committed.
+- Next: step 4, chests (find chests nearby, remember what the player really opened).
+
+## Minecraft Fabric mod: step 2b, floating eye and Island-style talk panel; local model chat (2026-12-07, Claude Code)
+
+- Built (mod): `FairyHud` (the user's original eye drawn from five layer PNGs that Fairy exports with `fairy/minecraft_eye.py` into `%LOCALAPPDATA%\Fairy AI\minecraft-mod\eye\`; nothing of the artwork is in the repo or the jar), `EyePose` (gaze, blink, glint lap), `ChatLog`, `HudPlace` (position saved in the Fabric config), `FairyScreen` (key G: talk box, drag the eye, eye follows the pointer, jelly wobble on drop), pixel reactions (sun, moon, rain, thunder, sparkles) after a time or weather change, glass panel, IBM Plex Sans Thai font resource (OFL, licence file kept in the mod).
+- Built (Fairy): `handle_chat(bridge, text, provider)`: fixed phrases first, else the local model (`local_model`, LM Studio, gemma-4-e2b-it) answers and may ask for an allowed time or weather change; anything else it asks for is dropped.
+- Controlled: 24 Python tests (bridge, Thai phrases, model answers, broken model), 2 eye-export tests, 18 JUnit tests; `gradlew build` passed.
+- Real (user, 26.3 singleplayer): the eye, panel and talk box showed; dragging the eye worked and looked good after fixing that the game reports the user's left click as button 1; blur behind the talk box removed. Model called directly: Thai small talk 2.4 s, "ขอฟ้าฝนตกหน่อย" gave rain in 1.2 s, health question used the sent state. Not seen by the user yet: the full chat through the game to the model and back, the pixel reactions, the Thai font result, F1 hiding the HUD, other GUI scales, a server.
+- LM Studio was started and gemma-4-e2b-it loaded for the test (4.1 GB); still loaded unless unloaded. The dev runner `python -m fairy.minecraft_mod [model]` is not wired to the Fairy app yet (step 6).
+- Chest scan (step 4) and walking to a chest (step 8) are not built. Nothing committed.
+
+## Minecraft mod: typing from the Island (2026-12-07)
+
+- `fairy/minecraft_link.py` (`ModLink`): the app hosts the mod bridge (127.0.0.1:38617) on its own thread. Minecraft page has a new box "เชื่อมม็อด Fabric ในเกม" (preference `minecraft_mod`, off by default) and a status line with the pairing code when unpaired.
+- While the mod is connected and the bot is not joined, "เกม …" messages and plain time/weather/chest phrases typed or spoken on the Island go to `handle_chat` (local model), the answer shows on the Island and in the game chat panel.
+- Controlled: `tests/test_minecraft_link.py` (fake mod over a real local websocket) + page/route/mod tests, 52 pass. Real game with the Island: NOT yet checked. Step 4 chest scan: still not tested by the user. In-game Enter-send bug not investigated.
+
+## Minecraft mod: action-only HUD, arrows, walking, sorting (2026-12-07)
+
+- The in-game chat panel is gone: the game shows only the eye (bob, twinkles, thinking look) and a short caption of the action. Answers go to the Island only; Fairy tells the mod `think` on/off.
+- New mod commands: `point` (arrow around the crosshair + sparkle column on chests), `walk_to` (straight-line walker, singleplayer-host worlds only; stops on any screen, damage, 60 s, blocked, or `/fairy stop`), `sort_inventory` (backpack only, never hotbar/armour, one visible click every 3 ticks in the inventory screen; stacks of the same item are not merged), `walk_stop`, `think`.
+- Fairy words: "เดินไปหากล่อง/พาไปกล่องที่มีเพชร", "จัดของ/เรียงของ"; the local model may ask `walk_to_chest` / `sort_inventory`.
+- Controlled: JUnit MovesTest (yaw, steering, sort swaps) + Python word/model-answer tests pass. Real game: NOT yet observed (walking, sorting, arrow, caption, eye look). Walking has no path-finding: walls/holes stop it with "blocked".
+
+## Minecraft mod: eye fix, sounds, world pointer, admin commands, sorting fixes (2026-12-07)
+
+- Eye: dark backing behind the ring (export adds it), halo layer no longer drawn, only pupil/glint move. Checked on a composed picture, not in game.
+- Sorting: merges part-filled stacks, replans each step from the real backpack, never leaves an item on the cursor; creative mode sorts without the inventory screen (root cause of "cannot open inventory": creative swaps the screen). Spiral item animation with game sounds.
+- Chests: slot positions remembered and reported; frame on those slots when opened; dust-particle arrow over the chest and a crumb trail.
+- Admin: `admin` command, allowlist built inside the mod (gamemode, difficulty, effects, give, xp, teleport, spawnpoint, keep_inventory, advance_time, advance_weather, mob_griefing, spawn_monsters). Needs permission. Gamerules/spawnpoint/instant effects are reported as sent but unverified. No clear/kill/setblock/fill/op/ban/stop.
+- Controlled: JUnit + Python Minecraft tests pass (run test_minecraft_eye in its own process). Real game: none of this update observed yet. Never committed.
+
+## Minecraft mod: admin fix, 3D chest marker, floating eye (2026-12-07)
+
+- Root cause of every admin command failing in the app: `Bridge.call(kind, ...)` clashed with the `kind=` field (TypeError, no reply). Parameter is now positional-only; a websocket test covers the whole admin path. Give accepts voice spellings (เศษ/เสด at the start), Thai number words, สตัก, English item ids.
+- 3D marker: a client-only glowing, spinning item over each pointed chest (plus dust arrow and trail). The eye drifts on a soft spring, lags behind view turns, leans, leaves sparks, looks where it goes and toward the chest.
+- Controlled: JUnit (incl. DriftTest) and 41 Python mod tests pass. Real game: admin commands, 3D marker and floating eye NOT yet observed.
+
+## Minecraft mod: routing and give (2026-12-07)
+
+- While the mod is connected, only talk about the game (`about_game`) goes to it; everything else is handled by Fairy as usual. "เกม …" still forces the game.
+- Give: more Thai/misheard item names, "กอง" = a stack, and the local model names unknown items; the mod confirms the item arrived. Weather waits up to 15 s (rain fades slowly; "stop raining" was reported as not changed).
+- Controlled: 62 Python Minecraft tests and the Java build pass. Real game: not yet observed. Note: the running app must be restarted after Python edits (failed commands today ran stale code).
+
+## Minecraft mod: every item name, quiet Island, listening look (2026-12-07)
+
+- The mod sends all game items with the game's own English/Thai names (`catalog`); `fairy/minecraft_items.py` matches spoken names loosely (tone marks, nearness). Give, chest search and reports use it.
+- Orders sent to the mod make no chat turn and no Island popup; the answer shows beside the eye in the game (up to three lines) and is kept in history. Other talk behaves as before. While voice is listening the eye shows sound waves.
+- Controlled: 64 Python Minecraft tests and the Java build pass. Real game: not yet observed by the user.
+
+## Minecraft mod: crafting table view, kill monsters, honesty guard (2026-12-07)
+
+- "วิธีคราฟต์…" / "ทำ…ยังไง": the mod reads the hosted world's own recipes and draws a 3×3 crafting table (or furnace) with items dropping in; not available on other people's servers.
+- "ฆ่ามอน…": monsters (`Enemy`) within 16 blocks only. Voice mishearings seen in history are corrected; a model reply that claims success without an action is replaced by "nothing was done". Chest search knows everyday and nearly-heard item names.
+- Not done: the speech recogniser itself was not changed or trained.
+- Controlled: Python Minecraft tests and the Java build pass. Real game: crafting view and kill command not yet observed.
+
+## Minecraft mod: frosted glass on all game UI (2026-12-07)
+
+- Caption, crafting panel, G-key input box and its hint, chest-pointer labels and the chest slot highlight now use one glass style (`FairyHud.glass`). Java only: restart the game, not Fairy.
+- Controlled: the Java build passes. Real game: not yet seen.
+
+## Minecraft mod: smaller, quieter game UI (2026-12-07)
+
+- User found the UI cluttered. Crafting view is about half the area with no title (furnace: one slot); items and result pop in; the arrow now fills to its tip (before, the head never filled). Glass is plainer, caption smaller, G-key hint bar and spark trail removed. Chest pointing keeps the spinning item, small crosshair arrows and one label; particle arrows and crumbs removed.
+- Controlled: the Java build passes. Real game: not yet seen.
+
+## Minecraft mod: smaller game text, Island stays small while playing (2026-12-07)
+
+- With the mod connected and Minecraft in front, the wake word no longer opens the Island panel; the pill alone shows listening. Replies to non-game talk still open as before. The game caption is smaller (0.65) and stays 5 s.
+- Controlled: 77 Minecraft/voice tests (3 skipped), ruff and the Java build pass. Real use: not yet seen. Needs both Fairy and the game restarted.
+
+## Minecraft mod: new pointer arrow, all recipe kinds, speech check (2026-12-07)
+
+- Pointer is a smooth arrow drawn by the mod: it bounces above the chest when in view, otherwise circles the crosshair.
+- Recipes now include stonecutter, smithing table and the four rule-only items (rocket, star, decorated pot, tipped arrow). Fixed a stray control character that stopped English "craft"/"recipe" from ever matching. All 1,107 craftable item names (from the jar and the game's language files) are understood in Thai and English. Brewing (potions) and smithing trims are not covered.
+- Speech, not changed: on synthetic Thai (Piper voice) Qwen3-ASR scored 73% of letters, local Whisper turbo 54% (current settings) and 65% (full 30 s window, 12 s a phrase). The synthetic voice is a weak judge; measure with the user's real voice before changing engines.
+- Controlled: Python Minecraft tests and the Java build pass. Real game: not yet seen.
+
+## Speech: word list for the Thai engine, measured on the user's voice (2026-12-07)
+
+- 10 sentences recorded by the user (with consent; deleted after the test). Qwen3-ASR 0.6B: 84% of letters before, 94% with a short word list given as context (`local_asr.VOCABULARY`), same 0.9 s; 9 of 9 game sentences now parse to the right command. Local Whisper turbo scored 80-84%, so the engine stays.
+- Limit: the word list was chosen from the words in those sentences, so 94% is optimistic for other sentences. "เปิดยูทูปให้หน่อย" is still wrong. No new model was downloaded.
+
+## Minecraft mod: chest search to 56 blocks (2026-12-07)
+
+- Was 24 blocks, now 56 (two chunks more). Only loaded chunks are seen, and contents are still known only for chests opened or visited before. Controlled: tests and Java build pass. Real game: not yet seen.
+
+## Minecraft mod: chest memory kept between sessions (2026-12-07)
+
+- What was seen in a chest is saved in the world folder (`fairy_chests.json`; other servers: config/fairy_bridge_chests/<address>.json) and loaded on joining. Written only when contents change. Java only: restart the game.
+- Controlled: Java build with a save/reload/damaged-file test passes. Real game: not yet seen.

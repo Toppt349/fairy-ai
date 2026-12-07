@@ -26,13 +26,35 @@ class Checks(unittest.TestCase):
 
     def test_the_summary_counts_by_task(self):
         runs = [
-            {"id": "a", "checked": True, "seconds": 4.0, "steps": 2, "outcome": "desktop_agent_done"},
-            {"id": "a", "checked": False, "seconds": 6.0, "steps": 4, "outcome": "provider:rate_limit"},
-            {"id": "b", "checked": True, "seconds": 10.0, "steps": 1, "outcome": "desktop_agent_done"},
+            {
+                "id": "a",
+                "checked": True,
+                "seconds": 4.0,
+                "steps": 2,
+                "outcome": "desktop_agent_done",
+            },
+            {
+                "id": "a",
+                "checked": False,
+                "seconds": 6.0,
+                "steps": 4,
+                "outcome": "provider:rate_limit",
+            },
+            {
+                "id": "b",
+                "checked": True,
+                "seconds": 10.0,
+                "steps": 1,
+                "outcome": "desktop_agent_done",
+            },
         ]
         summary = summarize(runs)
-        self.assertEqual((summary["runs"], summary["passed"], summary["service_failures"]), (3, 2, 1))
-        self.assertEqual(summary["tasks"]["a"], {"runs": 2, "passed": 1, "mean_seconds": 5.0, "steps": 3.0})
+        self.assertEqual(
+            (summary["runs"], summary["passed"], summary["service_failures"]), (3, 2, 1)
+        )
+        self.assertEqual(
+            summary["tasks"]["a"], {"runs": 2, "passed": 1, "mean_seconds": 5.0, "steps": 3.0}
+        )
 
 
 if __name__ == "__main__":

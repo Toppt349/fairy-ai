@@ -23,7 +23,9 @@ class Session:
 class Window:
     def __init__(self, hwnd, paths):
         self.HWND = hwnd
-        self.Document = type("D", (), {"SelectedItems": lambda _self: [type("I", (), {"Path": p}) for p in paths]})()
+        self.Document = type(
+            "D", (), {"SelectedItems": lambda _self: [type("I", (), {"Path": p}) for p in paths]}
+        )()
 
 
 class Shell:
@@ -60,16 +62,28 @@ class Requests(unittest.TestCase):
 class Media(unittest.TestCase):
     def test_bare_media_commands(self):
         for text, wanted in (
-            ("เพลงถัดไป", "next"), ("ข้ามเพลง", "next"), ("skip", "next"), ("เพลงก่อนหน้า", "previous"),
-            ("หยุดเพลง", "playpause"), ("เล่นต่อ", "playpause"), ("pause", "playpause"), ("ปิดเสียง", "mute"),
-            ("เบาลง", "down"), ("volume up", "up"),
+            ("เพลงถัดไป", "next"),
+            ("ข้ามเพลง", "next"),
+            ("skip", "next"),
+            ("เพลงก่อนหน้า", "previous"),
+            ("หยุดเพลง", "playpause"),
+            ("เล่นต่อ", "playpause"),
+            ("pause", "playpause"),
+            ("ปิดเสียง", "mute"),
+            ("เบาลง", "down"),
+            ("volume up", "up"),
         ):
             self.assertEqual(sysfast.media_request(text), (wanted, ""), text)
 
     def test_a_named_song_or_app_is_left_to_the_agent(self):
         self.assertEqual(sysfast.media_request("เพลงถัดไปใน Spotify"), ("next", "Spotify"))
         self.assertEqual(sysfast.media_request("skip on Spotify"), ("next", "Spotify"))
-        for text in ("เล่นเพลง Bodyslam", "เปิด Spotify", "เล่นเพลงถัดไปใน Spotify แล้วค้นหา", "ข้ามไปหน้าถัดไป"):
+        for text in (
+            "เล่นเพลง Bodyslam",
+            "เปิด Spotify",
+            "เล่นเพลงถัดไปใน Spotify แล้วค้นหา",
+            "ข้ามไปหน้าถัดไป",
+        ):
             self.assertIsNone(sysfast.media_request(text), text)
 
     def test_the_router_makes_a_command_that_needs_no_screen_session(self):

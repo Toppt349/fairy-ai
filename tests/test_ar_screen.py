@@ -66,14 +66,20 @@ class ScanTests(unittest.TestCase):
         )
 
     def test_scan_skips_password_offscreen_nameless_and_empty(self):
-        tree = self.control("win", (0, 0, 900, 600), [
-            self.control("Save", (10, 10, 90, 40)),
-            self.control("Password", (10, 50, 200, 80), password=True, kind="EditControl"),
-            self.control("Hidden", (10, 90, 90, 120), off=True),
-            self.control("", (10, 130, 90, 160)),
-            self.control("Flat", (5, 5, 5, 5)),
-            self.control("Panel", (0, 200, 400, 400), [self.control("Inner", (20, 210, 120, 240))]),
-        ])
+        tree = self.control(
+            "win",
+            (0, 0, 900, 600),
+            [
+                self.control("Save", (10, 10, 90, 40)),
+                self.control("Password", (10, 50, 200, 80), password=True, kind="EditControl"),
+                self.control("Hidden", (10, 90, 90, 120), off=True),
+                self.control("", (10, 130, 90, 160)),
+                self.control("Flat", (5, 5, 5, 5)),
+                self.control(
+                    "Panel", (0, 200, 400, 400), [self.control("Inner", (20, 210, 120, 240))]
+                ),
+            ],
+        )
         library = NS(ControlFromHandle=lambda handle: tree)
         names = [x.name for x in ar.scan_ui(7, library)]
         self.assertEqual(names, ["Save", "Panel", "Inner"])
@@ -90,7 +96,10 @@ class ScanTests(unittest.TestCase):
         self.assertEqual((moved[0].x, moved[0].y, moved[0].w, moved[0].h), (50, 25, 100, 50))
 
     def test_ocr_lines_become_targets(self):
-        lines = [NS(text="Save", x=10, y=20, width=40, height=10), NS(text="  ", x=0, y=0, width=1, height=1)]
+        lines = [
+            NS(text="Save", x=10, y=20, width=40, height=10),
+            NS(text="  ", x=0, y=0, width=1, height=1),
+        ]
         out = ar.ocr_targets(lines, 0.5, (100, 100))
         self.assertEqual([(o.name, o.x, o.y, o.source) for o in out], [("Save", 105, 110, "ocr")])
 

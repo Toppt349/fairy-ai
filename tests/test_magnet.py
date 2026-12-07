@@ -31,7 +31,9 @@ class SnapTests(unittest.TestCase):
         m = magnet.Magnet()
         m.set_spots([BUTTON, near])
         m.snap(150, 115)
-        self.assertEqual(m.snap(193, 115), (140, 115))  # inside `near`'s catch, but the first is held
+        self.assertEqual(
+            m.snap(193, 115), (140, 115)
+        )  # inside `near`'s catch, but the first is held
         self.assertEqual(m.snap(260, 115), (226, 115))  # clearly out: the neighbour takes over
 
     def test_the_smallest_thing_under_the_hand_wins(self):
@@ -59,7 +61,11 @@ class SnapTests(unittest.TestCase):
 
     def test_only_small_named_controls_are_spots(self):
         found = magnet.spots_from(
-            [Target(0, 0, 80, 30, "Save", "button"), Target(0, 0, 80, 30, "x", "text"), Target(0, 0, 1900, 900, "Page", "list item")]
+            [
+                Target(0, 0, 80, 30, "Save", "button"),
+                Target(0, 0, 80, 30, "x", "text"),
+                Target(0, 0, 1900, 900, "Page", "list item"),
+            ]
         )
         self.assertEqual(found, [(0, 0, 80, 30)])
 
@@ -93,10 +99,18 @@ class InTheApp_(unittest.TestCase):
     def test_actions_are_nudged_only_when_on_and_scrolls_are_left_alone(self):
         window = self.ready()
         hands = window.camera.hands
-        hands.desktop.left, hands.desktop.top, hands.desktop.width, hands.desktop.height = 0, 0, 1001, 501
+        hands.desktop.left, hands.desktop.top, hands.desktop.width, hands.desktop.height = (
+            0,
+            0,
+            1001,
+            501,
+        )
         hands.magnet.set_spots([BUTTON])
         seen = []
-        with patch.object(hands.coordinator, "apply", side_effect=seen.append), patch.object(hands, "glide", False):
+        with (
+            patch.object(hands.coordinator, "apply", side_effect=seen.append),
+            patch.object(hands, "glide", False),
+        ):
             hands.apply([Action("click", 0.11, 0.21)])  # off: untouched
             hands.store.set_preference("hand_magnet", "1")
             hands.apply([Action("click", 0.11, 0.21), Action("scroll", 0.11, 0.21, amount=1.0)])

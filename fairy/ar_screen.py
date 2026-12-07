@@ -33,9 +33,13 @@ KIND_WORDS = {  # The word before a name says what kind of thing it is, which he
     "ไอคอน": "button", "ตัวเลือก": "check box",
     "button": "button", "menu": "menu item", "tab": "tab item", "link": "hyperlink", "field": "edit",
 }  # fmt: skip
-KIND = re.compile(r"^(?:" + "|".join(sorted(map(re.escape, KIND_WORDS), key=len, reverse=True)) + r")\s*", re.I)
+KIND = re.compile(
+    r"^(?:" + "|".join(sorted(map(re.escape, KIND_WORDS), key=len, reverse=True)) + r")\s*", re.I
+)
 FILLER = re.compile(r"^(?:คำว่า|ข้อความ|the|a|an)\s*", re.I)
-TAIL = re.compile(r"\s*(?:ให้(?:ดู)?(?:หน่อย|ที)?|หน่อย|ที|ด้วย|ให้ดู|บน(?:หน้า)?จอ|ในหน้าจอ|please)\s*$", re.I)
+TAIL = re.compile(
+    r"\s*(?:ให้(?:ดู)?(?:หน่อย|ที)?|หน่อย|ที|ด้วย|ให้ดู|บน(?:หน้า)?จอ|ในหน้าจอ|please)\s*$", re.I
+)
 
 # "ชี้ ..." but not "ชี้แจง", "ชี้แนะ", "ชี้นำ", "ชี้ขาด", "ชี้เป้า"
 POINT = re.compile(
@@ -49,7 +53,10 @@ CLEAR = re.compile(
     r"|^\s*(?:clear (?:the )?highlights?|stop pointing)\s*$",
     re.I,
 )
-OFF = re.compile(r"^\s*(?:ปิด(?:ระบบ)?การชี้(?:บน)?(?:หน้า)?จอ|(?:stop|turn off) pointing on (?:the )?screen)\s*$", re.I)
+OFF = re.compile(
+    r"^\s*(?:ปิด(?:ระบบ)?การชี้(?:บน)?(?:หน้า)?จอ|(?:stop|turn off) pointing on (?:the )?screen)\s*$",
+    re.I,
+)
 HOLO = re.compile(
     r"^\s*(?:ช่วย)?(?:เปิด|ขอ)?\s*(?:โหมด)?\s*(?:โฮโลแกรม|ฮอโลแกรม|ไอรอนแมน)\s*(?:หน่อย|ที)?\s*$"
     r"|^\s*(?:open |start )?(?:the )?hologram(?: mode)?\s*$",
@@ -66,7 +73,8 @@ VIEW = re.compile(
     re.I,
 )
 ON_CAMERA = re.compile(
-    r"\s*(?:ใน|ผ่าน|จาก|บน)\s*(?:ภาพ)?(?:กล้อง|เว็บแคม)|\s*ในห้อง|\s*in (?:the )?camera|\s*on (?:the )?camera", re.I
+    r"\s*(?:ใน|ผ่าน|จาก|บน)\s*(?:ภาพ)?(?:กล้อง|เว็บแคม)|\s*ในห้อง|\s*in (?:the )?camera|\s*on (?:the )?camera",
+    re.I,
 )
 
 
@@ -172,7 +180,9 @@ def match(query: str, targets, limit: int = 3) -> list[Target]:
 # -- finding things -----------------------------------------------------------------------------
 
 
-def scan_ui(handle: int, library, clock=time.monotonic, budget: float = SCAN_BUDGET) -> list[Target]:
+def scan_ui(
+    handle: int, library, clock=time.monotonic, budget: float = SCAN_BUDGET
+) -> list[Target]:
     """Named, visible controls of one window through UI Automation, in physical pixels. Password boxes are skipped."""
     root = library.ControlFromHandle(handle)
     found: list[Target] = []
@@ -191,7 +201,14 @@ def scan_ui(handle: int, library, clock=time.monotonic, budget: float = SCAN_BUD
             if name and box.right > box.left and box.bottom > box.top:
                 role = getattr(child, "ControlTypeName", "").removesuffix("Control")
                 found.append(
-                    Target(box.left, box.top, box.right - box.left, box.bottom - box.top, name[:80], role_of(role))
+                    Target(
+                        box.left,
+                        box.top,
+                        box.right - box.left,
+                        box.bottom - box.top,
+                        name[:80],
+                        role_of(role),
+                    )
                 )
             walk(child, depth + 1)
 
@@ -248,7 +265,15 @@ def to_logical(targets, convert) -> list[Target]:
 def ocr_targets(lines, scale: float, origin=(0.0, 0.0)) -> list[Target]:
     """Lines of text read from a screen picture as targets; `scale` turns picture pixels into logical ones."""
     return [
-        Target(origin[0] + line.x * scale, origin[1] + line.y * scale, line.width * scale, line.height * scale, line.text, "text", "ocr")
+        Target(
+            origin[0] + line.x * scale,
+            origin[1] + line.y * scale,
+            line.width * scale,
+            line.height * scale,
+            line.text,
+            "text",
+            "ocr",
+        )
         for line in lines
         if clean_name(line.text)
     ]
@@ -280,7 +305,9 @@ class ArWorker(QThread):
 class Overlay(QWidget):
     """A window over one screen that shows rings and labels and lets every click and key through."""
 
-    def __init__(self, geometry, targets: list[Target], *, motion: bool = True, seconds: int = SECONDS):
+    def __init__(
+        self, geometry, targets: list[Target], *, motion: bool = True, seconds: int = SECONDS
+    ):
         super().__init__()
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -333,7 +360,9 @@ class Overlay(QWidget):
                 painter.setPen(QPen(tone, width + (phase * 2 if width == 9 else 0)))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(box, 10, 10)
-            self.label(painter, box, target.name if len(self.targets) == 1 else f"{number}  {target.name}")
+            self.label(
+                painter, box, target.name if len(self.targets) == 1 else f"{number}  {target.name}"
+            )
 
     def label(self, painter, box: QRectF, text: str) -> None:
         font = QFont("IBM Plex Sans Thai")

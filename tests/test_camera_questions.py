@@ -79,7 +79,9 @@ class WindowCase(unittest.TestCase):
         self.addCleanup(self.base.cleanup)
         base = Path(self.base.name)
         self.store = Storage(base / "f.sqlite3")
-        self.store.set_preference("auto_title", "0")  # A title request would count as a second model call
+        self.store.set_preference(
+            "auto_title", "0"
+        )  # A title request would count as a second model call
         self.addCleanup(self.store.close)
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"

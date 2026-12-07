@@ -210,7 +210,9 @@ class CardTests(unittest.TestCase):
             card.pop_line(painter, "hello big world", QRectF(14, 20, 290, 34), elapsed, 3.0)
             painter.end()
             return sum(
-                image.pixelColor(x, y).alpha() for x in range(left, right, 2) for y in range(0, 162, 2)
+                image.pixelColor(x, y).alpha()
+                for x in range(left, right, 2)
+                for y in range(0, 162, 2)
             )
 
         early, late = ink(0.4), ink(4.0)
@@ -227,7 +229,9 @@ class CardTests(unittest.TestCase):
         words, elapsed, span = line_timing(lines, 12.0)
         self.assertEqual((words, elapsed), ("one two three", 2.0))
         self.assertAlmostEqual(span, 13 * 0.085 + 0.5)  # 13 characters
-        self.assertLessEqual(line_timing([(0.0, "x" * 80), (4.0, "n")], 1.0)[2], 4.0 * 0.85)  # Never past the next line
+        self.assertLessEqual(
+            line_timing([(0.0, "x" * 80), (4.0, "n")], 1.0)[2], 4.0 * 0.85
+        )  # Never past the next line
         self.assertEqual(line_timing(lines, 30.0)[0], "next")
         self.assertEqual("".join(split_words("one two  three")), "one two  three")
         self.assertEqual([w.strip() for w in split_words("one two")], ["one", "two"])
@@ -245,7 +249,11 @@ class CardTests(unittest.TestCase):
         rect = island.frameGeometry()
         from fairy.music_card import PAD
 
-        left, right, top = card.x() + PAD, card.x() + card.width() - PAD, card.y() + PAD  # The box, without its margin
+        left, right, top = (
+            card.x() + PAD,
+            card.x() + card.width() - PAD,
+            card.y() + PAD,
+        )  # The box, without its margin
         beside = left >= rect.right() or right <= rect.left()
         self.assertTrue(beside or top >= rect.bottom())  # Never on top of the island
         window.track = Track("Spotify", "Song", "Singer", False, 30.0, 200.0)
@@ -278,9 +286,14 @@ class CardTests(unittest.TestCase):
         def wheel(delta):
             card.wheelEvent(
                 QWheelEvent(
-                    QPointF(50, 50), QPointF(50, 50), QPoint(0, 0), QPoint(0, delta),
-                    Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
-                    Qt.ScrollPhase.NoScrollPhase, False,
+                    QPointF(50, 50),
+                    QPointF(50, 50),
+                    QPoint(0, 0),
+                    QPoint(0, delta),
+                    Qt.MouseButton.NoButton,
+                    Qt.KeyboardModifier.NoModifier,
+                    Qt.ScrollPhase.NoScrollPhase,
+                    False,
                 )
             )
 
@@ -306,8 +319,12 @@ class CardTests(unittest.TestCase):
 
         def send(kind, at):
             event = QMouseEvent(
-                kind, QPointF(at), QPointF(at), Qt.MouseButton.LeftButton,
-                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                kind,
+                QPointF(at),
+                QPointF(at),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
             )
             {
                 QMouseEvent.Type.MouseButtonPress: card.mousePressEvent,
@@ -343,8 +360,12 @@ class CardTests(unittest.TestCase):
 
         def click(at):
             event = QMouseEvent(
-                QMouseEvent.Type.MouseButtonPress, at, at, Qt.MouseButton.LeftButton,
-                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                QMouseEvent.Type.MouseButtonPress,
+                at,
+                at,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
             )
             card.mousePressEvent(event)
 
@@ -357,7 +378,6 @@ class CardTests(unittest.TestCase):
         self.assertFalse(card.folded)
         self.assertEqual(card.width(), open_width)
         self.assertEqual(window.store.preference("music_card_mini"), "0")
-
 
     def test_a_fast_drag_trails_like_a_drop_and_settles_with_a_small_wobble(self):
         from PySide6.QtCore import QPoint, QPointF, Qt
@@ -377,19 +397,27 @@ class CardTests(unittest.TestCase):
 
         def send(kind, at):
             event = QMouseEvent(
-                kind, QPointF(at), QPointF(at), Qt.MouseButton.LeftButton,
-                Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier,
+                kind,
+                QPointF(at),
+                QPointF(at),
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
             )
-            {QMouseEvent.Type.MouseButtonPress: card.mousePressEvent,
-             QMouseEvent.Type.MouseMove: card.mouseMoveEvent,
-             QMouseEvent.Type.MouseButtonRelease: card.mouseReleaseEvent}[kind](event)
+            {
+                QMouseEvent.Type.MouseButtonPress: card.mousePressEvent,
+                QMouseEvent.Type.MouseMove: card.mouseMoveEvent,
+                QMouseEvent.Type.MouseButtonRelease: card.mouseReleaseEvent,
+            }[kind](event)
 
         start = card.mapToGlobal(QPoint(150, 100))
         far = start + QPoint(-200, 0)
         send(QMouseEvent.Type.MouseButtonPress, start)
         send(QMouseEvent.Type.MouseMove, far)
         self.assertTrue(card.liquid)
-        self.assertGreater(card.x(), card.target[0])  # It has not arrived yet: it trails behind the pointer
+        self.assertGreater(
+            card.x(), card.target[0]
+        )  # It has not arrived yet: it trails behind the pointer
         send(QMouseEvent.Type.MouseButtonRelease, far)
         lowest, speeds = card.x(), []
         for _ in range(400):
@@ -402,7 +430,6 @@ class CardTests(unittest.TestCase):
         self.assertEqual(card.x(), round(card.target[0]))
         self.assertGreater(max(speeds), 400)  # It really moved fast, so it stretched
         self.assertLess(lowest, card.target[0])  # A little overshoot, then back: the wobble
-
 
 
 class WindowDragTests(unittest.TestCase):
@@ -424,7 +451,9 @@ class WindowDragTests(unittest.TestCase):
         mover.begin(QPoint(300, 210))
         mover.drag(QPoint(500, 310))
         mover.step(0.016)
-        self.assertEqual((window.x(), window.y()), (400, 300))  # The real window is already under the pointer...
+        self.assertEqual(
+            (window.x(), window.y()), (400, 300)
+        )  # The real window is already under the pointer...
         self.assertEqual(window.windowOpacity(), 0.0)  # ...unseen, while its picture is on the way
         ghost = mover.ghost
         self.assertTrue(ghost.isVisible())
@@ -453,7 +482,6 @@ class WindowDragTests(unittest.TestCase):
         self.assertIsNone(bar.liquid())
 
 
-
 class ControlTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -465,7 +493,14 @@ class ControlTests(unittest.TestCase):
     def test_times_can_be_typed_in_several_ways(self):
         from fairy.island_music import parse_time
 
-        for text, seconds in (("1:30", 90), ("90", 90), ("1m30", 90), ("90s", 90), ("1:02:03", 3723), ("0:05", 5)):
+        for text, seconds in (
+            ("1:30", 90),
+            ("90", 90),
+            ("1m30", 90),
+            ("90s", 90),
+            ("1:02:03", 3723),
+            ("0:05", 5),
+        ):
             self.assertEqual(parse_time(text), seconds, text)
         for bad in ("", "abc", "-5", "1:2:3:4", "1:-5"):
             self.assertIsNone(parse_time(bad), bad)
@@ -486,7 +521,12 @@ class ControlTests(unittest.TestCase):
         def mouse(kind, point):
             at = QPointF(point) + QPointF(PAD, PAD)
             event = QMouseEvent(
-                kind, at, at, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier
+                kind,
+                at,
+                at,
+                Qt.MouseButton.LeftButton,
+                Qt.MouseButton.LeftButton,
+                Qt.KeyboardModifier.NoModifier,
             )
             {
                 QMouseEvent.Type.MouseButtonPress: card.mousePressEvent,

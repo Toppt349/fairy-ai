@@ -1,0 +1,20 @@
+{
+	"schemaVersion": 1,
+	"id": "fairy_bridge",
+	"version": "${version}",
+	"name": "Fairy Bridge",
+	"description": "Client-side bridge between Minecraft and the local Fairy AI app (127.0.0.1 only).",
+	"authors": ["Fairy AI"],
+	"license": "CC0-1.0",
+	"icon": "assets/fairy_bridge/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["th.fairy.mod.FairyBridgeClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

@@ -19,7 +19,9 @@ TAP_SECONDS = 0.4  # A pinch or click shorter than this, that did not travel, is
 TAP_PIXELS = 14
 
 
-LIVE: set = set()  # Threads still running: kept alive until they end, even if the view that asked is gone
+LIVE: set = (
+    set()
+)  # Threads still running: kept alive until they end, even if the view that asked is gone
 
 
 def start(worker) -> None:
@@ -100,7 +102,11 @@ def controls_of(handle: int, library, limit: int = 600):
 
 def press(control) -> bool:
     """Invoke, select or toggle: the pattern a button, list item or check box has. False when it has none."""
-    for pattern, action in (("GetInvokePattern", "Invoke"), ("GetSelectionItemPattern", "Select"), ("GetTogglePattern", "Toggle")):
+    for pattern, action in (
+        ("GetInvokePattern", "Invoke"),
+        ("GetSelectionItemPattern", "Select"),
+        ("GetTogglePattern", "Toggle"),
+    ):
         found = getattr(control, pattern, None)
         found = found() if found else None
         if found is not None:

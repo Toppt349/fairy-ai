@@ -62,7 +62,9 @@ from .widgets import append_sources, button, enable_source_links
 
 COLLAPSED_WIDTH = 208
 EXPANDED_WIDTH = 384
-FOCUS_GRACE = 6.0  # Seconds an empty, focused prompt keeps the island open once the pointer has left
+FOCUS_GRACE = (
+    6.0  # Seconds an empty, focused prompt keeps the island open once the pointer has left
+)
 ENTRY_HEIGHT = 38
 QUICK_HEIGHT = 28
 QUICK_ROW = QUICK_HEIGHT + 7  # Height of the quick-action chips plus the gap above them
@@ -609,7 +611,9 @@ class FairyIsland(QWidget):
             self.q_web,
             self.q_music,
         )
-        self.music = MusicState(self)  # What is playing and its lyrics; the box beside the island shows them
+        self.music = MusicState(
+            self
+        )  # What is playing and its lyrics; the box beside the island shows them
         self.music.line_changed.connect(self.sync)
         self.file_bar = QWidget()
         self.file_bar.setObjectName("islandFileBar")

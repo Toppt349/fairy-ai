@@ -106,12 +106,18 @@ class Internal:
                     continue
                 if role := ROLES.get(child.ControlTypeName):
                     box = child.BoundingRectangle
-                    if role == "text" and (len(texts) >= SCAN_TEXTS or not any(c.isalnum() for c in child.Name or "")):
+                    if role == "text" and (
+                        len(texts) >= SCAN_TEXTS or not any(c.isalnum() for c in child.Name or "")
+                    ):
                         pass
                     elif box.right > box.left and box.bottom > box.top:
                         texts.append(0) if role == "text" else None
-                        found.append((child, role, (box.left + box.right) // 2, (box.top + box.bottom) // 2))
-                if role != "button":  # Its children are only the face of the button (a glyph, the digit again)
+                        found.append(
+                            (child, role, (box.left + box.right) // 2, (box.top + box.bottom) // 2)
+                        )
+                if (
+                    role != "button"
+                ):  # Its children are only the face of the button (a glyph, the digit again)
                     walk(child, depth + 1)
 
         try:
@@ -125,7 +131,9 @@ class Internal:
         for child, role, x, y in found:
             name = " ".join((child.Name or "").replace('"', "'").split())[:60]
             extra = ""
-            if role in {"edit", "combo box", "document"} and (pattern := _pattern(child, "GetValuePattern")):
+            if role in {"edit", "combo box", "document"} and (
+                pattern := _pattern(child, "GetValuePattern")
+            ):
                 extra += f' [value:"{" ".join((pattern.Value or "").replace(chr(34), chr(39)).split())[:40]}"]'
             if role in {"tab item", "list item", "radio button", "menu item"} and (
                 pattern := _pattern(child, "GetSelectionItemPattern")
@@ -135,8 +143,11 @@ class Internal:
                 extra += " [focused]"
             rows.append(f'    │   ├── ({x},{y}) {role} "{name}"{extra}')
         windows = [
-            window for window in ua.GetRootControl().GetChildren() if window.Name and not window.IsOffscreen
+            window
+            for window in ua.GetRootControl().GetChildren()
+            if window.Name and not window.IsOffscreen
         ]
+
         def line(window):
             rect = window.BoundingRectangle
             return (
@@ -144,7 +155,9 @@ class Internal:
                 f"{rect.bottom - rect.top}  {window.NativeWindowHandle}"
             )
 
-        left, top, width, height = (ctypes.windll.user32.GetSystemMetrics(n) for n in (76, 77, 78, 79))
+        left, top, width, height = (
+            ctypes.windll.user32.GetSystemMetrics(n) for n in (76, 77, 78, 79)
+        )
         header = ["Name  Depth  Status  Width  Height  Handle"]
         parts = [
             f"Visible Displays: 0:DISPLAY1 ({left},{top},{left + width},{top + height}) primary",

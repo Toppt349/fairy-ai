@@ -103,6 +103,8 @@ class Voice(QObject):
             self.restart_count = False
         self.state = state
         self.sync()
+        if page := getattr(self.main, "minecraft_page", None):
+            page.voice_state(state)
         if state in ("listening", "speaking"):
             self.main.island.eye.start_motion()
             self.main.hero.eye.start_motion()
@@ -114,7 +116,9 @@ class Voice(QObject):
             speed = float(store.preference("voice_speed", "1.0"))
         except ValueError:
             speed = 1.0
-        speed = getattr(self.main, "mood_pace", lambda value: value)(speed)  # A little slower when sleepy
+        speed = getattr(self.main, "mood_pace", lambda value: value)(
+            speed
+        )  # A little slower when sleepy
         return {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
 
     def write(self, action, value=None):
@@ -384,7 +388,9 @@ class Voice(QObject):
             )
             greeting = self.greeting()
             self.say(greeting)
-            if self.main.island.isVisible() and not chat_in_view:
+            page = getattr(self.main, "minecraft_page", None)
+            playing = page is not None and page.playing()  # the pill alone shows it is listening
+            if self.main.island.isVisible() and not chat_in_view and not playing:
                 self.main.island.expand(True)
             # Speaking the greeting keeps the microphone shut for seconds (the voice loads, then it talks),
             # so it is only done when the user chose it. By default Fairy listens at once, after the chime.

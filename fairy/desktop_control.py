@@ -19,7 +19,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import sysfast, tolerant
+from . import play_media, sysfast, tolerant
 from .apps import BROWSERS, App, installed, key, known, resolve, search_url, words
 from .apps import launch as launch_app
 from .research import public_url
@@ -141,11 +141,11 @@ class Command:
     @property
     def opens_app(self):
         """Opening an app or website needs only launch permission."""
-        return self.action in {"search", "website"} or (self.action == "launch" and not self.value)
+        return self.action in {"search", "website", "play"} or (self.action == "launch" and not self.value)
 
     @property
     def uses_browser(self):
-        return self.action == "website" or self.target.casefold() in BROWSERS
+        return self.action in {"website", "play"} or self.target.casefold() in BROWSERS
 
 
 CONTROL_VERB = re.compile(
@@ -322,6 +322,7 @@ CONFIDENT = {
     "switch",
     "search",
     "website",
+    "play",
     "screen",
     "screenshot",
     "status",
@@ -365,6 +366,8 @@ def _command(text, apps=None, aliases=None):
     text = LEAD.sub("", text.strip()).strip()
     if plan := website_command(text, aliases):
         return plan
+    if not sysfast.media_request(POLITE.sub("", text)) and (name := play_media.wanted(POLITE.sub("", text))):
+        return Command("play", name)
     if APP_VERB.match(text) and not QUESTION.search(text):
         plan = app_command(text, installed.get() if apps is None else apps, aliases)
         if plan is not None:
@@ -1098,6 +1101,16 @@ async def execute(
         except OSError:
             raise DesktopError("desktop_launch_failed", plan.target) from None
         return "desktop_website_result", plan.target
+    if plan.action == "play":
+        notify("desktop_acting")
+        address, title = await asyncio.to_thread(play_media.find, plan.target)
+        try:
+            (open_website or os.startfile)(address)
+        except OSError:
+            raise DesktopError("desktop_launch_failed", "YouTube") from None
+        if address.startswith(play_media.WATCH):
+            return "desktop_play_result", title or plan.target
+        return "desktop_play_search_result", plan.target
     if plan.action == "media":
         notify("desktop_acting")
         try:

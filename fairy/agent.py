@@ -850,7 +850,9 @@ class Agent:
                         raise DesktopError(
                             "desktop_agent_stuck", self.report("โมเดลตอบช้าเกินกำหนดหลายครั้ง")
                         ) from None
-                    if pictures:  # A model that cannot take the picture in time must not be sent it again
+                    if (
+                        pictures
+                    ):  # A model that cannot take the picture in time must not be sent it again
                         self.blind = True
                     history.pop()  # Ask again with the same screen
                     continue
@@ -1025,7 +1027,12 @@ class Agent:
         self.look = False
         self.shot = None
         zoom, self.zoom = self.zoom, None
-        if not wanted or self.blind or getattr(self.provider, "can_see", None) is False or not self.bounds:
+        if (
+            not wanted
+            or self.blind
+            or getattr(self.provider, "can_see", None) is False
+            or not self.bounds
+        ):
             return ()
         try:
             shot = {"use_annotation": False}

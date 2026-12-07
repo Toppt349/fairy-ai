@@ -16,6 +16,10 @@ import httpx
 
 from .voice_audio import RATE
 
+# Words the engine otherwise mishears, given to it as context. Kept as a bare list: a labelled one was once repeated
+# back for a silent recording.
+VOCABULARY = "เสก คราฟต์ วิธีคราฟต์ คบเพลิง เพชร ฆ่ามอนสเตอร์ กลางวัน กลางคืน เปิดยูทูป Minecraft"
+
 
 class JobLimits(ctypes.Structure):
     _fields_ = [
@@ -83,7 +87,11 @@ def transcript_text(raw):
     language, marker, text = raw.partition("<asr_text>")
     if not marker or not language.startswith("language "):
         raise ValueError("missing transcription marker")
-    return text.removesuffix("<|im_end|>").strip()
+    text = text.removesuffix("<|im_end|>").strip()
+    squeezed = text.replace(" ", "")
+    if len(squeezed) >= 30 and squeezed in VOCABULARY.replace(" ", ""):
+        return ""  # the word list itself came back: nothing was said
+    return text
 
 
 def asr_root():
@@ -204,7 +212,7 @@ class LocalASR:
             json={
                 "model": "fairy-asr",
                 "messages": [
-                    {"role": "system", "content": ""},
+                    {"role": "system", "content": VOCABULARY},
                     {"role": "user", "content": [{"type": "input_audio", "input_audio": audio}]},
                 ],
                 "max_tokens": 128 if partial else 384,

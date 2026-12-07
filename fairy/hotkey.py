@@ -18,7 +18,15 @@ WM_HOTKEY = 0x0312
 HOTKEY_ID = 0x46414952  # "FAIR"
 SCREEN_ID = 0x46414953
 QUICK_ID = 0x46414954
-NAMED = {"space": 0x20, "esc": 0x1B, "escape": 0x1B, "pause": 0x13, "f8": 0x77, "f9": 0x78, "f10": 0x79}
+NAMED = {
+    "space": 0x20,
+    "esc": 0x1B,
+    "escape": 0x1B,
+    "pause": 0x13,
+    "f8": 0x77,
+    "f9": 0x78,
+    "f10": 0x79,
+}
 
 
 def parse(spec):

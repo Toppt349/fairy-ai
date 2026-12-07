@@ -23,9 +23,14 @@ def command(text: str) -> bool | None:
         return None
     return (found[1] or found[2]).lower() in ("เปิด", "on")
 
+
 CATCH = 24  # Pixels around a control that already pull the cursor in
-RELEASE = 44  # Once held, the cursor lets go only this far outside it (no flicker between neighbours)
-WIDE = 220  # A control wider than this is only aligned in height: the cursor may still slide along it
+RELEASE = (
+    44  # Once held, the cursor lets go only this far outside it (no flicker between neighbours)
+)
+WIDE = (
+    220  # A control wider than this is only aligned in height: the cursor may still slide along it
+)
 BIGGEST = (700, 160)  # Larger things (panes, pages) are not targets
 ROLES = {
     "button", "check box", "radio button", "combo box", "list item", "menu item", "tab item", "hyperlink", "tree item",
@@ -54,7 +59,9 @@ class Magnet:
 
     @staticmethod
     def near(spot, x, y, margin) -> bool:
-        return spot[0] - margin <= x <= spot[2] + margin and spot[1] - margin <= y <= spot[3] + margin
+        return (
+            spot[0] - margin <= x <= spot[2] + margin and spot[1] - margin <= y <= spot[3] + margin
+        )
 
     @staticmethod
     def centre(spot, x, y) -> tuple[float, float]:

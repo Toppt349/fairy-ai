@@ -1523,7 +1523,11 @@ class DesktopTests(unittest.TestCase):
         window.worker = SimpleNamespace(desktop=None, desktop_paused=False, cancel=Mock())
         self.addCleanup(setattr, window, "worker", None)
         island.sync()
-        stoppable = (island.q_hand, island.q_hand_pause, island.q_music)  # Stopping is never blocked; the music box can be switched
+        stoppable = (
+            island.q_hand,
+            island.q_hand_pause,
+            island.q_music,
+        )  # Stopping is never blocked; the music box can be switched
         self.assertFalse(
             any(chip.isEnabled() for chip in island.quick_buttons if chip not in stoppable)
         )
@@ -2605,7 +2609,9 @@ class DesktopTests(unittest.TestCase):
 
         window = self.window()
         window.motion_enabled = False
-        window.music_on = True  # The ♪ chip may give way on a narrow island; the rest must never be covered
+        window.music_on = (
+            True  # The ♪ chip may give way on a narrow island; the rest must never be covered
+        )
         island = window.island
         island.expand(True)
         hands = SimpleNamespace(
@@ -2630,7 +2636,8 @@ class DesktopTests(unittest.TestCase):
                         visible = [
                             button
                             for button in (*targets, island.q_music)
-                            if button.isVisibleTo(island) and (button is not island.q_music or phase == 1.0)
+                            if button.isVisibleTo(island)
+                            and (button is not island.q_music or phase == 1.0)
                         ]
                         if phase == 1.0:
                             self.assertEqual(
@@ -3067,7 +3074,10 @@ class DesktopTests(unittest.TestCase):
         shown = self.scripted_code_model(
             {"do": "read", "path": "calc.py"},
             {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
-            {"do": "run", "command": "python -m compileall -q ."},  # A change is checked before done
+            {
+                "do": "run",
+                "command": "python -m compileall -q .",
+            },  # A change is checked before done
             {"do": "done", "say": "แก้แล้ว"},
         )
         asked = []

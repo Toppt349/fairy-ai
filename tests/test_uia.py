@@ -187,7 +187,16 @@ class Rect:
 class Node:
     """A tree node standing in for a UI Automation control."""
 
-    def __init__(self, kind, name, box=(0, 0, 100, 40), children=(), value=None, selected=None, offscreen=False):
+    def __init__(
+        self,
+        kind,
+        name,
+        box=(0, 0, 100, 40),
+        children=(),
+        value=None,
+        selected=None,
+        offscreen=False,
+    ):
         self.ControlTypeName, self.Name, self.BoundingRectangle = kind, name, Rect(*box)
         self.IsOffscreen, self.children, self.NativeWindowHandle = offscreen, list(children), 7
         self.HasKeyboardFocus = False
@@ -239,7 +248,14 @@ class Scan(unittest.TestCase):
                 ("button", "Go", 30, 20, "", False),
                 ("edit", "Query 'x'", 160, 20, "coffee", False),
                 ("tab item", "Home", 330, 20, "", True),
-                ("text", "Display is 1,000", 50, 60, "", False),  # What a window shows is readable too
+                (
+                    "text",
+                    "Display is 1,000",
+                    50,
+                    60,
+                    "",
+                    False,
+                ),  # What a window shows is readable too
             ],
         )
         self.assertTrue(parse_bounds(text))
@@ -252,7 +268,13 @@ class Scan(unittest.TestCase):
         self.assertIsNone(run(Internal(self.automation(nameless)).snapshot()))
 
     def test_a_slow_window_is_given_up_on_and_not_tried_again_at_once(self):
-        window = Node("WindowControl", "Big page", children=[Node("GroupControl", "g", children=[Node("ButtonControl", "Go", (0, 0, 10, 10))])])
+        window = Node(
+            "WindowControl",
+            "Big page",
+            children=[
+                Node("GroupControl", "g", children=[Node("ButtonControl", "Go", (0, 0, 10, 10))])
+            ],
+        )
         internal = Internal(self.automation(window))
         ticks = iter(range(1000))
         internal.clock = lambda: next(ticks) * 0.5  # Every look at the clock costs half a second
@@ -318,14 +340,18 @@ class Batch(unittest.TestCase):
                 return outcomes[step["id"] - 1]
 
         agent = Fake("goal", None, lambda *_: None, internal=object())
-        elements = [Element(10 * n, 10, "button", name) for n, name in enumerate("1 2 5 =".split(), 1)]
+        elements = [
+            Element(10 * n, 10, "button", name) for n, name in enumerate("1 2 5 =".split(), 1)
+        ]
         return agent, elements, calls
 
     def act(self, agent, elements, ids):
         return run(agent.act(None, {"do": "click", "ids": ids}, elements, "Calculator"))
 
     def test_all_pressed_without_the_mouse(self):
-        agent, elements, calls = self.agent([f"Clicked {n} (without the mouse: invoke)" for n in "125="])
+        agent, elements, calls = self.agent(
+            [f"Clicked {n} (without the mouse: invoke)" for n in "125="]
+        )
         self.assertEqual(
             self.act(agent, elements, [1, 2, 3, 3, 4]),
             "Clicked “1”, “2”, “5”, “5”, “=” (without the mouse: batch of 5)",
@@ -334,12 +360,19 @@ class Batch(unittest.TestCase):
 
     def test_it_stops_at_the_first_click_that_needed_the_mouse_or_was_skipped(self):
         agent, elements, calls = self.agent(
-            ["Clicked 1 (without the mouse: invoke)", "Clicked 2", "Clicked 5 (without the mouse: invoke)", "x"]
+            [
+                "Clicked 1 (without the mouse: invoke)",
+                "Clicked 2",
+                "Clicked 5 (without the mouse: invoke)",
+                "x",
+            ]
         )
         text = self.act(agent, elements, [1, 2, 3])
         self.assertTrue(text.startswith("Clicked 1 of 3: “1”. Stopped at id 2"), text)
         self.assertEqual(calls, [1, 2])  # The third was never tried
-        agent, elements, calls = self.agent(["Skipped: this control is outside the allowed screen."])
+        agent, elements, calls = self.agent(
+            ["Skipped: this control is outside the allowed screen."]
+        )
         self.assertTrue(self.act(agent, elements, [1, 2]).startswith("Stopped at id 1: Skipped"))
 
     def test_bad_lists_are_refused_without_clicking(self):
@@ -349,16 +382,26 @@ class Batch(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_controls_can_be_named_and_a_missing_or_double_name_clicks_nothing(self):
-        agent, elements, calls = self.agent([f"Clicked {n} (without the mouse: invoke)" for n in "125="])
-        done = run(agent.act(None, {"do": "click", "names": ["1", "5", "5", "="]}, elements, "Calculator"))
+        agent, elements, calls = self.agent(
+            [f"Clicked {n} (without the mouse: invoke)" for n in "125="]
+        )
+        done = run(
+            agent.act(None, {"do": "click", "names": ["1", "5", "5", "="]}, elements, "Calculator")
+        )
         self.assertIn("batch of 4", done)
         self.assertEqual(calls, [1, 3, 3, 4])
         calls.clear()
         agent.internal = object()
         for names in (["1", "9"], ["1", "1x"]):
-            self.assertIn("control is named", run(agent.act(None, {"do": "click", "names": names}, elements, "Calculator")))
+            self.assertIn(
+                "control is named",
+                run(agent.act(None, {"do": "click", "names": names}, elements, "Calculator")),
+            )
         elements.append(elements[0])  # Two controls with one name cannot be told apart
-        self.assertIn("Several", run(agent.act(None, {"do": "click", "names": ["1", "2"]}, elements, "Calculator")))
+        self.assertIn(
+            "Several",
+            run(agent.act(None, {"do": "click", "names": ["1", "2"]}, elements, "Calculator")),
+        )
         self.assertEqual(calls, [])
 
 

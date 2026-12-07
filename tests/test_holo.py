@@ -61,7 +61,9 @@ class GrabTests(unittest.TestCase):
     def test_a_card_cannot_be_carried_off_the_window_and_comes_to_the_front(self):
         self.grab.step(200, 120, True, self.panels, SIZE)
         self.grab.step(5000, 5000, True, self.panels, SIZE)
-        self.assertEqual((self.panels[-1].key, self.panels[-1].cx, self.panels[-1].cy), ("a", 1.0, 1.0))
+        self.assertEqual(
+            (self.panels[-1].key, self.panels[-1].cx, self.panels[-1].cy), ("a", 1.0, 1.0)
+        )
 
     def test_a_pinch_that_keeps_closed_over_another_card_does_not_steal_it(self):
         self.grab.step(200, 120, True, self.panels, SIZE)
@@ -99,7 +101,9 @@ class InTheApp_(unittest.TestCase):
             self.say(window, "เปิดโหมดโฮโลแกรม")
         opened.assert_called()
         self.assertIsNone(window.holo)
-        self.assertEqual(self.store.messages(window.conversation)[-1].content, window.t("holo_failed"))
+        self.assertEqual(
+            self.store.messages(window.conversation)[-1].content, window.t("holo_failed")
+        )
 
     def test_a_camera_that_is_only_starting_still_opens_the_hologram(self):
         window = self.ready()
@@ -114,13 +118,17 @@ class InTheApp_(unittest.TestCase):
             patch.object(camera, "open", side_effect=starting),
             patch.object(camera.vision, "missing_for", return_value=[]),
             patch.object(camera.vision, "set_layer"),
-            patch.object(holo.HoloView, "showFullScreen", lambda self: self.resize(1000, 600) or self.show()),
+            patch.object(
+                holo.HoloView, "showFullScreen", lambda self: self.resize(1000, 600) or self.show()
+            ),
         ):
             self.assertTrue(window.open_holo())
             self.assertIsNotNone(window.holo)
             window.holo.close()
 
-    def test_a_live_camera_opens_it_a_pinch_moves_a_card_and_closing_gives_back_what_it_switched_on(self):
+    def test_a_live_camera_opens_it_a_pinch_moves_a_card_and_closing_gives_back_what_it_switched_on(
+        self,
+    ):
         window = self.ready()
         camera = window.camera
         camera.state = "live"
@@ -130,7 +138,9 @@ class InTheApp_(unittest.TestCase):
         with (
             patch.object(camera.vision, "missing_for", return_value=[]),
             patch.object(camera.vision, "set_layer", side_effect=lambda *a: switched.append(a[:2])),
-            patch.object(holo.HoloView, "showFullScreen", lambda self: self.resize(1000, 600) or self.show()),
+            patch.object(
+                holo.HoloView, "showFullScreen", lambda self: self.resize(1000, 600) or self.show()
+            ),
         ):
             self.assertTrue(window.open_holo())
             view = window.holo
@@ -149,7 +159,10 @@ class InTheApp_(unittest.TestCase):
             self.assertNotEqual((card.cx, card.cy), before)
             view.grab()  # paints with a hand
             view.close()
-        self.assertEqual(sorted(switched), [("hands", False), ("hands", True), ("objects", False), ("objects", True)])
+        self.assertEqual(
+            sorted(switched),
+            [("hands", False), ("hands", True), ("objects", False), ("objects", True)],
+        )
         camera.state = "closed"
 
 
