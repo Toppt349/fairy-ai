@@ -163,6 +163,9 @@ class MemoryPage(QScrollArea):
         self.mind_button = button("", flat=True)
         self.mind_button.clicked.connect(self.open_mind)
         inner.addWidget(self.mind_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.room_button = button("", flat=True)
+        self.room_button.clicked.connect(self.main.open_workroom)
+        inner.addWidget(self.room_button, 0, Qt.AlignmentFlag.AlignLeft)
         column.addWidget(hero)
 
         self.rules = self.card()
@@ -305,6 +308,7 @@ class MemoryPage(QScrollArea):
         self.entry.setAccessibleName(t("memory_placeholder"))
         self.keep.setText(t("memory_keep"))
         self.mind_button.setText(t("mind_open"))
+        self.room_button.setText(t("workroom_open"))
         self.use.setText(t("memory_use"))
         self.use.setAccessibleName(t("memory_use"))
         self.online.setText(t("memory_online"))

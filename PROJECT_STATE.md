@@ -1,5 +1,26 @@
 # Project state
 
+## Beat dance, Fairy's room, model search order and folder (2026-12-11, Claude Code)
+
+Built (see CHANGELOG): `fairy/beat.py` (tempo from the music player's own Windows audio meter, ~30 samples a second on a thread, only while music plays; the eye sways in time and bounces on hits), `fairy/diary.py` + `fairy/workroom.py` (activity notes in `fairy.sqlite3` tables `activity`/`diary`/`stickers`, a diary written from real counts with no model call, 9 stickers drawn in code; a window opened from the Memory page, the tray menu and the orb's right-click), and in "ค้นหาและติดตั้งโมเดล" a sort order (downloads, likes, recently updated, newest; the newest can be browsed without words), the update date and a folder chooser for downloads.
+Controlled (offscreen): `tests.test_beat` (6, synthetic drum signals), `tests.test_eye_acts`, `tests.test_diary` (9), `tests.test_workroom` (5, real MainWindow), `tests.test_hub` and `tests.test_hub_ui` (32). The real audio meter API answered on this PC (Steam and one unnamed session, level 0.0).
+Not verified live: beat detection on real Spotify/YouTube music (the detector is only proven on synthetic drums; real songs, streaming volume and ads may fool it), the real Hugging Face sort orders (no network call was made for this; `lastModified` and `createdAt` are the API's documented names), picking a folder in the real dialog, a real download to another drive, the diary text on the real screen. Only GGUF models can be searched and installed because the local engine (llama.cpp) runs only GGUF; "every model in the world" is not possible with it. Chat text is not kept in the notes.
+Next exact acceptance: play a song and watch the eye sway and bounce; chat, search and play two songs, then open the room (Memory page) and read the notes, diary and stickers; in the model search choose "อัปเดตล่าสุด" with empty words, pick a folder on another drive and install one small model.
+
+## Character animation, stage 2: the floating eye (2026-12-11, Claude Code)
+
+Built (see CHANGELOG): `fairy/orb.py` (own small window, off until "orb" is on in Settings), `fairy/orb_physics.py` (drift with NO gravity, soft edge bounces, glide after a throw), `fairy/fullscreen.py` (the full-screen check, shared with the Island). It drifts on its own screen, can be dragged and thrown, double-click opens Fairy, sleeps slower when its eye sleeps, hides for a full-screen app or with motion off, and goes to the main screen if its screen is unplugged.
+Controlled (offscreen): `tests.test_orb_physics` (8), `tests.test_orb` (8), Island, layout and music tests (87 together); a real MainWindow builds it and it moved ~11 px in 1.5 s; the real full-screen call returns False on this desktop.
+Not verified: real dragging and throwing with a mouse, how slow drift looks on whole-pixel window moves (it may look steppy), 150 % scaling, two monitors, a real full-screen game or video, CPU and RAM while it floats for hours. No perching on windows (dropped by the user's ruling: no gravity).
+Next exact acceptance: turn "orb" on, watch it float for a minute, throw it, let the PC idle until the eye sleeps (it should slow), start a full-screen video (it should vanish and return).
+
+## Character animation, stage 1: the eye's moments (2026-12-11, Claude Code)
+
+Built (see CHANGELOG): `fairy/eye_acts.py` (pure state machine: awake, drowsy, asleep, waking; glitch on an error; sway to music; squash on landing) drawn by `AnimatedEye` on the existing layers, in the Island and the main window; settings `eye_acts` (on) and `eye_sleep_minutes` (5). Plan: `docs/superpowers/plans/2026-12-11-character-animation.md`.
+Controlled (offscreen): `tests.test_eye_acts` (9), `tests.test_eye_life` (13), Island/music tests, `tests.test_layout_fit` (the settings dialog); `tools/eye_snapshots.py` pictures at 160 and 40 px looked right; a frame costs 0.1 ms at rest and 0.5-0.7 ms in a moment (30 Hz is about 2 % of one core at worst).
+Not verified: the real screen (sleep after 5 real minutes, wake on a key, glitch on a real error, sway to real Spotify/YouTube), 150 % scaling, several monitors, a long run. `tests.test_desktop` was already crashing on `main` before this work (an access violation while Python collects Qt objects, after one failure and two errors around test 26); it is not caused by this change and is not fixed.
+Next exact acceptance: leave the PC alone for the set minutes and watch the Island eye doze, press a key and watch it wake, make a real task fail and watch the glitch, play a song and watch the sway. Then decide on stage 2 (the floating eye, plan tasks 5-8).
+
 ## Hologram phase 1: window cards (2026-12-06, Claude Code)
 
 Built (see CHANGELOG). Verified live on this PC only: window picture and UIA tree reading; nothing was pressed and no real hand or webcam was used.

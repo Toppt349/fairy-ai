@@ -124,6 +124,24 @@ def _sessions():
     return AudioUtilities.GetAllSessions()
 
 
+def audio_sessions():
+    """The Windows audio sessions (slow to list: keep the result for a few seconds)."""
+    return _sessions()
+
+
+def app_peak(app: str, sessions=None) -> float | None:
+    """How loud the program named `app` is right now (0..1, its audio meter); None when it has no audio session."""
+    from pycaw.pycaw import IAudioMeterInformation
+
+    wanted, peaks = app.casefold().removesuffix(".exe"), []
+    for session in _sessions() if sessions is None else sessions:
+        process = session.Process
+        name = process.name() if process else ""
+        if name and wanted in name.casefold():
+            peaks.append(session._ctl.QueryInterface(IAudioMeterInformation).GetPeakValue())
+    return max(peaks) if peaks else None
+
+
 def set_app_volume(app: str, percent: int, sessions=None) -> list[str]:
     """Set the volume of every audio session whose program name contains `app`; returns the names changed."""
     wanted, changed = app.casefold().removesuffix(".exe"), []

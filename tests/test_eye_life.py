@@ -9,6 +9,7 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from fairy.eye_acts import Body
 from fairy.eye_life import Life
 from fairy.eye_motion import AnimatedEye, eye_layers, island_layers, sized_layers
 
@@ -126,6 +127,105 @@ class LivingEyeTests(unittest.TestCase):
                 parent.close()
                 for cache in caches:
                     cache.cache_clear()
+
+
+class ActsPaintTests(unittest.TestCase):
+    def build(self):
+        app = QApplication.instance() or QApplication([])
+        art = QPixmap(200, 200)
+        art.fill(QColor("transparent"))
+        painter = QPainter(art)
+        painter.setBrush(QColor("blue"))
+        painter.drawEllipse(10, 10, 180, 180)
+        painter.setBrush(QColor("white"))
+        painter.drawEllipse(70, 70, 60, 60)
+        painter.end()
+        main = SimpleNamespace(
+            worker=None,
+            motion_enabled=True,
+            quality="Balanced",
+            colors=SimpleNamespace(danger="red", accent="cyan"),
+            playing_track=lambda: "song",
+        )
+        parent = QWidget()
+        eye = AnimatedEye(parent, main)
+        eye.resize(200, 200)
+        patcher = patch("fairy.eye_motion.eye_image", return_value=art)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(parent.close)
+        for cache in (eye_layers, island_layers, sized_layers):
+            cache.cache_clear()
+            self.addCleanup(cache.cache_clear)
+        parent.show()
+        app.processEvents()
+        eye.alive.stop()
+        return main, eye
+
+    def test_the_body_is_drawn_and_a_resting_body_changes_nothing(self):
+        main, eye = self.build()
+        eye.pose = eye.pose.__class__()
+        rest = eye.grab().toImage()
+        eye.body = Body(lid=0.88)
+        self.assertNotEqual(eye.grab().toImage(), rest)
+        eye.body = Body(glitch=1.0)
+        self.assertNotEqual(eye.grab().toImage(), rest)
+        eye.body = Body(tilt=6.0, sway=1.0, squash=(1.1, 0.9))
+        self.assertNotEqual(eye.grab().toImage(), rest)
+        eye.body = Body()
+        self.assertEqual(eye.grab().toImage(), rest)
+
+    def test_live_feeds_the_acts_what_is_happening(self):
+        main, eye = self.build()
+        calls = []
+
+        class Fake:
+            def step(self, now, idle, playing, busy, tempo=None):
+                calls.append((idle, playing, busy))
+                return Body(lid=0.5)
+
+            def poke(self, kind, now):
+                calls.append(kind)
+
+        eye.acts = Fake()
+        with patch("fairy.eye_motion.idle_seconds", return_value=123.0):
+            eye.live()
+        self.assertEqual(calls, [(123.0, True, False)])
+        self.assertEqual(eye.body, Body(lid=0.5))
+        eye.react("error")
+        self.assertIn("error", calls)
+
+    def test_with_motion_off_the_body_stays_at_rest(self):
+        main, eye = self.build()
+        eye.body = Body(lid=0.5)
+        main.motion_enabled = False
+        eye.live()
+        self.assertEqual(eye.body, Body())
+
+    def test_a_new_hit_of_the_music_makes_the_eye_bounce(self):
+        main, eye = self.build()
+        main.beat = SimpleNamespace(tracker=SimpleNamespace(onsets=3, period=0.5))
+        pokes = []
+        eye.acts.poke = lambda kind, now: pokes.append(kind)
+        self.assertEqual(eye.hear_beat(1.0), 0.5)
+        self.assertEqual(eye.hear_beat(1.1), 0.5)  # The same hit again: nothing new
+        main.beat.tracker.onsets = 4
+        eye.hear_beat(1.5)
+        self.assertEqual(pokes, ["beat", "beat"])
+
+    def test_the_sleep_setting_sets_when_she_dozes(self):
+        main, eye = self.build()
+        main.store = SimpleNamespace(preference=lambda name, default="": "2" if name == "eye_sleep_minutes" else default)
+        eye.live()
+        self.assertEqual(eye.acts.sleep_after, 120.0)
+
+    def test_the_setting_turns_the_moments_off(self):
+        main, eye = self.build()
+        main.store = SimpleNamespace(preference=lambda name, default="": "0" if name == "eye_acts" else default)
+        with patch("fairy.eye_motion.idle_seconds", return_value=9999.0):
+            for _ in range(5):
+                eye.live()
+        self.assertEqual(eye.body, Body())
 
 
 if __name__ == "__main__":

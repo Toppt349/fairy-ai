@@ -81,6 +81,7 @@ from . import (
     deck_agent,
     deck_store,
     desktop_control,
+    diary,
     drafts,
     escalate,
     folder_index,
@@ -121,6 +122,7 @@ from .appearance import (
 )
 from .apps import installed as installed_apps
 from .attachments import MAX_FILES, SUPPORTED, AttachError, chip_text, load, total_length
+from .beat import BeatListener
 from .bench_page import BenchPage
 from .camera import magnet as hand_magnet
 from .camera import router as vision_router
@@ -171,6 +173,7 @@ from .minecraft_page import LOCAL_STATUS as GAME_STATUS
 from .minecraft_page import MinecraftPage, game_order
 from .model_browser import ModelBrowser
 from .music_card import MusicCard
+from .orb import Orb
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
 from .phone_bridge import PhoneBridge
 from .phone_ui import PhoneDialog
@@ -209,6 +212,7 @@ from .widgets import (
     reveal_label,
 )
 from .worker import ChatWorker, Files, RequestWorker
+from .workroom import Workroom
 from .workspace import Hardware, memory
 
 CONVERSATION_ROWS = 4  # Conversations the sidebar list always has room for
@@ -334,11 +338,15 @@ class MainWindow(QWidget):
         self.turn_prompt = ""  # What the user wrote in the turn being answered
         self.last_reply = None  # The message view of the newest finished reply
         self.learning = None  # The request that picks memories out of a chat, while it runs
+        self.workroom = None
+        self.noted_song = ""  # The last song written in the diary
         self.track = None  # What Windows says is playing (a media_session.Track) or None
         self.media = MediaWatcher(self)
         self.media.changed.connect(self.track_changed)
         self.load_preferences()
         self.island = FairyIsland(self)
+        self.beat = BeatListener(lambda: (t := self.playing_track()) and t.app or "")  # The music's tempo, for the eye
+        self.orb = Orb(self)  # The floating eye; stays hidden until "orb" is on in Settings
         self.camera = CameraService(
             self.store, Path(self.code_data_dir()).parent / "vision", parent=self
         )
@@ -486,8 +494,36 @@ class MainWindow(QWidget):
             play_reply_sound()
         self.events.append((datetime.now().strftime("%H:%M:%S"), "companion"))
 
+    def note_activity(self, kind: str, detail: str = "") -> None:
+        """Remember one thing Fairy did for her diary and stickers (only on this PC); a new sticker makes the eye cheer."""
+        try:
+            self.store.add_activity(kind, detail)
+            earned = diary.earn(self.store)
+        except (sqlite3.Error, ValueError):
+            return
+        if earned and hasattr(self, "island"):
+            self.island.eye.react("success")
+        workroom = getattr(self, "workroom", None)
+        if workroom is not None and workroom.isVisible():
+            workroom.refresh()
+
+    def open_workroom(self, checked=False) -> None:
+        """Fairy's room: made on first use, then shown again."""
+        if getattr(self, "workroom", None) is None:
+            self.workroom = Workroom(self)
+        self.workroom.show()
+        self.workroom.raise_()
+        self.workroom.activateWindow()
+
     def track_changed(self, track) -> None:
+        if track is not None and track.playing and track.title:
+            song = f"{track.title} - {track.artist}" if track.artist else track.title
+            if song != self.noted_song:
+                self.noted_song = song
+                self.note_activity("music", song)
         self.track = track
+        if hasattr(self, "beat"):
+            self.beat.set_active(self.playing_track() is not None)
         if hasattr(self, "island"):
             self.island.sync()
 
@@ -1117,11 +1153,14 @@ class MainWindow(QWidget):
             menu = QMenu(self)
             self.tray_open = menu.addAction("")
             self.tray_open.triggered.connect(self.island.open_chat)
+            self.tray_room = menu.addAction("")
+            self.tray_room.triggered.connect(self.open_workroom)
             self.tray_quit = menu.addAction("")
             self.tray_quit.triggered.connect(self.quit_fairy)
             self.tray.setContextMenu(menu)
             self.tray.activated.connect(self.tray_clicked)
         self.tray_open.setText(self.t("tray_open"))
+        self.tray_room.setText(self.t("workroom"))
         self.tray_quit.setText(self.t("tray_quit"))
         self.tray.setToolTip("Fairy AI")
         self.tray.show()
@@ -4860,6 +4899,10 @@ class MainWindow(QWidget):
             worker, self.voice_window_worker = self.voice_window_worker, None
             worker.cancel()
             worker.wait(1500)
+        self.orb.shutdown()
+        if getattr(self, "workroom", None) is not None:
+            self.workroom.close()
+        self.beat.set_active(False)
         self.camera.shutdown()  # The camera is given back before anything else
         self.hand_hud.close_hud()
         self.minecraft_page.shutdown()  # The bot leaves the game with Fairy

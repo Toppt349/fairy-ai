@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-12-11 — Beat dance, Fairy's room, model search order and folder
+- The eye sways in time with the music (tempo read from the player's Windows audio meter; nothing is recorded) and bounces on each hit.
+- "ห้องของ Fairy": what she did in the last 24 hours, a diary written from real counts (no model call; finished days are kept) and 9 stickers. Notes keep counts and song names only, for 60 days, on this PC; one button clears them. Open it from the Memory page, the tray menu or the floating eye's right-click.
+- Model search: sort by downloads, likes, recently updated or newest (the last two can be browsed without words), shows the update date, and lets you choose the download folder in the same window. GGUF only (what the local engine runs).
+- Checked: new unit tests only; no live Hugging Face call, no real song, no real download.
+
+## 2026-12-11 — The floating eye (`fairy/orb.py`, `orb_physics.py`, `fullscreen.py`)
+- New setting "orb" (off by default): Fairy's eye floats around the screen in its own click-through window. It drifts slowly with no gravity, bounces softly off the screen's edges, can be dragged and thrown (it glides, then settles back to its drift), opens Fairy on double-click, drifts slower while its eye sleeps, hides for full-screen apps or with motion off, and moves to the main screen if its screen is unplugged.
+- The Island's full-screen check moved to `fullscreen.py` and is shared (same behaviour).
+- Checked: new unit tests and a real MainWindow offscreen. Not checked: real mouse throws, 150 %, two monitors, a real full-screen app, long runs.
+
+## 2026-12-11 — The eye's moments (`fairy/eye_acts.py`, `eye_motion.py`)
+- The eye (Island and main window) now dozes off 20 s before the set time of no input (default 5 min), sleeps with the lid nearly shut, wakes with a small pop when anything is touched, glitches (red/cyan split copies of the same ring, under 0.5 s, at most 3 flashes a second) on an error, sways gently while music plays, and squashes when it lands. All from the existing art; off when motion is off or Eco. Settings: "eye_acts" and "eye_sleep_minutes" (1-30).
+- Checked: new unit tests, offscreen pictures, and 0.1 ms (rest) / 0.5-0.7 ms (moment) per frame offscreen. Not checked: the real screen, 150 %, several monitors, a long run.
+
 ## 2026-12-07 — Play a song or clip by name (`fairy/play_media.py`)
 - "เปิดเพลง …", "เล่นคลิป …", "play the song …" now find the first YouTube result and open that video in the default browser, which starts it. No screen control, no API key; the name goes to YouTube as a search would. Offline mode and the launch permission apply as for websites. If no video can be read, the search page is opened and Fairy says so. Spotify requests are left to the existing path.
 - Checked: unit tests, the control/routing tests (166) and desktop evals; live search returned the expected video for one English and one Thai song. Not checked: autoplay in the user's browser, ads, the phone page (still only apps and named sites).

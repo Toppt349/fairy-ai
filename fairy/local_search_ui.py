@@ -1,8 +1,12 @@
 """Search Hugging Face and install a model, after the user confirms what will be downloaded."""
 
+from pathlib import Path
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
+    QFileDialog,
     QHBoxLayout,
     QLineEdit,
     QListView,
@@ -41,9 +45,24 @@ class SearchDialog(TaskDialog):
         self.words.setAccessibleName(self.t("search_words"))
         self.go = button(self.t("search_go"))
         self.go.setAutoDefault(False)
+        self.order = QComboBox()
+        self.order.setAccessibleName(self.t("search_order"))
+        for key in hub.ORDERS:
+            self.order.addItem(self.t("search_order_" + key), key)
         row.addWidget(self.words, 1)
+        row.addWidget(self.order)
         row.addWidget(self.go)
         self.body.addLayout(row)
+        place = QHBoxLayout()
+        self.where = label("", muted=True)
+        self.where.setWordWrap(True)
+        self.change_folder = button(self.t("search_folder_change"), flat=True)
+        self.change_folder.setAutoDefault(False)
+        self.change_folder.clicked.connect(self.choose_folder)
+        place.addWidget(self.where, 1)
+        place.addWidget(self.change_folder)
+        self.body.addLayout(place)
+        self.show_folder()
         # Side by side: a scaled laptop screen has width to spare but little height.
         self.repo_list, self.file_list = QListWidget(), QListWidget()
         columns = QHBoxLayout()
@@ -65,7 +84,15 @@ class SearchDialog(TaskDialog):
         self.get = button(self.t("search_install"), primary=True)
         self.get.setAutoDefault(False)
         self.footer.addWidget(self.get, 0, Qt.AlignmentFlag.AlignRight)
-        self.busy_items = [self.words, self.go, self.repo_list, self.file_list, self.vision]
+        self.busy_items = [
+            self.words,
+            self.order,
+            self.change_folder,
+            self.go,
+            self.repo_list,
+            self.file_list,
+            self.vision,
+        ]
         self.go.clicked.connect(self.search_now)
         self.words.returnPressed.connect(self.search_now)
         self.repo_list.currentRowChanged.connect(self.open_repo)
@@ -86,18 +113,35 @@ class SearchDialog(TaskDialog):
             return None
         return self.found.models[row]
 
+    def show_folder(self):
+        self.where.setText(self.t("search_folder", folder=self.library.folder))
+
+    def choose_folder(self):
+        chosen = QFileDialog.getExistingDirectory(
+            self, self.t("search_folder_change"), str(self.library.folder)
+        )
+        if not chosen:
+            return
+        try:
+            self.library.set_folder(Path(chosen))
+        except OSError:
+            self.status.setText(self.t("local_folder_denied"))
+            return
+        self.status.setText("")
+        self.show_folder()
+
     def search_now(self):
-        words = self.words.text().strip()
-        if self.offline or self.worker or not words:
+        words, order = self.words.text().strip(), self.order.currentData()
+        if self.offline or self.worker or not (words or order in hub.NEWEST):
             return
         self.repo_list.clear()
         self.clear_files()
-        self.run_job(lambda **_: self.find(words), self.show_repos, "search_busy")
+        self.run_job(lambda **_: self.find(words, sort=order), self.show_repos, "search_busy")
 
     def show_repos(self, repos):
         self.repos = repos
         for repo in repos:
-            self.repo_list.addItem(
+            line = (
                 self.t("search_gated", name=repo.id)
                 if repo.gated
                 else self.t(
@@ -108,6 +152,9 @@ class SearchDialog(TaskDialog):
                     likes=f"{repo.likes:,}",
                 )
             )
+            if repo.updated and not repo.gated:
+                line += self.t("search_updated", date=repo.updated)
+            self.repo_list.addItem(line)
         if not repos:
             self.status.setText(self.t("search_none"))
 

@@ -1,5 +1,6 @@
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
@@ -46,10 +47,11 @@ class Base(unittest.TestCase):
 
 class SearchDialogTests(Base):
     def dialog(self, repos=None, installer=None, search=None):
-        self.searched, self.installs = [], []
+        self.searched, self.installs, self.sorts = [], [], []
 
-        def find(words):
+        def find(words, sort="downloads"):
             self.searched.append(words)
+            self.sorts.append(sort)
             return repos if repos is not None else [Repo("org/m", 10, 1, False, "apache-2.0")]
 
         def install(*args, **options):
@@ -95,6 +97,52 @@ class SearchDialogTests(Base):
         self.assertEqual(self.store.profile(Provider.FAIRY).model, "m-Q4")
         self.assertEqual(dialog.result(), 1)
 
+    def test_the_order_is_chosen_and_the_newest_can_be_browsed_without_words(self):
+        dialog = self.dialog()
+        self.assertEqual(dialog.order.count(), 4)
+        self.run_search(dialog)
+        self.assertEqual(self.sorts, ["downloads"])
+        dialog.order.setCurrentIndex(dialog.order.findData("lastModified"))
+        dialog.words.setText("")
+        dialog.go.click()
+        self.finish(dialog)
+        self.assertEqual(self.sorts, ["downloads", "lastModified"])
+        self.assertEqual(self.searched[-1], "")
+
+    def test_without_words_the_popular_order_searches_nothing(self):
+        dialog = self.dialog()
+        dialog.words.setText("")
+        dialog.go.click()
+        self.assertEqual(self.searched, [])
+
+    def test_the_update_date_is_shown(self):
+        dialog = self.dialog([Repo("org/m", 10, 1, False, "mit", "2026-12-10")])
+        self.run_search(dialog)
+        self.assertIn("2026-12-10", dialog.repo_list.item(0).text())
+
+    def test_the_download_folder_is_shown_and_can_be_changed(self):
+        dialog = self.dialog()
+        self.assertIn(str(self.library.folder), dialog.where.text())
+        target = self.folder / "big-disk"
+        with patch("fairy.local_search_ui.QFileDialog.getExistingDirectory", return_value=str(target)):
+            dialog.change_folder.click()
+        self.assertEqual(self.library.folder, target.resolve())
+        self.assertIn(str(target.resolve()), dialog.where.text())
+        with patch("fairy.local_search_ui.QFileDialog.getExistingDirectory", return_value=""):
+            dialog.change_folder.click()
+        self.assertEqual(self.library.folder, target.resolve())
+
+    def test_a_folder_that_cannot_be_written_keeps_the_old_one(self):
+        dialog = self.dialog()
+        before = self.library.folder
+        with (
+            patch("fairy.local_search_ui.QFileDialog.getExistingDirectory", return_value=str(self.folder / "x")),
+            patch.object(self.library, "set_folder", side_effect=OSError),
+        ):
+            dialog.change_folder.click()
+        self.assertEqual(self.library.folder, before)
+        self.assertTrue(dialog.status.text())
+
     def test_saying_no_downloads_nothing(self):
         self.main.answer = False
         dialog = self.dialog()
@@ -121,7 +169,7 @@ class SearchDialogTests(Base):
         self.assertFalse(dialog.go.isEnabled())
 
     def test_errors_are_said(self):
-        def fail(words):
+        def fail(words, sort="downloads"):
             raise DownloadError("rate")
 
         dialog = self.dialog(search=fail)

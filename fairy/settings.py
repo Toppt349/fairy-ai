@@ -375,6 +375,20 @@ class Settings(QDialog):
         self.liquid_window = Toggle(t("liquid_window"))
         self.liquid_window.setChecked(store.preference("liquid_window", "1") == "1")
         form.addRow(self.liquid_window)
+        self.eye_acts = Toggle(t("eye_acts"))
+        self.eye_acts.setChecked(store.preference("eye_acts", "1") == "1")
+        form.addRow(self.eye_acts)
+        self.orb_on = Toggle(t("orb"))
+        self.orb_on.setChecked(store.preference("orb", "0") == "1")
+        form.addRow(self.orb_on)
+        self.eye_sleep = QSlider(Qt.Orientation.Horizontal)
+        self.eye_sleep.setRange(1, 30)  # Minutes of no input before the eye falls asleep
+        try:
+            self.eye_sleep.setValue(int(store.preference("eye_sleep_minutes", "5")))
+        except ValueError:
+            self.eye_sleep.setValue(5)
+        self.eye_sleep.setToolTip(t("eye_sleep_minutes"))
+        form.addRow(t("eye_sleep_minutes"), self.eye_sleep)
         self.music_card = Toggle(t("music_card"))
         self.music_card.setChecked(store.preference("music_card", "1") == "1")
         form.addRow(self.music_card)
@@ -710,6 +724,9 @@ class Settings(QDialog):
         self.island_size.setValue(100)
         self.island_gap.setValue(TOP_GAP)
         self.lyric_shift.setValue(0)
+        self.eye_acts.setChecked(True)
+        self.orb_on.setChecked(False)
+        self.eye_sleep.setValue(5)
         self.island_holo.setCurrentIndex(self.island_holo.findData("medium"))
         self.full.setChecked(False)
 
@@ -803,6 +820,9 @@ class Settings(QDialog):
                 ("music_lyrics", int(self.music_lyrics.isChecked())),
                 ("music_card", int(self.music_card.isChecked())),
                 ("liquid_window", int(self.liquid_window.isChecked())),
+                ("eye_acts", int(self.eye_acts.isChecked())),
+                ("orb", int(self.orb_on.isChecked())),
+                ("eye_sleep_minutes", self.eye_sleep.value()),
                 ("music_lyrics_offset", self.lyric_shift.value() * 50),
                 ("web_mode", self.web_mode.currentData()),
                 ("web_consent", int(self.web_consent.isChecked())),

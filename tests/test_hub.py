@@ -81,6 +81,28 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(url.params["filter"], "gguf")
         self.assertNotIn("authorization", seen[0].headers)
 
+    def test_the_order_is_sent_and_the_update_date_is_read(self):
+        record = {"id": "org/a-GGUF", "tags": [], "lastModified": "2026-12-10T08:30:00.000Z"}
+        for order in ("downloads", "likes", "lastModified", "createdAt"):
+            transport, seen = serving([record])
+            found = search("qwen", transport, sort=order)
+            self.assertEqual(seen[0].url.params["sort"], order)
+        self.assertEqual(found[0].updated, "2026-12-10")
+
+    def test_an_unknown_order_falls_back_to_downloads(self):
+        transport, seen = serving([])
+        search("qwen", transport, sort="evil&x=1")
+        self.assertEqual(seen[0].url.params["sort"], "downloads")
+
+    def test_the_newest_can_be_browsed_without_words_but_popular_cannot(self):
+        transport, seen = serving([])
+        search("  ", transport, sort="lastModified")
+        self.assertEqual(len(seen), 1)
+        self.assertNotIn("search", seen[0].url.params)
+        transport, seen = serving([])
+        self.assertEqual(search("  ", transport, sort="downloads"), [])
+        self.assertEqual(seen, [])
+
     def test_empty_words_send_nothing(self):
         transport, seen = serving([])
         self.assertEqual(search("   ", transport), [])

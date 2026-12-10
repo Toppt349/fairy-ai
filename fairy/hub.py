@@ -21,6 +21,7 @@ class Repo:
     likes: int
     gated: bool
     license: str
+    updated: str = ""  # The day the repository last changed (YYYY-MM-DD), when Hugging Face says
 
 
 @dataclass(frozen=True)
@@ -62,11 +63,20 @@ def _license(tags) -> str:
     return next((t[8:] for t in tags or [] if str(t).startswith("license:")), "")
 
 
-def search(words: str, transport: httpx.BaseTransport | None = None) -> list[Repo]:
+ORDERS = ("downloads", "likes", "lastModified", "createdAt")
+NEWEST = ("lastModified", "createdAt")  # These can be browsed without any words
+
+
+def search(
+    words: str, transport: httpx.BaseTransport | None = None, sort: str = "downloads"
+) -> list[Repo]:
     words = words.strip()[:100]
-    if not words:
+    sort = sort if sort in ORDERS else "downloads"
+    if not words and sort not in NEWEST:
         return []
-    params = {"search": words, "filter": "gguf", "sort": "downloads", "limit": "30", "full": "true"}
+    params = {"filter": "gguf", "sort": sort, "limit": "30", "full": "true"}
+    if words:
+        params["search"] = words
     records = get_json(API, params, transport)
     if not isinstance(records, list):
         raise DownloadError("protocol")
@@ -80,6 +90,7 @@ def search(words: str, transport: httpx.BaseTransport | None = None) -> list[Rep
                     int(r.get("likes") or 0),
                     bool(r.get("gated")),
                     _license(r.get("tags")),
+                    str(r.get("lastModified") or "")[:10],
                 )
             )
     return found

@@ -15,6 +15,8 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QWidget
 
+from .companion import idle_seconds
+from .eye_acts import Acts, Body
 from .eye_life import Life, Pose
 from .mascot import eye_image
 from .spring import Spring
@@ -32,6 +34,24 @@ WORKING = ("streaming", "web_search", "web_read", "web_compare")
 def smootherstep(t):
     t = max(0.0, min(1.0, t))
     return t * t * t * (t * (6 * t - 15) + 10)
+
+
+TINTS = {}
+
+
+def tinted(source, color):
+    """A copy of the art in one flat colour (same shape), for the glitch's split copies."""
+    key = (source.cacheKey(), color)
+    if key not in TINTS:
+        if len(TINTS) > 8:
+            TINTS.clear()
+        copy = QPixmap(source)
+        p = QPainter(copy)
+        p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
+        p.fillRect(copy.rect(), QColor(color))
+        p.end()
+        TINTS[key] = copy
+    return TINTS[key]
 
 
 def disk(cx, cy, r):
@@ -172,6 +192,9 @@ class AnimatedEye(QWidget):
         # The continuous small movements: glances, blinks, breathing.
         self.living = True
         self.life, self.pose = Life(), Pose()
+        self.acts, self.body = Acts(), Body()  # Dozing, waking, a glitch, a sway to music, a squash
+        self.acts_on, self.acts_prefs_at = True, -10.0
+        self.beats_seen = 0
         self.life_clock = QElapsedTimer()
         self.life_clock.start()
         self.alive = QTimer(self)
@@ -236,10 +259,38 @@ class AnimatedEye(QWidget):
             return "working"
         return "idle"
 
+    def read_acts_settings(self, now: float) -> None:
+        """The two settings, read every 2 s and not on every frame."""
+        if now - self.acts_prefs_at < 2.0:
+            return
+        self.acts_prefs_at = now
+        store = getattr(self.main, "store", None)
+        if store is None:
+            return
+        try:
+            self.acts_on = store.preference("eye_acts", "1") == "1"
+            minutes = max(1, min(30, int(store.preference("eye_sleep_minutes", "5"))))
+        except (ValueError, OSError):
+            return
+        except Exception:  # noqa: BLE001 (a closing store must never stop the eye)
+            return
+        self.acts.sleep_after = minutes * 60.0
+
+    def hear_beat(self, now: float) -> float | None:
+        """The music's tempo (seconds per beat) from the beat listener, with a small bounce on each new hit."""
+        tracker = getattr(getattr(self.main, "beat", None), "tracker", None)
+        if tracker is None:
+            return None
+        if tracker.onsets != self.beats_seen:
+            self.beats_seen = tracker.onsets
+            self.acts.poke("beat", now)
+        return tracker.period
+
     def live(self):
         if not self.allowed():
             self.alive.stop()
             self.pose = Pose()
+            self.body = Body()
         else:
             if self.alive.interval() != self.life_interval():
                 self.alive.setInterval(self.life_interval())
@@ -248,6 +299,14 @@ class AnimatedEye(QWidget):
             feeling = getattr(self.main, "feeling", "calm")
             now = self.life_clock.elapsed() / 1000
             self.pose = self.life.step(now, self.mood(), level, feeling)
+            self.read_acts_settings(now)
+            if self.acts_on:
+                track = getattr(self.main, "playing_track", None)
+                playing = bool(track and track())
+                tempo = self.hear_beat(now) if playing else None
+                self.body = self.acts.step(now, idle_seconds(), playing, self.busy(), tempo)
+            else:
+                self.body = Body()
         self.update()
 
     def task(self):
@@ -274,6 +333,7 @@ class AnimatedEye(QWidget):
             self.pop.velocity += 2.8
         elif kind == "error":
             self.shake.velocity += 2.4
+            self.acts.poke("error", self.life_clock.elapsed() / 1000)
         elif kind == "wake":
             # The name was heard: a quick lift and widening, like looking up.
             self.pop.velocity += 2.2
@@ -396,7 +456,7 @@ class AnimatedEye(QWidget):
             return
         t = self.progress
         pose = self.pose
-        resting = (t <= 0 or t >= 1) and pose == Pose()
+        resting = (t <= 0 or t >= 1) and pose == Pose() and self.body.rest
         if resting and not any(spring.value for spring in self.reactions):
             physical_width = max(1, round(self.width() * self.devicePixelRatioF()))
             key = (source.cacheKey(), physical_width)
@@ -413,9 +473,11 @@ class AnimatedEye(QWidget):
         w, h = outer.width(), outer.height()
         cx, cy = CENTER[0] * w, CENTER[1] * h
         # Reactions move the whole emblem so the artwork itself stays unchanged.
-        p.translate(cx + self.shake.value * w, cy)
+        body = self.body
+        p.translate(cx + self.shake.value * w + body.sway * 0.02 * w, cy)
+        p.rotate(body.tilt)
         size = 1 + 0.11 * self.pop.value + 0.008 * pose.breath
-        p.scale(size, size)
+        p.scale(size * body.squash[0], size * body.squash[1])
         p.translate(-cx, -cy)
         # Following the pointer or a reaction wins over its own wandering.
         free = 0.0 if self.tracking else 1.0
@@ -461,6 +523,15 @@ class AnimatedEye(QWidget):
         p.drawPixmap(0, 0, glow)
         p.setOpacity(1)
         p.drawPixmap(0, 0, outer)
+        if body.glitch > 0:
+            # The ring split into a red and a cyan copy a little apart, for a moment: a glitch, drawn from the same art.
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
+            p.setOpacity(0.35 * body.glitch)
+            shift = 0.025 * w * body.glitch
+            p.drawPixmap(QPointF(-shift, 0), tinted(outer, "#ff2a55"))
+            p.drawPixmap(QPointF(shift, 0), tinted(outer, "#00e5ff"))
+            p.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
+            p.setOpacity(1)
         if task == "error" and not (voice and voice.state in ("listening", "speaking")):
             # Draw over the outer ring so the warning stays visible at Island size.
             ink = QColor(self.main.colors.danger)
@@ -499,7 +570,7 @@ class AnimatedEye(QWidget):
         trail_y = dy * 0.7 + free * h * 0.03 * (pose.lag_y - pose.dy)
         p.drawPixmap(QPointF(trail_x, trail_y), glint)
         p.restore()
-        self.paint_lids(p, cx, cy, IRIS_RADIUS * w, max(pose.blink, closed * 0.75))
+        self.paint_lids(p, cx, cy, IRIS_RADIUS * w, max(pose.blink, closed * 0.75, body.lid))
 
     def paint_lids(self, p, cx, cy, radius, amount):
         """Eyelids that meet in the middle, in the dark blue of the groove around the rings."""

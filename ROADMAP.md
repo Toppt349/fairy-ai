@@ -143,3 +143,12 @@ Ideas agreed with the user to do later, not started (2026-11-22):
 - **A packaged app (phase 8).** Not needed while development is fast. Points to settle: Windows-MCP runs on its own Python 3.14 with `mcp_shim.py`, the voice extras make the environment large (about 592 MB), user data must live in the user's data folder so updates keep it, and an unsigned build triggers SmartScreen. Until then a desktop shortcut to `Start Fairy.cmd` does the job.
 - **A resource-saving mode for local models.** Send fewer past messages, cap reply length, read fewer pieces of big files and send smaller screenshots, with a one-switch setting and a before and after measurement using the new token counts.
 | 8 | Hand-gesture control of the real desktop (opt-in, rehearsal first) | Gesture state machine, SendInput output, coordinator with Windows-MCP, HUD, Island, voice commands implemented and tested with a fake mouse. Real cursor trials, the global stop key in use, 30 pictures a second, mixed DPI and several monitors remain open. |
+
+## Fairy's room and beat dance
+
+- Built 2026-12-11, to be accepted live: beat-synced eye, Fairy's room (activity, diary, stickers), model search order and download folder. Ideas not built: a diary written by the model in Fairy's voice, more stickers, a room that looks like a room, non-GGUF model formats.
+
+## Character animation
+
+- Stage 1 (the eye dozes, wakes, glitches, sways, squashes): built 2026-12-11, to be accepted on the real screen.
+- Stage 2 (a floating eye that drifts around the screen with no gravity, can be thrown, hides for full-screen apps): built 2026-12-11 ("orb" setting, off by default), to be accepted on the real screen. Perching on windows was dropped.

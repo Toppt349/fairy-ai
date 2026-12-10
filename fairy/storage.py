@@ -53,6 +53,14 @@ class Storage:
                     id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL,
                     source TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS activity (
+                    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
+                    detail TEXT NOT NULL DEFAULT ''
+                );
+                CREATE TABLE IF NOT EXISTS diary (
+                    day TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS stickers (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS desktop_lessons (
                     task TEXT NOT NULL, outcome TEXT NOT NULL, count INTEGER NOT NULL,
                     PRIMARY KEY (task, outcome)
@@ -359,6 +367,80 @@ class Storage:
     def delete_memory(self, row_id: int) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM memories WHERE id = ?", (row_id,))
+
+    # -- the workroom: what Fairy did, the diary written from it, the stickers earned ----------------
+
+    KEEP_ACTIVITY_DAYS = 60
+
+    def add_activity(self, kind: str, detail: str = "", now: int | None = None) -> None:
+        """Note one thing Fairy did (kept only on this PC; old notes are dropped after 60 days)."""
+        stamp = int(time.time()) if now is None else now
+        with self.transaction() as db:
+            db.execute(
+                "INSERT INTO activity(at, kind, detail) VALUES (?, ?, ?)",
+                (stamp, kind[:24], " ".join(detail.split())[:120]),
+            )
+            db.execute(
+                "DELETE FROM activity WHERE at < (SELECT MAX(at) FROM activity) - ?",
+                (self.KEEP_ACTIVITY_DAYS * 86400,),
+            )
+
+    def activities(self, since: int, limit: int = 50) -> list[tuple[int, str, str]]:
+        """(when, kind, detail) of what Fairy did since `since`, newest first."""
+        with self.transaction() as db:
+            return db.execute(
+                "SELECT at, kind, detail FROM activity WHERE at >= ? ORDER BY id DESC LIMIT ?",
+                (since, limit),
+            ).fetchall()
+
+    def activity_counts(self, first: int = 0, last: int = 2**62) -> dict[str, int]:
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT kind, COUNT(*) FROM activity WHERE at >= ? AND at < ? GROUP BY kind",
+                (first, last),
+            ).fetchall()
+        return dict(rows)
+
+    def diary_entry(self, day: str) -> str | None:
+        with self.transaction() as db:
+            row = db.execute("SELECT text FROM diary WHERE day = ?", (day,)).fetchone()
+        return row[0] if row else None
+
+    def save_diary(self, day: str, text: str) -> None:
+        with self.transaction() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO diary(day, text, at) VALUES (?, ?, ?)",
+                (day, text, int(time.time())),
+            )
+
+    def diary_days(self) -> list[str]:
+        """The days that have anything to read, newest first."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT DISTINCT date(at, 'unixepoch', 'localtime') FROM activity "
+                "UNION SELECT day FROM diary ORDER BY 1 DESC"
+            ).fetchall()
+        return [row[0] for row in rows]
+
+    def stickers(self) -> list[tuple[str, int]]:
+        with self.transaction() as db:
+            return db.execute("SELECT key, at FROM stickers ORDER BY at, key").fetchall()
+
+    def earn_sticker(self, key: str) -> bool:
+        """True only the first time."""
+        with self.transaction() as db:
+            return (
+                db.execute(
+                    "INSERT OR IGNORE INTO stickers(key, at) VALUES (?, ?)", (key, int(time.time()))
+                ).rowcount
+                > 0
+            )
+
+    def clear_workroom(self) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM activity")
+            db.execute("DELETE FROM diary")
+            db.execute("DELETE FROM stickers")
 
     def aliases(self) -> list[tuple[int, str, str, int]]:
         """(id, heard, meant, saved at): words the user taught Fairy, oldest first."""

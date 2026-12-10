@@ -52,6 +52,7 @@ from .appearance import stylesheet
 from .attachments import chip_text
 from .core import FairyError
 from .eye_motion import AnimatedEye
+from .fullscreen import full_screen_app
 from .icons import icon
 from .island_music import MusicState
 from .liquid import paint_drop_glass
@@ -393,6 +394,7 @@ class FairyIsland(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.applied_colors = None
         self.state = "idle"
+        self.turn_notes = set()  # What this turn has already put in the diary
         self.expanded = False
         self.phase = 0.0
         self.dismissed_cursor = None
@@ -720,37 +722,8 @@ class FairyIsland(QWidget):
     def check_fullscreen(self):
         if not self.main.isVisible() or not self.main.island_toggle.isChecked():
             return
-        api = ctypes.windll.user32
-        hwnd = api.GetForegroundWindow()
-        name = ctypes.create_unicode_buffer(128)
-        api.GetClassNameW(hwnd, name, 128)
-        bounds = wintypes.RECT()
-        if not api.GetWindowRect(hwnd, ctypes.byref(bounds)):
-            return
-
-        # Use native pixels for both rectangles, including on mixed-DPI screens.
-        class MonitorInfo(ctypes.Structure):
-            _fields_ = [
-                ("size", wintypes.DWORD),
-                ("monitor", wintypes.RECT),
-                ("work", wintypes.RECT),
-                ("flags", wintypes.DWORD),
-            ]
-
-        info = MonitorInfo()
-        info.size = ctypes.sizeof(info)
-        monitor = api.MonitorFromWindow(int(self.main.winId()), 2)
-        if not api.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            return
-        r = info.monitor
-        full = (
-            hwnd not in (int(self.main.winId()), int(self.winId()))
-            and name.value not in ("Progman", "WorkerW", "Shell_TrayWnd")
-            and bounds.left <= r.left
-            and bounds.right >= r.right
-            and bounds.top <= r.top
-            and bounds.bottom >= r.bottom
-        )
+        own = (int(self.main.winId()), int(self.winId()))
+        full = full_screen_app(own[0], own)
         self.setVisible(not full)
 
     def sync(self):
@@ -1564,8 +1537,25 @@ class FairyIsland(QWidget):
         self.reply_peek = False
         self.collapse_if_outside()
 
+    def note_turn(self, state):
+        """Write what this turn did into Fairy's diary: once per kind of work, and how it ended."""
+        kind = (
+            "search"
+            if state in ("web_search", "web_read")
+            else "desktop"
+            if state.startswith("desktop_")
+            else {"complete": "chat", "error": "error"}.get(state)
+        )
+        if kind and kind not in self.turn_notes:
+            self.turn_notes.add(kind)
+            self.main.note_activity(kind)
+        if state in ("complete", "error", "cancelled"):
+            self.turn_notes.clear()
+
     def set_state(self, state):
         self.reset.stop()
+        if state != self.state:
+            self.note_turn(state)
         if state != self.state and state in ("complete", "error"):
             self.eye.react("success" if state == "complete" else "error")
             if (
