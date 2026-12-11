@@ -1,4 +1,6 @@
 import json
+import subprocess
+import sys
 from functools import partial
 from pathlib import Path
 
@@ -478,6 +480,13 @@ class Settings(QDialog):
         self.update_note = label("", note=True)
         self.update_note.setWordWrap(True)
         form.addRow(self.update_note)
+        if updates.installed():  # The installed program only: a source copy has nothing to uninstall
+            self.uninstall_button = button(t("uninstall_button"))
+            self.uninstall_button.clicked.connect(self.uninstall_pressed)
+            form.addRow(self.uninstall_button)
+            uninstall_note = label(t("uninstall_note"), note=True)
+            uninstall_note.setWordWrap(True)
+            form.addRow(uninstall_note)
 
         card, form = section("island")
         self.pin = Toggle(t("pin"))
@@ -824,6 +833,14 @@ class Settings(QDialog):
         self.worker.outcome.connect(self.update_loaded if loading else self.update_checked)
         self.worker.finished.connect(self.request_finished)
         self.worker.start()
+
+    def uninstall_pressed(self) -> None:
+        """Start the installer's own uninstaller (it asks first, closes Fairy and removes what Fairy downloaded)."""
+        program = Path(sys.executable).parent.parent / "unins000.exe"
+        if not program.is_file():
+            self.update_note.setText(self.t("uninstall_missing"))
+            return
+        subprocess.Popen([str(program)], cwd=str(program.parent), close_fds=True)  # noqa: S603 - Fairy's own file
 
     def update_checked(self, status: str, result) -> None:
         self.update_button.setEnabled(True)

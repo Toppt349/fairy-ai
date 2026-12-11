@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-11 — Uninstall button in Settings
+- Settings > Updates has "ถอนการติดตั้ง Fairy…" (installed program only). It starts the installer's own `unins000.exe`, which asks first, closes Fairy and deletes only the models Fairy downloaded itself (`fairy/uninstall.py`: noted before each download from the model library and the camera models, and only when nothing was there). Models that were already on the PC, chats and settings stay. Test: `UninstallButtonTests`. Not tried on a real uninstall.
+
 ## 2026-12-11 — The main speech engine is retried after a failure (`fairy/voice_worker.py`)
 - Two failures in a row of the main speech engine (Qwen3-ASR) used to drop it until the microphone was reopened. Now Whisper answers for one minute and the main engine is tried again after it. Test: `EngineRecoveryTests` in `tests/test_voice.py`. Not checked with a real microphone.
 

@@ -223,3 +223,40 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(self.store.preference("imagegen_model"), "sd_xl_base_1.0.safetensors")
         self.assertEqual(self.store.preference("imagegen_size"), "768")
         self.assertEqual(self.store.preference("imagegen_cloud", "0"), "0")
+
+
+class UninstallButtonTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    setUp = desktop.DesktopTests.setUp
+    window = desktop.DesktopTests.window
+
+    def dialog(self, installed):
+        from fairy import updates
+        from fairy.core import Provider
+        from fairy.settings import Settings
+
+        window = self.window()
+        with patch.object(updates, "installed", return_value=installed):
+            dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        self.addCleanup(dialog.close)
+        return dialog
+
+    def test_only_the_installed_program_has_the_button_and_it_starts_the_uninstaller_file(self):
+        self.assertFalse(hasattr(self.dialog(False), "uninstall_button"))
+        dialog = self.dialog(True)
+        with tempfile.TemporaryDirectory() as folder:
+            fake = Path(folder) / "runtime" / "python.exe"
+            fake.parent.mkdir()
+            (Path(folder) / "unins000.exe").write_bytes(b"x")
+            with (
+                patch("fairy.settings.sys.executable", str(fake)),
+                patch("fairy.settings.subprocess.Popen") as start,
+            ):
+                dialog.uninstall_button.click()
+            self.assertEqual(start.call_args.args[0], [str(Path(folder) / "unins000.exe")])
+            with patch("fairy.settings.sys.executable", str(Path(folder) / "none" / "deeper" / "python.exe")):
+                dialog.uninstall_button.click()
+            self.assertEqual(dialog.update_note.text(), dialog.t("uninstall_missing"))

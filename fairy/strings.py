@@ -1411,6 +1411,12 @@ STRINGS = {
         "ได้ค่ะ ไม่ทำค่ะ ลองพิมพ์คำสั่งอีกครั้งได้เลย",
         "All right, nothing was done. Please type the command again.",
     ),
+    "uninstall_button": ("ถอนการติดตั้ง Fairy…", "Uninstall Fairy…"),
+    "uninstall_note": (
+        "เปิดตัวถอนการติดตั้ง จะลบโปรแกรมและโมเดลที่โหลดผ่าน Fairy เอง ส่วนโมเดลที่มีอยู่ก่อน แชต และการตั้งค่าของคุณไม่ถูกลบ",
+        "Opens the uninstaller. It removes the program and the models Fairy downloaded itself. Models that were already there, your chats and settings stay.",
+    ),
+    "uninstall_missing": ("ไม่พบตัวถอนการติดตั้ง ใช้ได้ที่ ตั้งค่า Windows > แอป", "The uninstaller was not found. Use Windows Settings > Apps."),
     "imagegen_settings": ("วาดรูป (AI สร้างภาพ)", "Draw pictures (image AI)"),
     "imagegen_backend": ("ตัวสร้างภาพ", "Image AI"),
     "imagegen_off": ("ปิด", "Off"),
