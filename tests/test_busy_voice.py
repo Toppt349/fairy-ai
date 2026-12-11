@@ -135,6 +135,30 @@ class WindowBusyTests(BusyCase):
         self.assertIsNone(window.approval_dialog)
 
 
+class LostMicrophoneTests(BusyCase):
+    def lose(self, voice):
+        voice.process, voice.armed, voice.read_only = Mock(canReadLine=lambda: False), True, False
+        voice.handle_event("error", "voice_device_error")
+        voice.ended(voice.process)
+
+    def test_a_pulled_out_microphone_is_tried_again_and_stop_ends_the_tries(self):
+        voice = self.window().voice
+        self.lose(voice)
+        self.assertEqual((voice.state, voice.mic_timer.isActive()), ("off", True))
+        with patch.object(voice, "start") as start:
+            voice.retry_mic()
+        start.assert_called_once_with(True)
+        self.assertEqual(voice.mic_tries, 1)
+        voice.stop()
+        self.assertFalse(voice.mic_timer.isActive())
+
+    def test_a_microphone_that_never_comes_back_is_given_up(self):
+        voice = self.window().voice
+        voice.mic_tries = 12
+        self.lose(voice)
+        self.assertFalse(voice.mic_timer.isActive())
+
+
 class ListeningWhileBusyTests(BusyCase):
     def listening(self, worker=None):
         window = self.window(worker or fake_worker())

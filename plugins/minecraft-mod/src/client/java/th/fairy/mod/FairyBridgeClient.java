@@ -56,6 +56,7 @@ public class FairyBridgeClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		BRIDGE.onSay(FairyBridgeClient::tell);
+		Guard.tellWith(HUD::caption);
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, context) -> dispatcher.register(
 			ClientCommands.literal("fairy").then(ClientCommands.literal("pair")
 				.then(ClientCommands.argument("code", StringArgumentType.word()).executes(c -> {
@@ -63,7 +64,7 @@ public class FairyBridgeClient implements ClientModInitializer {
 					return 1;
 				})))
 				.then(ClientCommands.literal("stop").executes(c -> {
-					Minecraft.getInstance().execute(ACTIONS::stopAll);
+					Minecraft.getInstance().execute(() -> Guard.run("stop", ACTIONS::stopAll));
 					return 1;
 				}))
 				.then(ClientCommands.literal("status").executes(c -> {
@@ -74,19 +75,20 @@ public class FairyBridgeClient implements ClientModInitializer {
 		var world = new WorldCommands(BRIDGE, HUD::react);
 		var chests = new ChestScanner(BRIDGE, HUD::react);
 		BRIDGE.onCommand((type, message, id) -> world.handle(type, message, id) || chests.handle(type, message, id) || ACTIONS.handle(type, message, id) || ADMIN.handle(type, message, id) || RECIPES.handle(type, message, id));
-		ClientTickEvents.END_CLIENT_TICK.register(ACTIONS::tick);
-		ClientTickEvents.END_CLIENT_TICK.register(ADMIN::tick);
-		ClientTickEvents.END_CLIENT_TICK.register(new Catalog(BRIDGE)::tick);
-		ClientTickEvents.END_CLIENT_TICK.register(chests::tick);
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Guard.run("actions", () -> ACTIONS.tick(mc)));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Guard.run("admin", () -> ADMIN.tick(mc)));
+		var catalog = new Catalog(BRIDGE);
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Guard.run("catalog", () -> catalog.tick(mc)));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Guard.run("chests", () -> chests.tick(mc)));
 		UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
-			if (level.isClientSide()) chests.used(hit.getBlockPos());
+			if (level.isClientSide()) Guard.run("chest-use", () -> chests.used(hit.getBlockPos()));
 			return InteractionResult.PASS;
 		});
 		// What was seen in one world says nothing about another
-		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> chests.memory.open(chestFile(client)));
-		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> chests.memory.close());
-		ClientTickEvents.END_CLIENT_TICK.register(state::tick);
-		ClientTickEvents.END_CLIENT_TICK.register(world::tick);
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> Guard.run("chest-memory", () -> chests.memory.open(chestFile(client))));
+		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> Guard.run("chest-memory", chests.memory::close));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Guard.run("state", () -> state.tick(mc)));
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> Guard.run("world", () -> world.tick(mc)));
 		// A line with the prefix goes to Fairy and never to the server or other players
 		ClientSendMessageEvents.ALLOW_CHAT.register(line -> {
 			String words = Protocol.forFairy(line);
@@ -98,28 +100,36 @@ public class FairyBridgeClient implements ClientModInitializer {
 		var talk = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.fairy_bridge.talk", InputConstants.KEY_G, KeyMapping.Category.MISC));
 		HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("fairy_bridge", "eye"), (g, delta) -> {
 			var now = Minecraft.getInstance();
-			if (ACTIONS.sortingWithoutScreen() && now.player != null) ACTIONS.renderSort(g, g.guiWidth(), g.guiHeight(), now.player.inventoryMenu);
-			HUD.render(g, Minecraft.getInstance().gui.screen() instanceof FairyScreen);
-			ACTIONS.render(g);
-			RECIPES.render(g);
+			Guard.run("sort-view", () -> {
+				if (ACTIONS.sortingWithoutScreen() && now.player != null) ACTIONS.renderSort(g, g.guiWidth(), g.guiHeight(), now.player.inventoryMenu);
+			});
+			Guard.run("eye", () -> HUD.render(g, Minecraft.getInstance().gui.screen() instanceof FairyScreen));
+			Guard.run("pointer", () -> ACTIONS.render(g));
+			Guard.run("recipe-view", () -> RECIPES.render(g));
 		});
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
-			while (talk.consumeClick()) {
-				if (mc.gui.screen() == null && mc.player != null) mc.setScreenAndShow(new FairyScreen(HUD, FairyBridgeClient::ask));
-			}
+			Guard.run("talk-key", () -> {
+				while (talk.consumeClick()) {
+					if (mc.gui.screen() == null && mc.player != null) mc.setScreenAndShow(new FairyScreen(HUD, FairyBridgeClient::ask));
+				}
+			});
 		});
 		// While it sorts, the eye and the flying items are drawn over the inventory screen
 		net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
 			if (screen instanceof net.minecraft.client.gui.screens.inventory.ContainerScreen chest) {
 				net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterExtract(screen).register((s, g, mx, my, delta) -> {
-					if (mc.player != null && mc.player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu) ACTIONS.renderChest(g, s, menu);
+					Guard.run("chest-view", () -> {
+						if (mc.player != null && mc.player.containerMenu instanceof net.minecraft.world.inventory.ChestMenu menu) ACTIONS.renderChest(g, s, menu);
+					});
 				});
 			}
 			if (screen instanceof net.minecraft.client.gui.screens.inventory.InventoryScreen) {
 				net.fabricmc.fabric.api.client.screen.v1.ScreenEvents.afterExtract(screen).register((s, g, mx, my, delta) -> {
-					if (!ACTIONS.sorting() || mc.player == null) return;
-					ACTIONS.renderSort(g, s.width, s.height, mc.player.inventoryMenu);
-					HUD.render(g, false);
+					Guard.run("sort-view", () -> {
+						if (!ACTIONS.sorting() || mc.player == null) return;
+						ACTIONS.renderSort(g, s.width, s.height, mc.player.inventoryMenu);
+						HUD.render(g, false);
+					});
 				});
 			}
 		});

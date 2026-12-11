@@ -1,3 +1,5 @@
+import json
+from functools import partial
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer
@@ -7,6 +9,7 @@ from PySide6.QtWidgets import (
     QFileDialog,
     QFormLayout,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -17,7 +20,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import companion, deck_model, displays, home_iot, hotkey
+from . import __version__, companion, deck_model, displays, effects, home_iot, hotkey, updates
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -29,6 +32,7 @@ from .research import KEY_PROFILES, MODES, searx_endpoint
 from .storage import Storage
 from .strings import Strings
 from .widgets import (
+    Fold,
     NavButton,
     Select,
     Toggle,
@@ -47,16 +51,24 @@ class Settings(QDialog):
     SECTIONS = (
         ("provider", "models", "settings_models"),
         ("web", "web", "web_settings"),
+        ("imagegen", "edit", "imagegen_settings"),
+        ("decks", "edit", "deck_settings"),
+        ("code", "edit", "code_settings"),
         ("desktop", "desktop", "nav_desktop"),
         ("home", "home", "home_settings"),
-        ("decks", "edit", "deck_settings"),
-        ("companion", "chat", "companion_settings"),
-        ("code", "edit", "code_settings"),
-        ("appearance", "theme", "appearance"),
-        ("island", "island", "island_size"),
         ("phone", "chat", "phone_title"),
         ("persona", "persona", "persona"),
+        ("companion", "chat", "companion_settings"),
+        ("appearance", "theme", "appearance"),
+        ("island", "island", "island_size"),
+        ("sounds", "volume", "sounds"),
+        ("updates", "web", "updates"),
     )
+    GROUPS = {  # The heading above the section each group starts with
+        "provider": "settings_group_ai",
+        "desktop": "settings_group_devices",
+        "persona": "settings_group_fairy",
+    }
 
     def __init__(
         self, parent, store: Storage, credentials: Credentials, provider: Provider, t: Strings
@@ -90,7 +102,13 @@ class Settings(QDialog):
         side.addWidget(dialog_header("settings", t("settings_short"), "", self.colors, dpr))
         side.addSpacing(14)
         self.index_buttons = {}
+        roomy = space.height() >= 780  # A small screen has no room for the headings
+        if roomy:
+            self.setMinimumHeight(730)
         for key, glyph, title in self.SECTIONS:
+            if roomy and key in self.GROUPS:
+                side.addSpacing(6)
+                side.addWidget(label(t(self.GROUPS[key]), section=True))
             item = NavButton(glyph, selectable=True)
             item.set_label(t(title) if title != "island_size" else "Fairy Island")
             item.clicked.connect(lambda checked=False, name=key: self.choose_section(name))
@@ -199,6 +217,34 @@ class Settings(QDialog):
             form.addRow(name.title() + " API key", field)
 
         # Home Assistant is opt-in and queries only the configured entity on request.
+        card, form = section("imagegen")
+        self.image_backend = Select()
+        self.image_backend.addItem(t("imagegen_off"), "")
+        for key, label_text in (("comfyui", "ComfyUI"), ("a1111", "Automatic1111 / Forge"), ("openai", "OpenAI (gpt-image / DALL·E)")):
+            self.image_backend.addItem(label_text, key)
+        self.image_backend.setCurrentIndex(max(0, self.image_backend.findData(store.preference("imagegen_backend", ""))))
+        self.image_backend.setAccessibleName(t("imagegen_backend"))
+        form.addRow(t("imagegen_backend"), self.image_backend)
+        self.image_endpoint = QLineEdit(store.preference("imagegen_endpoint"))
+        self.image_endpoint.setPlaceholderText("http://127.0.0.1:8188")
+        form.addRow(t("imagegen_endpoint"), self.image_endpoint)
+        self.image_model = QLineEdit(store.preference("imagegen_model"))
+        form.addRow(t("imagegen_model"), self.image_model)
+        self.image_size = Select()
+        for size in (512, 768, 1024):
+            self.image_size.addItem(str(size), size)
+        self.image_size.setCurrentIndex(max(0, self.image_size.findData(int(store.preference("imagegen_size", "1024")))))
+        form.addRow(t("imagegen_size"), self.image_size)
+        self.image_cloud = Toggle(t("imagegen_cloud"))
+        self.image_cloud.setChecked(store.preference("imagegen_cloud", "0") == "1")
+        form.addRow(self.image_cloud)
+        self.image_refine = Toggle(t("imagegen_refine"))
+        self.image_refine.setChecked(store.preference("imagegen_refine", "1") == "1")
+        form.addRow(self.image_refine)
+        image_note = label(t("imagegen_note"), note=True)
+        image_note.setWordWrap(True)
+        form.addRow(image_note)
+
         card, form = section("home")
         help_text = label(t("home_help"), note=True)
         help_text.setWordWrap(True)
@@ -283,6 +329,9 @@ class Settings(QDialog):
         self.desktop_cursor = Toggle(t("desktop_cursor"))
         self.desktop_cursor.setChecked(store.preference("desktop_cursor", "1") == "1")
         form.addRow(self.desktop_cursor)
+        self.browser_on = Toggle(t("browser_on"))
+        self.browser_on.setChecked(store.preference("browser_on", "0") == "1")
+        form.addRow(self.browser_on)
         screens = displays.list_displays()
         chosen = displays.choice(store.preference("desktop_displays", displays.ALL))
         self.display_all = Toggle(t("desktop_all_displays"))
@@ -344,12 +393,6 @@ class Settings(QDialog):
         self.motion = Toggle(t("animate"))
         self.motion.setChecked(store.preference("motion", "1") == "1")
         form.addRow(self.motion)
-        self.wake_sound = Toggle(t("wake_sound"))
-        self.wake_sound.setChecked(store.preference("wake_sound", "1") == "1")
-        form.addRow(self.wake_sound)
-        self.reply_sound = Toggle(t("reply_sound"))
-        self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
-        form.addRow(self.reply_sound)
 
         # The phone: switched on in its own window, never saved as a setting.
         card, form = section("phone")
@@ -362,6 +405,80 @@ class Settings(QDialog):
         form.addRow(self.phone)
 
         # Fairy Island.
+        card, form = section("sounds")
+        self.sounds_on = Toggle(t("sounds_on"))
+        self.sounds_on.setChecked(store.preference("sounds", "1") == "1")
+        form.addRow(self.sounds_on)
+        self.sound_volume = QSlider(Qt.Orientation.Horizontal)
+        self.sound_volume.setRange(0, 100)
+        try:
+            self.sound_volume.setValue(int(store.preference("sound_volume", str(effects.VOLUME))))
+        except ValueError:
+            self.sound_volume.setValue(effects.VOLUME)
+        self.sound_volume.setAccessibleName(t("sound_volume"))
+        self.sound_volume.sliderReleased.connect(self.hear_volume)
+        self.sound_volume.setProperty("fairySound", True)
+        form.addRow(t("sound_volume"), self.sound_volume)
+        self.sound_groups = {}
+        for name in ("sound_buttons", "sound_island", "sound_opening"):
+            self.sound_groups[name] = Toggle(t(name))
+            self.sound_groups[name].setChecked(store.preference(name, "1") == "1")
+            form.addRow(self.sound_groups[name])
+        each, rows = QWidget(), QGridLayout()
+        each.setLayout(rows)
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setColumnStretch(1, 3)
+        rows.setColumnStretch(2, 2)
+        rows.addWidget(label(t("sound_each_note"), note=True), 0, 0, 1, 4)
+        saved_tuning = effects.read_tuning(store.preference("sound_tuning"))
+        self.sound_sliders = {}
+        for line, name in enumerate(effects.NAMES, 1):
+            loud, pitch = (QSlider(Qt.Orientation.Horizontal) for _ in range(2))
+            loud.setRange(0, 100)
+            pitch.setRange(-12, 12)
+            own = saved_tuning.get(name, (100, 0))
+            for slider, value, what in zip((loud, pitch), own, ("sound_volume", "sound_pitch")):
+                slider.setValue(value)
+                slider.setAccessibleName(t("sound_" + name) + " · " + t(what))
+                slider.setToolTip(t(what))
+                slider.sliderReleased.connect(partial(self.hear_volume, name))
+            listen = button("")
+            listen.setIcon(icon("volume", self.colors.text, 16, dpr))
+            listen.setToolTip(t("voice_try"))
+            listen.setAccessibleName(t("voice_try") + " · " + t("sound_" + name))
+            listen.setProperty("fairySound", True)  # Only the sound itself, without the button's own
+            listen.clicked.connect(partial(self.hear_volume, name))
+            rows.addWidget(label(t("sound_" + name)), line, 0)
+            rows.addWidget(loud, line, 1)
+            rows.addWidget(pitch, line, 2)
+            rows.addWidget(listen, line, 3)
+            for slider in (loud, pitch):
+                slider.setProperty("fairySound", True)
+            self.sound_sliders[name] = (loud, pitch)
+        each_title = label("", section=True)
+        form.addRow(each_title)
+        form.addRow(each)
+        self.sound_fold = Fold(each_title, each, t("sound_each"))
+        self.wake_sound = Toggle(t("wake_sound"))
+        self.wake_sound.setChecked(store.preference("wake_sound", "1") == "1")
+        form.addRow(self.wake_sound)
+        self.reply_sound = Toggle(t("reply_sound"))
+        self.reply_sound.setChecked(store.preference("reply_sound", "1") == "1")
+        form.addRow(self.reply_sound)
+
+        card, form = section("updates")
+        form.addRow(label(t("update_version", version=__version__)))
+        self.update_auto = Toggle(t("update_auto"))
+        self.update_auto.setChecked(store.preference("update_check", "1") == "1")
+        form.addRow(self.update_auto)
+        self.newer = None  # The newer version, once one is found
+        self.update_button = button(t("update_check"))
+        self.update_button.clicked.connect(self.update_pressed)
+        form.addRow(self.update_button)
+        self.update_note = label("", note=True)
+        self.update_note.setWordWrap(True)
+        form.addRow(self.update_note)
+
         card, form = section("island")
         self.pin = Toggle(t("pin"))
         self.pin.setChecked(store.preference("pin", "1") == "1")
@@ -682,6 +799,58 @@ class Settings(QDialog):
         else:
             self.status.clear()
 
+    def sound_tuning(self) -> dict:
+        pairs = {n: (a.value(), b.value()) for n, (a, b) in self.sound_sliders.items()}
+        return {name: pair for name, pair in pairs.items() if pair != (100, 0)}
+
+    def hear_volume(self, name="notice", *_) -> None:
+        effects.preview(
+            self.sound_volume.value(), self.sounds_on.isChecked(), self.sound_tuning(), name
+        )
+
+    def update_pressed(self) -> None:
+        """The first press looks for a new version; the second, when there is one, installs it."""
+        if self.worker is not None:
+            return
+        if self.newer is not None and not updates.installed():
+            self.update_note.setText(self.t("update_source"))
+            return
+        loading = self.newer is not None
+        self.update_note.setText(self.t("update_loading" if loading else "update_checking"))
+        self.update_button.setEnabled(False)
+        self.set_busy(True)
+        work = updates.download(self.newer) if loading else updates.check()
+        self.worker = RequestWorker(work, self)
+        self.worker.outcome.connect(self.update_loaded if loading else self.update_checked)
+        self.worker.finished.connect(self.request_finished)
+        self.worker.start()
+
+    def update_checked(self, status: str, result) -> None:
+        self.update_button.setEnabled(True)
+        if status != "complete":
+            self.update_note.setText(self.t("update_failed"))
+        elif result is None:
+            self.update_note.setText(self.t("update_none"))
+        else:
+            self.newer = result
+            self.update_note.setText(self.t("update_found", version=result.version))
+            self.update_button.setText(self.t("update_install", version=result.version))
+
+    def update_loaded(self, status: str, result) -> None:
+        self.update_button.setEnabled(True)
+        if status == "complete":
+            try:
+                updates.install(result)
+            except OSError:
+                status = "error"
+        if status != "complete":
+            self.update_note.setText(self.t("update_failed"))
+            return
+        host = self.parent()
+        QTimer.singleShot(0, self.reject)
+        if hasattr(host, "quit_fairy"):
+            QTimer.singleShot(300, host.quit_fairy)
+
     def request_finished(self) -> None:
         if self.worker is not None:
             self.worker.deleteLater()
@@ -822,6 +991,11 @@ class Settings(QDialog):
                 ("liquid_window", int(self.liquid_window.isChecked())),
                 ("eye_acts", int(self.eye_acts.isChecked())),
                 ("orb", int(self.orb_on.isChecked())),
+                ("sounds", int(self.sounds_on.isChecked())),
+                ("sound_volume", self.sound_volume.value()),
+                ("sound_tuning", json.dumps(self.sound_tuning())),
+                *((name, int(box.isChecked())) for name, box in self.sound_groups.items()),
+                ("update_check", int(self.update_auto.isChecked())),
                 ("eye_sleep_minutes", self.eye_sleep.value()),
                 ("music_lyrics_offset", self.lyric_shift.value() * 50),
                 ("web_mode", self.web_mode.currentData()),
@@ -860,6 +1034,7 @@ class Settings(QDialog):
                 ("inline_sources", int(self.inline_sources.isChecked())),
                 ("screen_translate", int(self.screen_translate.isChecked())),
                 ("desktop_cursor", int(self.desktop_cursor.isChecked())),
+                ("browser_on", int(self.browser_on.isChecked())),
                 (
                     "desktop_displays",
                     displays.saved(
@@ -869,6 +1044,12 @@ class Settings(QDialog):
                 ),
                 ("web_budget", self.web_budget.value()),
                 ("web_searx", searx),
+                ("imagegen_backend", self.image_backend.currentData() or ""),
+                ("imagegen_endpoint", self.image_endpoint.text().strip()),
+                ("imagegen_model", self.image_model.text().strip()),
+                ("imagegen_size", self.image_size.currentData()),
+                ("imagegen_cloud", int(self.image_cloud.isChecked())),
+                ("imagegen_refine", int(self.image_refine.isChecked())),
             ):
                 self.store.set_preference(key, str(value))
             self.store.set_preference("motion", str(int(self.motion.isChecked())))
@@ -889,6 +1070,7 @@ class Settings(QDialog):
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()
+        effects.configure()  # A volume tried here but not saved goes back
         super().reject()
 
     def keyPressEvent(self, event) -> None:

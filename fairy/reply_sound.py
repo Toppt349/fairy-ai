@@ -33,6 +33,11 @@ def chime_wave() -> bytes:
 
 
 def play_reply_sound():
+    from . import effects
+
+    if effects.play("reply"):  # The app's own player follows the volume and the sound switch
+        return
+
     def play():
         try:
             import winsound
@@ -82,6 +87,11 @@ def wake_wave() -> bytes:
 
 
 def play_wake_sound():
+    from . import effects
+
+    if effects.play("wake"):  # The app's own player follows the volume and the sound switch
+        return
+
     def play():
         try:
             import winsound

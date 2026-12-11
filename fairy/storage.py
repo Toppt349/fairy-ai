@@ -61,6 +61,12 @@ class Storage:
                     day TEXT PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS stickers (key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS desktop_routes (
+                    app TEXT NOT NULL, role TEXT NOT NULL, name TEXT NOT NULL, route TEXT NOT NULL,
+                    ok INTEGER NOT NULL DEFAULT 0, fail INTEGER NOT NULL DEFAULT 0,
+                    ms INTEGER NOT NULL DEFAULT 0, at INTEGER NOT NULL,
+                    PRIMARY KEY (app, role, name, route)
+                );
                 CREATE TABLE IF NOT EXISTS desktop_lessons (
                     task TEXT NOT NULL, outcome TEXT NOT NULL, count INTEGER NOT NULL,
                     PRIMARY KEY (task, outcome)
@@ -327,6 +333,34 @@ class Storage:
                     sorted(valid),
                 )
 
+    KEEP_ROUTES = 800
+
+    def desktop_routes(self) -> list[tuple]:
+        """(app, role, name, route, ok, fail, ms, at): how pressing each control has gone."""
+        with self.transaction() as db:
+            return db.execute(
+                "SELECT app, role, name, route, ok, fail, ms, at FROM desktop_routes"
+            ).fetchall()
+
+    def record_routes(self, events, now: int | None = None) -> None:
+        """events: (app, role, name, route, worked, milliseconds). Only the newest 800 controls are kept."""
+        stamp = int(time.time()) if now is None else now
+        with self.transaction() as db:
+            for app, role, name, route, worked, ms in events:
+                db.execute(
+                    "INSERT INTO desktop_routes(app, role, name, route, ok, fail, ms, at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT(app, role, name, route) DO UPDATE SET "
+                    "ok = MIN(ok + excluded.ok, 10000), fail = MIN(fail + excluded.fail, 10000), "
+                    "ms = (ms + excluded.ms) / 2, at = excluded.at",
+                    (app[:40], role[:40], name[:60], route, int(worked), int(not worked), int(ms), stamp),
+                )
+            db.execute(
+                "DELETE FROM desktop_routes WHERE rowid NOT IN "
+                "(SELECT rowid FROM desktop_routes ORDER BY at DESC, rowid DESC LIMIT ?)",
+                (self.KEEP_ROUTES,),
+            )
+
     def set_memory_category(self, row_id: int, category: str) -> None:
         with self.transaction() as db:
             row = db.execute("SELECT text FROM memories WHERE id = ?", (row_id,)).fetchone()
@@ -441,6 +475,7 @@ class Storage:
             db.execute("DELETE FROM activity")
             db.execute("DELETE FROM diary")
             db.execute("DELETE FROM stickers")
+            db.execute("DELETE FROM desktop_routes")
 
     def aliases(self) -> list[tuple[int, str, str, int]]:
         """(id, heard, meant, saved at): words the user taught Fairy, oldest first."""

@@ -33,6 +33,33 @@ class Request(unittest.TestCase):
         job = schedule.request("เตือนพรุ่งนี้ 9 โมง ประชุม", NOW)
         self.assertEqual(job.once_at, datetime(2026, 12, 7, 9, 0))
 
+    def test_thai_times_as_people_say_them(self):
+        for said, when in (
+            ("พรุ่งนี้ 9 โมงครึ่ง", (7, 9, 30)),
+            ("พรุ่งนี้ 2 ทุ่มครึ่ง", (7, 20, 30)),
+            ("พรุ่งนี้บ่าย 2", (7, 14, 0)),
+            ("พรุ่งนี้บ่ายสองโมงครึ่ง", (7, 14, 30)),
+            ("พรุ่งนี้บ่ายโมง", (7, 13, 0)),
+            ("พรุ่งนี้เที่ยงคืน", (7, 0, 0)),
+            ("พรุ่งนี้เที่ยงครึ่ง", (7, 12, 30)),
+            ("พรุ่งนี้ 6 โมงเช้า", (7, 6, 0)),
+            ("พรุ่งนี้ตีห้าครึ่ง", (7, 5, 30)),
+            ("พรุ่งนี้สิบเอ็ดโมง", (7, 11, 0)),
+            ("พรุ่งนี้ 8 โมง 15 นาที", (7, 8, 15)),
+            ("5 โมงเย็น", (6, 17, 0)),
+            ("วันนี้ 17:00", (6, 17, 0)),
+            ("8 โมงเช้า", (7, 8, 0)),  # Past 8 already: tomorrow
+            ("อีกครึ่งชั่วโมง", (6, 10, 30)),
+            ("อีกสิบนาที", (6, 10, 10)),
+            ("อีก 1 ชั่วโมงครึ่ง", (6, 11, 30)),
+        ):
+            job = schedule.request(f"เตือนฉัน{said} ให้กินยา", NOW)
+            self.assertIsNotNone(job, said)
+            self.assertEqual((job.once_at.day, job.once_at.hour, job.once_at.minute), when, said)
+            self.assertEqual(job.text, "กินยา", said)
+        daily = schedule.request("เตือนฉันทุกเที่ยงคืน ให้นอน", NOW)
+        self.assertEqual((daily.hour, daily.once_at), (0, None))
+
     def test_a_scheduled_question_needs_its_own_word(self):
         job = schedule.request("ตั้งเวลา ทุกเช้า 8 โมง สรุปข่าวให้", NOW)
         self.assertEqual((job.kind, job.text, job.hour), ("ask", "สรุปข่าวให้", 8))

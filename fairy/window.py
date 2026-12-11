@@ -30,7 +30,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
-    QIcon,
     QImage,
     QKeySequence,
     QLinearGradient,
@@ -83,10 +82,13 @@ from . import (
     desktop_control,
     diary,
     drafts,
+    effects,
     escalate,
     folder_index,
     guess,
     home_iot,
+    imagegen,
+    intro,
     looking,
     memory_care,
     memory_use,
@@ -105,6 +107,8 @@ from . import (
     tolerant,
     translate_overlay,
     translating,
+    updates,
+    web_pane,
 )
 from . import character as fairy_character
 from . import memory as remembered
@@ -151,7 +155,13 @@ from .core import (
 from .credentials import Credentials
 from .deck_model import THEMES, pick_count
 from .deck_ui import DeckWorker
-from .desktop_control import Command, continues_control, model_capabilities, taught_phrase
+from .desktop_control import (
+    Command,
+    browse_goal,
+    continues_control,
+    model_capabilities,
+    taught_phrase,
+)
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
@@ -164,7 +174,7 @@ from .island import FairyIsland
 from .liquid import NavDrop
 from .local_llm import preload, shared
 from .local_llm_ui import LocalSetupDialog
-from .mascot import eye_image
+from .mascot import app_icon
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
 from .memory_page import MemoryPage
@@ -191,11 +201,13 @@ from .tool_check import ToolCheckDialog
 from .usage import calls_usage
 from .usage_page import UsagePage
 from .voice_ui import Voice
+from .web_window import WebWindow
 from .widgets import (
     ChatInput,
     ClickToggle,
     EdgeFade,
     FlowLayout,
+    Fold,
     Hero,
     NavButton,
     RenderedMessage,
@@ -227,6 +239,7 @@ SUGGESTIONS = (
     ("try_screen", "desktop"),
     ("try_fingers", "camera"),
 )
+FIRST_SUGGESTIONS = ("draft", "try_search", "try_screen", "try_youtube")  # The rest are behind "more"
 READING_WIDTH = (
     920  # Widest the column of messages and the message box get, so lines stay easy to read
 )
@@ -326,7 +339,7 @@ class MainWindow(QWidget):
         available = self.screen().availableGeometry()
         self.resize(min(1120, available.width()), min(730, available.height()))
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.setWindowIcon(QIcon(eye_image()))
+        self.setWindowIcon(app_icon())
         self.music_on = False
         self.tray = None  # Made the first time the chat is put away
         self.deck_worker = None  # The request that is making a presentation, while it runs
@@ -339,6 +352,7 @@ class MainWindow(QWidget):
         self.last_reply = None  # The message view of the newest finished reply
         self.learning = None  # The request that picks memories out of a chat, while it runs
         self.workroom = None
+        self.web_window = None
         self.noted_song = ""  # The last song written in the diary
         self.track = None  # What Windows says is playing (a media_session.Track) or None
         self.media = MediaWatcher(self)
@@ -346,6 +360,7 @@ class MainWindow(QWidget):
         self.load_preferences()
         self.island = FairyIsland(self)
         self.beat = BeatListener(lambda: (t := self.playing_track()) and t.app or "")  # The music's tempo, for the eye
+        self.update_worker = None
         self.orb = Orb(self)  # The floating eye; stays hidden until "orb" is on in Settings
         self.camera = CameraService(
             self.store, Path(self.code_data_dir()).parent / "vision", parent=self
@@ -506,6 +521,40 @@ class MainWindow(QWidget):
         workroom = getattr(self, "workroom", None)
         if workroom is not None and workroom.isVisible():
             workroom.refresh()
+
+    def browser_window(self):
+        """Fairy's own browser window, made on first use; None when QtWebEngine is not installed."""
+        if not web_pane.AVAILABLE:
+            return None
+        if self.web_window is None:
+            self.web_window = WebWindow(self)
+        return self.web_window
+
+    IMAGE_DEFAULTS = {"comfyui": "http://127.0.0.1:8188", "a1111": "http://127.0.0.1:7860", "openai": "https://api.openai.com/v1"}
+
+    def image_backend(self):
+        """The image AI chosen in Settings, ready to draw; None when none is chosen or its address is not valid."""
+        name = self.store.preference("imagegen_backend", "")
+        kind = imagegen.BACKENDS.get(name)
+        if kind is None:
+            return None
+        endpoint = self.store.preference("imagegen_endpoint") or self.IMAGE_DEFAULTS[name]
+        try:
+            key = self.credentials.read(Profile(Provider.OPENAI, endpoint)) if kind.needs_key else ""
+            return kind(endpoint, self.store.preference("imagegen_model"), key)
+        except (imagegen.ImageError, FairyError):
+            return None
+
+    def open_images(self, checked=False) -> None:
+        os.startfile(imagegen.gallery())  # noqa: S606 - Fairy's own folder
+
+    def open_browser(self, checked=False) -> None:
+        if window := self.browser_window():
+            window.show()
+            window.raise_()
+            window.activateWindow()
+        else:
+            self.status.setText(self.t("browser_off"))
 
     def open_workroom(self, checked=False) -> None:
         """Fairy's room: made on first use, then shown again."""
@@ -722,9 +771,11 @@ class MainWindow(QWidget):
             self.settings,
             self.model,
             *self.suggestions.values(),
+            self.more_chip,
             self.provider_card,
             self.hardware_card,
             self.recent_card,
+            self.detail_title,
             self.desktop_card,
             self.web_card,
             self.voice_card,
@@ -1073,7 +1124,6 @@ class MainWindow(QWidget):
         margins = self.hero.layout().contentsMargins()
         self.hero.layout().setContentsMargins(30, vertical, margins.right(), vertical)
         self.intro.setVisible(not short)
-        self.detail_panel.setVisible(not compact)
         # The hero grows with its text; only tall windows add extra breathing room.
         self.hero.setMinimumHeight(0 if short else min(320, int(self.height() * 0.3)))
         self.welcome.setStyleSheet(
@@ -1147,9 +1197,8 @@ class MainWindow(QWidget):
 
     def dismiss(self) -> None:
         """The title bar's cross: put the big chat away. Fairy, her Island and a tray icon stay."""
-        first = self.tray is None
-        if first:
-            self.tray = QSystemTrayIcon(QIcon(eye_image()), self)
+        if self.tray is None:
+            self.tray = QSystemTrayIcon(app_icon(), self)
             menu = QMenu(self)
             self.tray_open = menu.addAction("")
             self.tray_open.triggered.connect(self.island.open_chat)
@@ -1166,8 +1215,6 @@ class MainWindow(QWidget):
         self.tray.show()
         self.hide()
         self.island.show()  # Even when switched off: something of Fairy must stay in reach
-        if first:
-            self.tray.showMessage("Fairy AI", self.t("tray_hidden"), QIcon(eye_image()))
 
     def tray_clicked(self, reason) -> None:
         if reason in (
@@ -1176,8 +1223,25 @@ class MainWindow(QWidget):
         ):
             self.island.open_chat()
 
+    def check_updates(self) -> None:
+        """At start, the installed program looks once for a newer version and says so on the Island."""
+        if updates.installed() and self.store.preference("update_check", "1") == "1":
+            self.update_worker = RequestWorker(updates.check(), self)
+            self.update_worker.outcome.connect(self.update_found)
+            self.update_worker.start()
+
+    def update_found(self, status: str, result) -> None:
+        if status == "complete" and result is not None:
+            self.island.say_notice(self.t("update_found", version=result.version))
+
     def quit_fairy(self) -> None:
+        """Leave: the Island bursts into a small firework first. Asking again leaves at once."""
+        if not intro.goodbye(self, self.leave):
+            self.leave()
+
+    def leave(self) -> None:
         if not self.close():
+            self.island.show()
             self.island.open_chat()  # Closing was refused: show why
 
     def toggle_maximized(self) -> None:
@@ -1220,6 +1284,10 @@ class MainWindow(QWidget):
             item.clicked.connect(lambda checked=False, name=key: self.suggest(name))
             self.suggestions[key] = item
             shortcuts.addWidget(item)
+        self.more_chip = button("", chip=True)
+        self.more_chip.clicked.connect(lambda: self.show_suggestions(True))
+        shortcuts.addWidget(self.more_chip)
+        self.show_suggestions(False)
         layout.addWidget(chips)
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
@@ -1248,6 +1316,9 @@ class MainWindow(QWidget):
         self.camera_card.clicked.connect(lambda: self.navigate("vision"))
         for card in (self.desktop_card, self.web_card, self.voice_card, self.camera_card):
             detail.addWidget(card, 1)
+        self.detail_title = label("", section=True)
+        self.detail_fold = Fold(self.detail_title, self.detail_panel)
+        layout.addWidget(self.detail_title)
         layout.addWidget(self.detail_panel)
         layout.addStretch()
         scroll = QScrollArea()
@@ -1258,6 +1329,11 @@ class MainWindow(QWidget):
         page.setAutoFillBackground(False)
         scroll.viewport().setAutoFillBackground(False)
         return scroll
+
+    def show_suggestions(self, every: bool) -> None:
+        for key, item in self.suggestions.items():
+            item.setVisible(every or key in FIRST_SUGGESTIONS)
+        self.more_chip.setVisible(not every)
 
     def camera_state_shown(self, *_):
         if hasattr(self, "camera_card"):
@@ -2108,8 +2184,9 @@ class MainWindow(QWidget):
             return self.t("code_nothing_to_undo")
         try:
             path = self.code_workspace.undo()
-        except WorkspaceError:
-            return self.t("code_nothing_to_undo")
+        except WorkspaceError as error:
+            changed = error.code == "changed"
+            return self.t("code_undo_changed" if changed else "code_nothing_to_undo", path=error.detail)
         return self.t("code_undone", path=path)
 
     def show_approval(self, kind, title, detail, warn):
@@ -2564,6 +2641,9 @@ class MainWindow(QWidget):
         for key, item in self.suggestions.items():
             item.setText(" " + self.t(key))
             item.setAccessibleName(self.t(key))
+        self.more_chip.setText(self.t("home_more"))
+        self.more_chip.setAccessibleName(self.t("home_more"))
+        self.detail_fold.rename(self.t("home_status"))
         self.refresh_icons()
         self.mode.setText(self.t("local" if self.profile.local else "cloud"))
         self.mode.setVisible(bool(self.profile.endpoint))
@@ -2701,7 +2781,7 @@ class MainWindow(QWidget):
         self.reading_room = width
         column = round(READING_WIDTH * max(1.0, getattr(self, "text_scale", 1.0)))
         side = max(0, (width - column) // 2)
-        self.feed.setContentsMargins(4 + side, 12, 14 + side, 12)
+        self.feed.setContentsMargins(max(4, side), 12, max(14, side), 12)
         # Only the chat narrows the message box; the home page's cards above it use the full width.
         chatting = self.stack.currentIndex() == 1
         self.composer_row.layout().setContentsMargins(
@@ -2774,7 +2854,6 @@ class MainWindow(QWidget):
             avatar = eye_avatar(30, self.devicePixelRatioF())
             line.addWidget(avatar, 0, Qt.AlignmentFlag.AlignTop)
             line.addWidget(bubble, 1)
-            line.addSpacing(36)
         else:
             line.addStretch(1)
             line.addWidget(bubble, 4)
@@ -3102,6 +3181,7 @@ class MainWindow(QWidget):
                 ):
                     desktop_host.release_idle()
                 self.load_preferences()
+                effects.configure()
                 apply_backdrop(self)
                 self.island.configure()
                 self.island.setVisible(self.island_toggle.isChecked())
@@ -3164,6 +3244,7 @@ class MainWindow(QWidget):
             # Said while playing: no chat turn and nothing pops up; the game shows that it heard and what it did
             self.game_conversation = self.conversation
             self.minecraft_page.order(game)
+            effects.play("send")
             if quick_prompt is None:
                 self.input.clear()
             self.voice.submitted(quick_prompt is None)
@@ -3282,6 +3363,20 @@ class MainWindow(QWidget):
                 command_prompt, aliases=aliases if command_prompt == prompt else None
             )
         )
+        if (
+            self.store.preference("browser_on", "0") == "1"
+            and plan is not None
+            and plan.action in ("agent", "maybe", "website")
+            and (goal := browse_goal(prompt))
+        ):
+            plan = Command("browse", goal)  # She was asked to work in her own browser
+        if (
+            self.store.preference("imagegen_backend", "")
+            and (plan is None or plan.action in ("agent", "maybe", "website"))
+            and not (game or project_request or home_query or lesson)
+            and (goal := imagegen.image_goal(prompt))
+        ):
+            plan = Command("image", goal)  # She was asked to draw a picture
         if (
             plan is None
             and local_text is None
@@ -3521,6 +3616,12 @@ class MainWindow(QWidget):
             home_query=(home_query, self.t) if home_query else None,
             recent=recent,
             desktop_learning=previous_lessons,
+            desktop_routes=self.store.desktop_routes() if previous_lessons is not None else None,
+            image=self.image_backend() if plan and plan.action == "image" else None,
+            image_cloud=self.store.preference("imagegen_cloud", "0") == "1",
+            image_size=int(self.store.preference("imagegen_size", "1024") or 1024),
+            image_refine=self.store.preference("imagegen_refine", "1") == "1" and api is not None,
+            web=self.browser_window().web if plan and plan.action == "browse" and self.browser_window() else None,
             private_recall=private_recall,
             project=project,
             project_sources=project_sources,
@@ -3637,8 +3738,8 @@ class MainWindow(QWidget):
             if mode == "offline" and plan.uses_browser:
                 self.status.setText(self.t("desktop_offline_browser"))
                 return None
-            if plan.action in {"missing", "choose"}:
-                pass  # Only explains that no installed app matched; nothing is opened.
+            if plan.action in {"missing", "choose", "browse", "image"}:
+                pass  # Explains a missing app; or a job in Fairy's own browser or image AI, which have their own settings
             elif self.store.preference("desktop_control") != "1":
                 if not plan.opens_app:
                     self.status.setText(self.t("desktop_disabled"))
@@ -3656,7 +3757,11 @@ class MainWindow(QWidget):
                     self.store.set_preference("desktop_launch", "1")
             profile = None
             api, context, research = None, [], None
-            if plan.action == "agent":
+            if plan.action == "image" and self.profile.model:
+                image_profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+                if image_profile.local:  # Only a model on this PC may rewrite the drawing prompt
+                    api = ChatProvider(image_profile, self.credentials.read(image_profile), persona=self.persona)
+            if plan.action in ("agent", "browse"):
                 if not self.profile.model:
                     self.open_settings()
                     return None
@@ -3765,12 +3870,17 @@ class MainWindow(QWidget):
             self.worker.character = self.character_for(prompt)
         self.worker.delta.connect(self.show_delta)
         self.worker.research_step.connect(self.show_research_step)
+        if self.worker.web is not None:
+            self.web_window.start(prompt)
+            self.worker.web_note.connect(self.web_window.note)
+            self.worker.finished.connect(self.web_window.finish)
         self.worker.outcome.connect(self.finalize)
         self.worker.finished.connect(self.request_finished)
         if self.worker.desktop:
             self.camera.hands.mcp_begin()  # Only one of Fairy's screen controllers moves the mouse at a time
         self.heading.setText(self.t("chat"))
         self.switch_page(1)
+        effects.play("send")
         self.add_message(Message("user", prompt), animate=True)
         self.active_message = self.add_message(Message("assistant", "", "active"), animate=True)
         self.show_typing(self.active_message)
@@ -4634,6 +4744,11 @@ class MainWindow(QWidget):
                 )
                 if kept:
                     self.last_routine = (self.worker.desktop[0].target, kept)
+        if self.worker.route_events:
+            try:
+                self.store.record_routes(self.worker.route_events)  # Even a stopped job taught which way works
+            except (FairyError, sqlite3.Error):
+                pass
         if state == "complete" and self.worker.desktop_outcomes:
             try:
                 self.store.record_desktop_lessons(self.worker.desktop_outcomes)
@@ -4684,7 +4799,9 @@ class MainWindow(QWidget):
                 (Message("user", self.turn_prompt), Message("assistant", content))
             )
             self.voice.window_turns[:] = self.voice.window_turns[-4:]
-        reading_aloud = self.voice.voice_turn and self.store.preference("voice_tts") == "1"
+        reading_aloud = self.store.preference("voice_read_all") == "1" or (
+            self.voice.voice_turn and self.store.preference("voice_tts") == "1"
+        )
         if (
             self.reply_sound
             and state == "complete"
@@ -4895,11 +5012,17 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        if self.update_worker is not None:
+            self.update_worker.cancel()
+            self.update_worker.wait(2000)
         if self.voice_window_worker is not None:
             worker, self.voice_window_worker = self.voice_window_worker, None
             worker.cancel()
             worker.wait(1500)
         self.orb.shutdown()
+        if getattr(self, "web_window", None) is not None:
+            self.web_window.close()
+            self.web_window.shutdown()
         if getattr(self, "workroom", None) is not None:
             self.workroom.close()
         self.beat.set_active(False)

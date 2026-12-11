@@ -6,7 +6,6 @@ from pathlib import Path
 from time import monotonic
 
 from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer
-from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -16,13 +15,14 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from . import routing
+from . import routing, voice_fx
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .widgets import Select, Toggle, button, center_labels, dialog_header
 
 # While Fairy works, the name opens a short wait for one command; screen control is held meanwhile.
+MIC_RETRIES, MIC_RETRY_MS = 12, 10_000  # A pulled-out microphone is tried again for two minutes
 COMMAND_WAIT = 8000  # Milliseconds to start speaking
 COMMAND_LIMIT = 40000  # Milliseconds for the words to be spoken and recognised
 
@@ -54,6 +54,7 @@ class Voice(QObject):
         self.pressed_at = 0
         self.original = self.preview = None
         self.island_draft = False
+        self.split = ("", "")  # The draft before and after the cursor when a phrase began
         self.target = None  # Another box that takes the words (the Code page), instead of the chat or the island
         self.pending = self.voice_turn = False
         self.turn_result = None
@@ -67,6 +68,14 @@ class Voice(QObject):
         self.command_timer = QTimer(self)
         self.command_timer.setSingleShot(True)
         self.command_timer.timeout.connect(self.expire_command)
+        self.mic_lost, self.mic_tries = False, 0
+        self.mic_timer = QTimer(self, singleShot=True, interval=MIC_RETRY_MS)
+        self.mic_timer.timeout.connect(self.retry_mic)
+
+    def retry_mic(self):
+        tries = self.mic_tries + 1
+        self.start(True)  # Clears the count, like every start the user makes
+        self.mic_tries = tries
 
     def sync(self):
         t = self.main.t
@@ -120,6 +129,14 @@ class Voice(QObject):
             speed
         )  # A little slower when sleepy
         return {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
+
+    def say_aloud(self, spoken):
+        """Say it now, unless the microphone is busy with the user's own words."""
+        if self.process and self.armed:
+            if self.state == "armed":
+                self.write("speak_reply", spoken)
+        elif self.state in ("off", "paused") or self.read_only:
+            self.start(False, reply=spoken)
 
     def write(self, action, value=None):
         if self.process:
@@ -178,9 +195,14 @@ class Voice(QObject):
                 self.finish_due = False
                 self.cancel_draft()
                 self.set_state("off")
+                if self.mic_lost and self.mic_tries < MIC_RETRIES:
+                    self.mic_timer.start()
+                self.mic_lost = False
         proc.deleteLater()
 
     def stop(self):
+        self.mic_timer.stop()
+        self.mic_lost, self.mic_tries = False, 0
         proc, self.process = self.process, None
         if proc:
             proc.kill()
@@ -214,18 +236,39 @@ class Voice(QObject):
             return self.main.island.entry.text()
         return self.main.input.toPlainText()
 
-    def write_draft(self, text):
+    def write_draft(self, text, caret=None):
+        """Put the draft in its box with the text cursor at `caret` (the end when None)."""
         if self.target is not None:
-            self.target.set(text)
+            self.target.set(text, caret)
         elif self.island_draft:
             self.main.island.entry.setText(text)
         else:
-            self.main.input.setPlainText(text)
-            self.main.input.moveCursor(QTextCursor.MoveOperation.End)
+            box = self.main.input
+            box.setPlainText(text)
+            cursor = box.textCursor()
+            cursor.setPosition(len(text) if caret is None else min(caret, len(text)))
+            box.setTextCursor(cursor)
+
+    def caret_split(self):
+        """(text before the cursor, text after it) of the draft, so speech lands where the user clicked."""
+        text = self.draft_text()
+        box = self.target.page.input if self.target is not None else None if self.island_draft else self.main.input
+        if box is None:
+            return text, ""
+        position = box.textCursor().position()
+        return text[:position], text[position:]
+
+    @staticmethod
+    def join_speech(before, value, after):
+        """The draft with `value` inserted between `before` and `after`; also where the cursor goes."""
+        lead = " " if before and value and not before[-1].isspace() else ""
+        tail = " " if after and value and not after[0].isspace() else ""
+        head = before + lead + value
+        return head + tail + after, len(head) + len(tail)
 
     def cancel_draft(self):
         if self.preview is not None and self.draft_text() == self.preview:
-            self.write_draft(self.original)
+            self.write_draft(self.original, len(self.split[0]) if self.split else None)
         self.original = self.preview = None
 
     def press(self, *, island=False, target=None):
@@ -361,6 +404,7 @@ class Voice(QObject):
             self.end_talk()
             return
         if event == "state":
+            self.mic_tries = 0  # The microphone works
             self.set_state(value)
         elif event == "standby" and self.armed and not self.main.worker:
             # Release native inference libraries and their allocator caches.
@@ -401,11 +445,12 @@ class Voice(QObject):
                 self.write("speak", self.speech(greeting))
         elif event == "begin":
             self.original = self.preview = self.draft_text()
+            self.split = self.caret_split()  # The next words go where the cursor is, not always at the end
             self.pending = False
         elif event in ("partial", "final"):
             if self.original is not None and self.draft_text() == self.preview:
-                self.preview = self.original + (" " if self.original and value else "") + value
-                self.write_draft(self.preview)
+                self.preview, caret = self.join_speech(self.split[0], value, self.split[1])
+                self.write_draft(self.preview, caret)
                 self.pending = event == "final" and bool(value)
             if event == "final":
                 auto = (
@@ -437,6 +482,8 @@ class Voice(QObject):
             if self.calibration_listener is not None:
                 self.calibration_listener(text)
         elif event in ("notice", "error"):
+            if event == "error" and value == "voice_device_error" and not self.read_only:
+                self.mic_lost = self.armed
             if value in ("voice_overflow", "voice_long"):
                 self.cancel_draft()
             if value == "voice_quiet":
@@ -528,7 +575,11 @@ class Voice(QObject):
             self.stopped = self.voice_turn = False
             self.turn_result = None
             return
-        if self.voice_turn and self.turn_result and self.main.store.preference("voice_tts") == "1":
+        store = self.main.store
+        if self.turn_result and (  # Speak mode reads the answers to typed questions too
+            (self.voice_turn and store.preference("voice_tts") == "1")
+            or store.preference("voice_read_all") == "1"
+        ):
             if self.process and self.armed:
                 spoken = self.speech(self.turn_result)
                 if self.follow_up():
@@ -620,7 +671,7 @@ class VoiceOptions(QDialog):
         self.finished.connect(end_probe)
         style = Select()
         style.setAccessibleName(t("voice_style"))
-        for key in ("natural", "calm", "bright"):
+        for key in ("natural", "calm", "bright", *voice_fx.STYLES):
             style.addItem(t("voice_style_" + key), key)
         style.setCurrentIndex(max(0, style.findData(store.preference("voice_style", "natural"))))
         pace = Select()
@@ -639,11 +690,26 @@ class VoiceOptions(QDialog):
             )
         )
         style_form = QFormLayout()
-        style_form.addRow(t("voice_style"), style)
+        hear = button(t("voice_try"))
+        hear.clicked.connect(
+            lambda: voice.say_aloud(
+                {
+                    "text": t("voice_try_words"),
+                    "style": style.currentData(),
+                    "speed": pace.currentData(),
+                }
+            )
+        )
+        style_row = QHBoxLayout()
+        style_row.addWidget(style, 1)
+        style_row.addWidget(hear)
+        style_form.addRow(t("voice_style"), style_row)
         style_form.addRow(t("voice_speed"), pace)
         center_labels(style_form)
         auto = Toggle(t("voice_auto"))
         speak = Toggle(t("voice_read"))
+        speak_all = Toggle(t("voice_read_all"))
+        speak_all.setChecked(store.preference("voice_read_all") == "1")
         greet = Toggle(t("voice_greet"))
         follow = Toggle(t("voice_follow"))
         auto.setChecked(store.preference("voice_auto") == "1")
@@ -652,6 +718,7 @@ class VoiceOptions(QDialog):
         follow.setChecked(store.preference("voice_follow", "1") == "1")
         layout.addWidget(auto)
         layout.addWidget(speak)
+        layout.addWidget(speak_all)
         layout.addWidget(greet)
         layout.addWidget(follow)
         layout.addLayout(style_form)
@@ -690,6 +757,7 @@ class VoiceOptions(QDialog):
                 ("sensitivity", sensitivity.currentData()),
                 ("auto", str(int(auto.isChecked()))),
                 ("tts", str(int(speak.isChecked()))),
+                ("read_all", str(int(speak_all.isChecked()))),
                 ("greet", str(int(greet.isChecked()))),
                 ("follow", str(int(follow.isChecked()))),
                 ("style", style.currentData()),

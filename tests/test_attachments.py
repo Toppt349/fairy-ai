@@ -6,6 +6,7 @@ from unittest.mock import patch
 from fairy import attachments
 from fairy.attachments import (
     INLINE_BYTES,
+    INLINE_CHARS,
     AttachError,
     chip_text,
     load,
@@ -53,8 +54,11 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(self.reason(self.write("fake.docx", b"not a zip")), "corrupt")
         self.assertEqual(self.reason(self.write("fake.pdf", b"not a pdf")), "corrupt")
         self.assertEqual(self.reason(self.write("fake.rtf", b"plain")), "corrupt")
-        edge = load(self.write("edge.txt", "x" * INLINE_BYTES))
+        edge = load(self.write("edge.txt", "x" * INLINE_CHARS))
         self.assertFalse(edge.deferred)
+        # Too long for one message, yet a small file: read in pieces instead of being refused when sent
+        self.assertTrue(load(self.write("medium.txt", "x" * (INLINE_CHARS + 1))).deferred)
+        self.assertFalse(load(self.write("thai.txt", "ก" * INLINE_CHARS)).deferred)
         self.assertEqual(self.reason(self.root), "folder")
         self.assertEqual(self.reason(self.root / "missing.txt"), "unreadable")
         # Bytes valid in neither encoding are refused rather than shown as garbage.

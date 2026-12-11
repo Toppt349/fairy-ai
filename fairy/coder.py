@@ -273,7 +273,11 @@ class CodeAgent:
                 ok=False,
                 summary="ไม่ได้รับอนุญาต",
             )
-        self.workspace.apply(change)
+        try:
+            self.workspace.apply(change)
+        except WorkspaceError as error:  # Edited by the user while the question was open
+            self.send(type="decision", id=step, state="refused")
+            return self.finish(step, f"Error ({error.code}): {error.detail}", ok=False)
         self.changes.append((change.path, added, removed))
         self.dirty = True
         self.send(type="decision", id=step, state="auto" if auto else "applied")

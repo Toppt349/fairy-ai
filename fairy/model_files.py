@@ -14,6 +14,8 @@ from pathlib import Path, PureWindowsPath
 
 import httpx
 
+from . import uninstall
+
 CATALOG = Path(__file__).parent / "assets" / "local_engine.json"
 HOSTS = {"github.com", "huggingface.co"}
 HOST_SUFFIXES = (".githubusercontent.com", ".hf.co")
@@ -464,6 +466,7 @@ def fetch(
             if progress:
                 progress(before + have, total)
 
+        uninstall.note(library.engine_dir(engine) if item == engine.file else target)
         download(item, target, step, cancelled, transport)
         done += item.bytes
         if item == engine.file:

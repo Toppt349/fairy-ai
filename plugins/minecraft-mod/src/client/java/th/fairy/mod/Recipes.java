@@ -48,7 +48,7 @@ final class Recipes {
 		if (!type.equals("recipe")) return false;
 		var item = message.get("item");
 		String wanted = item != null && item.isJsonPrimitive() ? item.getAsString() : "";
-		Minecraft.getInstance().execute(() -> find(wanted, id));
+		Guard.later(bridge, id, () -> find(wanted, id));
 		return true;
 	}
 

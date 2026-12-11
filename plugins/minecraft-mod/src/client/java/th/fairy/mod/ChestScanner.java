@@ -96,7 +96,7 @@ final class ChestScanner {
 		if (!type.equals("scan_chests")) return false;
 		var r = message.get("radius");
 		int radius = r != null && r.isJsonPrimitive() && r.getAsJsonPrimitive().isNumber() ? r.getAsInt() : 24;
-		Minecraft.getInstance().execute(() -> {
+		Guard.later(bridge, id, () -> {
 			var mc = Minecraft.getInstance();
 			if (radius < 1 || radius > MAX_RADIUS) bridge.send(Protocol.result(id, false, "bad_value"));
 			else if (mc.player == null || mc.level == null) bridge.send(Protocol.result(id, false, "not_in_world"));

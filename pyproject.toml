@@ -1,6 +1,6 @@
 [project]
 name = "fairy-ai"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Thai-first AI chat for Windows"
 requires-python = ">=3.12"
 dependencies = [
@@ -37,11 +37,16 @@ vision = ["opencv-python-headless>=4.10,<5", "onnxruntime", "tokenizers", "pillo
 vision-landmarks = ["absl-py", "matplotlib", "flatbuffers", "certifi"]
 # Driving controls without the mouse (UI Automation), per-app volume and the File Explorer selection
 control = ["uiautomation>=2.0,<3", "pycaw>=20260927", "pywin32>=312"]
+# Fairy's own browser inside the app (QtWebEngine)
+browser = ["PySide6-Addons>=6.10,<6.12"]
 dev = ["ruff>=0.15,<0.16"]
 
 # `plugins/` holds the Minecraft bot (JavaScript), not Python: without this, pip refuses to install ("multiple top-level packages")
 [tool.setuptools.packages.find]
 include = ["fairy*"]
+
+[tool.setuptools.dynamic]
+version = { attr = "fairy.__version__" }
 
 [tool.setuptools.package-data]
 fairy = ["assets/*.json", "assets/*.html", "assets/*.png", "assets/*.webmanifest", "assets/fonts/*.ttf", "assets/fonts/OFL.txt"]

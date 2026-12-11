@@ -5,9 +5,11 @@ from __future__ import annotations
 import asyncio
 import logging
 from threading import Lock
+from time import monotonic
 
 from PySide6.QtCore import QThread, Signal
 
+from . import errorlog
 from .minecraft_mod import DEFAULT_PORT, Bridge, BridgeError, handle_chat
 
 LOG = logging.getLogger(__name__)
@@ -37,6 +39,11 @@ class ModLink(QThread):
         with self.guard:
             if self.loop is not None:
                 self.loop.call_soon_threadsafe(lambda: asyncio.ensure_future(self.order(text)))
+
+    def follow_up(self) -> bool:
+        """Fairy has just asked the player something: the next words are the answer, whatever they are."""
+        bridge = self.bridge
+        return bridge is not None and bridge.state.get("follow_up_until", 0) > monotonic()
 
     def listen(self, on: bool) -> None:
         """Show in the game that Fairy is hearing the user."""
@@ -71,8 +78,9 @@ class ModLink(QThread):
             await self.bridge.say(answer)  # read it in the game, beside the eye
         except BridgeError as error:
             self.answered.emit(f"คุยกับม็อดไม่ได้ ({error.code})")
-        except Exception:  # an order must never stop the link
-            LOG.exception("minecraft order failed")
+        except Exception as error:  # an order must never stop the link
+            errorlog.note(error)
+            self.answered.emit("คำสั่งนี้ทำไม่สำเร็จ เกิดข้อผิดพลาดใน Fairy ลองสั่งใหม่อีกครั้งนะ")
 
     async def _think(self, on: bool) -> None:
         try:
@@ -85,7 +93,8 @@ class ModLink(QThread):
 
     def run(self) -> None:
         try:
-            asyncio.run(self.serve())
+            # Windows' default loop can hang for seconds while closing, and Fairy then crashed on exit
+            asyncio.run(self.serve(), loop_factory=asyncio.SelectorEventLoop)
         except Exception as error:  # port taken, etc.
             LOG.warning("minecraft link stopped: %s", error)
             self.changed.emit(False, f"เปิดตัวเชื่อมม็อดไม่ได้ ({error})")

@@ -32,6 +32,9 @@ final class FairyHud {
 	static final net.minecraft.network.chat.Style THAI = net.minecraft.network.chat.Style.EMPTY.withFont(
 		new net.minecraft.network.chat.FontDescription.Resource(Identifier.fromNamespaceAndPath("fairy_bridge", "thai")));
 
+	/** Said beside the eye when a part of the mod has been switched off; % is the part. */
+	static final String THAI_PROBLEM = "ส่วน % มีปัญหา ปิดไว้ก่อนจนกว่าจะเปิดเกมใหม่";
+
 	static Component thai(String text) {
 		return Component.literal(text).withStyle(THAI);
 	}

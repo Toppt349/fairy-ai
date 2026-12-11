@@ -43,6 +43,7 @@ class Conversation:
         self.model = None
         root = asr_root()
         self.local_asr = LocalASR.installed(root) if root and root.lower() != "off" else None
+        self.asr_failures = 0  # In a row; a second one means the engine really is broken
         self.deadline = 0
         self.audio = bytearray()
         self.interrupt = Event()
@@ -144,12 +145,12 @@ class Conversation:
     def tick(self):
         if self.partial_job and self.partial_job.done():
             preview, self.partial_job = self.partial_job, None
-            epoch, value = preview.result()
+            epoch, value = self.heard(preview)
             if epoch == self.generation and value and not junk_transcript(value):
                 self.notify("partial", value)
         if self.job and self.job.done():
             job, self.job = self.job, None
-            epoch, value = job.result()
+            epoch, value = self.heard(job)
             if epoch == self.generation:
                 self.enter("review")
                 self.notify("final", "" if junk_transcript(value) else value)
@@ -180,16 +181,34 @@ class Conversation:
         ):
             self.model = None
 
+    def heard(self, job):
+        """A finished job's words. One failed phrase must not end the voice process; missing files still do."""
+        try:
+            return job.result()
+        except (ImportError, FileNotFoundError):
+            raise
+        except Exception:
+            self.notify("notice", "voice_unclear")
+            return self.generation, ""
+
     def decode(self, pcm, generation, partial):
         from .voice_audio import speech_model, transcript
 
         self.used_stt = True
         if self.local_asr is not None:
             try:
-                return generation, self.local_asr.transcribe(pcm, partial)
-            except (OSError, ValueError, httpx.HTTPError):
-                self.local_asr.close()
-                self.local_asr = None
+                words = self.local_asr.transcribe(pcm, partial)
+                self.asr_failures = 0
+                return generation, words
+            except ValueError:
+                pass  # This one phrase went wrong (too long, say); the engine itself is fine
+            except (OSError, httpx.HTTPError):
+                self.local_asr.close()  # The next phrase starts it again
+                self.asr_failures += 1
+                if self.asr_failures >= 2:
+                    self.local_asr = None
+            if partial:
+                return generation, ""  # Only a preview: never worth loading Whisper for
         if self.model is None:
             self.model = speech_model()
         return generation, transcript(self.model, pcm, partial)

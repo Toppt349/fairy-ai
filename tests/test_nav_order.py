@@ -17,8 +17,9 @@ from fairy.window import MainWindow
 class OrderTests(unittest.TestCase):
     def test_the_default_puts_the_important_things_first(self):
         groups = dict(nav_order.arrange())
-        self.assertEqual(groups["nav_main"], ["home", "chat", "code", "memory", "teach"])
-        self.assertEqual(groups["nav_tools"], ["desktop", "web", "vision", "voice", "minecraft"])
+        self.assertEqual(groups["nav_main"], ["home", "chat", "memory", "teach"])
+        self.assertEqual(groups["nav_work"], ["code", "desktop", "web"])
+        self.assertEqual(groups["nav_media"], ["vision", "voice", "minecraft"])
         self.assertEqual(groups["nav_system"][0], "models")
         self.assertEqual(set(nav_order.flat(nav_order.arrange())), set(nav_order.ICONS))
 
@@ -26,9 +27,10 @@ class OrderTests(unittest.TestCase):
         saved = nav_order.parse("memory, code ,voice,web,activity,home,memory,unknown")
         groups = dict(nav_order.arrange(nav_order.GROUPS, saved))
         self.assertEqual(
-            groups["nav_main"], ["memory", "code", "home", "chat", "teach"]
+            groups["nav_main"], ["memory", "home", "chat", "teach"]
         )  # chat was not saved: after the known
-        self.assertEqual(groups["nav_tools"], ["voice", "web", "desktop", "vision", "minecraft"])
+        self.assertEqual(groups["nav_work"], ["code", "web", "desktop"])
+        self.assertEqual(groups["nav_media"], ["voice", "vision", "minecraft"])
         self.assertEqual(groups["nav_system"][0], "activity")
         self.assertNotIn("unknown", nav_order.flat(nav_order.arrange(nav_order.GROUPS, saved)))
         self.assertEqual(nav_order.parse(""), [])
@@ -38,15 +40,15 @@ class OrderTests(unittest.TestCase):
         self.assertFalse(nav_order.can_move(groups, "home", -1))
         self.assertFalse(nav_order.can_move(groups, "teach", 1))
         self.assertFalse(nav_order.can_move(groups, "nothing", 1))
-        order = nav_order.move(groups, "code", -1)
+        order = nav_order.move(groups, "memory", -1)
         self.assertEqual(
             dict(nav_order.arrange(nav_order.GROUPS, order))["nav_main"],
-            ["home", "code", "chat", "memory", "teach"],
+            ["home", "memory", "chat", "teach"],
         )
         self.assertEqual(
             nav_order.move(groups, "home", -1), nav_order.flat(groups)
         )  # Nothing moved
-        self.assertEqual(nav_order.move(groups, "desktop", -1), nav_order.flat(groups))
+        self.assertEqual(nav_order.move(groups, "code", -1), nav_order.flat(groups))
 
 
 class WindowTests(unittest.TestCase):
@@ -92,19 +94,19 @@ class WindowTests(unittest.TestCase):
             for i in range(box.count())
             if box.itemAt(i).widget() in self.window.nav_sections.values()
         ]
-        self.assertEqual(headings, [0, 6, 12])
+        self.assertEqual(headings, [0, 5, 9, 13])
 
     def test_an_entry_can_be_moved_and_the_order_is_remembered(self):
         self.window.move_nav("memory", -1)
-        self.assertEqual(self.shown()[:4], ["home", "chat", "memory", "code"])
+        self.assertEqual(self.shown()[:4], ["home", "memory", "chat", "teach"])
         self.assertEqual(
-            self.store.preference("nav_order").split(",")[:4], ["home", "chat", "memory", "code"]
+            self.store.preference("nav_order").split(",")[:4], ["home", "memory", "chat", "teach"]
         )
         self.window.move_nav("home", -1)  # Already first: nothing changes
         self.assertEqual(self.shown()[0], "home")
         self.window.move_nav("voice", -1)
         self.window.move_nav("voice", -1)
-        self.assertEqual(self.shown()[5:8], ["desktop", "voice", "web"])
+        self.assertEqual(self.shown()[7:10], ["voice", "vision", "minecraft"])
         again = MainWindow(self.store, Credentials(f"FairyAI-Test-{uuid4()}"))
         self.addCleanup(again.close)
         self.assertEqual([r for r in self.shown()], [r for r in self.shown()])
@@ -117,11 +119,11 @@ class WindowTests(unittest.TestCase):
         self.assertEqual(reopened, self.shown())
 
     def test_resetting_goes_back_to_the_default_and_clicks_still_open_the_right_page(self):
-        self.window.move_nav("code", -2)
+        self.window.move_nav("memory", -1)
         self.window.reset_nav()
         self.assertEqual(self.shown(), nav_order.flat(nav_order.arrange()))
         self.assertEqual(self.store.preference("nav_order"), "")
-        self.window.move_nav("code", -1)
+        self.window.move_nav("web", -1)
         self.window.nav["code"].click()
         QTest.qWait(30)
         self.assertEqual(self.window.stack.currentIndex(), 4)

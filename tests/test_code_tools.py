@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from fairy.code_tools import (
+    REFUSED,
     Change,
     Workspace,
     WorkspaceError,
@@ -255,9 +256,31 @@ class CommandTests(WorkspaceCase):
         for command in ("pytest", "python -m ruff check", "npm test", "cargo check", "mypy ."):
             self.assertTrue(runs_code(command), command)
 
+    def test_a_file_that_is_not_utf8_is_left_alone(self):
+        path = self.root / "old.txt"
+        path.write_bytes("สวัสดี x".encode("cp874"))
+        self.refused("encoding", self.work.propose_edit, "old.txt", "x", "y")
+        self.refused("encoding", self.work.propose_write, "old.txt", "y")
+
+    def test_the_users_own_edits_are_never_overwritten(self):
+        path = self.root / "a.py"
+        change = self.work.propose_edit("a.py", "a - b", "a + b")
+        mine = path.read_text(encoding="utf-8") + "# mine\n"
+        path.write_text(mine, encoding="utf-8", newline="")
+        self.refused("changed", self.work.apply, change)
+        self.work.apply(self.work.propose_edit("a.py", "a - b", "a + b"))
+        mine = path.read_text(encoding="utf-8") + "# later\n"
+        path.write_text(mine, encoding="utf-8", newline="")
+        self.refused("changed", self.work.undo)
+        self.assertEqual(path.read_text(encoding="utf-8"), mine)
+        fresh = self.work.propose_write("fresh.py", "x")
+        (self.root / "fresh.py").write_text("user", encoding="utf-8")
+        self.refused("changed", self.work.apply, fresh)
+
     def test_dangerous_commands_are_refused_outright(self):
         for command in (
             "format c:",
+            "format /q d:",
             "shutdown /s",
             "rm -rf /",
             "rd /s /q C:\\x",
@@ -267,6 +290,10 @@ class CommandTests(WorkspaceCase):
         ):
             with self.subTest(command):
                 self.refused("refused", self.work.run, command)
+
+    def test_tidying_code_is_not_formatting_a_disk(self):
+        for command in ("ruff format .", "npm run format", "prettier --check format.js"):
+            self.assertIsNone(REFUSED.search(command), command)
 
     def test_a_command_runs_in_the_folder_without_a_shell_and_without_secret_variables(self):
         code, output = self.work.run('python -c "print(40 + 2)"')

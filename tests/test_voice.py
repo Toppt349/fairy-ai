@@ -428,11 +428,26 @@ class VoiceTests(unittest.TestCase):
         ):
             session.local_asr = LocalASR(None, None, None)
             self.assertEqual(session.decode(b"audio", 2, False), (2, "ช่วยอธิบาย Python"))
-            self.assertIsNone(session.local_asr)
+            self.assertIsNotNone(session.local_asr)  # One failure: it is started again
             session.decode(b"audio", 3, False)
-            decode.assert_called_once()
-            close.assert_called_once()
+            self.assertIsNone(session.local_asr)
+            session.decode(b"audio", 4, False)
+            self.assertEqual((decode.call_count, close.call_count), (2, 2))
             load.assert_called_once()
+
+    def test_one_phrase_that_is_too_long_keeps_the_good_engine(self):
+        session = self.session()
+        engine = session.local_asr = Mock()
+        engine.transcribe.side_effect = [ValueError("transcription truncated"), "สวัสดี"]
+        self.assertEqual(session.decode(b"audio", 1, True), (1, ""))
+        self.assertEqual(session.decode(b"audio", 1, False), (1, "สวัสดี"))
+        engine.close.assert_not_called()
+
+    def test_a_failed_phrase_does_not_end_the_voice_process(self):
+        session = self.session()
+        session.job = Mock(done=lambda: True, result=Mock(side_effect=RuntimeError))
+        session.tick()
+        self.assertIn(("final", ""), self.events)
 
     @unittest.skipUnless(os.environ.get("FAIRY_VOICE_FIXTURES"), "Supply controlled PCM fixtures")
     def test_real_keyword_and_background(self):

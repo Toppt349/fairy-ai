@@ -2,14 +2,16 @@
 
 Pick a project folder, say what you want, and watch Fairy think (a short thought for each step, a plan
 that ticks off as it goes), read and search the code, propose changes as diffs you accept or refuse right in
-the transcript, and run tests. Slash commands (/undo, /diff, /mode, /plan, /clear, /folder, /help) and
-@file mentions work in the box. Every session is saved and can be reopened.
+the transcript, and run tests. Slash commands (/undo, /diff, /mode, /plan, /init, /commit, /clear, /folder, /help, and the project's own in
+.fairy/commands), `!command`, Shift+Tab (next mode), Up (earlier message) and @file mentions work in the box. A FAIRY.md,
+CLAUDE.md or AGENTS.md in the project is read before each task. Every session is saved and can be reopened.
 """
 
 import asyncio
 import json
 import os
 import re
+import threading
 import time
 import uuid
 from contextlib import suppress
@@ -34,7 +36,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import code_tools, loader25d
+from . import code_git, code_memory, code_tools, loader25d
 from .appearance import glass, glass_edge, rgba, scaled
 from .code_cards import (
     AskCard,
@@ -81,6 +83,8 @@ COMMANDS = (
     ("/mode ", "เปลี่ยนโหมด: ask, edits, auto หรือ read"),
     ("/folder", "เลือกโฟลเดอร์โปรเจกต์"),
     ("/clear", "เริ่มเซสชันใหม่"),
+    ("/init", "สร้างไฟล์ FAIRY.md บอกเรื่องโปรเจกต์ (Fairy อ่านก่อนทำงานทุกครั้ง)"),
+    ("/commit", "commit การเปลี่ยนแปลงทั้งหมด (ถามก่อน) เช่น /commit แก้บั๊ก add"),
     ("/collect", "เก็บตัวอย่างงานไว้ฝึกโมเดลในเครื่อง: /collect on, off, export"),
     ("/mark ", "ติดป้ายงานล่าสุด: /mark good หรือ /mark bad"),
 )
@@ -293,6 +297,18 @@ class CodeInput(ChatInput):
             if key == Qt.Key.Key_Escape:
                 menu.hide()
                 return
+        key, mods = event.key(), event.modifiers()
+        if key == Qt.Key.Key_Backtab or (key == Qt.Key.Key_Tab and mods & Qt.KeyboardModifier.ShiftModifier):
+            self.page.cycle_mode()
+            return
+        if key == Qt.Key.Key_Escape and self.page.runner is not None:
+            self.page.stop()
+            return
+        page = self.page
+        shown = self.toPlainText()
+        if key == Qt.Key.Key_Up and page.sent and (not shown or (page.recall and shown == page.sent[-page.recall])):
+            self.page.recall_previous()
+            return
         super().keyPressEvent(event)
 
 
@@ -305,9 +321,11 @@ class Dictation:
     def text(self) -> str:
         return self.page.input.toPlainText()
 
-    def set(self, text: str) -> None:
+    def set(self, text: str, caret: int | None = None) -> None:
         self.page.input.setPlainText(text)
-        self.page.input.moveCursor(QTextCursor.MoveOperation.End)
+        cursor = self.page.input.textCursor()
+        cursor.setPosition(len(text) if caret is None else min(caret, len(text)))
+        self.page.input.setTextCursor(cursor)
 
     def say(self, text: str) -> None:
         self.page.hint.setText(text)
@@ -315,6 +333,8 @@ class Dictation:
 
 
 class CodePage(QWidget):
+    shell_done = Signal(str)  # The output of a `!command` or a /commit, from its thread
+
     def __init__(self, main):
         super().__init__()
         self.main = main
@@ -326,6 +346,10 @@ class CodePage(QWidget):
         self.tokens = 0
         self.index: list[str] = []
         self.dictation = Dictation(self)
+        self.shell_done.connect(self.note)
+        self.noted = ""  # The notes file already announced in this session
+        self.sent: list[str] = []  # What was sent from the box, for the Up key
+        self.recall = 0
         self.notice = QTimer(self)  # While it runs, a message from the voice stays in the hint line
         self.notice.setSingleShot(True)
         self.notice.timeout.connect(self.sync_mic)
@@ -376,7 +400,7 @@ class CodePage(QWidget):
         side_row.addWidget(self.files_button)
         side_row.addWidget(self.history_button)
         main.icon_roles.append((self.folder_button, "folder", "accent"))
-        for widget in (self.folder_button, self.branch):
+        for widget in (self.folder_button, self.branch, self.mode_seg):
             header.addWidget(widget)
         header.addStretch(1)
         # The controls sit beside the project on a wide page and on a row of their own on a narrow one.
@@ -384,7 +408,7 @@ class CodePage(QWidget):
         controls = QHBoxLayout(self.controls)
         controls.setContentsMargins(0, 0, 0, 0)
         controls.setSpacing(10)
-        for widget in (self.usage, self.mode, self.mode_seg, sides, self.undo_button, self.fresh):
+        for widget in (self.usage, self.mode, sides, self.undo_button, self.fresh):
             controls.addWidget(widget)
         header.addWidget(self.controls)
         header.setSpacing(10)
@@ -576,6 +600,16 @@ class CodePage(QWidget):
         self.box.style().unpolish(self.box)
         self.box.style().polish(self.box)
 
+    def cycle_mode(self) -> None:
+        """Shift+Tab: the next way of working, in the order of the mode buttons."""
+        self.mode.setCurrentIndex((self.mode.currentIndex() + 1) % self.mode.count())
+
+    def recall_previous(self) -> None:
+        """Up in an empty box brings back what was sent before, newest first."""
+        self.recall = min(self.recall + 1, len(self.sent))
+        self.input.setPlainText(self.sent[-self.recall])
+        self.input.moveCursor(QTextCursor.MoveOperation.End)
+
     def use_idea(self, text: str) -> None:
         """A suggestion card was clicked: put its text in the box for the user to read and send."""
         self.input.setPlainText(text)
@@ -600,7 +634,7 @@ class CodePage(QWidget):
         if mine:
             self.hint.setText(self.main.t("mic_" + voice.state))
         elif not self.notice.isActive():
-            self.hint.setText("Enter ส่ง · / คำสั่ง · @ แนบไฟล์")
+            self.hint.setText("Enter ส่ง · / คำสั่ง · @ ไฟล์ · ! รันคำสั่ง · Shift+Tab เปลี่ยนโหมด · Esc หยุด")
 
     # -- header and files ---------------------------------------------------------------------------
 
@@ -660,8 +694,9 @@ class CodePage(QWidget):
         need = (
             self.folder_button.sizeHint().width()
             + (self.branch.sizeHint().width() + 10 if not self.branch.isHidden() else 0)
+            + self.mode_seg.sizeHint().width()
             + self.controls.sizeHint().width()
-            + 30
+            + 40
         )
         two = need > self.width()
         if two == self.two_rows:
@@ -753,7 +788,8 @@ class CodePage(QWidget):
             return
         word = found.group(1)
         if word.startswith("/") and "\n" not in before and before.strip() == word:
-            rows = [(c, h) for c, h in COMMANDS if c.startswith(word.lower())]
+            mine = [(f"/{n} ", d) for n, (d, _) in self.custom().items()]
+            rows = [(c, h) for c, h in (*COMMANDS, *mine) if c.startswith(word.lower())]
         elif word.startswith("@"):
             wanted = word[1:].casefold()
             rows = [(f"@{p}", "") for p in self.index if wanted in p.casefold()]
@@ -784,7 +820,11 @@ class CodePage(QWidget):
             return
         self.suggest.hide()
         self.input.clear()
-        if text.startswith("/"):
+        self.sent.append(text)
+        self.recall = 0
+        if text.startswith("!"):
+            self.shell(text[1:].strip())
+        elif text.startswith("/"):
             self.command(text)
         else:
             self.run_task(text)
@@ -804,6 +844,12 @@ class CodePage(QWidget):
             self.start_over()
         elif name == "/folder":
             self.choose_folder()
+        elif name == "/init":
+            self.init_notes()
+        elif name == "/commit":
+            self.commit(rest)
+        elif name[1:] in (custom := self.custom()):
+            self.run_task(code_memory.expand(custom[name[1:]][1], rest))
         elif name == "/mode":
             key = next((k for k, _ in MODES if k == rest.lower()), None)
             if key is None:
@@ -821,6 +867,69 @@ class CodePage(QWidget):
                 self.note("ใช้ /plan ตามด้วยงานที่ต้องการให้วางแผน เช่น /plan เพิ่มระบบล็อกอิน")
         else:
             self.note(f"ไม่รู้จักคำสั่ง {name} พิมพ์ /help เพื่อดูคำสั่งทั้งหมด")
+
+    def root(self) -> Path | None:
+        return Path(self.folder()) if self.folder() else None
+
+    def custom(self) -> dict[str, tuple[str, str]]:
+        return code_memory.custom_commands(self.root()) if self.root() else {}
+
+    def init_notes(self) -> None:
+        root = self.root()
+        if root is None:
+            self.note(self.main.t("code_no_folder"))
+            return
+        target = root / "FAIRY.md"
+        if target.exists():
+            self.note("มี FAIRY.md อยู่แล้วค่ะ Fairy จะอ่านไฟล์นี้ก่อนทำงานทุกครั้ง แก้เองได้เลย")
+            return
+        target.write_text(code_memory.starter_notes(root), encoding="utf-8")
+        self.note("สร้าง FAIRY.md แล้วค่ะ เปิดไปเขียนวิธีรันเทสต์และกฎของโปรเจกต์ได้เลย Fairy จะอ่านก่อนทำงานทุกครั้ง")
+
+    def shell(self, command: str) -> None:
+        """`!command`: the user's own command in the project folder, with the same refusals as the agent's."""
+        root = self.root()
+        if root is None:
+            self.note(self.main.t("code_no_folder"))
+            return
+        if not command:
+            self.note("พิมพ์ ! ตามด้วยคำสั่ง เช่น !git status")
+            return
+        self.add(UserCard("!" + command))
+
+        def work():
+            try:
+                code, output = self.main.workspace_for(str(root)).run(command)
+                self.shell_done.emit(f"$ {command}  (exit {code})\n{output}"[:3000])
+            except WorkspaceError as error:
+                self.shell_done.emit(f"$ {command}\n{error.detail}")
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def commit(self, message: str) -> None:
+        root = self.root()
+        if root is None:
+            self.note(self.main.t("code_no_folder"))
+            return
+        changed = code_git.changes(root)
+        if changed is None:
+            self.note("โฟลเดอร์นี้ไม่ใช่โปรเจกต์ git ค่ะ")
+            return
+        if not changed:
+            self.note("ไม่มีอะไรให้ commit ค่ะ")
+            return
+        if not message:
+            last = self.session["turns"][-1]["task"] if self.session["turns"] else ""
+            message = ("Fairy: " + last[:60]) if last else "Update"
+        listing = "\n".join(changed[:15]) + (f"\n… อีก {len(changed) - 15} ไฟล์" if len(changed) > 15 else "")
+        if not self.main.confirm("commit", f"{message}\n\n{listing}", "commit"):
+            return
+
+        def work():
+            code, output = code_git.commit(root, message)
+            self.shell_done.emit(("commit แล้วค่ะ\n" if code == 0 else "commit ไม่สำเร็จ\n") + output[:1500])
+
+        threading.Thread(target=work, daemon=True).start()
 
     def examples(self) -> ExampleStore:
         return ExampleStore(Path(self.main.code_data_dir()) / "examples")
@@ -970,6 +1079,11 @@ class CodePage(QWidget):
         main = self.main
         mode = "read" if plan_only else self.session["mode"]
         background, _ = self.mentioned(workspace, text)
+        found = code_memory.project_notes(workspace.root)
+        if found and found[0] != self.noted:
+            self.noted = found[0]
+            self.note(f"Fairy อ่านโน้ตโปรเจกต์จาก {found[0]} แล้วค่ะ")
+        background = "\n\n".join(x for x in (code_memory.notes_background(found), background) if x)
         recap = self.recap()
         task = (
             text
@@ -1222,8 +1336,9 @@ class CodePage(QWidget):
             return
         try:
             path = workspace.undo()
-        except WorkspaceError:
-            self.note(self.main.t("code_nothing_to_undo"))
+        except WorkspaceError as error:
+            changed = error.code == "changed"
+            self.note(self.main.t("code_undo_changed" if changed else "code_nothing_to_undo", path=error.detail))
             return
         self.note(self.main.t("code_undone", path=path))
         for turn in reversed(self.session["turns"]):  # Take the change out of the list of changes

@@ -163,7 +163,13 @@ public final class Bridge {
 			String ident = id != null && id.isJsonPrimitive() ? id.getAsString() : null;
 			boolean ok = false;
 			String error = "unknown_command";
-			if (ident != null && handler.handle(type, message, ident)) return;
+			try {
+				if (ident != null && handler.handle(type, message, ident)) return;
+			} catch (RuntimeException e) { // thrown out of here it would drop the whole link
+				System.out.println("[FairyBridge] command failed: " + e);
+				send(Protocol.result(ident, false, "mod_error"));
+				return;
+			}
 			if ("say".equals(type)) {
 				var words = message.get("text");
 				if (words != null && words.isJsonPrimitive()) {

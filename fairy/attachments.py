@@ -10,6 +10,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+INLINE_CHARS = 6_000  # Longer text is read in pieces: a message holds 8,000 characters with the user's words
 INLINE_BYTES = 32_000  # Text files up to this size are put straight into the message
 MAX_SIZE = 1 << 30  # 1 GB: the largest file Fairy accepts
 MAX_FILES = 5
@@ -133,7 +134,8 @@ def load(path):
             text = decode(head)
             if text is None:
                 raise AttachError("binary", name)
-            return Attachment(name, text, secret, str(path), "text", size)
+            if len(text) <= INLINE_CHARS:
+                return Attachment(name, text, secret, str(path), "text", size)
         # Larger text is read in pieces later; only check now that the start of it is text.
         if looks_binary(head):
             raise AttachError("binary", name)

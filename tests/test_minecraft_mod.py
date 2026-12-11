@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -649,3 +650,37 @@ class RoutingTests(unittest.TestCase):
         ):
             with self.subTest(text):
                 self.assertEqual(admin_order(text)[1], ("give", wanted))
+
+
+class FollowUpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_model_sees_the_last_exchange_and_a_question_opens_a_follow_up(self):
+        from unittest.mock import AsyncMock, patch
+
+        bridge = Bridge()
+        seen = []
+
+        async def model(provider, system, user, **kwargs):
+            seen.append(user)
+            return (
+                {"say": "พลั่วหรือขวานคะ?", "action": None}
+                if len(seen) == 1
+                else {"say": "โอเค", "action": None}
+            )
+
+        with patch("fairy.deck_agent.ask_json", new=AsyncMock(side_effect=model)):
+            self.assertEqual(await handle_chat(bridge, "อยากได้ของขุดดิน", object()), "พลั่วหรือขวานคะ?")
+            self.assertTrue(bridge.state["follow_up_until"] > time.monotonic())
+            await handle_chat(bridge, "พลั่ว", object())
+        self.assertNotIn("Recent", seen[0])
+        self.assertIn("Player: อยากได้ของขุดดิน\nFairy: พลั่วหรือขวานคะ?", seen[1])
+        self.assertEqual(
+            bridge.state["follow_up_until"], 0
+        )  # an answer that is no question closes it
+
+    def test_searching_and_summarising_stay_with_fairy_unless_it_is_about_the_chests(self):
+        from fairy.minecraft_mod import about_game
+
+        self.assertFalse(about_game("ค้นหาวิธีทำฟาร์มเหล็กให้หน่อย"))
+        self.assertFalse(about_game("สรุปอัปเดตใหม่ของมายคราฟ"))
+        self.assertTrue(about_game("ค้นหาเพชรในกล่องให้หน่อย"))
+        self.assertTrue(about_game("สรุปของในกล่องให้หน่อย"))

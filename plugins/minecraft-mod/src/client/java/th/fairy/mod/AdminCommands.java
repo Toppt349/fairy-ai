@@ -28,7 +28,7 @@ final class AdminCommands {
 	boolean handle(String type, JsonObject message, String ident) {
 		if (!type.equals("admin")) return false;
 		String kind = text(message, "kind"), value = text(message, "value");
-		Minecraft.getInstance().execute(() -> start(kind, value, ident));
+		Guard.later(bridge, ident, () -> start(kind, value, ident));
 		return true;
 	}
 

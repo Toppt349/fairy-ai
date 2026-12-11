@@ -20,7 +20,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..appearance import glass, glass_edge, rgba, scaled
-from ..widgets import Select, Toggle, button, label
+from ..widgets import Fold, Select, Toggle, button, label
 from .analysis import CHOOSABLE, LAYER_MODELS, LAYER_NAMES, LAYERS, PROFILES, describe_fingers
 from .camera import FRAME_RATES, RESOLUTIONS
 from .gestures import gesture_name
@@ -273,13 +273,20 @@ def narrow(select: Select) -> Select:
     return select
 
 
-def card(title: str) -> tuple[QFrame, QVBoxLayout]:
+def card(title: str, shown=False) -> tuple[QFrame, QVBoxLayout]:
+    """A group of settings under a title that folds it away."""
     frame = QFrame()
     frame.setObjectName("visionCard")
-    column = QVBoxLayout(frame)
-    column.setContentsMargins(16, 14, 16, 14)
+    outside = QVBoxLayout(frame)
+    outside.setContentsMargins(16, 14, 16, 14)
+    outside.setSpacing(8)
+    heading, body = label("", strong=True), QWidget()
+    outside.addWidget(heading)
+    outside.addWidget(body)
+    column = QVBoxLayout(body)
+    column.setContentsMargins(0, 0, 0, 0)
     column.setSpacing(8)
-    column.addWidget(label(title, strong=True))
+    Fold(heading, body, title, shown=shown)
     return frame, column
 
 
@@ -448,7 +455,7 @@ class VisionPage(QWidget):
         self.side_holder = holder
         body.addWidget(scroll)
 
-        settings, column = card("กล้องและภาพ")
+        settings, column = card("กล้องและภาพ", shown=True)
         self.camera_select = narrow(Select())
         self.camera_select.setAccessibleName("เลือกกล้อง")
         self.camera_select.activated.connect(self.camera_chosen)

@@ -217,6 +217,18 @@ def continues_control(text):
     return len(text.strip()) <= 80 and bool(CONTINUES.match(LEAD.sub("", text.strip()).strip()))
 
 
+BROWSE = re.compile(
+    r"(?:ใน|ด้วย|ผ่าน|ใช้)\s*(?:เบราว์เซอร์|เบราเซอร์|บราวเซอร์|browser)\s*(?:ของ\s*)?(?:fairy|แฟรี่|เธอ|ตัวเอง)|"
+    r"\b(?:in|with|using)\s+(?:your|fairy'?s?)\s+(?:own\s+)?browser",
+    re.I,
+)
+
+
+def browse_goal(text):
+    """The job when the user asks for it in Fairy's own browser, else None."""
+    return text.strip() if BROWSE.search(text) and not QUESTION.search(text) else None
+
+
 def agent_goal(text, apps):
     """A free-form request to operate the screen, or None for ordinary conversation."""
     if match := EXPLICIT_CONTROL.match(text):

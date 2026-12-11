@@ -76,20 +76,20 @@ final class Actions {
 				pointUntil = System.currentTimeMillis() + POINT_MS;
 				if (!list.isEmpty()) {
 					react.accept("chest");
-					Minecraft.getInstance().execute(() -> Sounds.play(Sounds.FOUND, 1.2f, 0.8f));
+					Minecraft.getInstance().execute(() -> Guard.run("sound", () -> Sounds.play(Sounds.FOUND, 1.2f, 0.8f)));
 				}
 				bridge.send(Protocol.result(id, true, null));
 			}
 			case "walk_to" -> {
 				List<Target> list = targets(message);
-				Minecraft.getInstance().execute(() -> startWalk(list.isEmpty() ? null : list.get(0), id));
+				Guard.later(bridge, id, () -> startWalk(list.isEmpty() ? null : list.get(0), id));
 			}
-			case "walk_stop" -> Minecraft.getInstance().execute(() -> {
+			case "walk_stop" -> Guard.later(bridge, id, () -> {
 				stopWalk("stopped");
 				stopSort("stopped");
 				bridge.send(Protocol.result(id, true, null));
 			});
-			case "sort_inventory" -> Minecraft.getInstance().execute(() -> startSort(id));
+			case "sort_inventory" -> Guard.later(bridge, id, () -> startSort(id));
 			default -> {
 				return false;
 			}

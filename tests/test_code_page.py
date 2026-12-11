@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
@@ -245,6 +246,7 @@ class RunTests(PageCase):
             "voice_auto", "1"
         )  # Even so, a request to change code is read first
         self.page.input.setPlainText("ใน calc.py")
+        self.page.input.moveCursor(QTextCursor.MoveOperation.End)  # Speech lands at the cursor
         voice.handle_event("state", "listening")
         self.assertTrue(self.page.mic.property("active"))
         self.assertIn("กำลังฟัง", self.page.hint.text())

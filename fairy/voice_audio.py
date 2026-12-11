@@ -8,7 +8,7 @@ import threading
 import wave
 from pathlib import Path
 
-from . import thai_speech
+from . import thai_speech, voice_fx
 
 RATE = 16000
 THAI_VOICE = "tranhuyluyen/piper-voices-thai"
@@ -374,14 +374,19 @@ def speak(text, interrupted, style="natural", speed=1.0):
         for piece, pause, language in thai_speech.pieces(thai_speech.prepare(text)):
             if interrupted.is_set():
                 return
-            audio = thai_audio(piece, style, speed) if language == "th" else None
-            if audio is None:
-                audio = asyncio.run(windows_audio(piece, language, speed))
+            if style == "blip":
+                audio = voice_fx.blips(piece, clamp_speed(speed))
+            else:
+                pace = voice_fx.speed(style, clamp_speed(speed))
+                audio = thai_audio(piece, style, pace) if language == "th" else None
+                if audio is None:
+                    audio = asyncio.run(windows_audio(piece, language, pace))
             if audio is None:
                 if language == "en":
                     continue  # No English voice here: skip the word rather than stop reading
                 raise RuntimeError("voice unavailable")
             samples, rate = audio
+            samples = voice_fx.change(style, samples, rate)
             if stream is None or rate != rate_now:
                 if stream is not None:
                     stream.stop()

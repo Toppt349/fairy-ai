@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-12-11 — Installer, updates, sounds and voices
+- A Windows installer (.exe) and a check for new versions on GitHub.
+- Fairy starts with only the Island; the big window waits in the tray, without a notice.
+- The install folder can be chosen, and uninstalling removes the models Fairy downloaded.
+- Fixed: after the opening animation, saving the settings and resizing the window failed; the eye flashed in the Island before it arrived.
+- Synthesized sound effects, adjustable one by one; synthesizer voices and a speak mode.
+- The Island bursts into a small firework when Fairy quits.
+
+## 2026-12-11 — Opening animation
+- Fairy's eye floats up at start, bounces into the Island and makes small waves.
+- Fixed a possible crash when closing Fairy while the Minecraft mod link was on.
+
+## 2026-12-11 — Pages grouped and tidied
+- Sidebar and settings are grouped by category; the home, memory, camera, Minecraft and code pages fold away what is used less. Details in PROJECT_STATE.md.
+
+## 2026-12-11 — Fixes from a whole-program check
+- Speech engine and microphone recovery, safe file edits and undo, Thai reminder times, longer attachments, safer browser buttons, Minecraft error messages, a crash when closing with a game connected. Details in PROJECT_STATE.md.
+
+## 2026-12-11 — Speaking into the chat box lands at the cursor (`fairy/voice_ui.py`)
+- Dictation into the big chat box (and the Code page box) now inserts the spoken words where the text cursor is, puts the cursor after them, and the next phrase continues from there, so the user can click anywhere in a draft and speak. Before, speech was always added at the end. Nothing is sent: "send automatically after speaking" (`voice_auto`) is off unless the user turned it on. The Island is unchanged.
+- Checked: `tests.test_dictation_caret` (5 cases on a real window with the voice events faked), 70 voice and code tests, ruff. Not checked: a real microphone with the Qwen3-ASR/Whisper models; clicking while a phrase is still being heard (the draft check ignores that phrase, as before).
+
+## 2026-12-11 — Ready for an image AI (`fairy/imagegen.py`)
+- Settings > "วาดรูป": choose ComfyUI, Automatic1111/Forge or an OpenAI-style API, its address, model/checkpoint, size, an extra toggle before any prompt goes online, and an optional prompt refiner. Off by default; nothing is installed or downloaded. Typing "วาดรูป…" / "generate an image of…" draws, shows the picture in the chat and keeps it in `%LOCALAPPDATA%\Fairy AI\images` (button in the room). A new image AI is one class plus one line in `BACKENDS`.
+- Safety: only a real, decodable-size-limited PNG/JPEG/WebP is kept or shown; server error text never reaches the chat; online backends need their own toggle; only a model on this PC may rewrite the prompt; stopping interrupts a ComfyUI job.
+- Found and fixed while wiring: a browser job (`browse`) started from the chat window would have had no model and would have been blocked unless screen control was on. Both browser and image jobs now have their own routing in `window.py`.
+- Checked: `test_imagegen` 17 (fake HTTP transport for each backend, cancel, timeout, bad answers), `test_image_wiring` 8 (a real HTTP fake server on 127.0.0.1, real MainWindow routing and Settings), 130 other tests, ruff. Not checked: a real ComfyUI/Automatic1111/OpenAI server (the ComfyUI graph and the OpenAI `gpt-image-1` reply shape are written from memory of their documentation), image quality, speed, the look of the settings card.
+
+## 2026-12-11 — The Code page learns the project (`fairy/code_memory.py`, `code_git.py`, `code_page.py`)
+- A `FAIRY.md` (else `CLAUDE.md`, else `AGENTS.md`) in the project folder is read before every task and given to the model as guidance (fenced; her safety rules and the yes for each change stay). The page says once which file it read.
+- New in the box: `/init` (writes a starter FAIRY.md from the files it sees, never overwrites), `/commit [message]` (lists the files, asks, then `git add -A` and `git commit`; nothing is pushed), `!command` (the user's own command in the project folder, with the same refusals as the agent), the project's own commands from `.fairy/commands/*.md` (`$ARGUMENTS`, also in the `/` suggestions), Shift+Tab (next mode), Esc (stop), Up (earlier messages). The hint line lists them.
+- Checked (offscreen, real window and a real temp git repo): `test_code_memory` 4, `test_code_git` 3, `test_code_extras` 11 (three clean runs), the old `test_code_page` 49 pass (it takes about 4.5 minutes, so it only looked like a hang under a 100 s limit), ruff. Not checked: a real model working with a FAIRY.md, /commit on a real project, how the page looks with a long session.
+
+## 2026-12-11 — Fairy's own browser inside the app (`fairy/web_pane.py`, `web_agent.py`, `web_window.py`)
+- QtWebEngine (`pip install "fairy-ai[browser]"`, installed here as PySide6-Addons 6.11.3 with the user's yes) gives Fairy a browser in a window styled like the app: address, her steps, Stop, clear web data. Own profile folder `%LOCALAPPDATA%\Fairy AI\browser-profile`; no debug port, no Chrome.
+- She reads the page's controls as a numbered list and presses, types in and scrolls them through the page itself (no mouse, no screenshot). Off by default (setting "browser_on"); asked for with "... ในเบราว์เซอร์ของ Fairy" / "in your browser". Page text reaches the model fenced as data; the usual screen-consent applies for cloud models.
+- Guards: RISKY/SECRET named controls are never touched, a page with a password field stops the job, only `public_url` addresses open, 14 steps, same step 3 times stops, alerts dismissed, questions answered no, pop-ups in the same view, downloads cancelled, camera/location denied, stale ids refused by name.
+- Checked: real QtWebEngine against a real local web site (offscreen): 34 tests in `test_web_pane`, `test_web_agent`, `test_web_wiring`, three full runs in a row clean; 176 older tests and ruff green. Not checked: a real public site, a real model driving it, a real login or shop, iframes and shadow DOM (not supported), 150% scaling, long runs, how the extra package affects the installer size.
+
+## 2026-12-11 — Fairy's room looks like the app (`fairy/workroom.py`)
+- The room window had a plain grey ground, unreadable text and a star glyph that drew as a box. It now uses the app palette: the app's gradient ground, a hero card with the live eye, what she is doing and a count line, pill tabs, glass cards, coloured dots per kind of note, and painted sticker badges (glowing ring and star when earned, dashed ring when not). Dark and light themes.
+- Checked: offscreen pictures in dark and light at 600x720, `tests.test_workroom`, `tests.test_diary`, ruff. Not checked: a real screen, 150% scaling, Narrator, 1366x768. The browser-control plan (`docs/superpowers/plans/2026-12-11-browser-control.md`) is still unbuilt.
+
+## 2026-12-11 — Remembering which way of pressing works (`fairy/desktop_routes.py`)
+- When Fairy controls the screen it first presses or types through UI Automation, then falls back to the mouse. Now, in each app, a control where UI Automation failed twice and never worked is sent straight to the mouse next time (no wasted try); failures older than 30 days are forgotten so an updated app is tried again. Kept only on this PC: app, control role and name, the way, a time; private-looking names are not kept; the room's clear button forgets it. Same switches as the other desktop learning (local model, memory on).
+- Checked: unit tests with fake controls only (`tests.test_desktop_routes`, 12). Not measured: how much time this really saves on real apps; it only avoids a failed try, it does not make a working press faster.
+
 ## 2026-12-11 — Beat dance, Fairy's room, model search order and folder
 - The eye sways in time with the music (tempo read from the player's Windows audio meter; nothing is recorded) and bounces on each hit.
 - "ห้องของ Fairy": what she did in the last 24 hours, a diary written from real counts (no model call; finished days are kept) and 9 stickers. Notes keep counts and song names only, for 60 days, on this PC; one button clears them. Open it from the Memory page, the tray menu or the floating eye's right-click.

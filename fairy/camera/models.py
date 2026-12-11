@@ -14,6 +14,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .. import uninstall
+
 BASE = "https://storage.googleapis.com/mediapipe-models/"
 HOST = "storage.googleapis.com"
 CHUNK = 64 * 1024
@@ -168,6 +170,7 @@ class ModelStore:
         self.folder.mkdir(parents=True, exist_ok=True)
         target = self.path(key)
         temporary = target.with_suffix(".part")
+        uninstall.note(target)
         request = urllib.request.Request(url, headers={"User-Agent": "fairy-ai-model-download"})
         digest = hashlib.sha256()
         try:

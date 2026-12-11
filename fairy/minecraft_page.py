@@ -11,7 +11,6 @@ from threading import Lock
 
 from PySide6.QtCore import QThread, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLineEdit,
@@ -29,7 +28,7 @@ from .minecraft_brain import answer, by_heart, suggest
 from .minecraft_link import ModLink
 from .minecraft_mod import DEFAULT_PORT, about_game
 from .providers import ChatProvider
-from .widgets import button, label
+from .widgets import Fold, Toggle, button, label
 
 SPEAKERS = {"you": "คุณ", "chat": "จากแชต", "owner": "ในเกม", "fairy": "Fairy"}
 # A chat message that is an order for the game starts with one of these as a word of its own
@@ -178,23 +177,26 @@ class MinecraftPage(QWidget):
             muted=True,
         )
         intro.setWordWrap(True)
-        inside.addWidget(intro)
 
         settings = QHBoxLayout()
         settings.setSpacing(8)
-        self.enabled = QCheckBox("เปิดปลั๊กอิน Minecraft")
+        self.enabled = Toggle("เปิดปลั๊กอิน Minecraft")
         self.owner = QLineEdit()
         self.owner.setPlaceholderText("ชื่อผู้เล่นของคุณในเกม")
         self.owner.setAccessibleName("ชื่อผู้เล่นของคุณในเกม")
         self.port = QSpinBox()
         self.port.setRange(1, 65535)
-        self.port.setPrefix("พอร์ต ")
+        self.port.setPrefix("  พอร์ต ")
         self.port.setAccessibleName("พอร์ตของเซิร์ฟเวอร์")
         settings.addWidget(self.enabled)
         settings.addWidget(self.owner, 1)
         settings.addWidget(self.port)
-        inside.addLayout(settings)
 
+        # What is used while playing stays in sight; how to connect folds away.
+        self.status = label("", strong=True)
+        self.status.setWordWrap(True)
+        self.mod_status = label("", note=True)
+        self.mod_status.setWordWrap(True)
         actions = QHBoxLayout()
         actions.setSpacing(8)
         self.join_button = button("เข้าเกม", primary=True)
@@ -202,25 +204,31 @@ class MinecraftPage(QWidget):
         self.stop_button = button("หยุดบอต")
         for widget in (self.join_button, self.leave_button):
             actions.addWidget(widget)
-        actions.addStretch(1)
+        lines = QVBoxLayout()
+        lines.setSpacing(0)
+        lines.addWidget(self.status)
+        lines.addWidget(self.mod_status)
+        actions.addLayout(lines, 1)
         actions.addWidget(self.stop_button)
         inside.addLayout(actions)
-        self.easy = QCheckBox("ตอนบอตอยู่ในเกม สั่งได้เลยไม่ต้องขึ้นต้นด้วย “เกม” (พิมพ์หรือพูด)")
+        fold_title, folded = label("", muted=True), QWidget()
+        inside.addWidget(fold_title)
+        inside.addWidget(folded)
+        inside = QVBoxLayout(folded)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.setSpacing(10)
+        inside.addWidget(intro)
+        inside.addLayout(settings)
+        self.easy = Toggle("ตอนบอตอยู่ในเกม สั่งได้เลยไม่ต้องขึ้นต้นด้วย “เกม” (พิมพ์หรือพูด)")
         self.easy.setToolTip(
             "ข้อความที่เป็นคำสั่งบอตที่ Fairy รู้จัก เช่น ตามมา หรือ หยุด จะส่งเข้าเกม ข้อความอื่นยังเป็นแชตปกติ"
         )
         inside.addWidget(self.easy)
-        self.mod_box = QCheckBox("เชื่อมม็อด Fabric ในเกม (พิมพ์คุยกับม็อดจาก Dynamic Island ได้เลย)")
+        self.mod_box = Toggle("เชื่อมม็อด Fabric ในเกม (พิมพ์คุยกับม็อดจาก Dynamic Island ได้เลย)")
         self.mod_box.setToolTip(
             "Fairy เปิดช่องคุยเฉพาะในเครื่องนี้ (127.0.0.1) ให้ม็อด Fairy Bridge ต่อเข้ามา ไม่ส่งข้อมูลเกมออกเน็ต"
         )
         inside.addWidget(self.mod_box)
-        self.mod_status = label("", note=True)
-        self.mod_status.setWordWrap(True)
-        inside.addWidget(self.mod_status)
-        self.status = label("", strong=True)
-        self.status.setWordWrap(True)
-        inside.addWidget(self.status)
         self.model_note = label("", note=True)
         self.model_note.setWordWrap(True)
         inside.addWidget(self.model_note)
@@ -255,6 +263,8 @@ class MinecraftPage(QWidget):
         self.link_port, self.link_pairing = DEFAULT_PORT, None  # tests use their own
         self.mod_box.setChecked(main.store.preference("minecraft_mod") == "1")
         self.mod_box.toggled.connect(self.mod_switched)
+        ready = self.mod_box.isChecked() or (self.enabled.isChecked() and self.owner.text())
+        Fold(fold_title, folded, "การเชื่อมต่อและตั้งค่า", shown=not ready)
         self.enabled.toggled.connect(self.switched)
         self.join_button.clicked.connect(self.join)
         self.leave_button.clicked.connect(self.leave)
@@ -305,7 +315,6 @@ class MinecraftPage(QWidget):
             QFrame#benchTop {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
             QPlainTextEdit {{ background: {rgba(c.surface, 0.6)}; border: 1px solid {c.line};
                 border-radius: 12px; color: {c.text}; padding: 6px; }}
-            QCheckBox {{ color: {c.text}; }}
             """,
                 getattr(self.main, "text_scale", 1.0),
             )
@@ -428,7 +437,11 @@ class MinecraftPage(QWidget):
     def takes(self, text: str) -> bool:
         """Whether a message with no "เกม" in front is for the bot: it must be in the game, and the words an order
         Fairy knows, one it nearly knows, or the answer to the bot's question."""
-        if self.mod_ready() and self.easy.isChecked() and about_game(text):
+        if (
+            self.mod_ready()
+            and self.easy.isChecked()
+            and (about_game(text) or self.link.follow_up())
+        ):
             return True  # said any way; everything that is not about the game stays with Fairy as usual
         if not self.easy.isChecked() or self.state != "joined":
             return False

@@ -61,7 +61,7 @@ WRITING_FLAG = re.compile(
 OUTSIDE_PATH = re.compile(r"[A-Za-z]:[\\/]|(?:^|=|^-\w)[\\/~]|\.\.[\\/]|(?:^|[=\\/])\.\.$")
 # Never run, even if the user would agree: these are for the user to do themselves.
 REFUSED = re.compile(
-    r"\b(?:format|diskpart|shutdown|restart-computer|bcdedit|cipher /w|reg (?:delete|add)|"
+    r"\bformat(?:\.com)?\s+(?:/\S+\s+)*[a-z]:|\b(?:diskpart|shutdown|restart-computer|bcdedit|cipher /w|reg (?:delete|add)|"
     r"rd /s|rmdir /s|del /s|rm -rf|remove-item .*-recurse|mkfs|dd if=)\b|:\(\)\{",
     re.I,
 )
@@ -212,7 +212,8 @@ class Workspace:
         more = "\n(more entries not shown)" if len(out) >= MAX_LIST else ""
         return "\n".join(out) + more if out else "(empty)"
 
-    def text(self, path: Path) -> str:
+    def text(self, path: Path, *, exact=False) -> str:
+        """The file's text. `exact` refuses a file that is not UTF-8: writing it back would ruin its letters."""
         if not path.is_file():
             raise WorkspaceError("missing", self.relative(path))
         if path.stat().st_size > MAX_READ_BYTES:
@@ -220,7 +221,12 @@ class Workspace:
         data = path.read_bytes()
         if b"\x00" in data[:4096]:
             raise WorkspaceError("binary", self.relative(path))
-        return data.decode("utf-8-sig", errors="replace")
+        try:
+            return data.decode("utf-8-sig", errors="strict" if exact else "replace")
+        except UnicodeDecodeError:
+            raise WorkspaceError(
+                "encoding", "this file is not saved as UTF-8, so Fairy cannot change it safely"
+            ) from None
 
     def read(self, relative, start=1, end=None) -> str:
         path = self.resolve(relative)
@@ -261,7 +267,7 @@ class Workspace:
 
     def propose_edit(self, relative, old, new) -> Change:
         path = self.resolve(relative, write=True)
-        before = self.text(path)
+        before = self.text(path, exact=True)
         flat = before.replace("\r\n", "\n")
         old, new = str(old).replace("\r\n", "\n"), str(new).replace("\r\n", "\n")
         if not old:
@@ -297,7 +303,7 @@ class Workspace:
         if len(content) > 200_000:
             raise WorkspaceError("big", "write at most 200,000 characters at a time")
         if path.exists():
-            before = self.text(path).replace("\r\n", "\n")
+            before = self.text(path, exact=True).replace("\r\n", "\n")
             if before == content:
                 raise WorkspaceError("same", "nothing would change")
             return Change(self.relative(path), before, content)
@@ -306,6 +312,11 @@ class Workspace:
     def apply(self, change: Change) -> str:
         """Write the change after saving the old file; returns the checkpoint's name."""
         path = self.resolve(change.path, write=True)
+        now = self.text(path, exact=True).replace("\r\n", "\n") if path.exists() else None
+        if now != (None if change.new else change.before):
+            raise WorkspaceError(
+                "changed", "the file was edited after this change was proposed; read it again"
+            )
         stamp = f"{time.strftime('%Y%m%d-%H%M%S')}-{len(self.applied) + 1}"
         number = 1
         while (self.backups / stamp).exists():  # Never write over an earlier copy
@@ -338,16 +349,19 @@ class Workspace:
             self.applied.pop()  # Already undone from the timeline
         if not self.applied:
             raise WorkspaceError("nothing", "no change to undo")
-        folder = self.applied.pop()
-        (folder / "undone").write_text("", encoding="utf-8")
+        folder = self.applied[-1]
         new = next(folder.glob("*.new"), None)
+        relative = (new or folder / "path.txt").read_text(encoding="utf-8")
+        path = self.resolve(relative, write=True)
+        expected = (folder / "after.sha256").read_text(encoding="utf-8").strip()
+        if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+            raise WorkspaceError("changed", relative)  # Edited since: that work is not thrown away
         if new is not None:
-            relative = new.read_text(encoding="utf-8")
-            self.resolve(relative, write=True).unlink(missing_ok=True)
-            return relative
-        relative = (folder / "path.txt").read_text(encoding="utf-8")
-        original = next(folder.glob("*.orig"))
-        self.resolve(relative, write=True).write_bytes(original.read_bytes())
+            path.unlink(missing_ok=True)
+        else:
+            path.write_bytes(next(folder.glob("*.orig")).read_bytes())
+        (folder / "undone").write_text("", encoding="utf-8")
+        self.applied.pop()
         return relative
 
     # -- commands ------------------------------------------------------------------------------

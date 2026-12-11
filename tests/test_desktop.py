@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
 from PySide6.QtCore import QEvent, QPoint, Qt
-from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut
+from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -317,6 +317,8 @@ class DesktopTests(unittest.TestCase):
         # The chips wrap onto a second line in a narrow window instead of running off the edge.
         window.resize(900, 900)
         QApplication.processEvents()
+        self.assertTrue(window.suggestions["try_fingers"].isHidden())  # Only the first few show
+        window.more_chip.click()
         chips = list(window.suggestions.values())
         until(lambda: len({chip.y() for chip in chips}) > 1)
         right = max(chip.geometry().right() for chip in chips)
@@ -739,15 +741,18 @@ class DesktopTests(unittest.TestCase):
             [
                 "provider",
                 "web",
+                "imagegen",
+                "decks",
+                "code",
                 "desktop",
                 "home",
-                "decks",
-                "companion",
-                "code",
-                "appearance",
-                "island",
                 "phone",
                 "persona",
+                "companion",
+                "appearance",
+                "island",
+                "sounds",
+                "updates",
             ],
         )
         for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
@@ -1088,6 +1093,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(voice.state, "off")
         self.store.set_preference("voice_auto", "1")
         window.input.setPlainText("Notes")
+        window.input.moveCursor(QTextCursor.MoveOperation.End)  # Speech lands at the cursor
         with patch.object(window, "send") as send:
             voice.handle_event("begin", "")
             voice.handle_event("partial", "Python")
@@ -1095,6 +1101,7 @@ class DesktopTests(unittest.TestCase):
             window.input.setPlainText("Notes Python 3.12")
             voice.handle_event("final", "Python 3")
             self.assertEqual(window.input.toPlainText(), "Notes Python 3.12")
+            window.input.moveCursor(QTextCursor.MoveOperation.End)
             voice.handle_event("begin", "")
             voice.handle_event("final", "และ Qt")
             self.assertEqual(window.input.toPlainText(), "Notes Python 3.12 และ Qt")
@@ -2413,7 +2420,7 @@ class DesktopTests(unittest.TestCase):
         self.store.set_preference("desktop_control", "1")  # Without it Fairy asks before opening
         window.input.setPlainText("หนังออนไลน์")
         with patch("fairy.window.ChatWorker") as worker:
-            worker.return_value.pointer = False
+            worker.return_value.pointer, worker.return_value.web = False, None
             self.assertTrue(window.send())
         plan = worker.call_args.kwargs["desktop"][0]
         self.assertEqual((plan.action, plan.target), ("website", "YouTube"))
@@ -2434,7 +2441,7 @@ class DesktopTests(unittest.TestCase):
         self.store.set_preference("desktop_control", "1")
         window.input.setPlainText("เปดสปอติฟายหนอยครับ")
         with patch("fairy.window.ChatWorker") as worker:
-            worker.return_value.pointer = False
+            worker.return_value.pointer, worker.return_value.web = False, None
             self.assertTrue(window.send())
         recent = worker.call_args.kwargs["recent"]
         self.assertEqual(

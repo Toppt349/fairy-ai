@@ -8,7 +8,7 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from . import errorlog, home_iot, project_tasks, routines, sources_inline, tolerant
+from . import errorlog, home_iot, imagegen, project_tasks, routines, sources_inline, tolerant
 from .agent import run_agent
 from .attachments import AttachError
 from .brevity import Brake
@@ -20,6 +20,7 @@ from .documents import DocumentError, image_jpeg
 from .providers import ChatProvider
 from .research import CitationStripper, clean_web_answer, evidence_prompt
 from .summarize import final_prompt, summarize_files
+from .web_agent import run_web
 
 
 class RequestWorker(QThread):
@@ -117,6 +118,7 @@ def label(provider, kind: str) -> None:
 class ChatWorker(RequestWorker):
     delta = Signal(str)
     research_step = Signal(str)
+    web_note = Signal(str)  # One line per step Fairy takes in her own browser
     cursor_event = Signal(str, int, int)
     progress = Signal(str, int, int)
     detail = Signal(str)
@@ -142,6 +144,12 @@ class ChatWorker(RequestWorker):
         code=None,
         control_marker=None,
         desktop_learning=None,
+        desktop_routes=None,
+        web=None,
+        image=None,
+        image_cloud=False,
+        image_size=1024,
+        image_refine=True,
         private_recall=False,
         project=None,
         project_sources=(),
@@ -182,6 +190,10 @@ class ChatWorker(RequestWorker):
         self.desktop = desktop
         self.previous_desktop_lessons = desktop_learning
         self.desktop_outcomes = set()
+        self.image, self.image_cloud, self.image_size, self.image_refine = image, image_cloud, image_size, image_refine
+        self.web = web  # Fairy's own browser (web_pane.Web), when this turn works in it
+        self.known_routes = desktop_routes or ()  # How pressing each control went before (see desktop_routes.py)
+        self.route_events = []
         self.desktop_image = b""
         self.desktop_paused = False
         self.resume_signal = None
@@ -280,7 +292,17 @@ class ChatWorker(RequestWorker):
         self.resume_signal = asyncio.Event()
         try:
             label(provider, "control")
-            if plan.action == "agent":
+            if plan.action == "image":
+                key, value = await self.run_image(plan, provider)
+            elif plan.action == "browse":
+                if self.web is None:
+                    key, value = "browser_off", ""
+                elif not self.screen_ok:
+                    key, value = "desktop_agent_need_consent", plan.target
+                else:
+                    self.research_step.emit("desktop_web_working")
+                    key, value = "web_result", await run_web(plan.target, provider, self.web, self.web_note.emit)
+            elif plan.action == "agent":
                 if self.replay_steps and not await self.preview_plan(
                     [routines.describe(step) for step in self.replay_steps]
                 ):
@@ -300,6 +322,10 @@ class ChatWorker(RequestWorker):
                     replay=self.replay_steps,
                     steps_out=self.routine_steps,
                     previous_lessons=self.previous_desktop_lessons or (),
+                    known_routes=self.known_routes,
+                    route=lambda *event: self.route_events.append(event)
+                    if self.previous_desktop_lessons is not None
+                    else None,
                     outcome=self.desktop_outcomes.add
                     if self.previous_desktop_lessons is not None
                     else None,
@@ -318,6 +344,22 @@ class ChatWorker(RequestWorker):
             text = strings(error.reason, value=error.value)
         self.parts.append(text)
         self.delta.emit(text)
+
+    async def run_image(self, plan, provider):
+        """Draw the picture the user asked for; (strings key, value). The picture itself goes to `desktop_image`."""
+        if self.image is None:
+            return "image_off", ""
+        if not self.image.local and not self.image_cloud:
+            return "image_cloud", ""
+        self.research_step.emit("desktop_image_working")
+        try:
+            prompt = await imagegen.refine(provider, plan.target) if self.image_refine and provider is not None else plan.target
+            picture = await self.image.generate(imagegen.ImageRequest(prompt, width=self.image_size, height=self.image_size))
+            imagegen.save(picture)
+        except imagegen.ImageError as error:
+            return "image_" + error.code, error.detail
+        self.desktop_image = picture.data
+        return "image_done", prompt
 
     async def run_code(self, provider):
         """Work on the chosen project folder, asking the user before every change and command."""

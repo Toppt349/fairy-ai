@@ -1049,6 +1049,24 @@ class ClickToggle(QObject):
         return False
 
 
+class Fold:
+    """A title that hides and shows the widget under it, marked + or − like the sidebar's groups."""
+
+    def __init__(self, title, body, text="", *, shown=False):
+        self.title, self.body, self.text = title, body, text
+        ClickToggle(title, lambda: self.show(self.body.isHidden()))
+        self.show(shown)
+
+    def show(self, shown=True):
+        self.body.setVisible(shown)
+        self.rename(self.text)
+
+    def rename(self, text):
+        self.text = text
+        self.title.setText(f"{text}  {'+' if self.body.isHidden() else '−'}")
+        self.title.setAccessibleName(text)
+
+
 class TypingDots(QWidget):
     """Three dots that rise and fall in turn, shown in Fairy's reply until its first words arrive.
     The animation runs only while the dots are shown, and not at all with reduced motion."""

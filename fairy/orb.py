@@ -10,6 +10,7 @@ from PySide6.QtCore import QPoint, Qt, QTimer
 from PySide6.QtGui import QGuiApplication, QRegion
 from PySide6.QtWidgets import QMenu, QWidget
 
+from . import effects
 from .eye_motion import AnimatedEye
 from .fullscreen import full_screen_app
 from .orb_physics import OrbBody
@@ -131,6 +132,7 @@ class Orb(QWidget):
             vy = (recent[-1][1].y() - recent[0][1].y()) / span
             scale = min(1.0, MOST_THROW / max(1.0, (vx * vx + vy * vy) ** 0.5))
             self.body.throw(vx * scale, vy * scale)
+            effects.play("close")
             self.eye.acts.poke("toss", self.eye.life_clock.elapsed() / 1000)
         self.last = now
 

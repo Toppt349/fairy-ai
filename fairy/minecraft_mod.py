@@ -364,7 +364,7 @@ def give_order(text: str):
     return None
 
 
-async def name_the_item(provider, text: str):
+async def name_the_item(provider, text: str, state: dict | None = None):
     """The model turns a spoken item name into a Minecraft id. The mod checks the item really arrived."""
     from .deck_agent import ask_json
 
@@ -374,7 +374,8 @@ async def name_the_item(provider, text: str):
     )
     try:
         data = await asyncio.wait_for(
-            ask_json(provider, system, text[:200], tries=2, limit=200), MODEL_SECONDS
+            ask_json(provider, system, recent_text(state or {}) + text[:200], tries=2, limit=200),
+            MODEL_SECONDS,
         )
     except Exception as error:  # a model that is off must not stop the bridge
         LOG.warning("local model failed: %s", error)
@@ -395,9 +396,17 @@ GAME_WORDS = (
 )
 
 
+WEB_WORDS = r"ค้นหา|ค้นข้อมูล|หาข้อมูล|สรุป|\bsearch\b"
+IN_GAME_PLACES = r"กล่อง|หีบ|chest|กระเป๋า|ในตัว"
+
+
 def about_game(text: str) -> bool:
     """Whether a message with no "เกม" in front is about Minecraft (only asked while the mod is connected)."""
     if re.search(OUTSIDE_WORDS, text, re.IGNORECASE):
+        return False
+    if re.search(WEB_WORDS, text, re.IGNORECASE) and not re.search(
+        IN_GAME_PLACES, text, re.IGNORECASE
+    ):
         return False
     text = heard(text)
     if re.search(r"คราฟ|สูตร|\bcraft|\brecipe", text, re.IGNORECASE) or recipe_order(text):
@@ -621,8 +630,25 @@ or, when the player asks to tidy or sort their inventory, {"say": "<short answer
 or, when the player asks how to craft or make something, {"say": "", "action": {"recipe": "<item id>"}}
 Examples: "ทำคบไฟยังไง" -> {"say": "", "action": {"recipe": "torch"}}; "ขอแอปเปิ้ลทองหน่อย" -> {"say": "", "action": {"admin": {"give": "golden_apple 1"}}}; "มืดจัง" -> {"say": "", "action": {"set_time": "day"}}.
 Never write that you did something unless you also give the action for it.
+Under "Recent" are the last exchanges: use them for "it", "more", "again" and "take me there". If you cannot tell what the
+player means (which item, which chest), do not guess: ask one short question in "say" and give no action.
 or, for an admin request, {"say": "<short answer>", "action": {"admin": {"<kind>": "<value>"}}} with one of: gamemode survival|creative|adventure|spectator; difficulty peaceful|easy|normal|hard; effect heal|feed|night_vision|speed|jump_boost|water_breathing|fire_resistance|clear; give "<item id> <count>"; xp "<levels>"; teleport "<x> <y> <z>"; spawnpoint here; keep_inventory|advance_time|advance_weather|mob_griefing|spawn_monsters on|off.
 Never invent facts about the game state; use only what is given under "State"."""
+
+
+RECENT_SECONDS = 600  # an old exchange says nothing about what "it" is now
+FOLLOW_UP_SECONDS = 90  # after Fairy asks a question, the next words are the answer
+
+
+def recent_text(state: dict) -> str:
+    """The last few exchanges for the model; the bridge keeps them in state["recent"] as (time, player, fairy)."""
+    now = time.monotonic()
+    lines = [
+        f"Player: {said[:150]}\nFairy: {answer[:150]}"
+        for when, said, answer in state.get("recent", [])[-4:]
+        if now - when < RECENT_SECONDS
+    ]
+    return "Recent:\n" + "\n".join(lines) + "\n" if lines else ""
 
 
 def state_line(state: dict) -> str:
@@ -680,7 +706,7 @@ def read_model_answer(data) -> tuple[str, tuple[str, str, str] | None]:
 async def ask_model(provider, text: str, state: dict):
     from .deck_agent import ask_json
 
-    user = f"State: {state_line(state) or 'unknown'}\nPlayer: {text[:300]}"
+    user = f"State: {state_line(state) or 'unknown'}\n{recent_text(state)}Player: {text[:300]}"
     return read_model_answer(
         await asyncio.wait_for(
             ask_json(provider, CHAT_SYSTEM, user, tries=2, limit=600), MODEL_SECONDS
@@ -769,6 +795,17 @@ async def run_order(bridge, order) -> str:
 
 
 async def handle_chat(bridge, text: str, provider=None) -> str:
+    """Answer a line from the game, and remember the exchange so the next line can lean on it."""
+    answer = await answer_chat(bridge, text, provider)
+    recent = bridge.state.setdefault("recent", [])
+    recent.append((time.monotonic(), text[:300], answer))
+    del recent[:-6]
+    asking = re.search(r"(\?|ไหม|หรือเปล่า|หรือไม่|หรือ)\s*$", answer.strip())
+    bridge.state["follow_up_until"] = time.monotonic() + FOLLOW_UP_SECONDS if asking else 0
+    return answer
+
+
+async def answer_chat(bridge, text: str, provider=None) -> str:
     """Do what a line from the game asks and say what really happened (the mod's own result, never "sent").
 
     Known phrases are done without a model. Anything else goes to the local model, which may answer or ask for a time or
@@ -788,7 +825,7 @@ async def handle_chat(bridge, text: str, provider=None) -> str:
     if (
         provider is not None
         and GIVE_WORD.search(text)
-        and (named := await name_the_item(provider, text))
+        and (named := await name_the_item(provider, text, bridge.state))
     ):
         return await run_order(bridge, named)
     if provider is None:
@@ -844,7 +881,10 @@ class Bridge:
     async def stop(self):
         if self._server:
             self._server.close()
-            await self._server.wait_closed()
+            try:  # A game that does not answer must not hold up (and then crash) Fairy's own closing
+                await asyncio.wait_for(self._server.wait_closed(), 1.5)
+            except TimeoutError:
+                pass  # The loop ends next and drops the connection
             self._server = None
 
     @staticmethod

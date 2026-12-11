@@ -4,10 +4,11 @@ Only the order is stored (a comma separated list of routes). An entry cannot lea
 saved list does not know yet (a new feature) stays after the known ones in its default place.
 """
 
-# Main things first; tools next; the system pages last. Each entry is (route, icon).
+# Talking first, then work, then camera, sound and games; the system pages last. Each entry is (route, icon).
 GROUPS = (
-    ("nav_main", ("home", "chat", "code", "memory", "teach")),
-    ("nav_tools", ("desktop", "web", "vision", "voice", "minecraft")),
+    ("nav_main", ("home", "chat", "memory", "teach")),
+    ("nav_work", ("code", "desktop", "web")),
+    ("nav_media", ("vision", "voice", "minecraft")),
     ("nav_system", ("models", "bench", "usage", "hardware", "toolcheck", "activity")),
 )
 ICONS = {

@@ -47,7 +47,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop_control as control
-from . import island_pixels, loader25d, previews
+from . import effects, island_pixels, loader25d, previews
 from .appearance import stylesheet
 from .attachments import chip_text
 from .core import FairyError
@@ -720,7 +720,7 @@ class FairyIsland(QWidget):
         self.place(self.phase)
 
     def check_fullscreen(self):
-        if not self.main.isVisible() or not self.main.island_toggle.isChecked():
+        if not self.main.island_toggle.isChecked():
             return
         own = (int(self.main.winId()), int(self.winId()))
         full = full_screen_app(own[0], own)
@@ -1070,6 +1070,7 @@ class FairyIsland(QWidget):
         self.ripple.stop()
         self.ripple.start()
         self.set_drop(0.0)
+        effects.play("drop")
         self.main.take_files(files)
 
     def pref(self, key, default=""):
@@ -1136,6 +1137,7 @@ class FairyIsland(QWidget):
     def say_notice(self, text):
         """A short message on the pill for a moment (for example, that something was remembered)."""
         self.notice = text
+        effects.play("notice")
         self.eye.react("success")
         self.eye.glance(0, 0.9, 1.4)  # A glance down at the words that appeared
         self.notice_timer.start()
@@ -1211,6 +1213,7 @@ class FairyIsland(QWidget):
     def set_attention(self, kind):
         """Keep the pill open on a step that needs the user, until they look at it."""
         self.attention = kind
+        effects.play("alert")
         self.eye.react("error")
         self.sync()
         if self.isVisible():
@@ -1558,6 +1561,8 @@ class FairyIsland(QWidget):
             self.note_turn(state)
         if state != self.state and state in ("complete", "error"):
             self.eye.react("success" if state == "complete" else "error")
+            if state == "error":
+                effects.play("error")
             if (
                 state == "complete"
                 and self.isVisible()
@@ -1700,6 +1705,8 @@ class FairyIsland(QWidget):
     def expand(self, expanded):
         self.hover_timer.stop()
         self.collapse_timer.stop()
+        if expanded != self.expanded and self.isVisible():
+            effects.play("open" if expanded else "close")
         self.expanded = expanded
         if expanded:
             self.idle_since = monotonic()

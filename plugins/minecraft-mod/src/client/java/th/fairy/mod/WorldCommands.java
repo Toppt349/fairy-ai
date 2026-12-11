@@ -30,7 +30,7 @@ final class WorldCommands {
 		if (!type.equals("set_time") && !type.equals("set_weather")) return false;
 		var value = message.get("value");
 		String text = value != null && value.isJsonPrimitive() ? value.getAsString() : null;
-		Minecraft.getInstance().execute(() -> start(type, text, id));
+		Guard.later(bridge, id, () -> start(type, text, id));
 		return true;
 	}
 

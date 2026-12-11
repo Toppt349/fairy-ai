@@ -1,10 +1,10 @@
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QLockFile, QStandardPaths
+from PySide6.QtCore import QLockFile, QStandardPaths, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import errorlog, single
+from . import effects, errorlog, intro, single
 from .core import Failure, FairyError
 from .credentials import Credentials
 from .storage import Storage
@@ -36,7 +36,11 @@ def main() -> int:
             try:
                 store.backup()
                 window = MainWindow(store, Credentials())
-                window.show()
+                window.island.eye.hide()  # Not seen in the Island before the opening brings it there
+                window.dismiss()  # Only the Island shows; the big window waits in the tray until called
+                effects.start(window)
+                QTimer.singleShot(400, lambda: intro.play(window))  # Once the first frames are up
+                QTimer.singleShot(5000, window.check_updates)
                 server = single.listen(single.server_name(data), window.island.open_chat)
                 try:
                     return app.exec()

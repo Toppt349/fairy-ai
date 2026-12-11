@@ -1,5 +1,24 @@
 # Project state
 
+## Code page: project notes and Claude Code-style commands (2026-12-11, Claude Code)
+
+Built (see CHANGELOG): FAIRY.md/CLAUDE.md/AGENTS.md read before each task, `/init`, `/commit`, `!command`, `.fairy/commands/*.md`, Shift+Tab, Esc, Up. Correction: `tests.test_code_page` is slow (about 260 s, 49 pass), not hanging; `tests.test_desktop` still crashes and `tests.test_camera_questions` still times out at 100 s.
+Not built from the Claude Code list: /compact, subagents, hooks, MCP, web search inside the coder, per-command "always allow", image paste.
+Next exact acceptance: open a real project, `/init`, edit FAIRY.md with a rule, ask for a small change and check the rule is followed, then `/commit` and read the commit in git.
+
+## Image generation backends (2026-12-11, Claude Code)
+
+Built (see CHANGELOG): `fairy/imagegen.py` with ComfyUI, Automatic1111/Forge and OpenAI-style adapters, picture checks, gallery, prompt refiner, "draw" detector; worker branch `image`, window routing, Settings section, room button. Plan: `docs/superpowers/plans/2026-12-11-image-generation.md`.
+Not verified: any real image server (all controlled with fakes; the ComfyUI graph and OpenAI reply shape come from memory of the docs, so a first real run may need small fixes), picture quality, speed, installing an image model (not done, needs the user's yes).
+Next exact acceptance: start ComfyUI or Automatic1111 locally, choose it in Settings > วาดรูป, type "วาดรูปแมวใส่หมวก", read the picture in the chat and in the folder; then press Stop during a run and confirm the server job is interrupted.
+
+## Fairy's own browser (2026-12-11, Claude Code)
+
+Built (see CHANGELOG): `fairy/web_pane.py` (QtWebEngine page, page scripts, thread bridge `Web`), `fairy/web_agent.py` (model loop with guards), `fairy/web_window.py` (styled window), `browse_goal` in `desktop_control.py`, worker branch `browse`, setting "browser_on" (off), a button in the room. Plan: `docs/superpowers/plans/2026-12-11-browser-control.md`.
+Controlled (real QtWebEngine, real local site, scripted model): 34 tests, three clean runs in a row; found and fixed a hang when a click navigates away (the click now runs in a timer), late-drawn controls (re-read), dialogs, pop-ups, downloads.
+Not verified: a real public site, a real model, a login or shop, iframes/shadow DOM (unsupported), 150 % scaling, install size effect, a Windows virtual desktop for Fairy's other apps (not tried).
+Next exact acceptance: turn "browser_on" on in Settings, say "ใช้เบราว์เซอร์ของ Fairy เปิด https://www.python.org แล้วบอกว่าเวอร์ชันล่าสุดคืออะไร" with a local model, watch the window, press Stop mid-job, then try a site with a login and confirm she stops.
+
 ## Beat dance, Fairy's room, model search order and folder (2026-12-11, Claude Code)
 
 Built (see CHANGELOG): `fairy/beat.py` (tempo from the music player's own Windows audio meter, ~30 samples a second on a thread, only while music plays; the eye sways in time and bounces on hits), `fairy/diary.py` + `fairy/workroom.py` (activity notes in `fairy.sqlite3` tables `activity`/`diary`/`stickers`, a diary written from real counts with no model call, 9 stickers drawn in code; a window opened from the Memory page, the tray menu and the orb's right-click), and in "ค้นหาและติดตั้งโมเดล" a sort order (downloads, likes, recently updated, newest; the newest can be browsed without words), the update date and a folder chooser for downloads.
@@ -2613,3 +2632,44 @@ All 35 tests passed with live LM Studio, hardware microphone checks and the inst
 
 - What was seen in a chest is saved in the world folder (`fairy_chests.json`; other servers: config/fairy_bridge_chests/<address>.json) and loaded on joining. Written only when contents change. Java only: restart the game.
 - Controlled: Java build with a save/reload/damaged-file test passes. Real game: not yet seen.
+
+## Minecraft mod: conversation memory, asking back, search handed to Fairy (2026-12-11)
+
+- The local model now sees the last four exchanges (10 minutes at most) so "it", "more" and "take me there" can be resolved, and is told to ask one short question instead of guessing. After a question, the next 90 s of speech goes to the game side whatever it says.
+- "ค้นหา/สรุป/หาข้อมูล" without a chest or inventory word is no longer game talk: Fairy's normal chat takes it (web consent, sources and links as usual). It does not add "Minecraft" to the query; say it in the sentence.
+- Controlled: 91 Python tests pass (3 skipped), with a fake model. Real model and real web search from the game: not yet tried. Needs Fairy restarted.
+
+## Minecraft mod: errors can no longer close the game (2026-12-11)
+
+- `Guard` wraps every tick, every draw (eye, pointer, recipe view, sort view, chest view, talk key) and every command from Fairy. A failure is logged; a part that fails 30 times in a row is switched off until the game restarts, with a caption; a failed command is answered `mod_error` instead of leaving Fairy waiting. Before, one exception in any of these closed Minecraft.
+- Controlled: Java build passes. Not unit-tested (it needs the game classes) and never seen failing in a real game.
+
+## Whole-program check and fixes (2026-12-11)
+
+- Fixed: speech no longer falls back to Whisper for the session after one long phrase, and a lost microphone is retried for two minutes; file edits refuse non-UTF-8 files and never overwrite or undo over the user's later edits; Thai reminder times ("9 โมงครึ่ง", "บ่าย 2", "เที่ยงคืน", "5 โมงเย็น", "อีกครึ่งชั่วโมง"); text files over 6,000 characters are read in pieces instead of refused; a failed Minecraft order says so; `ruff format` is allowed on the Code page; the browser agent leaves posting, ordering and consent buttons to the user and stops on non-public pages; PySide6-Addons is in constraints.txt; Fairy no longer leaves a running link thread (a crash) when closed with a game connected; remaining unguarded mod entry points.
+- Screen control failed because `run_agent` lacked two parameters; that was already repaired in `agent.py` by 16:29 the same day (not by this work).
+- Not done: ruff format over 41 files, non-atomic small JSON saves, daily-only database backup.
+- Checked by automated tests and a Java build only; not tried with a real microphone, web site or game. Fairy and the game must be restarted.
+
+## Pages grouped and tidied (2026-12-11)
+
+- Sidebar: four groups (Fairy, Work, Media and games, System). Settings index: AI, Devices, Fairy headings (hidden on screens under 680 px high). Home: four suggestions with "more", tool status cards folded. Chat: bubbles end where the message box ends. Memory: the list comes first, settings folded at the end. Camera: setting groups fold, only the first starts open. Minecraft: connection settings fold away once set up. Code: mode beside the project, tools on the right. Nothing was removed.
+- Checked: offscreen pictures at 1366x768 (dark; the Minecraft page also light). Not checked: the user's real screen, 150 % scaling.
+
+## Opening animation (2026-12-11)
+
+- `fairy/intro.py`, started by `fairy/__main__.py` 0.4 s after the window shows: the eye floats up, leaps at the Island, bounces once and lands with small waves (about 3.3 s). It takes no clicks; skipped when motion is off, in Eco, when the Island is off or the eye picture is missing.
+- `minecraft_link.py` uses `SelectorEventLoop`: the default Windows loop could hang while closing (crash on exit, about 1 run in 3); 12 of 12 runs pass after it.
+- Controlled: full run, 165 test files, 163 passed; the two failures (`test_desktop` voice draft, `test_minecraft_link`) were fixed and pass alone. `test_intro` was added after that run. Frames were drawn offscreen with the user's eye. Not checked: the animation on the real screen at a real start.
+- Next acceptance: restart Fairy, watch the opening, and look at each page.
+
+## Installer, updates, sounds and voices (2026-12-11)
+
+- `tools/build_installer.py` makes `dist/FairyAI-Setup-<version>.exe` (Inno Setup 6, about 300 MB). Python and the libraries are packed as they are in `runtime/`, Fairy in `app/`; `Fairy.exe` is a small launcher (`packaging/launcher.cs`), because Fairy starts parts of itself with `python -m`. Installs for one user, without administrator rights; user data stays in `%LOCALAPPDATA%\Fairy AI`. Not signed, so Windows SmartScreen warns. Windows-MCP, Qwen3-ASR, the Thai voice and the user's eye picture are not included.
+- Version: `fairy/__init__.py`. `fairy/updates.py` asks GitHub for the latest release of Toppt349/fairy-ai (installed copy only, at start; Settings > Updates by hand). An installer is downloaded only on the user's press and only run when its SHA-256 is the one GitHub lists.
+- To release: raise `__version__`, build, then `gh release create v<version> dist/FairyAI-Setup-<version>.exe`.
+- The install folder can be chosen; one that holds other files is refused. Never test an installer with the real AppId on a PC where Fairy is installed: compile a copy of `packaging/fairy.iss` with another AppId and Name.
+- Uninstalling closes Fairy and deletes the models the installed Fairy downloaded itself (`fairy/uninstall.py`, list in `%LOCALAPPDATA%\Fairy AI\downloads.json`); models that were there before, chats and settings stay. Models downloaded before this version, or by a copy run from source, are not in the list.
+- At start only the Island shows (also when it was switched off); the big window waits in the tray, with no pop-up notice. The eye starts mid-screen and flies to the Island on any side. Quitting (tray) bursts the Island into a small firework.
+- `fairy/effects.py`: synthesized sounds for buttons, switches, menus, the Island, sending, the opening and quitting; Settings > Sound effects has the master switch, volume, groups, and volume and pitch of each sound.
+- `fairy/voice_fx.py`: reading styles pixel, robot, tiny, deep, blip; speak mode reads every answer (voice options).

@@ -29,6 +29,7 @@ from .desktop_control import (
     snapshot_text,
 )
 from .desktop_learning import guidance, task_family
+from .desktop_routes import Routes, app_of, worth_keeping
 from .research import public_url
 from .vision import cell_box, grid_size, screenshot_jpeg
 
@@ -509,6 +510,8 @@ class Agent:
         outcome=None,
         internal=None,
         preview=None,
+        known_routes=(),
+        route=None,
     ):
         self.goal = goal
         # preview(steps) -> bool: shows a plan before a long task and returns the user's yes or no (None: no preview)
@@ -518,6 +521,8 @@ class Agent:
         self.checked_done = False
         # internal: drives controls through UI Automation patterns first (no mouse), the mouse is the fallback
         self.internal = internal
+        self.routes = Routes(known_routes)  # Which controls UI Automation has never managed to press
+        self.route = route  # route(app, role, name, way, worked, milliseconds), told after each try
         self.internal_inputs = 0
         self.fast_reads = 0  # Screen readings answered by UI Automation instead of Windows-MCP
         self.can_ask = can_ask  # False right after the user answered a question: do not ask again
@@ -1125,6 +1130,17 @@ class Agent:
         step["image"] = False
         return step
 
+    async def try_internal(self, front, item, way, *args, **options):
+        """Press or type through UI Automation, unless it has never worked for this control in this app; tell how it went."""
+        app = app_of(front)
+        if self.routes.skip(app, item.role, item.name):
+            return None
+        started = time.monotonic()
+        receipt = await way(*args, **options)
+        if self.route is not None and worth_keeping(item.name):
+            self.route(app, item.role, item.name, "uia", bool(receipt), round((time.monotonic() - started) * 1000))
+        return receipt
+
     def check_target(self, where, elements, item):
         """Stop before a click or drag that lands on a risky or secret control."""
         near = (
@@ -1341,7 +1357,7 @@ class Agent:
                 and item
                 and step.get("double") is not True
                 and not right
-                and (receipt := await self.internal.click(item.name, item.x, item.y))
+                and (receipt := await self.try_internal(front, item, self.internal.click, item.name, item.x, item.y))
             ):
                 self.point("click", where)
                 self.internal_inputs += 1
@@ -1407,8 +1423,9 @@ class Agent:
                 self.internal is not None
                 and item
                 and (
-                    receipt := await self.internal.type(
-                        item.name, item.x, item.y, text, clear=step.get("clear") is True
+                    receipt := await self.try_internal(
+                        front, item, self.internal.type, item.name, item.x, item.y, text,
+                        clear=step.get("clear") is True,
                     )
                 )
             ):
@@ -1460,6 +1477,8 @@ async def run_agent(
     preview=None,
     replay=None,
     steps_out=None,
+    known_routes=(),
+    route=None,
 ):
     try:
         agent = Agent(
@@ -1477,6 +1496,8 @@ async def run_agent(
             outcome=outcome,
             preview=preview,
             internal=uia.Internal() if uia.enabled() else None,
+            known_routes=known_routes,
+            route=route,
         )
         if replay is not None:
             return await agent.replay(replay)

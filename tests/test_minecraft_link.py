@@ -70,3 +70,10 @@ class LinkTests(MinecraftCase):
         self.window.minecraft_said("เรียบร้อย", quiet=True)
         self.assertEqual(self.window.island.notice, before)
         QTest.qWait(10)
+        link = self.page.link
+        del heard[:]
+        with patch("fairy.minecraft_link.handle_chat", side_effect=RuntimeError):
+            asyncio.run(link.order("x"))
+        self.assertIn("ไม่สำเร็จ", heard[-1])  # An unexpected error is said, not swallowed
+        self.page.shutdown()  # Closing Fairy while a game hangs on must leave no running thread behind
+        self.assertTrue(link.isFinished())
