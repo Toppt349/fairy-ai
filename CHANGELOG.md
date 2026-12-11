@@ -1,5 +1,8 @@
 # Changelog
 
+## 2026-12-11 — The main speech engine is retried after a failure (`fairy/voice_worker.py`)
+- Two failures in a row of the main speech engine (Qwen3-ASR) used to drop it until the microphone was reopened. Now Whisper answers for one minute and the main engine is tried again after it. Test: `EngineRecoveryTests` in `tests/test_voice.py`. Not checked with a real microphone.
+
 ## 2026-12-11 — Installer, updates, sounds and voices
 - A Windows installer (.exe) and a check for new versions on GitHub.
 - Fairy starts with only the Island; the big window waits in the tray, without a notice.

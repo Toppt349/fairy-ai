@@ -1333,6 +1333,7 @@ async def execute(
     except DesktopError:
         raise
     except (TimeoutError, OSError, ValueError, KeyError, TypeError):
+        LOG.warning("Windows-MCP: the real cause behind \"did not connect\"", exc_info=True)
         raise DesktopError("desktop_missing") from None
     finally:
         if listing is not None and not listing.done():

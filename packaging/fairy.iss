@@ -20,7 +20,7 @@ WizardBackImageFile={#Art}\back.png
 WizardImageFile={#Art}\side.png
 WizardSmallImageFile={#Art}\small.png
 DisableWelcomePage=no
-DisableDirPage=auto
+DisableDirPage=no
 DisableReadyPage=yes
 UninstallDisplayIcon={app}\Fairy.exe
 Compression=lzma2/normal
@@ -36,6 +36,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 th.WelcomeLabel1=ยินดีต้อนรับสู่ Fairy
 th.WelcomeLabel2=ผู้ช่วย AI ภาษาไทยที่อยู่ในเครื่องของคุณ%n%n•  คุย ถาม และสั่งงานด้วยเสียง%n•  ควบคุม Windows เขียนโค้ด และเล่น Minecraft ด้วยกัน%n•  ข้อมูลของคุณอยู่ในเครื่องนี้%n%nเวอร์ชัน {#Version}
 th.ClickNext=กด “ถัดไป” เพื่อเริ่มติดตั้ง
+th.SelectDirBrowseLabel=กด “ถัดไป” เพื่อติดตั้งที่นี่ หรือกด “เรียกดู…” เพื่อเลือกที่อื่น ถ้าโฟลเดอร์ที่เลือกมีไฟล์อื่นอยู่ Fairy จะสร้างโฟลเดอร์ “Fairy AI” ไว้ข้างในให้เอง
+en.SelectDirBrowseLabel=Press Next to install here, or Browse to pick another place. If the folder holds other files, Fairy makes its own "Fairy AI" folder inside it.
 th.WizardInstalling=กำลังปลุก Fairy
 th.InstallingLabel=รอสักครู่นะคะ กำลังเตรียมทุกอย่างให้พร้อม
 th.FinishedHeadingLabel=Fairy พร้อมแล้ว!
@@ -112,9 +114,15 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
-  if (CurPageID = wpSelectDir) and HoldsOtherFiles(WizardDirValue) then
+  if CurPageID = wpSelectDir then
   begin
-    MsgBox(CustomMessage('FolderInUse'), mbError, MB_OK);
-    Result := False;
+    // A folder that already holds other files (D:\Programs, say) gets its own "Fairy AI" folder inside it.
+    if HoldsOtherFiles(WizardDirValue) then
+      WizardForm.DirEdit.Text := AddBackslash(WizardDirValue) + '{#Name}';
+    if HoldsOtherFiles(WizardDirValue) then
+    begin
+      MsgBox(CustomMessage('FolderInUse'), mbError, MB_OK);
+      Result := False;
+    end;
   end;
 end;

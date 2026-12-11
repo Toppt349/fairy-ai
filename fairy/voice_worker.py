@@ -43,7 +43,8 @@ class Conversation:
         self.model = None
         root = asr_root()
         self.local_asr = LocalASR.installed(root) if root and root.lower() != "off" else None
-        self.asr_failures = 0  # In a row; a second one means the engine really is broken
+        self.asr_failures = 0  # In a row; a second one means the engine is broken for now
+        self.asr_retry_at = 0.0  # Whisper answers until then; the main engine is tried again after
         self.deadline = 0
         self.audio = bytearray()
         self.interrupt = Event()
@@ -195,7 +196,7 @@ class Conversation:
         from .voice_audio import speech_model, transcript
 
         self.used_stt = True
-        if self.local_asr is not None:
+        if self.local_asr is not None and monotonic() >= self.asr_retry_at:
             try:
                 words = self.local_asr.transcribe(pcm, partial)
                 self.asr_failures = 0
@@ -206,7 +207,7 @@ class Conversation:
                 self.local_asr.close()  # The next phrase starts it again
                 self.asr_failures += 1
                 if self.asr_failures >= 2:
-                    self.local_asr = None
+                    self.asr_retry_at = monotonic() + 60  # shortcut: a fixed minute, not backoff
             if partial:
                 return generation, ""  # Only a preview: never worth loading Whisper for
         if self.model is None:

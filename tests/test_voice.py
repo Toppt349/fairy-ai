@@ -430,7 +430,7 @@ class VoiceTests(unittest.TestCase):
             self.assertEqual(session.decode(b"audio", 2, False), (2, "ช่วยอธิบาย Python"))
             self.assertIsNotNone(session.local_asr)  # One failure: it is started again
             session.decode(b"audio", 3, False)
-            self.assertIsNone(session.local_asr)
+            self.assertIsNotNone(session.local_asr)  # Kept: it is tried again after a pause
             session.decode(b"audio", 4, False)
             self.assertEqual((decode.call_count, close.call_count), (2, 2))
             load.assert_called_once()
@@ -526,3 +526,27 @@ class LocalASRTests(unittest.TestCase):
         child = model.process
         model.close()
         self.assertIsNotNone(child.poll())
+
+
+@unittest.skipUnless(importlib.util.find_spec("pocketsphinx"), "Install the voice extra")
+class EngineRecoveryTests(unittest.TestCase):
+    def test_two_failures_send_phrases_to_whisper_for_a_while_then_the_main_engine_returns(self):
+        import httpx
+
+        session = Conversation({"armed": False, "sensitivity": "normal"}, lambda *event: None)
+        self.addCleanup(session.close)
+        engine = Mock()
+        engine.transcribe.side_effect = [httpx.ConnectError("down")] * 2 + ["กลับมาแล้ว"]
+        session.local_asr = engine
+        with (
+            patch("fairy.voice_audio.speech_model", return_value=object()),
+            patch("fairy.voice_audio.transcript", return_value="สำรอง"),
+            patch("fairy.voice_worker.monotonic", return_value=1000.0),
+        ):
+            for _ in range(2):
+                self.assertEqual(session.decode(b"x", 1, False)[1], "สำรอง")
+            self.assertIsNotNone(session.local_asr)  # Never dropped for good
+            self.assertEqual(session.decode(b"x", 1, False)[1], "สำรอง")
+            self.assertEqual(engine.transcribe.call_count, 2)  # Not asked during the pause
+        with patch("fairy.voice_worker.monotonic", return_value=1061.0):
+            self.assertEqual(session.decode(b"x", 1, False)[1], "กลับมาแล้ว")
