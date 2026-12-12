@@ -3353,14 +3353,35 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(dots.isVisible())
         self.assertEqual(island.summary.text(), ready)
 
+    def test_switches_and_sliders_apply_at_once_and_typed_fields_wait_for_save(self):
+        self.chat_model()
+        window = self.window()
+        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
+        seen = []
+        dialog.applied.connect(lambda: seen.append(self.store.preference("beat_strength")))
+        dialog.searx.setText("http://127.0.0.1:8080")
+        dialog.beat_strength.setValue(60)
+        dialog.beat_strength.setValue(70)  # Dragging: one change, not two
+        until(lambda: seen)
+        self.assertEqual(seen, ["70"])
+        self.assertEqual(self.store.preference("web_searx"), "")
+        self.assertIn(window.t("beat_strength"), dialog.status.text())
+        dialog.eye_acts.setChecked(False)
+        dialog.reject()  # Closing right away keeps the change
+        self.assertEqual(self.store.preference("eye_acts"), "0")
+        self.assertEqual(self.store.preference("web_searx"), "")
+
     def test_the_music_switch_is_in_settings_and_starts_and_stops_the_reading(self):
         self.chat_model()
         window = self.window()
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         self.assertFalse(dialog.music_island.isChecked())  # The tests turn it off
         dialog.music_island.setChecked(True)
+        self.assertEqual(dialog.beat_strength.value(), 100)
+        dialog.beat_strength.setValue(70)
         dialog.save_profile()
         self.assertEqual(self.store.preference("music_island"), "1")
+        self.assertEqual(self.store.preference("beat_strength"), "70")
         with (
             patch.object(window.media, "start") as start,
             patch.object(window.media, "stop") as stop,

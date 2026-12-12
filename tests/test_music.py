@@ -1,13 +1,17 @@
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
+import numpy as np
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QImage, QPainter
 from PySide6.QtWidgets import QApplication
 
-from fairy import loader25d, media_session
+from fairy import loader25d, media_session, spectrum
 from fairy.appearance import DARK, LIGHT
+from fairy.beat import BeatListener
+from fairy.island import ActivityDots
 from fairy.media_session import MediaWatcher, Track, friendly_app, pick
 
 
@@ -78,6 +82,64 @@ class LoaderTests(unittest.TestCase):
         self.assertGreater(middle.red(), 150)
         self.assertLess(middle.green(), 40)
         self.assertNotEqual(image, frame("music", 0.6, cover=cover))
+
+
+    def test_each_bar_follows_its_own_band(self):
+        low, high = frame("music", 0.1, levels=[1, 0, 0, 0, 0]), frame("music", 0.1, levels=[0, 0, 0, 0, 1])
+        self.assertGreater(low.pixelColor(16, 10).alpha(), 0)  # The first bar stands tall
+        self.assertEqual(low.pixelColor(72, 10).alpha(), 0)
+        self.assertGreater(high.pixelColor(72, 10).alpha(), 0)
+        self.assertEqual(high.pixelColor(16, 10).alpha(), 0)
+
+    def test_the_strength_setting_raises_and_lowers_the_bars(self):
+        saved = {"beat_strength": "50"}
+        dots = SimpleNamespace(
+            island=SimpleNamespace(
+                main=SimpleNamespace(beat=SimpleNamespace(bands=([0.8] * 5, time.monotonic()))),
+                pref=lambda key, default="": saved.get(key, default),
+            ),
+            timer=SimpleNamespace(isActive=lambda: True),
+        )
+        self.assertEqual(ActivityDots.music_bands(dots), [0.4] * 5)
+        saved["beat_strength"] = "150"
+        self.assertEqual(ActivityDots.music_bands(dots), [1.0] * 5)
+
+    def test_the_bands_tell_bass_from_treble_and_fall_in_silence(self):
+        time_axis = np.arange(spectrum.SIZE) / 48000
+        bass = spectrum.Bands().feed(0.5 * np.sin(2 * np.pi * 90 * time_axis), 48000)
+        treble = spectrum.Bands().feed(0.5 * np.sin(2 * np.pi * 8000 * time_axis), 48000)
+        self.assertGreater(bass[0], 0.9)
+        self.assertLess(bass[4], 0.1)
+        self.assertGreater(treble[4], 0.9)
+        self.assertLess(treble[0], 0.1)
+        ears = spectrum.Bands()
+        ears.feed(0.5 * np.sin(2 * np.pi * 90 * time_axis), 48000)
+        for _ in range(12):
+            levels = ears.feed([], 48000)
+        self.assertEqual(levels, [0.0] * 5)
+
+    def test_the_listener_shares_the_bands_and_survives_speakers_that_cannot_be_read(self):
+        ear = SimpleNamespace(pid=7, rate=48000, read=lambda: np.ones(960, np.float32) * 0.1)
+        opened = []
+        listener = BeatListener(
+            lambda: "Spotify", peak=lambda app, sessions: 0.5, listen=lambda pid: opened.append(pid) or ear
+        )
+        process = SimpleNamespace(pid=7, name=lambda: "Spotify.exe", parent=lambda: None)
+        listener.sessions, listener.sessions_at = [SimpleNamespace(Process=process)], 100.0
+        listener.step(100.0)
+        self.assertEqual((len(listener.bands[0]), listener.bands[1], opened), (5, 100.0, [7]))
+        listener.sessions = []  # The player is not there: listen to nothing, not to everything
+        listener.step(100.1)
+        self.assertIsNone(listener.bands[0])
+
+        def broken(pid):
+            raise OSError("no loopback")
+
+        listener = BeatListener(lambda: "Spotify", peak=lambda app, sessions: 0.5, listen=broken)
+        listener.sessions, listener.sessions_at = [SimpleNamespace(Process=process)], 100.0
+        listener.step(100.0)
+        self.assertIsNone(listener.bands[0])
+        self.assertEqual(listener.tracker.clock, 100.0)
 
 
 class TrackTests(unittest.TestCase):

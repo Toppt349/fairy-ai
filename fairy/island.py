@@ -339,6 +339,18 @@ class ActivityDots(QWidget):
             self.cover = QImage.fromData(data) if data else None
             self.update()
 
+    def music_bands(self) -> list[float] | None:
+        """The five sound bands playing right now (`beat.py`); None when the speakers cannot be read."""
+        values, when = getattr(getattr(self.island.main, "beat", None), "bands", (None, 0.0))
+        fresh = self.timer.isActive() and values is not None and monotonic() - when < 0.5
+        if not fresh:
+            return None
+        try:
+            strength = int(self.island.pref("beat_strength", "100")) / 100
+        except ValueError:
+            strength = 1.0
+        return [min(1.0, value * strength) for value in values]
+
     def seconds(self):
         """Animation time; a calm fixed moment while motion is off."""
         if self.timer.isActive():
@@ -362,7 +374,7 @@ class ActivityDots(QWidget):
         rect = QRectF(0, 0, self.WIDTH, self.HEIGHT)
         colors = self.island.main.colors
         if self.mode == "music":
-            loader25d.paint_music(painter, rect, self.seconds(), colors, self.cover)
+            loader25d.paint_music(painter, rect, self.seconds(), colors, self.cover, self.music_bands())
         elif self.mode == "thinking":
             loader25d.paint_thinking(painter, rect, self.seconds(), colors)
         else:

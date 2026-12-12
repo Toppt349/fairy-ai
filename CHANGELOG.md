@@ -1,7 +1,10 @@
 # Changelog
 
+## 2026-12-12 — Settings apply as you change them
+- Switches, lists and sliders in Settings now take effect at once, with a line saying what was applied; typed fields (keys, addresses, model, Home Assistant) still wait for Save. Cancel is now Close and does not undo what was already applied.
+
 ## 2026-12-12 — Island: sound bars in the cover's colours while music plays
-- While a song or video plays, the Island's middle says "Fairy" instead of the title, and the right side shows five moving bars coloured from the song's cover (read from Windows, kept in memory only). This replaces the spinning CD, which looked like a second eye beside Fairy's. The title is in the tooltip. No picture from the player: the theme's two colours.
+- While a song or video plays, the Island's middle says "Fairy" instead of the title, and the right side shows five moving bars coloured from the song's cover (read from Windows, kept in memory only). Each bar is one band, bass to treble, from Windows' process loopback of the music player only (`fairy/spectrum.py`; a browser counts with all its tabs), so other programs' sounds do not move them. Settings has a slider for how high the bars jump (50-150%). The sound is analysed in memory and never saved or sent; without loopback the bars do a drawn dance. This replaces the spinning CD, which looked like a second eye beside Fairy's. The title is in the tooltip. No picture from the player: the theme's two colours.
 - Checked: music and Island tests, ruff, an offscreen-data screenshot with a sample cover, reading a thumbnail stream through winrt. Not checked: a cover from a real player.
 
 ## 2026-12-12 — Portable Fairy folder

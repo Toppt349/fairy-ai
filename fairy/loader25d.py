@@ -138,8 +138,11 @@ def cover_tones(cover: QImage | None, colors, count: int) -> list[QColor]:
     return tones
 
 
-def paint_music(painter: QPainter, rect: QRectF, t: float, colors, cover: QImage | None = None) -> None:
-    """Five sound bars dancing to an unseen beat, coloured from the song's cover."""
+def paint_music(
+    painter: QPainter, rect: QRectF, t: float, colors, cover: QImage | None = None, levels: list[float] | None = None
+) -> None:
+    """Five sound bars coloured from the song's cover. `levels` (0..1 each, bass to treble) are what plays now;
+    without them they dance to an unseen beat."""
     width, gap, count = 4.0, 3.0, 5
     left = rect.center().x() - (count * width + (count - 1) * gap) / 2
     painter.save()
@@ -150,7 +153,7 @@ def paint_music(painter: QPainter, rect: QRectF, t: float, colors, cover: QImage
             + 0.3 * sin(t * 9.7 + index * 0.9 + 1.3)
             + 0.2 * sin(t * 3.3 + index * 2.4)
         )
-        height = 6 + 18 * (0.5 + 0.5 * beat)
+        height = 6 + 18 * (0.5 + 0.5 * beat) if levels is None else 3 + 23 * levels[index]
         painter.setBrush(tone)
         bar = QRectF(left + index * (width + gap), rect.center().y() - height / 2, width, height)
         painter.drawRoundedRect(bar, width / 2, width / 2)

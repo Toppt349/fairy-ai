@@ -533,9 +533,16 @@ STRINGS = {
         "Trying. Fairy is thinking of something to say.",
     ),
     "companion_blocked": ("ตอนนี้ยังพูดไม่ได้ค่ะ: {why}", "Cannot speak now: {why}"),
+    "settings_live": (
+        "สวิตช์ ตัวเลือก และแถบเลื่อนมีผลทันที ช่องที่พิมพ์เองกด “บันทึก”",
+        "Switches, lists and sliders apply at once. Press Save for typed fields.",
+    ),
+    "settings_applied": ("ใช้แล้ว: {what}", "Applied: {what}"),
+    "settings_close": ("ปิด", "Close"),
+    "beat_strength": ("ความแรงแท่งเสียง (ซ้ายเบา ขวาแรง)", "Sound bar strength"),
     "music_island": (
-        "แสดงแอนิเมชันและชื่อเพลงบน Island ตอนกำลังเล่นเพลง (อ่านชื่อเพลงจาก Windows เท่านั้น ไม่อัดเสียง)",
-        "Show an animation and the song title on the island while music plays (reads the title from Windows only; no audio is recorded)",
+        "แสดงแอนิเมชันและชื่อเพลงบน Island ตอนกำลังเล่นเพลง (อ่านชื่อเพลงจาก Windows และฟังเสียงของโปรแกรมที่เล่นเพลงสดๆ เพื่อขยับแท่งเสียง ไม่บันทึกและไม่ส่งออก)",
+        "Show an animation and the song title on the island while music plays (reads the title from Windows and listens live to the music player's own sound for the bars; nothing is saved or sent)",
     ),
     "music_lyrics": (
         "แสดงซับเพลงบนหน้าเพลงของ Island (ส่งชื่อเพลง ชื่อศิลปินและความยาวเพลงไปค้นที่บริการ LRCLIB ทางอินเทอร์เน็ต)",

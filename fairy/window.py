@@ -104,6 +104,7 @@ from . import (
     screen_ask,
     screen_ocr,
     screen_translate,
+    spectrum,
     titles,
     tolerant,
     translate_overlay,
@@ -360,7 +361,9 @@ class MainWindow(QWidget):
         self.media.changed.connect(self.track_changed)
         self.load_preferences()
         self.island = FairyIsland(self)
-        self.beat = BeatListener(lambda: (t := self.playing_track()) and t.app or "")  # The music's tempo, for the eye
+        self.beat = BeatListener(  # The music's tempo, for the eye; its sound bands, for the Island
+            lambda: (t := self.playing_track()) and t.app or "", listen=spectrum.Loopback
+        )
         self.update_worker = None
         self.orb = Orb(self)  # The floating eye; stays hidden until "orb" is on in Settings
         self.camera = CameraService(
@@ -3173,28 +3176,41 @@ class MainWindow(QWidget):
             fade_in(dialog, self.motion_enabled)
             if section:
                 dialog.show_section(section)
-            before = self.store.preference("desktop_prompt", "0")
+            prompt_was = [self.store.preference("desktop_prompt", "0")]
+
+            def apply_live():
+                prompt_was[0] = self.apply_settings(prompt_was[0])
+                dialog.setStyleSheet(scaled(stylesheet(self.colors), getattr(self, "text_scale", 1.0)))
+
+            dialog.applied.connect(apply_live)
             if dialog.exec():
-                if self.store.preference("desktop_prompt", "0") != before:
-                    # The kept Windows-MCP process reads its prompt setting when it starts.
-                    desktop_host.shutdown()
-                if "1" not in (
-                    self.store.preference("desktop_control"),
-                    self.store.preference("desktop_launch"),
-                ):
-                    desktop_host.release_idle()
-                self.load_preferences()
-                effects.configure()
-                apply_backdrop(self)
-                self.island.configure()
-                self.island.setVisible(self.island_toggle.isChecked())
-                self.refresh_language()
-                self.refresh_controls()
-                self.status.clear()
-                self.render_chat()
+                self.apply_settings(prompt_was[0])
             dialog.deleteLater()
         except FairyError as error:
             self.say_error(error)
+
+    def apply_settings(self, prompt_before: str) -> str:
+        """Make the saved settings take effect now; returns the Windows-MCP prompt setting in use."""
+        prompt = self.store.preference("desktop_prompt", "0")
+        if prompt != prompt_before:
+            # The kept Windows-MCP process reads its prompt setting when it starts.
+            desktop_host.shutdown()
+        if "1" not in (
+            self.store.preference("desktop_control"),
+            self.store.preference("desktop_launch"),
+        ):
+            desktop_host.release_idle()
+        self.load_preferences()
+        effects.configure()
+        apply_backdrop(self)
+        self.island.configure()
+        self.island.setVisible(self.island_toggle.isChecked())
+        self.refresh_language()
+        self.refresh_controls()
+        self.status.clear()
+        if self.worker is None:
+            self.render_chat()
+        return prompt
 
     def send(
         self,

@@ -4,7 +4,7 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -72,6 +72,8 @@ class Settings(QDialog):
         "persona": "settings_group_fairy",
     }
 
+    applied = Signal()  # A switch, list or slider was changed and saved
+
     def __init__(
         self, parent, store: Storage, credentials: Credentials, provider: Provider, t: Strings
     ) -> None:
@@ -82,6 +84,7 @@ class Settings(QDialog):
         self.colors = parent.colors
         self.motion_enabled = parent.motion_enabled
         self.worker: RequestWorker | None = None
+        self.later = None  # Set once every control exists
         self.setWindowTitle(t("settings"))
         space = parent.screen().availableGeometry()
         self.setMinimumSize(min(720, space.width() - 40), min(500, space.height() - 40))
@@ -495,6 +498,14 @@ class Settings(QDialog):
         self.music_island = Toggle(t("music_island"))
         self.music_island.setChecked(store.preference("music_island", "1") == "1")
         form.addRow(self.music_island)
+        self.beat_strength = QSlider(Qt.Orientation.Horizontal)
+        self.beat_strength.setRange(50, 150)  # Percent: how high the Island's sound bars jump
+        try:
+            self.beat_strength.setValue(int(store.preference("beat_strength", "100")))
+        except ValueError:
+            self.beat_strength.setValue(100)
+        self.beat_strength.setAccessibleName(t("beat_strength"))
+        form.addRow(t("beat_strength"), self.beat_strength)
         self.music_lyrics = Toggle(t("music_lyrics"))
         self.music_lyrics.setChecked(store.preference("music_lyrics", "1") == "1")
         form.addRow(self.music_lyrics)
@@ -666,7 +677,7 @@ class Settings(QDialog):
         self.status = label("", accent=True)
         self.status.setWordWrap(True)
         bar.addWidget(self.status, 1)
-        self.dismiss = button(t("cancel"), flat=True)
+        self.dismiss = button(t("settings_close"), flat=True)
         self.save = button(t("settings_save"), primary=True)
         self.save.setDefault(True)
         bar.addWidget(self.dismiss)
@@ -696,6 +707,8 @@ class Settings(QDialog):
         self.save.clicked.connect(self.save_profile)
         self.provider.setCurrentIndex(self.provider.findData(provider))
         self.load_profile()
+        self.watch_choices()
+        self.status.setText(t("settings_live"))
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -953,6 +966,131 @@ class Settings(QDialog):
         if folder:
             self.code_root = folder
             self.code_folder.setText(folder)
+            self.choice_made()
+
+    def choices(self) -> list[tuple[str, object]]:
+        """What is chosen with a switch, list or slider. These apply at once; typed fields wait for Save."""
+        return [
+            ("quality", self.quality.currentText()),
+            ("reply_sound", int(self.reply_sound.isChecked())),
+            ("wake_sound", int(self.wake_sound.isChecked())),
+            ("glass", self.glass.value()),
+            ("glass_style", self.glass_style.currentData()),
+            ("pin", int(self.pin.isChecked())),
+            ("align", self.align.currentIndex()),
+            ("island_scale", self.island_size.value()),
+            ("island_gap", self.island_gap.value()),
+            ("island_holo", self.island_holo.currentData()),
+            ("hide_full", int(self.full.isChecked())),
+            ("island_magnet", int(self.magnet_open.isChecked())),
+            ("music_island", int(self.music_island.isChecked())),
+            ("beat_strength", self.beat_strength.value()),
+            ("music_lyrics", int(self.music_lyrics.isChecked())),
+            ("music_card", int(self.music_card.isChecked())),
+            ("liquid_window", int(self.liquid_window.isChecked())),
+            ("eye_acts", int(self.eye_acts.isChecked())),
+            ("orb", int(self.orb_on.isChecked())),
+            ("sounds", int(self.sounds_on.isChecked())),
+            ("sound_volume", self.sound_volume.value()),
+            ("sound_tuning", json.dumps(self.sound_tuning())),
+            *((name, int(box.isChecked())) for name, box in self.sound_groups.items()),
+            ("update_check", int(self.update_auto.isChecked())),
+            ("eye_sleep_minutes", self.eye_sleep.value()),
+            ("music_lyrics_offset", self.lyric_shift.value() * 50),
+            ("web_mode", self.web_mode.currentData()),
+            ("web_consent", int(self.web_consent.isChecked())),
+            ("image_auto", int(self.image_auto.isChecked())),
+            ("show_sources", int(self.show_sources.isChecked())),
+            ("desktop_control", int(self.desktop_control.isChecked())),
+            ("desktop_launch", int(self.desktop_launch.isChecked())),
+            ("desktop_prompt", int(self.desktop_prompt.isChecked())),
+            ("desktop_hotkey", self.desktop_hotkey.currentData()),
+            ("screen_hotkey", self.screen_hotkey.currentData()),
+            ("quick_hotkey", self.quick_hotkey.currentData()),
+            ("screen_auto", int(self.screen_auto.isChecked())),
+            ("code_root", self.code_root),
+            ("companion", int(self.companion_on.isChecked())),
+            ("deck_theme", self.deck_theme.currentData()),
+            ("deck_slides", self.deck_slides.value()),
+            ("deck_pictures", int(self.deck_pictures.isChecked())),
+            (
+                "companion_seconds",
+                companion.join_interval(
+                    self.companion_number.value(), self.companion_unit.currentData()
+                ),
+            ),
+            ("companion_screen", int(self.companion_screen.isChecked())),
+            ("companion_voice", int(self.companion_voice.isChecked())),
+            ("companion_online", int(self.companion_online.isChecked())),
+            ("companion_quiet", int(self.companion_quiet.isChecked())),
+            ("window_context", int(self.window_context.isChecked())),
+            ("plan_preview", int(self.plan_preview.isChecked())),
+            ("escalate_hint", int(self.escalate_hint.isChecked())),
+            ("inline_sources", int(self.inline_sources.isChecked())),
+            ("screen_translate", int(self.screen_translate.isChecked())),
+            ("desktop_cursor", int(self.desktop_cursor.isChecked())),
+            ("browser_on", int(self.browser_on.isChecked())),
+            (
+                "desktop_displays",
+                displays.saved(
+                    self.display_all.isChecked(),
+                    {d for d, toggle in self.display_toggles.items() if toggle.isChecked()},
+                ),
+            ),
+            ("web_budget", self.web_budget.value()),
+            ("imagegen_backend", self.image_backend.currentData() or ""),
+            ("imagegen_size", self.image_size.currentData()),
+            ("imagegen_cloud", int(self.image_cloud.isChecked())),
+            ("imagegen_refine", int(self.image_refine.isChecked())),
+            ("motion", int(self.motion.isChecked())),
+            ("language", self.language.currentData()),
+            ("theme", self.theme.currentData()),
+            ("persona_address", self.address.currentData()),
+            ("persona_humor", self.humor.currentData()),
+            ("persona_detail", self.detail.currentData()),
+        ]
+
+    def watch_choices(self) -> None:
+        """Apply each switch, list and slider as it is changed (a short wait, so dragging is one change)."""
+        self.shown = dict(self.choices())
+        self.touched = ""
+        self.later = QTimer(self, singleShot=True, interval=150)
+        self.later.timeout.connect(self.apply_now)
+        for kind, signal in (
+            (Toggle, "toggled"),
+            (Select, "currentIndexChanged"),
+            (QSlider, "valueChanged"),
+            (QSpinBox, "valueChanged"),
+        ):
+            for widget in self.findChildren(kind):
+                getattr(widget, signal).connect(self.widget_changed)
+
+    def widget_changed(self, *_) -> None:
+        self.choice_made(self.sender())  # A method, not a lambda: the closed window is still let go
+
+    def choice_made(self, widget=None) -> None:
+        if isinstance(widget, Toggle):
+            self.touched = widget.text().replace("\u200b", "")
+        else:
+            names = (form.labelForField(widget) for form in self.forms) if widget else ()
+            self.touched = next((name.text() for name in names if isinstance(name, QLabel)), "")
+        self.later.start()
+
+    def apply_now(self) -> None:
+        self.later.stop()
+        now = dict(self.choices())
+        changed = {key: value for key, value in now.items() if value != self.shown.get(key)}
+        if not changed:
+            return
+        try:
+            for key, value in changed.items():
+                self.store.set_preference(key, str(value))
+        except FairyError as error:
+            self.say(error)
+            return
+        self.shown = now
+        self.status.setText(self.t("settings_applied", what=self.touched.replace("\u200b", "")))
+        self.applied.emit()
 
     def save_profile(self) -> None:
         try:
@@ -990,86 +1128,16 @@ class Settings(QDialog):
             if home_token:
                 self.credentials.write(home_iot.token_slot(home_endpoint), home_token)
             for key, value in (
-                ("quality", self.quality.currentText()),
-                ("reply_sound", int(self.reply_sound.isChecked())),
-                ("wake_sound", int(self.wake_sound.isChecked())),
-                ("glass", self.glass.value()),
-                ("glass_style", self.glass_style.currentData()),
-                ("pin", int(self.pin.isChecked())),
-                ("align", self.align.currentIndex()),
-                ("island_scale", self.island_size.value()),
-                ("island_gap", self.island_gap.value()),
-                ("island_holo", self.island_holo.currentData()),
-                ("hide_full", int(self.full.isChecked())),
-                ("island_magnet", int(self.magnet_open.isChecked())),
-                ("music_island", int(self.music_island.isChecked())),
-                ("music_lyrics", int(self.music_lyrics.isChecked())),
-                ("music_card", int(self.music_card.isChecked())),
-                ("liquid_window", int(self.liquid_window.isChecked())),
-                ("eye_acts", int(self.eye_acts.isChecked())),
-                ("orb", int(self.orb_on.isChecked())),
-                ("sounds", int(self.sounds_on.isChecked())),
-                ("sound_volume", self.sound_volume.value()),
-                ("sound_tuning", json.dumps(self.sound_tuning())),
-                *((name, int(box.isChecked())) for name, box in self.sound_groups.items()),
-                ("update_check", int(self.update_auto.isChecked())),
-                ("eye_sleep_minutes", self.eye_sleep.value()),
-                ("music_lyrics_offset", self.lyric_shift.value() * 50),
-                ("web_mode", self.web_mode.currentData()),
-                ("web_consent", int(self.web_consent.isChecked())),
-                ("image_auto", int(self.image_auto.isChecked())),
-                ("show_sources", int(self.show_sources.isChecked())),
-                ("desktop_control", int(self.desktop_control.isChecked())),
+                *self.choices(),
                 ("home_enabled", int(self.home_enabled.isChecked())),
                 ("home_endpoint", home_endpoint),
                 ("home_temperature_entity", home_entities["temperature"]),
                 ("home_light_entity", home_entities["light"]),
-                ("desktop_launch", int(self.desktop_launch.isChecked())),
-                ("desktop_prompt", int(self.desktop_prompt.isChecked())),
-                ("desktop_hotkey", self.desktop_hotkey.currentData()),
-                ("screen_hotkey", self.screen_hotkey.currentData()),
-                ("quick_hotkey", self.quick_hotkey.currentData()),
-                ("screen_auto", int(self.screen_auto.isChecked())),
-                ("code_root", self.code_root),
-                ("companion", int(self.companion_on.isChecked())),
-                ("deck_theme", self.deck_theme.currentData()),
-                ("deck_slides", self.deck_slides.value()),
-                ("deck_pictures", int(self.deck_pictures.isChecked())),
-                (
-                    "companion_seconds",
-                    companion.join_interval(
-                        self.companion_number.value(), self.companion_unit.currentData()
-                    ),
-                ),
-                ("companion_screen", int(self.companion_screen.isChecked())),
-                ("companion_voice", int(self.companion_voice.isChecked())),
-                ("companion_online", int(self.companion_online.isChecked())),
-                ("companion_quiet", int(self.companion_quiet.isChecked())),
-                ("window_context", int(self.window_context.isChecked())),
-                ("plan_preview", int(self.plan_preview.isChecked())),
-                ("escalate_hint", int(self.escalate_hint.isChecked())),
-                ("inline_sources", int(self.inline_sources.isChecked())),
-                ("screen_translate", int(self.screen_translate.isChecked())),
-                ("desktop_cursor", int(self.desktop_cursor.isChecked())),
-                ("browser_on", int(self.browser_on.isChecked())),
-                (
-                    "desktop_displays",
-                    displays.saved(
-                        self.display_all.isChecked(),
-                        {d for d, toggle in self.display_toggles.items() if toggle.isChecked()},
-                    ),
-                ),
-                ("web_budget", self.web_budget.value()),
                 ("web_searx", searx),
-                ("imagegen_backend", self.image_backend.currentData() or ""),
                 ("imagegen_endpoint", self.image_endpoint.text().strip()),
                 ("imagegen_model", self.image_model.text().strip()),
-                ("imagegen_size", self.image_size.currentData()),
-                ("imagegen_cloud", int(self.image_cloud.isChecked())),
-                ("imagegen_refine", int(self.image_refine.isChecked())),
             ):
                 self.store.set_preference(key, str(value))
-            self.store.set_preference("motion", str(int(self.motion.isChecked())))
             self.store.save_settings(
                 profile,
                 self.language.currentData(),
@@ -1087,7 +1155,9 @@ class Settings(QDialog):
         if self.worker is not None:
             self.worker.cancel()
             self.worker.wait()
-        effects.configure()  # A volume tried here but not saved goes back
+        if self.later is not None and self.later.isActive():
+            self.apply_now()  # A change made just before closing is not lost
+        effects.configure()
         super().reject()
 
     def keyPressEvent(self, event) -> None:
