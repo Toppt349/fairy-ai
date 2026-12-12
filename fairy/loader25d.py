@@ -1,15 +1,15 @@
-"""Small 2.5D animations for the Dynamic Island: Fairy thinking, Fairy working, and music playing.
+"""Small animations for the Dynamic Island: 2.5D blocks for thinking and working, a CD for music.
 
 Everything is drawn with QPainter as isometric blocks (a lit top, a lighter left side, a darker right side,
 and a soft shadow on the "floor") so the shapes read as solid and have depth, with no image files and no
-3D library. `t` is time in seconds; the same `t` always draws the same picture, so a still frame is easy to
+3D library (the CD shows the song's own cover). `t` is time in seconds; the same `t` always draws the same picture, so a still frame is easy to
 test, and reduced motion simply draws one fixed `t`.
 """
 
-from math import cos, pi, sin
+from math import cos, pi
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 
 DX = 0.866  # Isometric: a unit edge goes 0.866 across and 0.5 down
 DY = 0.5
@@ -124,29 +124,39 @@ def paint_working(painter: QPainter, rect: QRectF, t: float, colors) -> None:
         block(painter, x, floor, edge, 3.4, tone, lift)
 
 
-def paint_music(painter: QPainter, rect: QRectF, t: float, colors, playing: bool = True) -> None:
-    """Five pillars that dance to an unseen beat; when the music stops they settle low and still."""
-    edge = 4.6
-    floor = rect.bottom() - 7
-    step = edge * DX * 1.65
-    start = rect.center().x() - 2 * step
-    stand = []
-    for index in range(5):
-        if playing:
-            beat = (
-                0.5 * sin(t * 6.1 + index * 1.7)
-                + 0.3 * sin(t * 9.7 + index * 0.9 + 1.3)
-                + 0.2 * sin(t * 3.3 + index * 2.4)
-            )
-            height = 3.2 + 7.5 * (0.5 + 0.5 * beat)
-        else:
-            height = 2.4
-        tone = QColor(colors.accent) if index % 2 == 0 else QColor(colors.violet)
-        stand.append((start + index * step, height, tone))
-    for x, _, _ in stand:
-        shadow(painter, x, floor, edge, 0)
-    for x, height, tone in stand:
-        block(painter, x, floor, edge, height, tone)
+def paint_music(painter: QPainter, rect: QRectF, t: float, colors, cover: QImage | None = None) -> None:
+    """A spinning CD with the song's cover on it; a plain two-colour label while there is no picture."""
+    radius = min(rect.width(), rect.height()) / 2 - 1
+    painter.save()
+    painter.translate(rect.center())
+    painter.rotate(t * 90 % 360)  # One turn every four seconds
+    disc = QRectF(-radius, -radius, 2 * radius, 2 * radius)
+    face = QPainterPath()
+    face.addEllipse(disc)
+    painter.setClipPath(face)
+    painter.setPen(Qt.PenStyle.NoPen)
+    if cover is not None and not cover.isNull():
+        side = min(cover.width(), cover.height())  # The middle square of a wide video picture
+        source = QRectF((cover.width() - side) / 2, (cover.height() - side) / 2, side, side)
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.drawImage(disc, cover, source)
+    else:
+        painter.fillRect(disc, shade(QColor(colors.violet), 0.55))
+        painter.setBrush(QColor(colors.accent))
+        painter.drawPie(disc, 0, 70 * 16)
+        painter.drawPie(disc, 180 * 16, 70 * 16)
+    painter.setBrush(QColor(255, 255, 255, 38))  # Light catching the disc, so the turning shows
+    painter.drawPie(disc, 35 * 16, 30 * 16)
+    painter.drawPie(disc, 215 * 16, 30 * 16)
+    painter.setClipping(False)
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    painter.setPen(QPen(QColor(255, 255, 255, 110), 1))
+    painter.drawEllipse(disc)
+    hole = radius * 0.2
+    painter.setBrush(QColor(12, 14, 20))
+    painter.setPen(QPen(QColor(255, 255, 255, 190), 1))
+    painter.drawEllipse(QPointF(0, 0), hole, hole)
+    painter.restore()
 
 
 MODES = {"thinking": paint_thinking, "working": paint_working, "music": paint_music}

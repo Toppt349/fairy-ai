@@ -42,6 +42,7 @@ class Track:
     position: float = field(default=0.0, compare=False)
     duration: float = field(default=0.0, compare=False)
     read_at: float = field(default_factory=monotonic, compare=False)
+    cover: bytes = field(default=b"", repr=False)  # The picture Windows has for it; may arrive late
 
     def now(self) -> float:
         """The position now: what was read, moved on by the time since while it plays."""
@@ -68,6 +69,40 @@ def pick(candidates: list[Track]) -> Track | None:
         if track.playing and track.title:
             return track
     return candidates[0] if candidates else None
+
+
+COVER_SECONDS = 3.0  # Players often give the new picture a moment after the new title
+COVER_BYTES = 4_000_000
+covers: dict = {}  # The last song read: (app, title, artist) -> (when, picture)
+
+
+async def read_cover(reference) -> bytes:
+    """The bytes of a thumbnail reference; empty when there is none or it is very large."""
+    from winrt.windows.storage.streams import DataReader
+
+    if reference is None:
+        return b""
+    stream = await reference.open_read_async()
+    size = stream.size
+    if not 0 < size <= COVER_BYTES:
+        return b""
+    reader = DataReader(stream.get_input_stream_at(0))
+    await reader.load_async(size)
+    data = bytearray(size)
+    reader.read_bytes(data)
+    return bytes(data)
+
+
+async def cover_of(key, properties) -> bytes:
+    when, picture = covers.get(key, (-COVER_SECONDS, b""))
+    if monotonic() - when >= COVER_SECONDS:
+        try:
+            picture = await read_cover(properties.thumbnail) or picture
+        except (OSError, RuntimeError, ImportError, AttributeError):
+            pass
+        covers.clear()
+        covers[key] = (monotonic(), picture)
+    return picture
 
 
 async def read_track() -> Track | None:
@@ -103,14 +138,16 @@ async def read_track() -> Track | None:
             duration = max(0.0, (line.end_time - line.start_time).total_seconds())
         except (OSError, AttributeError, TypeError):
             position = duration = 0.0
+        app = friendly_app(session.source_app_user_model_id)
         found.append(
             Track(
-                friendly_app(session.source_app_user_model_id),
+                app,
                 title,
                 artist,
                 playing,
                 position,
                 duration,
+                cover=await cover_of((app, title, artist), properties) if playing else b"",
             )
         )
     return pick(found)

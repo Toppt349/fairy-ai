@@ -22,6 +22,7 @@ from PySide6.QtGui import (
     QColor,
     QCursor,
     QIcon,
+    QImage,
     QKeySequence,
     QLinearGradient,
     QPainter,
@@ -287,7 +288,7 @@ class ReplyBrowser(QTextBrowser):
 class ActivityDots(QWidget):
     """The header's small moving picture: Fairy thinking, Fairy working, music playing, or the mic level.
 
-    The first three are 2.5D isometric blocks (`loader25d`); the microphone shows four level bars.
+    Thinking and working are 2.5D blocks, music is a spinning CD (`loader25d`); the microphone shows level bars.
     """
 
     WIDTH, HEIGHT = 44, 30
@@ -300,7 +301,8 @@ class ActivityDots(QWidget):
         self.step = 0
         self.level = 0.0
         self.mode = None  # "thinking", "working", "music" or None
-        self.playing = True  # For "music": the pillars dance, or rest when it is paused
+        self.cover_data = b""
+        self.cover = None  # The song's picture, for "music"
         self.clock = QElapsedTimer()
         self.timer = QTimer(self, interval=34)
         self.timer.timeout.connect(self.advance)
@@ -331,6 +333,12 @@ class ActivityDots(QWidget):
             self.step = 0
         self.update()
 
+    def set_cover(self, data: bytes) -> None:
+        if data != self.cover_data:
+            self.cover_data = data
+            self.cover = QImage.fromData(data) if data else None
+            self.update()
+
     def seconds(self):
         """Animation time; a calm fixed moment while motion is off."""
         if self.timer.isActive():
@@ -354,7 +362,7 @@ class ActivityDots(QWidget):
         rect = QRectF(0, 0, self.WIDTH, self.HEIGHT)
         colors = self.island.main.colors
         if self.mode == "music":
-            loader25d.paint_music(painter, rect, self.seconds(), colors, self.playing)
+            loader25d.paint_music(painter, rect, self.seconds(), colors, self.cover)
         elif self.mode == "thinking":
             loader25d.paint_thinking(painter, rect, self.seconds(), colors)
         else:
@@ -757,7 +765,7 @@ class FairyIsland(QWidget):
             elif voice.state == "armed" and self.state == "idle":
                 status = t("mic_armed")
         if music and self.state in ("idle", "complete") and not self.live:
-            status = "♪ " + track.line()
+            status = "Fairy"
         elif self.state == "idle" and self.camera_live() and status == t("idle"):
             status = t("island_camera_live")  # Said in words too, not only by the rim's colour
         hands = self.hand_control()
@@ -783,9 +791,9 @@ class FairyIsland(QWidget):
             self.mic_tick.stop()
         self.set_aura(self.aura_for(voice))
         self.eye_follows_state()
-        shows_song = music and self.state in ("idle", "complete") and not self.live
-        shows_more = (self.main.worker and self.live) or self.attention or self.notice or shows_song
+        shows_more = (self.main.worker and self.live) or self.attention or self.notice
         self.set_wide(LIVE_EXTRA if shows_more else 0)
+        self.activity_dots.set_cover(track.cover if music else b"")
         self.activity_dots.sync(
             busy or music,
             mode="music" if music else ("thinking" if self.state == "waiting" else "working"),
@@ -793,8 +801,8 @@ class FairyIsland(QWidget):
         self.status_text = status
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(
-            self.notice or self.main.profile.model or t("unconfigured")
-        )  # A long notice is read in full here
+            self.notice or (music and track.line()) or self.main.profile.model or t("unconfigured")
+        )  # A long notice is read in full here; while music plays, the song's name
         self.model_title = (
             "Windows-MCP"
             if self.main.worker and self.main.worker.desktop

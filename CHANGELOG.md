@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — Island: a spinning CD while music plays
+- While a song or video plays, the Island's middle says "Fairy" instead of the title, and the right side shows a turning CD with the song's cover (read from Windows, kept in memory only). The title is in the tooltip. No picture from the player: a plain two-colour disc.
+- Checked: music and Island tests, ruff, an offscreen-data screenshot with a sample cover, reading a thumbnail stream through winrt. Not checked: a cover from a real player.
+
 ## 2026-12-12 — Portable Fairy folder
 - `tools\build_portable.py <folder> [--with-data]` makes a folder that runs from anywhere (a flash drive too): `Fairy.exe`, its Python, its own Python 3.14 with Windows-MCP (`mcp\`), and, marked by `portable.txt`, chats, settings and models in `data\`. Without the marker nothing changes (`fairy/paths.py` decides). Saved paths under `data` are rewritten after the folder moves. `--with-data` copies this PC's data and leaves the original. API keys are not carried; a portable copy does not self-update.
 - Checked: `tests/test_portable.py` (4), a real build (1.3 GB without data) that was moved, started (offscreen) and ran a Windows-MCP screen reading from the bundled Python, 137 related tests, ruff. Not checked: another PC, a real flash drive, `--with-data` with the real data, the visible window.
