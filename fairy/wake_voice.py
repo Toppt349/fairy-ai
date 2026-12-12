@@ -5,10 +5,11 @@ saying "แฟรี่" can differ with accent, microphone and room, so Fairy c
 spoken samples. Only small feature templates are stored, never audio.
 """
 
-import os
 from pathlib import Path
 
 import numpy as np
+
+from . import paths
 
 RATE = 16000
 FRAME, HOP, FFT = 400, 160, 512
@@ -25,8 +26,7 @@ PITCHES = (1.25, 1.45)  # Higher voices were the ones missed; copies of the taug
 
 
 def storage_path():
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    return Path(base) / "Fairy AI" / "wake-voice.npz"
+    return paths.data_dir() / "wake-voice.npz"
 
 
 def mel_filters():

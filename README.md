@@ -335,3 +335,11 @@ npm test --prefix plugins/minecraft
 ตั้ง `FAIRY_LM_MODEL` เป็นรหัสโมเดลแชตจริงเพื่อเปิดการทดสอบ LM Studio บนเครื่อง ตั้ง `FAIRY_LM_ENDPOINT` เพิ่มเมื่อใช้ที่อยู่ต่างจากค่าเริ่มต้น
 
 อ่านสถานะล่าสุดและวิธีตรวจด้วยตัวเองใน [PROJECT_STATE.md](PROJECT_STATE.md) และดูแผนระยะถัดไปใน [ROADMAP.md](ROADMAP.md)
+
+## Portable folder
+
+```powershell
+.\.venv\Scripts\python.exe tools\build_portable.py E:\Fairy --with-data
+```
+
+Then run `Fairy.exe` in that folder, on this PC or another 64-bit Windows 10/11 one. Leave out `--with-data` for an empty copy.

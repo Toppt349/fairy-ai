@@ -4,7 +4,7 @@ from pathlib import Path
 from PySide6.QtCore import QLockFile, QStandardPaths, QTimer
 from PySide6.QtWidgets import QApplication, QMessageBox
 
-from . import effects, errorlog, intro, single
+from . import effects, errorlog, intro, paths, single
 from .core import Failure, FairyError
 from .credentials import Credentials
 from .storage import Storage
@@ -18,9 +18,11 @@ def main() -> int:
     app.setStyle("Fusion")
     app.setQuitOnLastWindowClosed(False)  # The cross only hides the chat; MainWindow ends the app
     t = Strings()
-    data = Path(
+    data = paths.data_dir() if paths.portable_root() else Path(
         QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     )
+    if paths.portable_root():
+        paths.follow_move(data)
     try:
         data.mkdir(parents=True, exist_ok=True)
         lock = QLockFile(str(data / "application.lock"))

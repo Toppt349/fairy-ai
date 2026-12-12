@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from . import paths
 from .code_tools import Workspace
 from .coder import CodeAgent, CodeError
 from .team import run_team
@@ -292,6 +293,8 @@ async def run_suite(
 
 
 def results_folder() -> Path:
+    if paths.portable_root():
+        return paths.data_dir() / "evals"
     base = os.environ.get("LOCALAPPDATA")
     return (Path(base) / "Fairy AI" if base else Path.home() / ".fairy") / "evals"
 

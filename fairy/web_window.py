@@ -1,12 +1,10 @@
 """Fairy's browser window: the page she is working in, the address, her steps so far, and a Stop button."""
 
-import os
-from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLineEdit, QListWidget, QMessageBox, QVBoxLayout, QWidget
 
-from . import web_pane
+from . import paths, web_pane
 from .appearance import rgba, stylesheet
 from .usage_page import Hero
 from .widgets import button, label
@@ -15,8 +13,7 @@ KEPT_STEPS = 40
 
 
 def profile_folder() -> str:
-    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-    folder = Path(base) / "Fairy AI" / "browser-profile"
+    folder = paths.data_dir() / "browser-profile"
     folder.mkdir(parents=True, exist_ok=True)
     return str(folder)
 

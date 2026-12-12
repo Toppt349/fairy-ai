@@ -13,6 +13,7 @@ from pathlib import Path
 from PySide6.QtCore import QStandardPaths, Qt
 from PySide6.QtGui import QImage
 
+from . import paths
 from .deck_model import Deck, from_json, to_json
 from .deck_preview import contact_sheet, slides_images
 
@@ -20,6 +21,8 @@ KEEP = 30  # Decks kept; older ones are removed
 
 
 def root() -> Path:
+    if paths.portable_root():
+        return paths.data_dir() / "decks"
     base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     return Path(base) / "decks"
 

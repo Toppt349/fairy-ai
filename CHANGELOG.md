@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-12 — Portable Fairy folder
+- `tools\build_portable.py <folder> [--with-data]` makes a folder that runs from anywhere (a flash drive too): `Fairy.exe`, its Python, its own Python 3.14 with Windows-MCP (`mcp\`), and, marked by `portable.txt`, chats, settings and models in `data\`. Without the marker nothing changes (`fairy/paths.py` decides). Saved paths under `data` are rewritten after the folder moves. `--with-data` copies this PC's data and leaves the original. API keys are not carried; a portable copy does not self-update.
+- Checked: `tests/test_portable.py` (4), a real build (1.3 GB without data) that was moved, started (offscreen) and ran a Windows-MCP screen reading from the bundled Python, 137 related tests, ruff. Not checked: another PC, a real flash drive, `--with-data` with the real data, the visible window.
+
 ## 2026-12-11 — Uninstall button in Settings
 - Settings > Updates has "ถอนการติดตั้ง Fairy…" (installed program only). It starts the installer's own `unins000.exe`, which asks first, closes Fairy and deletes only the models Fairy downloaded itself (`fairy/uninstall.py`: noted before each download from the model library and the camera models, and only when nothing was there). Models that were already on the PC, chats and settings stay. Test: `UninstallButtonTests`. Not tried on a real uninstall.
 

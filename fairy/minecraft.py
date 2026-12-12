@@ -8,12 +8,12 @@ Not reachable from the app yet. To try it with the local server running:
 import argparse
 import asyncio
 import json
-import os
 import re
 import shutil
 import time
 from pathlib import Path
 
+from . import paths
 from .deck_agent import ask_json
 
 FOLDER = Path(__file__).resolve().parent.parent / "plugins" / "minecraft"
@@ -747,7 +747,7 @@ async def play(owner: str, port: int, provider) -> None:
         running.add(task)
         task.add_done_callback(running.discard)
 
-    saved = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Fairy AI" / "minecraft-home.json"
+    saved = paths.data_dir() / "minecraft-home.json"
     try:
         home = json.loads(saved.read_text(encoding="utf-8"))
     except (OSError, ValueError):

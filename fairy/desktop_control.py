@@ -19,7 +19,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import play_media, sysfast, tolerant
+from . import paths, play_media, sysfast, tolerant
 from .apps import BROWSERS, App, installed, key, known, resolve, search_url, words
 from .apps import launch as launch_app
 from .research import public_url
@@ -517,7 +517,16 @@ async def notepad_state(handle):
     }
 
 
+def bundled_python():
+    """The Python with Windows-MCP that a portable folder carries, or None."""
+    root = paths.portable_root()
+    python = root / "mcp" / "python.exe" if root else None
+    return python if python and python.is_file() else None
+
+
 def launcher():
+    if python := bundled_python():
+        return str(python)
     if path := shutil.which("windows-mcp.exe"):
         return path
     path = Path.home() / ".local" / "bin" / "windows-mcp.exe"
@@ -577,10 +586,10 @@ def model_capabilities(*, control, launch, marker=False):
 
 
 def start_tool_log():
-    if LOG.handlers or not (local_app_data := os.environ.get("LOCALAPPDATA")):
+    if LOG.handlers or not (os.environ.get("LOCALAPPDATA") or paths.portable_root()):
         return
     try:
-        folder = Path(local_app_data) / "Fairy AI"
+        folder = paths.data_dir()
         folder.mkdir(parents=True, exist_ok=True)
         handler = RotatingFileHandler(
             folder / "windows-control.log", maxBytes=64_000, backupCount=1, encoding="utf-8"
@@ -775,11 +784,10 @@ async def initial_control(mcp, notify, *, wait):
 
 def mcp_config():
     """A Fairy-only Windows-MCP config; the user's global ~/.windows-mcp settings stay untouched."""
-    base = os.environ.get("LOCALAPPDATA")
-    if not base:
+    if not (os.environ.get("LOCALAPPDATA") or paths.portable_root()):
         return ()
     try:
-        folder = Path(base) / "Fairy AI"
+        folder = paths.data_dir()
         folder.mkdir(parents=True, exist_ok=True)
         file = folder / "windows-mcp.toml"
         text = f"[control]\nconsent_countdown_seconds = {int(CONSENT_COUNTDOWN)}\n"
@@ -800,6 +808,8 @@ async def open_session():
     # The shim starts the same server with a smaller on-screen "AI is controlling" banner.
     entry = (str(shim),) if shim.is_file() else ("-m", "windows_mcp")
     command_line = (str(tools_python), *entry) if appdata and tools_python.is_file() else (path,)
+    if bundled := bundled_python():
+        command_line = (str(bundled), "-s", *entry)
     process = await asyncio.create_subprocess_exec(
         *command_line,
         "serve",

@@ -14,6 +14,7 @@ from time import monotonic, sleep
 
 import httpx
 
+from . import paths
 from .voice_audio import RATE
 
 # Words the engine otherwise mishears, given to it as context. Kept as a bare list: a labelled one was once repeated
@@ -100,8 +101,8 @@ def asr_root():
     if chosen is not None:
         return chosen
     beside = Path(__file__).resolve().parents[2] / "FAIRY"
-    own = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "Fairy AI" / "asr"
-    places = (Path("D:/FAIRY"), beside, own)
+    own = paths.data_dir() / "asr"
+    places = (own, beside) if paths.portable_root() else (Path("D:/FAIRY"), beside, own)
     return next((str(p) for p in places if LocalASR.installed(p)), "D:/FAIRY")
 
 

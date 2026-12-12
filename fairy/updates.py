@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from . import __version__
+from . import __version__, paths
 
 REPOSITORY = "Toppt349/fairy-ai"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
@@ -31,7 +31,7 @@ class Update:
 
 def installed() -> bool:
     """True for the installed program; a copy run from the source folder updates with git."""
-    return (Path(sys.executable).parent.parent / "Fairy.exe").is_file()
+    return (Path(sys.executable).parent.parent / "Fairy.exe").is_file() and not paths.portable_root()
 
 
 def numbers(version: str) -> tuple[int, ...]:

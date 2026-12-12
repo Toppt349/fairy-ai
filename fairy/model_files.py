@@ -14,7 +14,7 @@ from pathlib import Path, PureWindowsPath
 
 import httpx
 
-from . import uninstall
+from . import paths, uninstall
 
 CATALOG = Path(__file__).parent / "assets" / "local_engine.json"
 HOSTS = {"github.com", "huggingface.co"}
@@ -139,8 +139,7 @@ def find_models(folder: Path, vision_folder: Path | None = None) -> list[tuple[P
 
 class Library:
     def __init__(self, root: Path | None = None):
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home())
-        self.root = Path(root) if root else Path(base) / "Fairy AI"
+        self.root = Path(root) if root else paths.data_dir()
         self.registry = self.root / "models" / "installed.json"
         self.choice = self.root / "install_folder.txt"
 

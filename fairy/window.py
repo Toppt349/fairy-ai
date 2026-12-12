@@ -94,6 +94,7 @@ from . import (
     memory_use,
     mind_style,
     nav_order,
+    paths,
     previews,
     project_tasks,
     quick_text,
@@ -2168,6 +2169,8 @@ class MainWindow(QWidget):
     @staticmethod
     def code_data_dir():
         """Where the old copies of files changed in the coding mode are kept, for undo."""
+        if paths.portable_root():
+            return paths.data_dir() / "code"
         base = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
         return Path(base) / "code"
 

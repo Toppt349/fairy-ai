@@ -7,7 +7,6 @@ Everything that comes back is checked before it is kept or shown: it must be a r
 import asyncio
 import base64
 import json
-import os
 import re
 import secrets
 import time
@@ -18,6 +17,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 
+from . import paths
 from .core import LOOPBACK
 
 MAX_PROMPT = 2000
@@ -210,7 +210,7 @@ BACKENDS = {cls.name: cls for cls in (OpenAIImages, A1111, ComfyUI)}
 
 
 def gallery() -> Path:
-    folder = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Fairy AI" / "images"
+    folder = paths.data_dir() / "images"
     folder.mkdir(parents=True, exist_ok=True)
     return folder
 

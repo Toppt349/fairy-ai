@@ -11,13 +11,13 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import errorlog, updates
+from . import errorlog, paths, updates
 
 KINDS = {".gguf", ".onnx", ".task", ".tflite", ".json", ".zip"}
 
 
 def ledger() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Fairy AI" / "downloads.json"
+    return paths.data_dir() / "downloads.json"
 
 
 def noted() -> list[str]:

@@ -19,7 +19,7 @@ from pathlib import Path
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from . import minecraft_items
+from . import minecraft_items, paths
 
 LOG = logging.getLogger(__name__)
 PROTOCOL = 1
@@ -39,7 +39,7 @@ class BridgeError(Exception):
 
 
 def folder() -> Path:
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "Fairy AI" / "minecraft-mod"
+    return paths.data_dir() / "minecraft-mod"
 
 
 class Pairing:
