@@ -70,13 +70,14 @@ class LoaderTests(unittest.TestCase):
         self.assertGreater(top.valueF(), left.valueF())
         self.assertGreater(left.valueF(), right.valueF())
 
-    def test_the_cd_shows_the_cover_in_the_middle_and_turns(self):
+    def test_the_bars_take_their_colours_from_the_cover_and_move(self):
         cover = QImage(40, 20, QImage.Format.Format_RGB32)
-        cover.fill(QColor("#ff0000"))
-        image = frame("music", 0.0, cover=cover)
-        self.assertEqual(image.pixelColor(44, 48).red(), 255)  # On the disc, below the hole
-        self.assertLess(image.pixelColor(44, 30).red(), 40)  # The hole itself
-        self.assertEqual(frame("music", 0.0, cover=cover), frame("music", 4.0, cover=cover))
+        cover.fill(QColor("#200000"))  # A very dark red is brightened so it still shows
+        image = frame("music", 0.1, cover=cover)
+        middle = image.pixelColor(44, 30)
+        self.assertGreater(middle.red(), 150)
+        self.assertLess(middle.green(), 40)
+        self.assertNotEqual(image, frame("music", 0.6, cover=cover))
 
 
 class TrackTests(unittest.TestCase):

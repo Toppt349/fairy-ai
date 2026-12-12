@@ -3329,7 +3329,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(island.summary.text(), "Fairy")
         self.assertIn("Blinding Lights", island.summary.toolTip())
         first = dots.grab().toImage()
-        until(lambda: dots.grab().toImage() != first)  # The CD turns
+        until(lambda: dots.grab().toImage() != first)  # The bars move
         window.track_changed(Track("Spotify", "Blinding Lights", "The Weeknd", False))
         self.assertFalse(dots.isVisible())  # Paused: nothing moves
         self.assertEqual(island.summary.text(), ready)

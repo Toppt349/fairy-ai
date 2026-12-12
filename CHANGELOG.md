@@ -1,7 +1,7 @@
 # Changelog
 
-## 2026-12-12 — Island: a spinning CD while music plays
-- While a song or video plays, the Island's middle says "Fairy" instead of the title, and the right side shows a turning CD with the song's cover (read from Windows, kept in memory only). The title is in the tooltip. No picture from the player: a plain two-colour disc.
+## 2026-12-12 — Island: sound bars in the cover's colours while music plays
+- While a song or video plays, the Island's middle says "Fairy" instead of the title, and the right side shows five moving bars coloured from the song's cover (read from Windows, kept in memory only). This replaces the spinning CD, which looked like a second eye beside Fairy's. The title is in the tooltip. No picture from the player: the theme's two colours.
 - Checked: music and Island tests, ruff, an offscreen-data screenshot with a sample cover, reading a thumbnail stream through winrt. Not checked: a cover from a real player.
 
 ## 2026-12-12 — Portable Fairy folder

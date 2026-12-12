@@ -288,7 +288,7 @@ class ReplyBrowser(QTextBrowser):
 class ActivityDots(QWidget):
     """The header's small moving picture: Fairy thinking, Fairy working, music playing, or the mic level.
 
-    Thinking and working are 2.5D blocks, music is a spinning CD (`loader25d`); the microphone shows level bars.
+    Thinking and working are 2.5D blocks, music is sound bars in the cover's colours (`loader25d`); the microphone shows level bars.
     """
 
     WIDTH, HEIGHT = 44, 30
