@@ -1,5 +1,11 @@
 # Project state
 
+## Special days, model search, phone set 1, inner life, online voice (2026-12-13, Claude Code)
+
+Built (see CHANGELOG). Checks: ruff clean; every test module run on its own (175), then the failing ones fixed or rerun with `PYTHONPATH=tests` (three modules import siblings by bare name). One outdated Island music test was already failing before this work and now matches the sound-bar design.
+Not verified: a real phone microphone with Thai speech, a real special day, live model search with the new page, the follow-up and tastes with a real model, Azure speech with a real key.
+Next exact acceptance: enter an Azure Speech key in the voice window, press Try and compare; say "เย็นนี้ฉันต้องพรีเซนต์งาน" to a real model, send one more message and read whether the follow-up sounds natural.
+
 ## Code page: project notes and Claude Code-style commands (2026-12-11, Claude Code)
 
 Built (see CHANGELOG): FAIRY.md/CLAUDE.md/AGENTS.md read before each task, `/init`, `/commit`, `!command`, `.fairy/commands/*.md`, Shift+Tab, Esc, Up. Correction: `tests.test_code_page` is slow (about 260 s, 49 pass), not hanging; `tests.test_desktop` still crashes and `tests.test_camera_questions` still times out at 100 s.
