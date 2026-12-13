@@ -6,6 +6,7 @@ control: its message then runs exactly like typing on the PC. Questions that nee
 changes, sending data online) stay on the PC.
 """
 
+import ctypes
 import queue
 import re
 import secrets
@@ -18,7 +19,7 @@ from functools import partial
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from . import auto_chart, errorlog, screen_ask
+from . import auto_chart, errorlog, screen_ask, sysfast
 from . import memory as remembered
 from .attachments import MAX_FILES, AttachError
 from .attachments import load as load_attachment
@@ -27,6 +28,7 @@ from .companion import jpeg_bytes
 from .core import FairyError, Profile, chat_context
 from .desktop_control import WEBSITES, DesktopError, execute
 from .desktop_control import command as desktop_command
+from .local_asr import LocalASR, asr_root
 from .persona import clock_note
 from .phone_auth import Pairing
 from .phone_server import PORT, Busy, PhoneServer, Refused, home_address
@@ -50,6 +52,7 @@ PC_STATE = (
 )
 WAIT = 15  # Seconds a request waits for the interface thread
 TITLE = "มือถือ"
+REMOTE = (*sysfast.MEDIA_KEYS, "lock")  # The buttons of the phone's remote
 
 
 class PhoneBridge(QObject):
@@ -75,6 +78,12 @@ class PhoneBridge(QObject):
         self.idle.timeout.connect(self.close_if_idle)
         self.remote = None  # A message being run like one typed on the PC
         self.sending = False
+        self.press = sysfast.press_media
+        self.lock_pc = lambda: ctypes.windll.user32.LockWorkStation()
+        # shortcut: the phone has its own speech engine (~1 GB of RAM while in use), not the PC microphone's
+        self.find_ear = lambda: LocalASR.installed(asr_root())
+        self.ear = None
+        self.hearing = threading.Lock()
         self.watch = QTimer(self)
         self.watch.timeout.connect(self.follow)
         self.knock.connect(self.run_job)
@@ -127,6 +136,9 @@ class PhoneBridge(QObject):
         shutil.rmtree(self.files_folder, ignore_errors=True)  # What phones sent does not stay
         self.pairing.cancel_code()
         self.cancel()
+        ear, self.ear = self.ear, None
+        if ear is not None:
+            ear.close()
         if server is not None:
             server.stop()
             self.changed.emit()
@@ -208,7 +220,54 @@ class PhoneBridge(QObject):
     def drop_files(self, device: str) -> None:
         self.on_main(lambda: self.pending.pop(device, None))
 
+    def button(self, device: str, action: str) -> None:
+        self.on_main(lambda: self.press_button(device, action))
+
+    def clip(self, device: str, text: str) -> None:
+        self.on_main(lambda: self.to_clipboard(device, text))
+
+    def hear(self, device: str, sound: bytes) -> str:
+        """What was said, worked out on this PC. Slow, so it stays on the server's thread."""
+        t = self.main.t
+        if not self.hearing.acquire(blocking=False):
+            raise Busy
+        try:
+            self.last_used = time.monotonic()
+            self.ear = self.ear or self.find_ear()
+            if self.ear is None:
+                raise Refused(t("phone_no_ear"))
+            return self.ear.transcribe(sound)
+        except Refused:
+            raise
+        except Exception as error:  # noqa: BLE001 - the engine can fail in many ways
+            errorlog.note(error)
+            if self.ear is not None:
+                self.ear.close()  # The next recording starts it again
+            raise Refused(t("phone_hear_failed")) from None
+        finally:
+            self.hearing.release()
+
     # -- on the interface thread ---------------------------------------------------------------
+
+    def press_button(self, device: str, action: str) -> None:
+        """Music and volume for a device allowed tools; locking the PC only for one that controls it."""
+        control = self.may_control(device)
+        allowed = control if action == "lock" else control or self.pairing.may_open(device)
+        if action not in REMOTE or not allowed:
+            raise Refused(self.main.t("phone_not_allowed"))
+        self.last_used = time.monotonic()
+        if action == "lock":
+            self.lock_pc()
+        else:
+            self.press(action)
+
+    def to_clipboard(self, device: str, text: str) -> None:
+        if not self.may_control(device):
+            raise Refused(self.main.t("phone_only_open"))
+        self.last_used = time.monotonic()
+        QApplication.clipboard().setText(text)
+        self.main.island.say_notice(self.main.t("phone_clip_got"))
+
 
     def conversation(self) -> int | None:
         saved = self.main.store.preference("phone_conversation", "")
@@ -261,6 +320,8 @@ class PhoneBridge(QObject):
             "model": main.profile.model,
             "tools": self.pairing.may_open(device),
             "control": self.may_control(device),
+            "remote": self.may_control(device) or self.pairing.may_open(device),
+            "playing": " · ".join(x for x in (main.track.title, main.track.artist) if x) if main.track else "",
             "files": [file.name for file in self.pending.get(device, [])],
             "messages": [{"role": m.role, "text": m.content} for m in messages if m.content],
         }

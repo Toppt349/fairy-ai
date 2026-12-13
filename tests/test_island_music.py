@@ -104,7 +104,9 @@ class StateTests(unittest.TestCase):
         page.refresh()
         island.sync()
         self.assertNotIn("first words", island.status_text)
-        self.assertIn("Song", island.status_text)
+        self.assertNotIn("first words", island.summary.toolTip())
+        # The pill keeps the name; the sound bars show the music and pointing at it names the song
+        self.assertIn("Song", island.summary.toolTip())
 
     def test_the_music_chip_switches_the_box_on_and_off(self):
         window, page = self.opened()

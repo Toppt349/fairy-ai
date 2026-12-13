@@ -151,3 +151,40 @@ def fit(size: int, vram: int | None, ram: int) -> str:
     if vram and size * 1.2 <= vram:
         return "gpu"
     return "mixed" if size <= (ram + (vram or 0)) * 0.7 else "big"
+
+
+FAMILIES = (
+    ("typhoon", "Typhoon (SCB 10X)"), ("openthaigpt", "OpenThaiGPT"), ("gemma", "Gemma (Google)"),
+    ("qwen", "Qwen (Alibaba)"), ("llama", "Llama (Meta)"), ("mistral", "Mistral"), ("phi", "Phi (Microsoft)"),
+    ("deepseek", "DeepSeek"), ("gpt-oss", "gpt-oss (OpenAI)"),
+)
+TAGS = (  # Read from the name only, so they are hints and not promises
+    ("thai", r"typhoon|thai|sea-?lion"),
+    ("vision", r"(?<![a-z])vl(?![a-z])|vision|llava"),
+    ("code", r"code"),
+    ("reasoning", r"(?<![a-z0-9])r1(?![0-9])|reason|think"),
+)
+
+
+def describe(repo: str) -> tuple[str, str, str, str, list[str]]:
+    """(readable name, who uploaded it, model family, size such as "8B", tags) from a repository's id."""
+    author, _, name = repo.partition("/")
+    name = re.sub(r"(?i)([-_.](i1|imatrix))?[-_.]?gguf.*$", "", name or author) or name
+    plain = name.lower()
+    size = re.search(r"(?i)(?<![a-z0-9.])(e?\d+(?:\.\d+)?[bm])(?![a-z0-9])", name)
+    family = next((label for key, label in FAMILIES if key in plain), "")
+    tags = [tag for tag, pattern in TAGS if re.search(pattern, plain)]
+    return re.sub(r"[-_]+", " ", name).strip(), author, family, size.group(1).upper() if size else "", tags
+
+
+def recommended(choices: list, fits: list[str]) -> int:
+    """The file to suggest: the biggest that fits the card, else a Q4 that runs, else the smallest that runs."""
+    rows = range(len(choices))
+    for good in (
+        [i for i in rows if fits[i] == "gpu"],
+        [i for i in rows if fits[i] == "mixed" and "q4_k_m" in choices[i].label.lower()],
+    ):
+        if good:
+            return max(good, key=lambda i: choices[i].bytes)
+    runs = [i for i in rows if fits[i] != "big"]
+    return min(runs, key=lambda i: choices[i].bytes) if runs else -1

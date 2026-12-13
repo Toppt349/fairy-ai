@@ -222,7 +222,10 @@ class NatureInTheApp(unittest.TestCase):
 
     def test_the_voice_is_a_little_slower_at_night_and_untouched_when_the_mind_is_off(self):
         window = self.ready()
-        with patch("fairy.window.datetime") as clock:
+        with (
+            patch.dict("fairy.mind_style.PACE", {"sleepy": 0.95}),  # The shared setUp turns the pace off
+            patch("fairy.window.datetime") as clock,
+        ):
             clock.now.return_value = NOW.replace(hour=3)
             self.assertLess(window.mood_pace(1.0), 1.0)
         self.store.set_preference("mind_on", "0")

@@ -8,7 +8,8 @@ import threading
 import wave
 from pathlib import Path
 
-from . import thai_speech, voice_fx
+from . import online_voice, thai_speech, voice_fx
+from .credentials import Credentials
 
 RATE = 16000
 THAI_VOICE = "tranhuyluyen/piper-voices-thai"
@@ -362,30 +363,56 @@ async def windows_audio(text, language, speed=1.0):
             ) / 32768, wav.getframerate()
 
 
-def speak(text, interrupted, style="natural", speed=1.0):
-    """Read a reply aloud. Numbers and known English words are said in Thai first, and the text is
+def local_audio(text, style, speed):
+    """(samples, rate, seconds of quiet after) for each short piece, made on this PC."""
+    stretch = thai_speech.timing(style) / clamp_speed(speed)  # Quicker reading pauses less too
+    for piece, pause, language in thai_speech.pieces(thai_speech.prepare(text)):
+        if style == "blip":
+            audio = voice_fx.blips(piece, clamp_speed(speed))
+        else:
+            pace = voice_fx.speed(style, clamp_speed(speed))
+            audio = thai_audio(piece, style, pace) if language == "th" else None
+            if audio is None:
+                audio = asyncio.run(windows_audio(piece, language, pace))
+        if audio is None:
+            if language == "en":
+                continue  # No English voice here: skip the word rather than stop reading
+            raise RuntimeError("voice unavailable")
+        yield (*audio, pause * stretch)
+
+
+def spoken_audio(text, style, speed, region, failed):
+    """The online voice when it was chosen; what it cannot say is said by the voice on this PC."""
+    if region and style != "blip":
+        chunks = online_voice.pieces(text)
+        for index, chunk in enumerate(chunks):
+            try:
+                key = Credentials().read(online_voice.key_slot(region))
+                pace = voice_fx.speed(style, clamp_speed(speed))
+                audio = online_voice.audio(chunk, pace, region, key)
+            except Exception:  # No network, a wrong key, a used-up quota: keep talking anyway
+                failed.append(True)
+                text = " ".join(chunks[index:])
+                break
+            yield (*audio, 0.1)
+        else:
+            return
+    yield from local_audio(text, style, speed)
+
+
+def speak(text, interrupted, style="natural", speed=1.0, online=""):
+    """Read a reply aloud; False when the online voice was wanted and could not be used.
+
+    Numbers and known English words are said in Thai first by the local voice, and the text is
     cut into short pieces so that stopping is quick, with a pause after each sentence."""
     import numpy as np
     import sounddevice as sd
 
-    stretch = thai_speech.timing(style) / clamp_speed(speed)  # Quicker reading pauses less too
-    stream, rate_now = None, 0
+    stream, rate_now, failed = None, 0, []
     try:
-        for piece, pause, language in thai_speech.pieces(thai_speech.prepare(text)):
+        for samples, rate, pause in spoken_audio(text, style, speed, online, failed):
             if interrupted.is_set():
-                return
-            if style == "blip":
-                audio = voice_fx.blips(piece, clamp_speed(speed))
-            else:
-                pace = voice_fx.speed(style, clamp_speed(speed))
-                audio = thai_audio(piece, style, pace) if language == "th" else None
-                if audio is None:
-                    audio = asyncio.run(windows_audio(piece, language, pace))
-            if audio is None:
-                if language == "en":
-                    continue  # No English voice here: skip the word rather than stop reading
-                raise RuntimeError("voice unavailable")
-            samples, rate = audio
+                return not failed
             samples = voice_fx.change(style, samples, rate)
             if stream is None or rate != rate_now:
                 if stream is not None:
@@ -395,13 +422,14 @@ def speak(text, interrupted, style="natural", speed=1.0):
                 stream.start()
                 rate_now = rate
             samples = np.concatenate(
-                [samples.astype(np.float32), np.zeros(int(rate * pause * stretch), np.float32)]
+                [samples.astype(np.float32), np.zeros(int(rate * pause), np.float32)]
             )
             for start in range(0, len(samples), rate // 20):
                 if interrupted.is_set():
                     stream.abort()
-                    return
+                    return not failed
                 stream.write(samples[start : start + rate // 20])
+        return not failed
     finally:
         if stream is not None:
             stream.close()

@@ -43,6 +43,7 @@ def main() -> int:
                 effects.start(window)
                 QTimer.singleShot(400, lambda: intro.play(window))  # Once the first frames are up
                 QTimer.singleShot(5000, window.check_updates)
+                window.celebrations.start()
                 server = single.listen(single.server_name(data), window.island.open_chat)
                 try:
                     return app.exec()

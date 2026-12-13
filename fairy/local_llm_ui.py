@@ -67,7 +67,7 @@ class LocalSetupDialog(QDialog):
         self.worker = None
         self.setWindowTitle(self.t("local_title"))
         screen = self.screen().availableGeometry()
-        self.resize(min(880, screen.width() - 40), min(680, screen.height() - 60))
+        self.resize(min(960, screen.width() - 40), min(820, screen.height() - 60))
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -172,8 +172,9 @@ class LocalSetupDialog(QDialog):
         layout.addWidget(card)
         self.files = label("")  # The exact files, shown again before anything is downloaded
         self.search_page = SearchDialog(self.main, self.library).embed()
-        self.search_page.setMinimumHeight(330)
+        self.search_page.setMinimumHeight(440)
         self.search_page.accepted.connect(self.accept)
+        self.search_page.searched.connect(card.hide)  # The results need the room
         layout.addWidget(self.search_page, 1)
         self.tabs.addTab(area, self.t("local_tab_find"))
 

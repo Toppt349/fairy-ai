@@ -5,21 +5,23 @@ import sys
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, QTimer
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
     QFormLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QVBoxLayout,
+    QWidget,
 )
 
-from . import routing, voice_fx
-from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
+from . import online_voice, routing, voice_fx
+from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
-from .widgets import Select, Toggle, button, center_labels, dialog_header
+from .widgets import Select, Toggle, button, center_labels, dialog_header, scroll_body
 
 # While Fairy works, the name opens a short wait for one command; screen control is held meanwhile.
 MIC_RETRIES, MIC_RETRY_MS = 12, 10_000  # A pulled-out microphone is tried again for two minutes
@@ -128,7 +130,17 @@ class Voice(QObject):
         speed = getattr(self.main, "mood_pace", lambda value: value)(
             speed
         )  # A little slower when sleepy
-        return {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
+        spoken = {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
+        if region := self.online_region():
+            spoken["online"] = region
+        return spoken
+
+    def online_region(self) -> str:
+        """The Azure region when the user switched the online voice on, else ""."""
+        store = self.main.store
+        if store.preference("voice_online") != "1":
+            return ""
+        return store.preference("voice_online_region", "")
 
     def say_aloud(self, spoken):
         """Say it now, unless the microphone is busy with the user's own words."""
@@ -617,7 +629,12 @@ class VoiceOptions(QDialog):
         self.motion_enabled = main.motion_enabled
         self.setObjectName("voiceOptions")
         self.setMinimumWidth(480)
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        area, body = scroll_body(self, 540, 1000)  # Scrolls on a short or scaled screen
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(area)
+        layout = QVBoxLayout(body)
         layout.setContentsMargins(22, 20, 22, 18)
         layout.setSpacing(12)
         layout.addWidget(
@@ -697,6 +714,7 @@ class VoiceOptions(QDialog):
                     "text": t("voice_try_words"),
                     "style": style.currentData(),
                     "speed": pace.currentData(),
+                    **({"online": region} if (region := voice.online_region()) else {}),
                 }
             )
         )
@@ -722,6 +740,82 @@ class VoiceOptions(QDialog):
         layout.addWidget(greet)
         layout.addWidget(follow)
         layout.addLayout(style_form)
+        online = Toggle(t("voice_online"))
+        online.setChecked(store.preference("voice_online") == "1")
+        warning = QLabel(t("voice_online_note") + " " + t("voice_online_try"))
+        warning.setWordWrap(True)
+        region = QLineEdit(store.preference("voice_online_region", ""))
+        region.setPlaceholderText("southeastasia")
+        region.setAccessibleName(t("voice_online_region"))
+        secret = QLineEdit()
+        secret.setEchoMode(QLineEdit.EchoMode.Password)
+        secret.setAccessibleName(t("voice_online_key"))
+        forget_key = button(t("voice_online_forget"), flat=True)
+
+        def saved_key():
+            name = region.text().strip().lower()
+            try:
+                return bool(name) and bool(main.credentials.read(online_voice.key_slot(name)))
+            except FairyError:
+                return False
+
+        def show_key():
+            have = saved_key()
+            secret.setPlaceholderText(t("voice_online_kept") if have else "")
+            forget_key.setEnabled(have)
+
+        def drop_key():
+            try:
+                main.credentials.delete(online_voice.key_slot(region.text().strip().lower()))
+            except FairyError as error:
+                main.say_error(error)
+                return
+            store.set_preference("voice_online", "0")
+            online.setChecked(False)
+            show_key()
+
+        forget_key.clicked.connect(drop_key)
+        region.textChanged.connect(show_key)
+        show_key()
+        fields = QWidget()
+        online_form = QFormLayout(fields)
+        online_form.setContentsMargins(0, 0, 0, 0)
+        online_form.addRow(t("voice_online_region"), region)
+        key_row = QHBoxLayout()
+        key_row.addWidget(secret, 1)
+        key_row.addWidget(forget_key)
+        online_form.addRow(t("voice_online_key"), key_row)
+        center_labels(online_form)
+        layout.addWidget(online)
+        layout.addWidget(warning)
+        layout.addWidget(fields)
+        for part in (warning, fields):  # Out of the way until it is wanted
+            part.setVisible(online.isChecked())
+            online.toggled.connect(part.setVisible)
+
+        def save_online() -> bool:
+            """False keeps the dialog open: the region or key is missing, or the user said no."""
+            name = region.text().strip().lower()
+            if not online.isChecked():
+                store.set_preference("voice_online", "0")
+                return True
+            if not online_voice.REGION.fullmatch(name) or not (secret.text() or saved_key()):
+                warning.setText(t("voice_online_missing"))
+                return False
+            if store.preference("voice_online") != "1" and not main.confirm(
+                t("voice_online"), t("voice_online_note"), t("allow")
+            ):
+                return False
+            if secret.text():
+                try:
+                    main.credentials.write(online_voice.key_slot(name), secret.text().strip())
+                except FairyError:
+                    warning.setText(t("voice_online_missing"))
+                    return False
+            store.set_preference("voice_online_region", name)
+            store.set_preference("voice_online", "1")
+            return True
+
         learn = QHBoxLayout()
         teach = button(t("voice_calibrate"))
         forget = button(t("voice_forget"))
@@ -752,6 +846,8 @@ class VoiceOptions(QDialog):
         apply = button(t("voice_apply"), primary=True)
 
         def save():
+            if not save_online():
+                return
             for key, value in (
                 ("device", device.currentData()),
                 ("sensitivity", sensitivity.currentData()),

@@ -22,7 +22,17 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import __version__, companion, deck_model, displays, effects, home_iot, hotkey, updates
+from . import (
+    __version__,
+    companion,
+    deck_model,
+    displays,
+    effects,
+    holidays,
+    home_iot,
+    hotkey,
+    updates,
+)
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -506,6 +516,7 @@ class Settings(QDialog):
             self.beat_strength.setValue(100)
         self.beat_strength.setAccessibleName(t("beat_strength"))
         form.addRow(t("beat_strength"), self.beat_strength)
+        self.special_days(form)
         self.music_lyrics = Toggle(t("music_lyrics"))
         self.music_lyrics.setChecked(store.preference("music_lyrics", "1") == "1")
         form.addRow(self.music_lyrics)
@@ -709,6 +720,91 @@ class Settings(QDialog):
         self.load_profile()
         self.watch_choices()
         self.status.setText(t("settings_live"))
+
+    def special_days(self, form) -> None:
+        """Special days: on or off, the birthday, days of the user's own, and a look at each effect."""
+        t, store = self.t, self.store
+        self.holidays_on = Toggle(t("holidays_on"))
+        self.holidays_on.setChecked(store.preference("holidays_on", "1") == "1")
+        form.addRow(self.holidays_on)
+        self.birthday = QLineEdit(store.preference("birthday"))
+        self.birthday.setPlaceholderText(t("date_hint"))
+        self.birthday.setAccessibleName(t("birthday"))
+        self.birthday.editingFinished.connect(self.save_birthday)
+        form.addRow(t("birthday"), self.birthday)
+        self.own_date = QLineEdit()
+        self.own_date.setPlaceholderText(t("date_hint"))
+        self.own_date.setAccessibleName(t("own_day_date"))
+        self.own_name = QLineEdit()
+        self.own_name.setPlaceholderText(t("own_day_name"))
+        self.own_name.setAccessibleName(t("own_day_name"))
+        self.own_effect = Select()
+        for kind in holidays.CHOOSABLE:
+            self.own_effect.addItem(t("effect_" + kind), kind)
+        self.own_effect.setAccessibleName(t("own_day_effect"))
+        form.addRow(t("own_day_date"), self.own_date)
+        form.addRow(t("own_day_name"), self.own_name)
+        form.addRow(t("own_day_effect"), self.own_effect)
+        buttons = QHBoxLayout()
+        self.own_add = button(t("own_day_add"))
+        self.own_add.clicked.connect(self.add_own_day)
+        self.own_preview = button(t("own_day_preview"))
+        self.own_preview.clicked.connect(self.preview_day)
+        for item in (self.own_add, self.own_preview):
+            item.setAutoDefault(False)
+            buttons.addWidget(item)
+        buttons.addStretch(1)
+        form.addRow(buttons)
+        self.own_list = QVBoxLayout()
+        form.addRow(self.own_list)
+        self.show_own_days()
+
+    def save_birthday(self) -> None:
+        text = self.birthday.text().strip()
+        if text and not holidays.day_month(text):
+            self.status.setText(self.t("date_bad"))
+            return
+        self.store.set_preference("birthday", text)
+        self.status.setText(self.t("settings_applied", what=self.t("birthday")))
+        self.applied.emit()
+
+    def add_own_day(self) -> None:
+        when, name = self.own_date.text().strip(), self.own_name.text().strip()
+        if not holidays.day_month(when) or not name:
+            self.status.setText(self.t("date_bad"))
+            return
+        days = holidays.read_own(self.store.preference("own_days"))
+        days.append({"date": when, "name": name[:40], "effect": self.own_effect.currentData()})
+        self.save_own_days(days)
+        self.own_date.clear()
+        self.own_name.clear()
+
+    def remove_own_day(self, index: int) -> None:
+        days = holidays.read_own(self.store.preference("own_days"))
+        del days[index : index + 1]
+        self.save_own_days(days)
+
+    def save_own_days(self, days: list) -> None:
+        self.store.set_preference("own_days", json.dumps(days, ensure_ascii=False))
+        self.show_own_days()
+        self.status.setText(self.t("settings_applied", what=self.t("own_day_name")))
+        self.applied.emit()
+
+    def show_own_days(self) -> None:
+        while self.own_list.count():
+            self.own_list.takeAt(0).widget().deleteLater()
+        for index, day in enumerate(holidays.read_own(self.store.preference("own_days"))):
+            row = button(f"{day['date']}  {day['name']}  ✕", flat=True)
+            row.setAutoDefault(False)
+            row.setToolTip(self.t("own_day_remove"))
+            row.clicked.connect(lambda checked=False, i=index: self.remove_own_day(i))
+            self.own_list.addWidget(row)
+
+    def preview_day(self) -> None:
+        """Play the chosen effect now, without using up today's greeting."""
+        host, kind = self.parent(), self.own_effect.currentData()
+        if hasattr(host, "celebrations"):
+            host.celebrations.celebrate([holidays.Day(kind, self.t("effect_" + kind), self.t("effect_" + kind))])
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -985,6 +1081,7 @@ class Settings(QDialog):
             ("island_magnet", int(self.magnet_open.isChecked())),
             ("music_island", int(self.music_island.isChecked())),
             ("beat_strength", self.beat_strength.value()),
+            ("holidays_on", int(self.holidays_on.isChecked())),
             ("music_lyrics", int(self.music_lyrics.isChecked())),
             ("music_card", int(self.music_card.isChecked())),
             ("liquid_window", int(self.liquid_window.isChecked())),

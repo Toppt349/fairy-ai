@@ -153,6 +153,27 @@ class SearchDialogTests(Base):
         dialog.get.click()
         self.assertEqual(self.installs, [])
 
+    def test_a_quick_button_searches_and_the_suggested_file_is_chosen(self):
+        dialog = self.dialog([Repo("bartowski/Qwen2.5-Coder-7B-Instruct-GGUF", 10, 1, False, "apache-2.0")])
+        dialog.quick["qwen"].click()
+        self.finish(dialog)
+        self.assertEqual(self.searched, ["qwen"])
+        line = dialog.repo_list.item(0).text()
+        for part in ("Qwen2.5 Coder 7B Instruct", "Qwen (Alibaba)", "7B", "bartowski"):
+            self.assertIn(part, line)
+        dialog.repo_list.setCurrentRow(0)
+        self.finish(dialog)
+        self.assertEqual(dialog.file_list.currentRow(), 0)
+        self.assertIn(dialog.t("search_best"), dialog.file_list.item(0).text())
+        self.assertTrue(dialog.get.isEnabled())
+
+    def test_a_drive_can_be_picked_from_the_list(self):
+        dialog = self.dialog()
+        with patch.object(self.library, "set_folder") as chosen:
+            dialog.drive.addItem("x", str(self.folder))
+            dialog.drive.activated.emit(dialog.drive.count() - 1)
+        chosen.assert_called_once_with(self.folder / "Fairy Models")
+
     def test_gated_models_cannot_be_installed(self):
         dialog = self.dialog([Repo("org/locked", 1, 1, True, "")])
         self.run_search(dialog)

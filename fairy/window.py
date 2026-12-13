@@ -140,6 +140,7 @@ from .camera.hud import HandHud
 from .camera.island_camera import IslandCamera
 from .camera.page import VisionPage
 from .camera.service import CameraService
+from .celebrate import Celebrations
 from .code_page import CodePage
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
@@ -172,6 +173,7 @@ from .hotkey import DEFAULT as DEFAULT_HOTKEY
 from .hotkey import QUICK_DEFAULT, QUICK_ID, SCREEN_DEFAULT, SCREEN_ID, StopHotkey
 from .hotkey import label as hotkey_label
 from .icons import icon
+from .inner import Inner
 from .island import FairyIsland
 from .liquid import NavDrop
 from .local_llm import preload, shared
@@ -262,6 +264,7 @@ class MainWindow(QWidget):
         self.store = store
         self.credentials = credentials
         self.mind = Mind(store.folder / "mind.json")
+        self.inner = Inner(store.folder / "inner.json")
         self.habits = Habits(store.folder / "habits.json")
         self.feeling = "calm"
         self.last_nudge: datetime | None = None
@@ -366,6 +369,7 @@ class MainWindow(QWidget):
         )
         self.update_worker = None
         self.orb = Orb(self)  # The floating eye; stays hidden until "orb" is on in Settings
+        self.celebrations = Celebrations(self)  # Special days; the app starts it, tests do not
         self.camera = CameraService(
             self.store, Path(self.code_data_dir()).parent / "vision", parent=self
         )
@@ -3205,6 +3209,8 @@ class MainWindow(QWidget):
         apply_backdrop(self)
         self.island.configure()
         self.island.setVisible(self.island_toggle.isChecked())
+        if self.celebrations.timer.isActive():  # Started by the app, not in tests
+            self.celebrations.check()
         self.refresh_language()
         self.refresh_controls()
         self.status.clear()
@@ -3618,6 +3624,8 @@ class MainWindow(QWidget):
             if plan is not None or code is not None:
                 self.mind.working(datetime.now())
             self.refresh_feeling()
+        if self.inner_on():
+            self.inner.heard(self.turn_asked, datetime.now())
         self.worker = ChatWorker(
             api,
             context,
@@ -4276,6 +4284,7 @@ class MainWindow(QWidget):
             + "\n\n"
             + clock_note()
             + (f"\n\n{note}" if (note := self.mind_note()) else "")
+            + (f"\n\n{line}" if (line := self.inner_note(prompt, profile)) else "")
             + (f"\n\n{line}" if (line := self.window_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{line}" if (line := self.quick_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{drafts.INSTRUCTION}" if drafts.wanted(prompt) else "")
@@ -4534,6 +4543,13 @@ class MainWindow(QWidget):
             or not self.can_interrupt()
         ):
             return None
+        rested = self.last_nudge is None or (now - self.last_nudge).total_seconds() >= 4 * 3600
+        event = self.inner.pending(now.date()) if rested and self.inner_on() else None
+        if event is not None and event["due"] < now.date().isoformat():  # Its day is over
+            self.last_nudge = now
+            self.inner.asked(event)
+            self.island.say_notice(self.t("inner_how_was", said=event["said"]), 8000)
+            return "followup"
         kind = self.mind.initiative(now, self.last_nudge)
         if kind is None:
             return None
@@ -4552,6 +4568,18 @@ class MainWindow(QWidget):
         if self.store.preference("mind_on", "1") != "1":
             return ""
         return mind_style.style_note(self.mind.feel(datetime.now()), self.mind.traits)
+
+    def inner_on(self) -> bool:
+        preference = self.store.preference
+        return preference("mind_on", "1") == "1" and preference("inner_on", "1") == "1"
+
+    def inner_note(self, prompt: str, profile) -> str:
+        """What goes on between chats: a thing to ask about, her tastes, a lesson. "" when off."""
+        if not self.inner_on():
+            return ""
+        # What the user said goes only where memories may go
+        share = self.store.preference("memory_on", "1") == "1" and self.may_share_memories(profile)
+        return self.inner.note(prompt, datetime.now(), events=share)
 
     def offer_habit(self, now: datetime | None = None) -> bool:
         """Ask whether to open what the user usually opens about now. Nothing opens without a yes."""
@@ -5052,6 +5080,7 @@ class MainWindow(QWidget):
             self.deck_worker.cancel()
             self.deck_worker.wait(2000)
         self.media.stop()
+        self.celebrations.close()
         self.companion.stop()
         self.stop_key.unregister()
         self.screen_key.unregister()

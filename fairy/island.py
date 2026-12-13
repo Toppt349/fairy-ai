@@ -516,6 +516,7 @@ class FairyIsland(QWidget):
         self.setMouseTracking(True)
         self.eye = AnimatedEye(self, main, interactive=True)
         self.eye.setGeometry(12, 4, 36, 36)
+        self.badge = None  # The special day's mark (`celebrate.py`)
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
         self.typed_here = False  # The question being answered was typed here
@@ -1154,13 +1155,13 @@ class FairyIsland(QWidget):
         self.notice_timer.start()
         self.sync()
 
-    def say_notice(self, text):
+    def say_notice(self, text, ms=NOTICE_SECONDS):
         """A short message on the pill for a moment (for example, that something was remembered)."""
         self.notice = text
         effects.play("notice")
         self.eye.react("success")
         self.eye.glance(0, 0.9, 1.4)  # A glance down at the words that appeared
-        self.notice_timer.start()
+        self.notice_timer.start(ms)
         self.sync()
 
     def clear_notice(self):
@@ -1819,6 +1820,8 @@ class FairyIsland(QWidget):
             self.setGeometry(x, y, total, height)
         self.place_header(left, width, phase)
         self.eye.move(left + 12, 4 + round(5 * phase))
+        if self.badge is not None:
+            self.badge.move(self.eye.x() + 24, self.eye.y() - 2)
         size = round(2 * r2)
         self.bud_button.setGeometry(
             round(self.bud_center.x() - r2), round(center_y - r2), size, size

@@ -1,5 +1,30 @@
 # Changelog
 
+## 2026-12-13 — Optional Microsoft online voice
+- `fairy/online_voice.py`: Thai neural voice (Premwadee) through the official Azure Speech service with the user's own key and region; off by default, asks before sending anything, falls back to the voice on this PC.
+- Key kept in Windows Credential Manager; at most 6000 characters of a reply are sent. The voice settings window now scrolls.
+- Checked with `tests/test_online_voice.py` (pretend service) and a screenshot. Not checked against real Azure: no key.
+
+## 2026-12-13 — A life between chats
+- `fairy/inner.py`: follows up once on something coming that you mentioned (exam, interview, doctor, trip ...; Thai and English day words), has tastes of her own that stay the same, and adjusts on later days after "too long", "I don't understand" or "that's wrong". Asked about feelings, she says they are simulated.
+- Shown, deletable and switchable in the Mind window; off with the feelings. Your words reach an online model only where memories may. When her own messages are on, a passed event may get a short "how did it go?".
+- Limits: plain rules, so many phrasings are missed; not in the phone's limited chat. Checked with `tests/test_inner.py` and a screenshot; not checked with a real model.
+
+## 2026-12-13 — Phone remote and voice
+- Remote bar on the phone page: previous, play/pause, next, volume down, mute, volume up, with the song's title (devices allowed tools or control). Lock the PC and "send the typed text to the PC's clipboard" need control.
+- 🎤 on the phone page (encrypted connection only): the phone turns the recording into 16 kHz sound, the PC's own Qwen3-ASR turns it into words in the text box. A second engine instance runs while the phone uses it.
+- Checked: controlled tests, the page in a mobile-size browser with a pretend app, and the local speech engine with a synthetic English sentence. Not checked: a real phone, a real microphone, Thai speech from a phone.
+
+## 2026-12-12 — Easier model search
+- "หาโมเดลใหม่": one-press categories (Thai, Gemma, Qwen, Llama, code, images, new); each result shows a readable name, family, size in parameters, uploader and popularity; the file that fits this PC is marked ★ and chosen, coloured by how well it fits.
+- The download folder shows its free space, with "move to another drive" (a `Fairy Models` folder there), browse, and open folder. The suggested-model card hides once a search is made, to give the results room.
+- Family, size and tags are read from the repository's name, so they are hints. Checked with controlled results and screenshots; not checked against live Hugging Face.
+
+## 2026-12-12 — Special days
+- On a special day Fairy greets once (words on the Island and a 4.5 s drawn effect from under it) and keeps a small mark on the eye until midnight. New Year, Children's Day, Chinese New Year, Valentine's, Songkran, Mother's and Father's Day, Halloween, Loy Krathong, Christmas; 28 July and 13 October say words only. Also the birthday, the yearly anniversary of first use, and days added in Settings (date, name, effect, preview). Offline, no picture files.
+- Lunar days are tabled to the end of 2028 (`fairy/holidays.py`); Buddhist holy days are not included because their dates could not be checked.
+- Checked: `tests/test_holidays.py`, rendered frames of every effect, the Island and Settings on screen. Not checked: a real special day from a fresh start, several monitors.
+
 ## 2026-12-12 — Settings apply as you change them
 - Switches, lists and sliders in Settings now take effect at once, with a line saying what was applied; typed fields (keys, addresses, model, Home Assistant) still wait for Save. Cancel is now Close and does not undo what was already applied.
 

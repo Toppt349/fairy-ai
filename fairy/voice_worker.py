@@ -127,16 +127,21 @@ class Conversation:
             )
             self.enter("speaking")
             self.interrupt = token = Event()
-            words, style, speed = (
-                (value.get("text", ""), value.get("style", "natural"), value.get("speed", 1.0))
+            words, style, speed, online = (
+                (
+                    value.get("text", ""),
+                    value.get("style", "natural"),
+                    value.get("speed", 1.0),
+                    value.get("online", ""),
+                )
                 if isinstance(value, dict)
-                else (value, "natural", 1.0)
+                else (value, "natural", 1.0, "")
             )
 
             def play():
                 try:
-                    speak(words, token, style, speed)
-                    result = "done"
+                    heard = speak(words, token, style, speed, online)
+                    result = "voice_online_failed" if heard is False else "done"
                 except Exception:
                     result = "voice_tts_error"
                 self.playback.put((token, result))
@@ -390,12 +395,17 @@ def main():
             try:
                 heard = json.loads(sys.stdin.buffer.readline())
                 if isinstance(heard, dict):
-                    speak(
-                        heard.get("text", ""),
-                        Event(),
-                        heard.get("style", "natural"),
-                        heard.get("speed", 1.0),
-                    )
+                    if (
+                        speak(
+                            heard.get("text", ""),
+                            Event(),
+                            heard.get("style", "natural"),
+                            heard.get("speed", 1.0),
+                            heard.get("online", ""),
+                        )
+                        is False
+                    ):
+                        emit("notice", "voice_online_failed")
                 else:
                     speak(heard, Event())
             except Exception:

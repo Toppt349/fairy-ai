@@ -103,11 +103,26 @@ class DesktopTests(unittest.TestCase):
         )  # A title request would count as another model call
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
+        # At night Fairy is sleepy and speaks slower; a test must not depend on the hour it runs.
+        pace = patch.dict("fairy.mind_style.PACE", clear=True)
+        pace.start()
+        self.addCleanup(pace.stop)
+        # Nor on whether someone is at the PC: left alone, the Island eye dozes off and keeps moving.
+        for target in ("fairy.island.FairyIsland.idle_seconds", "fairy.eye_motion.idle_seconds"):
+            busy = patch(target, return_value=0.0)
+            busy.start()
+            self.addCleanup(busy.stop)
 
     def window(self):
         window = MainWindow(self.store, self.vault)
         window.show()
         self.addCleanup(window.close)
+
+        def drop_stand_in():  # A failed test can leave its stand-in process; closing would crash on it
+            if type(window.voice.process) is object:
+                window.voice.process = None
+
+        self.addCleanup(drop_stand_in)
         QTest.qWait(30)
         return window
 
@@ -720,7 +735,8 @@ class DesktopTests(unittest.TestCase):
         window.island.set_state("error")
         until(lambda: eye.shake.value != 0 or not eye.allowed())
         if eye.allowed():
-            until(lambda: eye.shake.settled, timeout=5)
+            # The pop too: after midnight the first activity earns the night-owl sticker, which makes the eye cheer
+            until(lambda: eye.shake.settled and eye.pop.settled, timeout=5)
         window.island.set_state("idle")
         window.motion_enabled = False
         eye.react("success")

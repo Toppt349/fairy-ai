@@ -2,7 +2,8 @@
 
 `app` does the work and is called from the server's threads:
 status(device) -> dict, ask(text, device) -> iterator of pieces (may raise Busy or Refused), stop_answer(), new_chat(),
-screen(device) -> JPEG bytes, attach(device, name, data) -> list of names, drop_files(device).
+screen(device) -> JPEG bytes, attach(device, name, data) -> list of names, drop_files(device),
+button(device, action), clip(device, text), hear(device, pcm) -> the words said.
 """
 
 import ipaddress
@@ -30,6 +31,7 @@ PORT = 8765
 MAX_TEXT = 8000
 MAX_BODY = 40_000
 MAX_FILE = 20_000_000  # One file or picture from the phone
+MAX_VOICE = 2_000_000  # A minute of 16 kHz 16-bit speech
 COOKIE = "fairy_phone"
 COOKIE_SECONDS = 90 * 86400
 
@@ -153,6 +155,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.say(HTTPStatus.BAD_REQUEST, {})
         if self.path == "/api/file":
             return self.file(length)
+        if self.path == "/api/voice":
+            return self.voice(length)
         if not 0 <= length <= MAX_BODY:
             self.close_connection = True
             self.drain(length)
@@ -167,7 +171,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.say(HTTPStatus.BAD_REQUEST, {})
         if self.path == "/api/pair":
             return self.pair(data)
-        if self.path not in ("/api/ask", "/api/stop", "/api/new", "/api/unfile"):
+        known = ("/api/ask", "/api/stop", "/api/new", "/api/unfile", "/api/remote", "/api/clip")
+        if self.path not in known:
             return self.say(HTTPStatus.NOT_FOUND, {})
         if not (device := self.device()):
             return self.say(HTTPStatus.UNAUTHORIZED, {})
@@ -176,6 +181,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.ask(data.get("text"), device)
             if self.path == "/api/stop":
                 self.server.app.stop_answer()
+            elif self.path == "/api/remote":
+                self.server.app.button(device, str(data.get("action", "")))
+            elif self.path == "/api/clip":
+                text = data.get("text")
+                if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+                    return self.say(HTTPStatus.BAD_REQUEST, {"error": "text"})
+                self.server.app.clip(device, text)
             elif self.path == "/api/unfile":
                 self.server.app.drop_files(device)
             else:
@@ -215,6 +227,29 @@ class Handler(BaseHTTPRequestHandler):
             errorlog.note(error)
             return self.say(HTTPStatus.INTERNAL_SERVER_ERROR, {})
         return self.say(HTTPStatus.OK, {"files": names})
+
+    def voice(self, length: int):
+        """A spoken message as raw 16 kHz mono 16-bit sound; answered with the words."""
+        device = self.device()
+        if not device or not 0 < length <= MAX_VOICE or length % 2:
+            self.close_connection = True
+            if not device:
+                return self.say(HTTPStatus.UNAUTHORIZED, {})
+            self.drain(length)
+            return self.say(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {})
+        sound = self.rfile.read(length)
+        if self.headers.get("Content-Type", "") != "application/octet-stream":
+            return self.say(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {})
+        try:
+            words = self.server.app.hear(device, sound)
+        except Busy:
+            return self.say(HTTPStatus.CONFLICT, {"error": "busy"})
+        except Refused as refused:
+            return self.say(HTTPStatus.FORBIDDEN, {"error": str(refused)})
+        except Exception as error:  # noqa: BLE001
+            errorlog.note(error)
+            return self.say(HTTPStatus.INTERNAL_SERVER_ERROR, {})
+        return self.say(HTTPStatus.OK, {"text": words})
 
     def pair(self, data: dict):
         token = self.server.pairing.redeem(

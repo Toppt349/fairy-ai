@@ -1,6 +1,6 @@
 """What Fairy "feels" and what she has noticed about the user's habits: see it, switch it off, delete it."""
 
-from datetime import datetime
+from datetime import date, datetime
 
 from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QRadialGradient
@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from .inner import LESSONS
 from .material import style_titlebar
 from .widgets import ClickToggle, button, icon_badge, label, scroll_body
 
@@ -115,6 +116,19 @@ class MindDialog(QDialog):
         box.addWidget(self.why)
         layout.addWidget(noticed)
 
+        between, box = self.card("chat", t("inner_title"), t("inner_note"))
+        self.inner_on = self.switch_row(box, t("inner_on"), "inner_on", "1")
+        self.tastes = label("", muted=True)
+        self.tastes.setWordWrap(True)
+        box.addWidget(self.tastes)
+        self.lessons = label("", muted=True)
+        self.lessons.setWordWrap(True)
+        box.addWidget(self.lessons)
+        self.event_rows = QVBoxLayout()
+        self.event_rows.setSpacing(6)
+        box.addLayout(self.event_rows)
+        layout.addWidget(between)
+
         habits, box = self.card("memory", t("habits_title"))
         self.habits_on = self.switch_row(box, t("habits_on"), "habits_on", "1")
         self.habit_rows = QVBoxLayout()
@@ -207,8 +221,41 @@ class MindDialog(QDialog):
 
     def reset_mind(self):
         self.main.mind.reset()
+        self.main.inner.reset()
         self.main.refresh_feeling()
         self.refresh()
+
+    def forget_event(self, said: str):
+        self.main.inner.forget(said)
+        self.refresh()
+
+    def refresh_inner(self, on: bool):
+        t, inner = self.t, self.main.inner
+        self.inner_on.setEnabled(on)
+        self.tastes.setText("\n".join(f"{name}: {value}" for name, value in inner.tastes()))
+        said = [LESSONS[name][1] for name in inner.lessons(date.today())]
+        self.lessons.setText(t("inner_lessons", lessons=" · ".join(said)) if said else t("inner_no_lessons"))
+        while self.event_rows.count():
+            item = self.event_rows.takeAt(0).widget()
+            item.hide()
+            item.deleteLater()
+        self.event_deletes = []
+        for event in inner.events:
+            line = QWidget()
+            row = QHBoxLayout(line)
+            row.setContentsMargins(0, 0, 0, 0)
+            state = t("inner_asked") if event["asked"] else event["due"]
+            text = label(f"{event['said']}  ({state})")
+            text.setWordWrap(True)
+            row.addWidget(text, 1)
+            delete = button(t("memory_delete"), flat=True)
+            delete.setAutoDefault(False)
+            delete.clicked.connect(lambda _=False, words=event["said"]: self.forget_event(words))
+            row.addWidget(delete)
+            self.event_rows.addWidget(line)
+            self.event_deletes.append(delete)
+        if not inner.events:
+            self.event_rows.addWidget(label(t("inner_nothing"), muted=True))
 
     def clear_habits(self):
         self.main.habits.clear()
@@ -224,6 +271,7 @@ class MindDialog(QDialog):
         feeling = mind.feel(datetime.now())
         self.dot.show_mood(feeling.mood, on)
         self.initiative.setEnabled(on)  # Nothing is said on her own while the feelings are off
+        self.refresh_inner(on)
         self.mood.setText(t("mind_now", mood=t("mood_" + feeling.mood)) if on else t("mind_off"))
         self.mood_note.setText(t("mood_note_" + feeling.mood) if on else t("mind_off_note"))
         for name, meter in self.meters.items():
