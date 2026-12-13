@@ -42,7 +42,7 @@ def assemble(target: Path, stage: Path, appdata: Path, local: Path, with_data: b
     for name in ("app", "runtime", "mcp"):  # The program's own folders; data is never removed
         shutil.rmtree(target / name, ignore_errors=True)
     shutil.copytree(stage, target, dirs_exist_ok=True)
-    if not windows_mcp(target / "mcp", appdata):
+    if not (target / "mcp" / "python.exe").is_file() and not windows_mcp(target / "mcp", appdata):
         print("Windows-MCP is not installed here: screen control will not be in this copy.")
     source = local / "Fairy AI"
     if with_data and source.is_dir():

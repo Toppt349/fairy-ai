@@ -63,6 +63,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
 ; Files an older version had and this one does not. The user's own data is elsewhere and is never touched.
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
+Type: filesandordirs; Name: "{app}\mcp"
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -74,6 +75,7 @@ Filename: "{app}\runtime\python.exe"; Parameters: "-E -s -m fairy.uninstall"; Wo
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\app"
 Type: filesandordirs; Name: "{app}\runtime"
+Type: filesandordirs; Name: "{app}\mcp"
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\Fairy.exe"

@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from contextlib import asynccontextmanager, suppress
@@ -518,10 +519,9 @@ async def notepad_state(handle):
 
 
 def bundled_python():
-    """The Python with Windows-MCP that a portable folder carries, or None."""
-    root = paths.portable_root()
-    python = root / "mcp" / "python.exe" if root else None
-    return python if python and python.is_file() else None
+    """The Python with Windows-MCP that the installed or portable program carries beside itself, or None."""
+    python = Path(sys.executable).parent.parent / "mcp" / "python.exe"  # <folder>\runtime\python(w).exe
+    return python if python.is_file() else None
 
 
 def launcher():

@@ -14,6 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / "packaging")]
 import art  # noqa: E402
+from build_portable import windows_mcp  # noqa: E402
 
 from fairy import __version__  # noqa: E402
 
@@ -83,6 +84,8 @@ def main() -> None:
          f"/out:{STAGE / 'Fairy.exe'}", code],
         check=True,
     )  # fmt: skip
+    if not windows_mcp(STAGE / "mcp", Path(os.environ["APPDATA"])):
+        raise SystemExit("Windows-MCP is missing (uv tool install windows-mcp): screen control would not work.")
     if "--stage" in sys.argv:
         return
     subprocess.run(

@@ -1,10 +1,9 @@
 """Local user-provided mascot artwork shared by native surfaces."""
 
 from functools import lru_cache
-from pathlib import Path
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QIcon, QImageReader, QPixmap
+from PySide6.QtCore import QPointF, Qt
+from PySide6.QtGui import QColor, QIcon, QImageReader, QPainter, QPixmap
 
 from . import paths
 
@@ -15,13 +14,30 @@ def eye_image() -> QPixmap:
     reader = QImageReader(str(path))
     size = reader.size()
     if not size.isValid():
-        return QPixmap()
+        return own_eye()
     reader.setScaledSize(size.scaled(400, 400, Qt.AspectRatioMode.KeepAspectRatio))
     return QPixmap.fromImage(reader.read())
 
 
+def own_eye(size: int = 400) -> QPixmap:
+    """Fairy's own drawn eye, for a PC that has no picture of the user's. Same places as `eye_motion` expects."""
+    pix = QPixmap(size, size)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setPen(Qt.PenStyle.NoPen)
+    center = QPointF(0.491 * size, 0.492 * size)
+    for radius, color in (
+        (0.485, "#2a6f95"), (0.455, "#0b2a91"), (0.435, "#1246d8"), (0.270, "#f4fbff"),
+        (0.155, "#2aa8ff"), (0.093, "#05122e"),
+    ):  # fmt: skip
+        p.setBrush(QColor(color))
+        p.drawEllipse(center, radius * size, radius * size)
+    p.setBrush(QColor("white"))
+    p.drawEllipse(QPointF(0.577 * size, 0.614 * size), 0.065 * size, 0.065 * size)
+    p.end()
+    return pix
+
+
 def app_icon() -> QIcon:
-    """The user's eye picture; on a PC without one, Fairy's own icon: the tray must never be blank."""
-    if eye_image().isNull():
-        return QIcon(str(Path(__file__).parent / "assets" / "phone-512.png"))
     return QIcon(eye_image())

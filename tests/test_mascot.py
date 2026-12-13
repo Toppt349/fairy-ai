@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -7,11 +8,22 @@ from PySide6.QtGui import QColor, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
-from fairy.eye_motion import AnimatedEye, eye_layers, island_layers, sized_layers
+from fairy.eye_motion import AnimatedEye, eye_layers, island_layers, sized_layers, split_layers
+from fairy.mascot import eye_image, own_eye
 from fairy.spring import Spring
 
 
 class MascotTests(unittest.TestCase):
+    def test_a_pc_without_the_users_picture_still_gets_an_eye_that_moves(self):
+        QApplication.instance() or QApplication([])
+        art = own_eye()
+        self.assertEqual(art.toImage().pixelColor(0, 0).alpha(), 0)
+        self.assertEqual(len(split_layers(art)), 5)
+        with patch("fairy.mascot.paths.data_dir", return_value=Path("no-such-folder")):
+            eye_image.cache_clear()
+            self.addCleanup(eye_image.cache_clear)
+            self.assertFalse(eye_image().isNull())
+
     def test_spring_retarget_preserves_momentum_and_settles(self):
         spring = Spring(490, 33)
         spring.target = 1

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13 — The eye and screen control on another PC
+- Without the user's `fairy-eye.png` (kept private, never shipped) the Island and window were empty; Fairy now draws its own eye there.
+- The installer now carries Windows-MCP in `mcp` (it was only in the portable folder), so screen control works on a PC that has nothing installed.
+
 ## 2026-12-13 — Optional Microsoft online voice
 - `fairy/online_voice.py`: Thai neural voice (Premwadee) through the official Azure Speech service with the user's own key and region; off by default, asks before sending anything, falls back to the voice on this PC.
 - Key kept in Windows Credential Manager; at most 6000 characters of a reply are sent. The voice settings window now scrolls.
