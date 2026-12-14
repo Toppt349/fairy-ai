@@ -72,6 +72,11 @@ def main() -> None:
         if (ROOT / name).is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, target)
+    from fairy import paths  # The eye picture lives with this PC's data, not in Git
+
+    if (eye := paths.data_dir() / "fairy-eye.png").is_file():
+        shutil.copy2(eye, STAGE / "app" / eye.name)
+        print("This build carries your eye picture: whoever gets the installer gets it too.")
     pictures = ROOT / "build" / "art"
     art.make(pictures)
     icon = pictures / "fairy.ico"

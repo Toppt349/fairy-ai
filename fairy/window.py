@@ -1240,7 +1240,7 @@ class MainWindow(QWidget):
 
     def update_found(self, status: str, result) -> None:
         if status == "complete" and result is not None:
-            self.island.say_notice(self.t("update_found", version=result.version))
+            self.island.say_notice(self.t("update_found", version=result.version), 8000)  # Long enough to read
 
     def quit_fairy(self) -> None:
         """Leave: the Island bursts into a small firework first. Asking again leaves at once."""

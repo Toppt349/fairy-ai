@@ -1,22 +1,26 @@
 """Local user-provided mascot artwork shared by native surfaces."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QIcon, QImageReader, QPainter, QPixmap
 
 from . import paths
 
+# The builder's own picture, packed by tools/build_installer.py so another PC shows the same eye. Never in Git.
+SHIPPED = Path(__file__).resolve().parent.parent / "fairy-eye.png"
+
 
 @lru_cache(maxsize=1)
 def eye_image() -> QPixmap:
-    path = paths.data_dir() / "fairy-eye.png"
-    reader = QImageReader(str(path))
-    size = reader.size()
-    if not size.isValid():
-        return own_eye()
-    reader.setScaledSize(size.scaled(400, 400, Qt.AspectRatioMode.KeepAspectRatio))
-    return QPixmap.fromImage(reader.read())
+    for path in (paths.data_dir() / "fairy-eye.png", SHIPPED):
+        reader = QImageReader(str(path))
+        size = reader.size()
+        if size.isValid():
+            reader.setScaledSize(size.scaled(400, 400, Qt.AspectRatioMode.KeepAspectRatio))
+            return QPixmap.fromImage(reader.read())
+    return own_eye()
 
 
 def own_eye(size: int = 400) -> QPixmap:
@@ -29,7 +33,7 @@ def own_eye(size: int = 400) -> QPixmap:
     center = QPointF(0.491 * size, 0.492 * size)
     for radius, color in (
         (0.485, "#2a6f95"), (0.455, "#0b2a91"), (0.435, "#1246d8"), (0.270, "#f4fbff"),
-        (0.155, "#2aa8ff"), (0.093, "#05122e"),
+        (0.215, "#2aa8ff"), (0.093, "#05122e"),
     ):  # fmt: skip
         p.setBrush(QColor(color))
         p.drawEllipse(center, radius * size, radius * size)

@@ -1,5 +1,10 @@
 # Project state
 
+## Version 0.3.0 released with the eye picture (2026-12-14, Claude Code)
+
+The installer and portable copy now pack the building PC's `fairy-eye.png` (`app/fairy-eye.png`, never in Git). The user chose to publish such a build on the public GitHub release after being told that anyone can then download the picture and that it looks like HoYoverse's character design. This replaces the older "not included" notes below. Checks: ruff clean; mascot, portable and update tests OK; the staged copy loads the picture on a clean profile. One desktop test (`test_desktop_setup_chat_switch_cancel_and_history`, island expanded after a reply) fails here and on the previous commit; it passed earlier the same night, cause unproven.
+Next exact acceptance: on a PC with 0.2.0 start Fairy, see the update notice, install 0.3.0, check the eye and ask for one screen-control task.
+
 ## Special days, model search, phone set 1, inner life, online voice (2026-12-13, Claude Code)
 
 Built (see CHANGELOG). Checks: ruff clean; every test module run on its own (175), then the failing ones fixed or rerun with `PYTHONPATH=tests` (three modules import siblings by bare name). One outdated Island music test was already failing before this work and now matches the sound-bar design.

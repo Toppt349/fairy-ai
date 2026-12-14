@@ -1,3 +1,4 @@
+import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,6 +24,19 @@ class MascotTests(unittest.TestCase):
             eye_image.cache_clear()
             self.addCleanup(eye_image.cache_clear)
             self.assertFalse(eye_image().isNull())
+
+    def test_the_picture_packed_beside_the_program_is_used_before_the_drawn_eye(self):
+        QApplication.instance() or QApplication([])
+        with tempfile.TemporaryDirectory() as folder:
+            shipped = Path(folder) / "fairy-eye.png"
+            art = QPixmap(8, 8)
+            art.fill(QColor("red"))
+            art.save(str(shipped))
+            eye_image.cache_clear()
+            self.addCleanup(eye_image.cache_clear)
+            with patch("fairy.mascot.paths.data_dir", return_value=Path("no-such-folder")):
+                with patch("fairy.mascot.SHIPPED", shipped):
+                    self.assertEqual(eye_image().toImage().pixelColor(200, 200), QColor("red"))
 
     def test_spring_retarget_preserves_momentum_and_settles(self):
         spring = Spring(490, 33)

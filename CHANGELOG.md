@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-12-14 — Version 0.3.0: updates are seen again
+
+- The installer and the portable copy now carry the eye picture of the PC that builds them, so other PCs show the same eye and not the drawn stand-in.
+- The installer had been replaced under the same number 0.2.0, so no installed copy was ever told. The number is now 0.3.0; a new release needs a new number every time.
+- The "new version" notice stays 8 seconds. Fairy's own drawn eye has a wider blue ring.
+- Checked: the eye shows with motion off and in Eco. Fairy does not read Windows' animation setting; that setting itself was not switched.
+
 ## 2026-12-13 — The eye and screen control on another PC
 - Without the user's `fairy-eye.png` (kept private, never shipped) the Island and window were empty; Fairy now draws its own eye there.
 - The installer now carries Windows-MCP in `mcp` (it was only in the portable folder), so screen control works on a PC that has nothing installed.
