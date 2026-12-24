@@ -1,7 +1,5 @@
 import asyncio
 import os
-import threading
-import time
 import unittest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
@@ -9,13 +7,10 @@ from unittest.mock import AsyncMock
 
 from fairy.apps import App
 from fairy.desktop_control import (
-    MCP,
     Command,
     ControlError,
     DesktopError,
-    DesktopHost,
     command,
-    control_error,
     execute,
     focused_window,
     initial_control,
@@ -153,8 +148,10 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         return connect
 
     @staticmethod
-    def editor(*states):
+    def editor(*states, settled=True):
         seen = []
+        if settled:
+            states = states[:1] + states  # The tabs are read until two readings agree
 
         async def read(handle):
             seen.append(handle)
@@ -179,34 +176,29 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("Type", {"text": "สวัสดีมาสเตอร์", "loc": [400, 300]}), history)
         self.assertEqual(history[0][0], "health")
         self.assertNotIn("WaitFor", [tool for tool, _ in history])
-        self.assertEqual(handles, [120003] * 3)
+        self.assertEqual(handles, [120003] * 4)
         self.assertIn("desktop_verifying", progress)
 
-    async def test_only_idle_notepad_shortcut_with_zero_steps_can_retry(self):
-        for owner, steps, attempts in (("ai", 0, 2), ("user", 0, 1), ("ai", 1, 1)):
-            with self.subTest(owner=owner, steps=steps):
-                result = content(
-                    f'{{"code":"CONTROL_PREEMPTED","status":{{"state":"{owner}","executed_steps":{steps}}}}}'
-                )
-                error = control_error(result)
-                history = []
-                read, _ = self.editor((3, ["earlier"]), (4, [""]), (4, ["test"]))
-                options = dict(
-                    connect=self.notepad(history, shortcut_error=error),
-                    apps=start_menu,
-                    read_editor=read,
-                )
-                if attempts == 2:
-                    self.assertEqual(
-                        await execute(plan("เปิด Notepad แล้วพิมพ์ test"), lambda _: None, **options),
-                        ("desktop_type_result", "Notepad"),
-                    )
-                    self.assertIn(("ControlStatus", {"release": True}), history)
-                else:
-                    with self.assertRaises(ControlError):
-                        await execute(plan("เปิด Notepad แล้วพิมพ์ test"), lambda _: None, **options)
-                    self.assertNotIn("Type", [name for name, _ in history])
-                self.assertEqual([name for name, _ in history].count("Shortcut"), attempts)
+    async def test_a_notepad_that_is_still_loading_its_tabs_is_waited_for(self):
+        read, _ = self.editor((1, [""]), (3, ["old"]), (3, ["old"]), (4, [""]), (4, ["x"]), settled=False)
+        outcome = await execute(
+            plan("เปิด Notepad แล้วพิมพ์ x"), lambda _: None, connect=self.notepad([]), apps=start_menu, read_editor=read
+        )
+        self.assertEqual(outcome, ("desktop_type_result", "Notepad"))
+
+    async def test_interrupted_notepad_shortcut_is_never_replayed(self):
+        history = []
+        read, _ = self.editor((3, ["earlier"]))
+        with self.assertRaises(ControlError):
+            await execute(
+                plan("เปิด Notepad แล้วพิมพ์ test"),
+                lambda _: None,
+                connect=self.notepad(history, shortcut_error=ControlError("desktop_takeover")),
+                apps=start_menu,
+                read_editor=read,
+            )
+        self.assertEqual([name for name, _ in history].count("Shortcut"), 1)
+        self.assertNotIn("Type", [name for name, _ in history])
 
     async def test_first_input_waits_for_reported_idle_but_status_query_returns_promptly(self):
         busy = ControlError("desktop_takeover", waiting_for_idle=True)
@@ -244,15 +236,8 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
                 typed = [tool for tool, _ in history].count("Type")
                 self.assertEqual(typed, int(len(states) == 3))
 
-    async def test_changed_schema_and_user_takeover_block_actions(self):
-        mcp = MCP(None)
-        mcp.tools["Type"] = {"properties": {"text": {"type": "string"}}, "required": ["text"]}
-        mcp.send = AsyncMock()
-        with self.assertRaises(DesktopError) as err:
-            await mcp.call("Type", text="hello", loc=[1, 2])
-        self.assertEqual(err.exception.reason, "desktop_capability")
-        mcp.send.assert_not_called()
-
+    async def test_user_takeover_blocks_actions(self):
+        mcp = SimpleNamespace()
         mcp.status = AsyncMock(side_effect=DesktopError("desktop_takeover"))
         mcp.call = AsyncMock()
 
@@ -266,7 +251,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_resume_rechecks_that_target_is_unchanged(self):
         changed = SNAPSHOT.replace("Untitled - Notepad", "Other - Notepad")
-        mcp = MCP(None)
+        mcp = SimpleNamespace()
         mcp.status = AsyncMock()
         mcp.call = AsyncMock(side_effect=[content(SNAPSHOT), content(changed)])
 
@@ -375,6 +360,32 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan("เปิด https://127.0.0.1/"), Command("unsupported"))
         self.assertIsNone(plan("YouTube คืออะไร"))
 
+    async def test_a_site_opens_in_the_browser_that_was_named(self):
+        for prompt, name, browser in (
+            ("เปิด YouTube บน Chrome.", "YouTube", "google chrome"),
+            ("เปิดยูทูปในโครมหน่อย", "YouTube", "google chrome"),
+            ("open GitHub in Edge", "GitHub", "microsoft edge"),
+            ("เปิด YouTube ในเบราว์เซอร์", "YouTube", ""),
+        ):
+            command = plan(prompt)
+            self.assertEqual((command.action, command.target, command.app_id), ("website", name, browser), prompt)
+        for prompt in ("เปิด YouTube บน Spotify", "เปิด YouTube ในมือถือ"):
+            self.assertNotEqual(getattr(plan(prompt), "action", None), "website", prompt)
+        command, asked = plan("เปิด YouTube บน Chrome"), []
+
+        async def launcher(app, url=None, query=None):
+            asked.append((app.name, url, query))
+            return shown
+
+        shown = "YouTube - Google Chrome"
+        result = await execute(command, lambda _: None, connect=self.unused(), launcher=launcher)
+        self.assertEqual(result, ("desktop_opened_result", "YouTube (Google Chrome)"))
+        self.assertEqual(asked, [("google chrome", "https://www.youtube.com/", "YouTube")])
+        shown = None
+        with self.assertRaises(DesktopError) as err:
+            await execute(command, lambda _: None, connect=self.unused(), launcher=launcher)
+        self.assertEqual(err.exception.reason, "desktop_launch_unverified")
+
     async def test_missing_or_ambiguous_names_open_nothing(self):
         async def launcher(*args, **kwargs):
             raise AssertionError("nothing should open")
@@ -399,7 +410,7 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_typing_route_requires_exact_start_menu_entry(self):
         # Windows-MCP fuzzy-matched a missing Microsoft Edge to Microsoft Store on a real host.
-        mcp = MCP(None)
+        mcp = SimpleNamespace(status=AsyncMock())
         mcp.call = AsyncMock(
             return_value={
                 "structuredContent": {"enabled": True, "state": "ready", "policy": "relaxed"}
@@ -426,197 +437,6 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         names = await start_menu_names()
         self.assertIsInstance(names, set)
         self.assertTrue(all(name == name.casefold() for name in names))
-
-
-class FakeSession(MCP):
-    def __init__(self, log):
-        super().__init__(SimpleNamespace(returncode=None))
-        self.tools = {"ControlStatus": {}, "App": {}}
-        self.log = log
-
-    async def call(self, tool, **arguments):
-        self.log.append((tool, arguments, threading.current_thread().name))
-        if tool == "ControlStatus":
-            return {"structuredContent": {"enabled": True, "state": "ready", "policy": "relaxed"}}
-        if tool == "App" and self.log[-1][1].get("name") == "slow":
-            await asyncio.Event().wait()
-        return content("Notepad launched.")
-
-
-class DesktopHostTests(unittest.TestCase):
-    def setUp(self):
-        self.log, self.opened, self.closed = [], [], []
-
-        async def opener():
-            self.opened.append(FakeSession(self.log))
-            return self.opened[-1]
-
-        async def closer(session):
-            session.process.returncode = 0
-            self.closed.append(session)
-
-        self.host = DesktopHost(idle=30, opener=opener, closer=closer)
-        self.addCleanup(self.host.shutdown)
-
-    def turn(self, prompt="สถานะควบคุม windows"):
-        # The Qt worker runs every turn in a fresh event loop.
-        return asyncio.run(
-            execute(plan(prompt), lambda _: None, connect=self.host.connection, apps=start_menu)
-        )
-
-    def releases(self):
-        return [entry for entry in self.log if entry[1] == {"release": True}]
-
-    def test_consecutive_turns_reuse_one_process_and_release_control_each_time(self):
-        self.assertEqual(self.turn(), ("desktop_ready", "App, ControlStatus"))
-        self.assertEqual(self.turn(), ("desktop_ready", "App, ControlStatus"))
-        self.assertEqual(len(self.opened), 1)
-        self.assertEqual(self.closed, [])
-        self.assertEqual(len(self.releases()), 2)
-        self.assertEqual({thread for *_, thread in self.log}, {"Fairy Windows-MCP"})
-        self.host.shutdown()
-        self.assertEqual(self.closed, self.opened)
-        self.assertIsNone(self.host.thread)
-
-    def test_cancelled_or_broken_turns_discard_the_process(self):
-        async def cancelled():
-            async with self.host.connection() as mcp:
-                task = asyncio.ensure_future(mcp.call("App", mode="launch", name="slow"))
-                await asyncio.sleep(0.05)
-                task.cancel()
-                await task
-
-        with self.assertRaises(asyncio.CancelledError):
-            asyncio.run(cancelled())
-        self.assertEqual(self.closed, self.opened[:1])
-
-        async def broken():
-            async with self.host.connection():
-                raise DesktopError("desktop_missing")
-
-        with self.assertRaises(DesktopError):
-            asyncio.run(broken())
-        self.assertEqual(self.closed, self.opened[:2])
-
-        async def refused():
-            async with self.host.connection():
-                raise DesktopError("desktop_takeover")
-
-        with self.assertRaises(DesktopError):
-            asyncio.run(refused())
-        self.turn()
-        self.assertEqual(len(self.opened), 3)
-        self.assertEqual(self.closed, self.opened[:2])
-
-    def test_idle_session_and_revoked_permission_close_the_process(self):
-        self.host.idle = 0.05
-        self.turn()
-        deadline = time.monotonic() + 2
-        while not self.closed and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertEqual(self.closed, self.opened)
-        self.host.idle = 30
-        self.turn()
-        self.host.release_idle()
-        deadline = time.monotonic() + 2
-        while len(self.closed) < 2 and time.monotonic() < deadline:
-            time.sleep(0.01)
-        self.assertEqual(self.closed, self.opened)
-
-
-class McpConfigTests(unittest.TestCase):
-    def test_fairy_only_config_turns_the_takeover_countdown_on_or_off(self):
-        import tempfile
-        from pathlib import Path
-        from unittest.mock import patch
-
-        from fairy import desktop_control
-
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch.dict(os.environ, {"LOCALAPPDATA": folder}),
-        ):
-            flag, path = desktop_control.mcp_config()
-            self.assertEqual(flag, "--config")
-            self.assertEqual(Path(path).parent, Path(folder) / "Fairy AI")
-            self.assertIn("consent_countdown_seconds = 0", Path(path).read_text(encoding="utf-8"))
-            with patch.object(desktop_control, "CONSENT_COUNTDOWN", 10):
-                desktop_control.mcp_config()
-                self.assertIn("= 10", Path(path).read_text(encoding="utf-8"))
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertEqual(desktop_control.mcp_config(), ())
-
-
-class BannerShimTests(unittest.TestCase):
-    PROBE = """
-import sys
-sys.path.insert(0, sys.argv[1])
-import mcp_shim
-from windows_mcp.desktop import control_overlay, control_overlay_art
-before = control_overlay_art._notice_bitmap(1920)
-mcp_shim.patch(0.5)
-after = control_overlay._notice_bitmap(1920)
-assert control_overlay_art._notice_bitmap is control_overlay._notice_bitmap
-print(before[0], before[1], after[0], after[1], len(after[2]) == after[0] * after[1] * 4)
-print(mcp_shim.shrink(None, 0.5), mcp_shim.shrink((2, 2, bytes(16)), 1.0) == (2, 2, bytes(16)))
-"""
-
-    def test_banner_is_halved_in_windows_mcp_without_changing_the_package(self):
-        from pathlib import Path
-
-        python = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
-        if not python.is_file():
-            self.skipTest("Windows-MCP is not installed")
-        import subprocess
-
-        folder = Path(__file__).resolve().parent.parent / "fairy"
-        done = subprocess.run(
-            [str(python), "-c", self.PROBE, str(folder)], capture_output=True, text=True, timeout=60
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        first, second = done.stdout.splitlines()
-        width, height, small_width, small_height, sized = first.split()
-        self.assertEqual(int(small_width), round(int(width) * 0.5))
-        self.assertEqual(int(small_height), round(int(height) * 0.5))
-        self.assertEqual(sized, "True")
-        self.assertEqual(second, "None True")
-
-
-class ActivityClockTests(unittest.TestCase):
-    PROBE = """
-import sys
-from types import SimpleNamespace as Owner
-sys.path.insert(0, sys.argv[1])
-import mcp_shim
-
-def hook(owner, code, wparam, lparam):
-    owner._last_physical_event = 99.0
-
-mouse = mcp_shim.keeping_activity_clock(hook, lambda a: a[1] == mcp_shim.WM_MOUSEMOVE)
-move, click = Owner(_last_physical_event=5.0), Owner(_last_physical_event=5.0)
-mouse(move, 0, 0x200, 0)
-mouse(click, 0, 0x201, 0)
-raw = Owner(_last_physical_event=5.0)
-mcp_shim.keeping_activity_clock(lambda o, lp: setattr(o, "_last_physical_event", 7.0), lambda a: True)(raw, 0)
-print(move._last_physical_event, click._last_physical_event, raw._last_physical_event)
-mcp_shim.patch_control()
-from windows_mcp.desktop import control_hooks
-print(control_hooks.physical_mouse.__name__, control_hooks.raw_input.__name__)
-"""
-
-    def test_mouse_movement_does_not_start_the_wait_for_the_user_but_clicks_do(self):
-        import subprocess
-        from pathlib import Path
-
-        python = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
-        if not python.is_file():
-            self.skipTest("Windows-MCP is not installed")
-        folder = Path(__file__).resolve().parent.parent / "fairy"
-        done = subprocess.run(
-            [str(python), "-c", self.PROBE, str(folder)], capture_output=True, text=True, timeout=60
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.splitlines(), ["5.0 99.0 5.0", "wrapper wrapper"])
 
 
 class ControlIntentTests(unittest.IsolatedAsyncioTestCase):
@@ -652,40 +472,6 @@ class ControlIntentTests(unittest.IsolatedAsyncioTestCase):
             command("ช่วยดูโค้ดนี้ให้หน่อย " + "x" * 1000, [])
         )  # Over 900 characters: not a command
         self.assertIsNone(command("สวัสดีวันนี้เป็นอย่างไรบ้าง", []))
-
-
-class FreeMouseTests(unittest.TestCase):
-    PROBE = """
-import sys
-from types import SimpleNamespace as Owner
-sys.path.insert(0, sys.argv[1])
-import mcp_shim
-
-def hook(owner, code, wparam, lparam):
-    return 1 if owner._suppress else 0   # what Windows-MCP's hook does while the AI holds control
-
-wrapped = mcp_shim.allowing_physical_mouse(hook)
-owner = Owner(_suppress=True)
-print(hook(owner, 0, 0x200, 0), wrapped(owner, 0, 0x200, 0), owner._suppress)
-mcp_shim.patch_mouse_free()
-from windows_mcp.desktop import control_hooks
-print(control_hooks.physical_mouse.__name__)
-"""
-
-    def test_the_users_mouse_passes_through_while_the_ai_is_in_control(self):
-        import subprocess
-        from pathlib import Path
-
-        python = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
-        if not python.is_file():
-            self.skipTest("Windows-MCP is not installed")
-        folder = Path(__file__).resolve().parent.parent / "fairy"
-        done = subprocess.run(
-            [str(python), "-c", self.PROBE, str(folder)], capture_output=True, text=True, timeout=60
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        # Frozen before (1), passed through now (0), and the protection flag is put back.
-        self.assertEqual(done.stdout.splitlines(), ["1 0 True", "wrapper"])
 
 
 class SeveralSteps(unittest.TestCase):

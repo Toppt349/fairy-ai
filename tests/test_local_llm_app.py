@@ -4,13 +4,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication
 
 from fairy import tool_check
 from fairy.core import DEFAULT_ENDPOINTS, Failure, Profile, Provider
-from fairy.model_browser import ModelBrowser
 from fairy.providers import ChatProvider
+from fairy.settings import Settings
 from tests import test_desktop as desktop
 
 
@@ -48,24 +47,21 @@ class LocalAppTests(unittest.TestCase):
         window.refresh_controls()
         self.assertTrue(window.local_button.isHidden())
 
-    def test_the_button_opens_the_setup_dialog(self):
+    def test_the_button_opens_the_models_on_this_pc(self):
         window = self.window()
-        with patch("fairy.window.LocalSetupDialog") as dialog:
-            dialog.return_value.exec.return_value = 0
-            window.local_button.click()
-        dialog.assert_called_once_with(window)
+        window.local_button.click()
+        self.assertEqual(window.settings_page.place, "mine")
 
-    def test_model_browser_offers_the_local_model(self):
-        window = self.window()
-        window.profile = fairy_profile()
-        engine = SimpleNamespace(library=SimpleNamespace(models=lambda: []))
-        with patch("fairy.providers.shared", return_value=engine):
-            browser = ModelBrowser(window)
-            self.addCleanup(browser.close)
-            with patch("fairy.model_browser.LocalSetupDialog") as dialog:
-                dialog.return_value.exec.return_value = 1
-                QTimer.singleShot(0, browser.local.click)
-                self.assertEqual(browser.exec(), 1)
+    def test_the_model_in_the_strip_opens_the_place_where_it_was_chosen(self):
+        chat = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny")
+        for profile, place, asked in ((chat, "provider", 1), (fairy_profile(), "mine", 0)):
+            self.store.save_settings(profile, "th", "dark")
+            with patch("fairy.window.preload"), patch.object(Settings, "fetch") as fetch:
+                window = self.window()
+                window.model.click()
+                self.assertEqual(window.settings_page.place, place)
+                self.assertEqual(fetch.call_count, asked)  # The models it offers now
+                window.close_settings()
 
     def test_closing_the_window_closes_the_engine(self):
         window = self.window()
@@ -93,7 +89,7 @@ class LocalToolCheckTests(unittest.TestCase):
     def test_fairy_without_engine_or_model_warns(self):
         for check in (self.check(exe=False), self.check(found=False)):
             self.assertEqual(check.state, tool_check.WARN)
-            self.assertIn("ใช้โมเดลในเครื่อง", check.fix)
+            self.assertIn("ตั้งค่า > โมเดล AI", check.fix)
 
     def test_fairy_ready_says_where_it_runs(self):
         self.assertEqual(self.check().state, tool_check.OK)

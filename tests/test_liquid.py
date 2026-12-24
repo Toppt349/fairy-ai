@@ -1,6 +1,6 @@
 import unittest
+from dataclasses import replace
 
-from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -25,7 +25,7 @@ class LiquidTests(unittest.TestCase):
         window.navigate("home")
         QTest.qWait(50)
         drop = window.nav_drop
-        self.assertIs(drop.target, window.nav["home"])
+        self.assertIs(drop.target, window.nav["chat"])
         window.nav["teach"].click()
         QTest.qWait(40)
         self.assertIs(drop.target, window.nav["teach"])
@@ -33,45 +33,34 @@ class LiquidTests(unittest.TestCase):
         desktop.until(lambda: drop.top.settled and drop.bottom.settled)
         self.assertAlmostEqual(drop.bottom.value - drop.top.value, window.nav["teach"].height())
         window.motion_enabled = False
-        window.nav["home"].click()
+        window.nav["chat"].click()
         QTest.qWait(40)
         self.assertTrue(drop.top.settled and drop.bottom.settled)
 
-    def test_a_pressed_card_sinks_ripples_and_comes_to_rest(self):
+    def test_the_look_is_flat_and_a_chosen_glass_is_remembered_and_reaches_the_style(self):
+        self.store.set_preference(
+            "glass_style", "clear"
+        )  # Saved by an older version with every choice
         window = self.window()
-        window.show()
-        window.motion_enabled = True
-        window.navigate("home")
-        card = window.web_card
-        window.web_card.clicked.disconnect()
-        QTest.mousePress(card, Qt.MouseButton.LeftButton)
-        QTest.qWait(60)
-        self.assertGreater(card.squash.value, 0.0)
-        self.assertGreater(card.ripple.value, 0.0)
-        self.assertFalse(card.grab().isNull())
-        QTest.mouseRelease(card, Qt.MouseButton.LeftButton)
-        desktop.until(lambda: not card.flow.isActive())
-        self.assertEqual(card.squash.value, 0.0)
-
-    def test_the_frosted_finish_is_remembered_and_reaches_the_style(self):
-        window = self.window()
-        self.assertEqual(window.colors.finish, "clear")
-        clear = window.styleSheet()
+        self.assertEqual(window.colors.finish, "off")
+        self.assertEqual({amount for _, amount in glass_stops(window.colors)}, {1.0})  # Solid cards
+        middle = window.rect().center()
+        window.grab()
+        self.assertEqual(window.backdrop.toImage().pixelColor(middle).alpha(), 255)  # Solid too
+        flat = window.styleSheet()
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         self.addCleanup(dialog.close)
-        self.assertEqual(dialog.glass_style.currentData(), "clear")
+        self.assertEqual(dialog.glass_style.currentData(), "off")
+        self.assertTrue(dialog.glass.isHidden())  # A solid window has no opacity to choose
         dialog.glass_style.setCurrentIndex(dialog.glass_style.findData("frosted"))
-        dialog.save.click()
-        self.assertEqual(self.store.preference("glass_style"), "frosted")
+        self.assertFalse(dialog.glass.isHidden())
+        dialog.save_now()
+        self.assertEqual(self.store.preference("card_style"), "frosted")
         window.load_preferences()
         self.assertEqual(window.colors.finish, "frosted")
-        self.assertNotEqual(window.styleSheet(), clear)
-        self.assertGreater(glass_stops(window.colors)[1][1], glass_stops(DARK)[1][1])  # Cloudier
-        self.store.set_preference("glass_style", "off")
-        window.load_preferences()
-        self.assertEqual({amount for _, amount in glass_stops(window.colors)}, {1.0})  # Solid cards
-        window.show()
-        self.assertFalse(window.web_card.grab().isNull())
+        self.assertNotEqual(window.styleSheet(), flat)
+        clear = replace(DARK, finish="clear")
+        self.assertGreater(glass_stops(window.colors)[1][1], glass_stops(clear)[1][1])  # Cloudier
 
     def test_the_thinking_level_is_chosen_from_the_message_box_and_remembered(self):
         window = self.window()

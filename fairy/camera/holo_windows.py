@@ -5,6 +5,7 @@ A press goes through UI Automation `Invoke`, never through the real mouse, and n
 """
 
 import ctypes
+import threading
 from ctypes import wintypes
 
 from PySide6.QtCore import QThread, Signal
@@ -22,12 +23,19 @@ TAP_PIXELS = 14
 LIVE: set = (
     set()
 )  # Threads still running: kept alive until they end, even if the view that asked is gone
+LIVE_LOCK = threading.Lock()
+
+
+def _release_live(worker) -> None:
+    with LIVE_LOCK:
+        LIVE.discard(worker)
 
 
 def start(worker) -> None:
     """Run a worker that has no parent, so closing the hologram never destroys a thread that is still working."""
-    LIVE.add(worker)
-    worker.finished.connect(lambda: LIVE.discard(worker))
+    with LIVE_LOCK:
+        LIVE.add(worker)
+    worker.finished.connect(lambda: _release_live(worker))
     worker.start()
 
 

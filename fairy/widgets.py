@@ -1,5 +1,5 @@
 import re
-from math import cos, pi, sin
+from math import pi, sin
 
 from PySide6.QtCore import (
     QEasingCurve,
@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTranslator,
     QUrl,
     QVariantAnimation,
     Signal,
@@ -20,13 +21,9 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
-    QFont,
     QLinearGradient,
     QPainter,
-    QPainterPath,
     QPen,
-    QPixmap,
-    QRadialGradient,
     QSyntaxHighlighter,
     QTextCharFormat,
     QTextCursor,
@@ -49,6 +46,7 @@ from PySide6.QtWidgets import (
     QPushButton,
     QScrollArea,
     QSlider,
+    QStyledItemDelegate,
     QTabBar,
     QTextBrowser,
     QTextEdit,
@@ -58,11 +56,9 @@ from PySide6.QtWidgets import (
 
 from .eye_motion import AnimatedEye
 from .icons import icon, pixmap
-from .liquid import Flow, paint_glass, paint_ripple
 from .liquid_drag import LiquidMover
 from .research import public_url
 from .rich_text import show_markdown
-from .spring import Spring
 from .thai_text import plain, word_breaks
 
 
@@ -134,6 +130,32 @@ def guard_wheel() -> None:
         app.installEventFilter(_guard)
 
 
+class BoxWords(QTranslator):
+    """The buttons of Qt's own question boxes in Thai; Qt ships no Thai translation."""
+
+    WORDS = {"OK": "ตกลง", "Cancel": "ยกเลิก", "&Yes": "ใช่", "&No": "ไม่", "Close": "ปิด"}
+
+    def translate(self, context, source, disambiguation=None, n=-1):
+        return self.WORDS.get(source) if context == "QPlatformTheme" else None
+
+    def isEmpty(self):  # noqa: N802 (Qt name)
+        return False
+
+
+_words: BoxWords | None = None
+
+
+def translate_boxes(language: str) -> None:
+    global _words
+    app = QApplication.instance()
+    if language == "th" and _words is None:
+        _words = BoxWords(app)
+        app.installTranslator(_words)
+    elif language != "th" and _words is not None:
+        app.removeTranslator(_words)
+        _words = None
+
+
 def enable_source_links(browser):
     browser.source_urls = set()
 
@@ -166,7 +188,7 @@ def append_sources(browser, sources, t):
         link.setAnchorHref(raw)
         link.setFontUnderline(True)
         window = browser.window()
-        colors = window.main.colors if hasattr(window, "main") else window.colors
+        colors = window.colors if hasattr(window, "colors") else window.main.colors
         link.setForeground(QColor(colors.accent))
         cursor.insertBlock()
         stamp = f" · {t('web_' + kind)} {date}" if date and kind in ("published", "updated") else ""
@@ -301,146 +323,6 @@ class NavButton(QPushButton):
         self.setIcon(icon(self.icon_name, tone, 18, self.devicePixelRatioF()))
 
 
-class StatusCard(QPushButton):
-    """Dashboard card painted from real state: icon, title, value, detail and an optional meter."""
-
-    def __init__(self, icon_name):
-        super().__init__("")
-        self.icon_name = icon_name
-        self.title = self.value = self.detail = ""
-        self.state = None
-        self.meter = None
-        self.lift = 0.0
-        self.setObjectName("statusCard")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        self.motion = QVariantAnimation(self, duration=180)
-        self.motion.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.motion.valueChanged.connect(self.set_lift)
-        self.squash = Spring(420, 14)
-        self.ripple = Spring(26, 11, tolerance=0.01)
-        self.touch = QPointF()
-        self.flow = Flow(self, (self.squash, self.ripple), self.update)
-
-    def mousePressEvent(self, event):
-        super().mousePressEvent(event)
-        if event.button() == Qt.MouseButton.LeftButton:
-            self.touch = event.position()
-            self.squash.target = 1.0
-            self.ripple.snap(0.0)
-            self.ripple.target = 1.0
-            self.flow.go()
-
-    def mouseReleaseEvent(self, event):
-        super().mouseReleaseEvent(event)
-        self.squash.target = 0.0
-        self.flow.go()
-
-    def set_content(self, title, value, detail="", *, state=None, meter=None):
-        self.title, self.value, self.detail = title, value, detail
-        self.setAccessibleDescription(detail)
-        self.state, self.meter = state, meter
-        self.setText(f"{title}\n{value}")
-        self.setAccessibleName(f"{title} · {value}" + (f" · {detail}" if detail else ""))
-        self.update()
-
-    def set_lift(self, value):
-        self.lift = float(value)
-        self.update()
-
-    def hover(self, inside):
-        target = 1.0 if inside and self.isEnabled() else 0.0
-        if not getattr(self.window(), "motion_enabled", True):
-            self.motion.stop()
-            self.set_lift(target)
-            return
-        self.motion.stop()
-        self.motion.setStartValue(self.lift)
-        self.motion.setEndValue(target)
-        self.motion.start()
-
-    def enterEvent(self, event):
-        super().enterEvent(event)
-        self.hover(True)
-
-    def leaveEvent(self, event):
-        super().leaveEvent(event)
-        self.hover(False)
-
-    def paintEvent(self, event):
-        colors = self.window().colors
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        lift = self.lift * 2 - (1.5 if self.isDown() else 0)
-        rect = QRectF(self.rect()).adjusted(3.5, 3.5 - lift, -3.5, -5.5 - lift)
-        give = self.squash.value  # Pressed: wider and flatter, then it springs back
-        rect.adjust(-2.5 * give, 2.0 * give, 2.5 * give, -1.0 * give)
-        p.setOpacity(1.0 if self.isEnabled() else 0.55)
-        paint_glass(p, rect, colors, 22, lift=self.lift, focus=self.hasFocus())
-        paint_ripple(p, rect, colors, 22, self.touch, self.ripple.value)
-        dpr = self.devicePixelRatioF()
-        badge = QRectF(rect.left() + 12, rect.top() + 12, 34, 34)
-        tint = QColor(colors.accent)
-        tint.setAlpha(30)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(tint)
-        p.drawEllipse(badge)  # A drop of colour holding the icon
-        p.drawPixmap(
-            QRectF(badge.center().x() - 9, badge.center().y() - 9, 18, 18),
-            pixmap(self.icon_name, colors.accent, 18, dpr),
-            QRectF(0, 0, 18 * dpr, 18 * dpr),
-        )
-        if self.state is not None:
-            dot = QColor(colors.accent if self.state else colors.muted)
-            dot.setAlpha(255 if self.state else 140)
-            p.setBrush(dot)
-            p.drawEllipse(QPointF(rect.right() - 16, rect.top() + 18), 3.5, 3.5)
-        text_left = badge.right() + 12
-        width = rect.right() - 16 - text_left
-        font = p.font()
-        font.setPixelSize(12)
-        font.setWeight(QFont.Weight.Medium)
-        p.setFont(font)
-        p.setPen(QColor(colors.muted))
-        p.drawText(
-            QRectF(text_left, rect.top() + 10, width - 14, 18),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            p.fontMetrics().elidedText(self.title, Qt.TextElideMode.ElideRight, round(width - 14)),
-        )
-        font.setPixelSize(16)
-        font.setWeight(QFont.Weight.DemiBold)
-        p.setFont(font)
-        p.setPen(QColor(colors.text))
-        p.drawText(
-            QRectF(text_left, rect.top() + 28, width, 24),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            p.fontMetrics().elidedText(self.value, Qt.TextElideMode.ElideMiddle, round(width)),
-        )
-        detail_top = rect.top() + 50
-        if self.meter is not None:
-            track = QRectF(text_left, rect.bottom() - 7, width, 4)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(colors.hover))
-            p.drawRoundedRect(track, 2, 2)
-            level = QRectF(track)
-            level.setWidth(max(5.0, track.width() * max(0.0, min(1.0, self.meter))))
-            bar = QLinearGradient(level.topLeft(), level.topRight())
-            bar.setColorAt(0, QColor(colors.accent))
-            bar.setColorAt(1, QColor(colors.violet))
-            p.setBrush(bar)
-            p.drawRoundedRect(level, 2, 2)
-            detail_top -= 3
-        font.setPixelSize(12)
-        font.setWeight(QFont.Weight.Normal)
-        p.setFont(font)
-        p.setPen(QColor(colors.muted))
-        p.drawText(
-            QRectF(text_left, detail_top, width, 18),
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            p.fontMetrics().elidedText(self.detail, Qt.TextElideMode.ElideRight, round(width)),
-        )
-
-
 def eye_avatar(size, dpr):
     """The user's original eye artwork as a small static chat avatar."""
     from .mascot import eye_image
@@ -462,6 +344,7 @@ class Toggle(QCheckBox):
     TRACK_WIDTH = 40
     TRACK_HEIGHT = 22
     GAP = 12
+    at_end = False  # The switch stands after the words, at the right edge
 
     def __init__(self, text=""):
         super().__init__(word_breaks(text))
@@ -501,9 +384,9 @@ class Toggle(QCheckBox):
             self.moved(float(self.isChecked()))
 
     def text_rect(self, width):
-        left = self.TRACK_WIDTH + self.GAP
+        room = self.TRACK_WIDTH + self.GAP
         return self.fontMetrics().boundingRect(
-            0, 0, max(40, width - left), 2000, Qt.TextFlag.TextWordWrap, self.text()
+            0, 0, max(40, width - room), 2000, Qt.TextFlag.TextWordWrap, self.text()
         )
 
     def hasHeightForWidth(self):
@@ -517,11 +400,16 @@ class Toggle(QCheckBox):
             self.TRACK_WIDTH
             + self.GAP
             + min(420, self.fontMetrics().horizontalAdvance(self.text()))
+            if self.text()
+            else self.TRACK_WIDTH + 1
         )
         return QSize(width, self.heightForWidth(width))
 
     def minimumSizeHint(self):
-        return QSize(self.TRACK_WIDTH + self.GAP + 80, self.TRACK_HEIGHT + 6)
+        room = (
+            self.GAP + 80 if self.text() else 0
+        )  # The words may stand in a label beside the switch
+        return QSize(self.TRACK_WIDTH + 1 + room, self.TRACK_HEIGHT + 6)
 
     def hitButton(self, pos):
         return self.rect().contains(pos)
@@ -532,7 +420,8 @@ class Toggle(QCheckBox):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setOpacity(1.0 if self.isEnabled() else 0.5)
         top = min(3.0, (self.height() - self.TRACK_HEIGHT) / 2)
-        track = QRectF(0.5, top, self.TRACK_WIDTH, self.TRACK_HEIGHT)
+        start = self.width() - self.TRACK_WIDTH - 3 if self.at_end else 0.5
+        track = QRectF(start, top, self.TRACK_WIDTH, self.TRACK_HEIGHT)
         off, on = QColor(colors.line), QColor(colors.accent)
         t = self.position
         fill = QColor(
@@ -555,9 +444,9 @@ class Toggle(QCheckBox):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawRoundedRect(track.adjusted(-2.5, -2.5, 2.5, 2.5), 13, 13)
         p.setPen(QColor(colors.text))
-        left = self.TRACK_WIDTH + self.GAP
+        room = self.TRACK_WIDTH + self.GAP
         p.drawText(
-            QRectF(left, 0, self.width() - left, self.height()),
+            QRectF(0 if self.at_end else room, 0, self.width() - room, self.height()),
             Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter | Qt.TextFlag.TextWordWrap,
             self.text(),
         )
@@ -591,26 +480,57 @@ def dialog_header(name, title, subtitle, colors, dpr):
     return header
 
 
-def section_card(name, title, colors, dpr):
-    """A glass card with an icon title and a form for one group of settings."""
+class FormRows(QWidget):
+    """A form with a hairline between its rows. A note belongs to the row above it."""
+
+    GAP = 17
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("settingsRows")
+        self.form = form = QFormLayout(self)
+        form.setContentsMargins(0, 0, 0, 0)
+        form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        form.setHorizontalSpacing(18)
+        form.setVerticalSpacing(self.GAP)
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setPen(QColor(self.window().colors.line))
+        role = QFormLayout.ItemRole
+        first = True
+        for row in range(self.form.rowCount()):
+            found = (
+                self.form.itemAt(row, r)
+                for r in (role.SpanningRole, role.LabelRole, role.FieldRole)
+            )
+            items = [item for item in found if item is not None and not item.isEmpty()]
+            if not items:
+                continue
+            head = items[0].widget()
+            if head is not None and head.property("note"):
+                continue
+            if not first:
+                y = min(item.geometry().top() for item in items) - self.GAP // 2 - 1
+                p.drawLine(0, y, self.width(), y)
+            first = False
+
+
+def section_card(title):
+    """A card with one group of settings: (card, its title label or None, its rows)."""
     card = QWidget()
     card.setObjectName("settingsCard")
     card.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
     body = QVBoxLayout(card)
     body.setContentsMargins(20, 16, 20, 18)
-    body.setSpacing(12)
-    head = QHBoxLayout()
-    head.setSpacing(10)
-    head.addWidget(icon_badge(name, colors, dpr, 32))
-    head.addWidget(label(title, cardTitle=True), 1)
-    body.addLayout(head)
-    form = QFormLayout()
-    form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-    form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-    form.setHorizontalSpacing(18)
-    form.setVerticalSpacing(10)
-    body.addLayout(form)
-    return card, form
+    body.setSpacing(14)
+    head = label(title, cardTitle=True) if title else None
+    if head is not None:
+        body.addWidget(head)
+    rows = FormRows()
+    body.addWidget(rows)
+    return card, head, rows
 
 
 def center_labels(form):
@@ -677,6 +597,8 @@ class TitleBar(QWidget):
 class Select(QComboBox):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # The delegate a drop-down brings paints the chosen row black, whatever the style sheet says.
+        self.setItemDelegate(QStyledItemDelegate(self))
         # The list floats as a rounded card: no native frame, and the corners are see-through.
         popup = self.view().window()
         popup.setWindowFlags(
@@ -704,15 +626,13 @@ class Select(QComboBox):
         painter.drawLine(QPointF(x, y + 4), QPointF(x + 4, y))
 
 
-class Hero(QWidget):
-    """A static background for the welcome panel."""
+class Greeting(QWidget):
+    """The home page's eye beside the words of its layout; it follows the pointer over them."""
 
     def __init__(self, main):
         super().__init__()
-        self.patch_key = None
         self.setAttribute(Qt.WidgetAttribute.WA_Hover)
         self.eye = AnimatedEye(self, main)
-        self.eye.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
 
     def event(self, event):
         if event.type() == QEvent.Type.HoverMove:
@@ -720,103 +640,6 @@ class Hero(QWidget):
         elif event.type() == QEvent.Type.HoverLeave:
             self.eye.look_at(None)
         return super().event(event)
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        radius = min(self.height() * 0.345, self.width() * 0.135)
-        self.eye.setGeometry(
-            round(self.width() * 0.795 - radius),
-            round(self.height() * 0.49 - radius),
-            round(2 * radius),
-            round(2 * radius),
-        )
-        self.eye.raise_()
-        if self.layout() is not None:
-            # Keep text clear of the eye so its frames never touch the labels' area.
-            margins = self.layout().contentsMargins()
-            margins.setRight(max(24, self.width() - self.eye.x() + 12))
-            self.layout().setContentsMargins(margins)
-
-    def eye_background(self):
-        rect = self.eye.geometry()
-        dpr = self.devicePixelRatioF()
-        key = (self.size(), rect, self.window().colors, self.window().quality, dpr)
-        if self.patch_key != key:
-            self.patch_key = key
-            self.patch = QPixmap(round(rect.width() * dpr), round(rect.height() * dpr))
-            self.patch.setDevicePixelRatio(dpr)
-            self.patch.fill(QColor(self.window().colors.hero_start))
-            p = QPainter(self.patch)
-            p.translate(-rect.x(), -rect.y())
-            self.paint_surface(p)
-            p.end()
-        return self.patch
-
-    def paintEvent(self, event):
-        self.paint_surface(QPainter(self))
-
-    def paint_surface(self, painter):
-        p = self.window().colors
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        bounds = self.rect().adjusted(0, 0, -1, -1)
-        clip = QPainterPath()
-        clip.addRoundedRect(bounds, 23, 23)
-        painter.setClipPath(clip)
-        width, height = self.width(), self.height()
-        base = QLinearGradient(0, height, width, 0)
-        base.setColorAt(0, QColor(p.hero_start))
-        base.setColorAt(1, QColor(p.hero_end))
-        painter.fillRect(bounds, base)
-        glow = QLinearGradient(width * 0.38, height * 0.85, width, 0)
-        glow.setColorAt(0, QColor(135, 123, 251, 0))
-        glow.setColorAt(0.48, QColor(135, 123, 251, 24))
-        glow.setColorAt(1, QColor(73, 214, 249, 61))
-        painter.fillRect(bounds, glow)
-        stripe = QLinearGradient(width * 0.35, height, width, 0)
-        stripe.setColorAt(0, QColor(158, 146, 254, 0))
-        stripe.setColorAt(0.6, QColor(158, 146, 254, 53))
-        stripe.setColorAt(1, QColor(114, 232, 255, 115))
-        painter.setPen(QPen(stripe, 0.9))
-        # Segmented light guides curve around the optical assembly.
-        density = {"Eco": 4, "Balanced": 10, "Premium": 16}[self.window().quality]
-        for row in range(density):
-            y = height * (0.14 + 0.72 * row / density)
-            x = width * (0.49 + 0.05 * sin(row))
-            trace = QPainterPath(QPointF(x, y))
-            trace.lineTo(x + width * 0.06, y)
-            trace.lineTo(x + width * 0.12, y - height * 0.16)
-            trace.lineTo(width, y - height * 0.16)
-            painter.drawPath(trace)
-        painter.setPen(QPen(QColor(p.accent), 2))
-        painter.drawLine(QPointF(28, 1), QPointF(min(128, width * 0.2), 1))
-        radius = min(height * 0.345, width * 0.135)
-        cx, cy = width * 0.795, height * 0.49
-        halo = QRadialGradient(QPointF(cx, cy), radius * 1.7)
-        halo.setColorAt(0, QColor(52, 144, 255, 140))
-        halo.setColorAt(0.7, QColor(117, 89, 255, 45))
-        halo.setColorAt(1, QColor(117, 89, 255, 0))
-        painter.fillRect(bounds, halo)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        for step in range(64):
-            angle = step * pi / 32
-            a = radius * 1.11
-            b = a + (8 if step % 8 == 0 else 3)
-            painter.setPen(QPen(QColor(p.violet if step % 8 else p.accent), 1.25))
-            painter.drawLine(
-                QPointF(cx + a * cos(angle), cy + a * sin(angle)),
-                QPointF(cx + b * cos(angle), cy + b * sin(angle)),
-            )
-        rim = QRectF(cx - radius, cy - radius, radius * 2, radius * 2)
-        painter.setPen(QPen(QColor(p.accent), 1))
-        painter.drawArc(rim, 16 * 22, 16 * 104)
-        painter.drawArc(rim, 16 * 202, 16 * 104)
-        painter.setClipping(False)
-        rim = QLinearGradient(0, 0, width, height)  # The same wet rim as the glass cards
-        rim.setColorAt(0, QColor(255, 255, 255, 170))
-        rim.setColorAt(0.4, QColor(p.line))
-        rim.setColorAt(1, QColor(p.accent))
-        painter.setPen(QPen(rim, 1.2))
-        painter.drawPath(clip)
 
 
 class ChatInput(QTextEdit):

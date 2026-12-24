@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
 )
 
 from .core import FairyError, Provider
-from .desktop_control import launcher
 from .icons import pixmap
 from .providers import ChatProvider
 from .research import KEY_PROFILES
@@ -58,9 +57,7 @@ def missing(*modules) -> list[str]:
 def screen_control(main):
     if main.store.preference("desktop_control") != "1":
         return OFF, "ยังไม่ได้อนุญาตให้ควบคุมหน้าจอ", "เปิดที่ ตั้งค่า → ควบคุม Windows"
-    if not launcher():
-        return WARN, "ไม่พบโปรแกรม Windows-MCP", "ติดตั้งตาม README หัวข้อควบคุม Windows"
-    return OK, "อนุญาตแล้ว และพบ Windows-MCP (ยังไม่ได้ลองสั่งจริง)"
+    return OK, "อนุญาตแล้ว ใช้ Freefall ในตัว (ยังไม่ได้ลองสั่งจริง)"
 
 
 def microphone():
@@ -180,7 +177,7 @@ async def model_check(provider) -> Check:
         engine = provider.local_engine
         installed = engine.library.engine_exe(engine.catalog.engine)
         if installed is None or engine.library.find(profile.model) is None:
-            return Check(name, WARN, "ยังไม่ได้ติดตั้งโมเดลในเครื่อง", "กดใช้โมเดลในเครื่อง")
+            return Check(name, WARN, "ยังไม่ได้ติดตั้งโมเดลในเครื่อง", "เลือกหรือติดตั้งที่ ตั้งค่า > โมเดล AI")
         running = engine.status() if engine.running(profile.model) else None
         device = f" · {running.device}" if running else ""
         return Check(name, OK, f"{profile.model} · ในเครื่อง{device} (ยังไม่ได้ลองให้ตอบ)")

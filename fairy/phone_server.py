@@ -166,8 +166,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.say(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {})
         try:
             data = json.loads(raw or b"{}")
-            assert isinstance(data, dict)
-        except (ValueError, AssertionError):
+        except ValueError:
+            return self.say(HTTPStatus.BAD_REQUEST, {})
+        if not isinstance(data, dict):
             return self.say(HTTPStatus.BAD_REQUEST, {})
         if self.path == "/api/pair":
             return self.pair(data)
@@ -210,12 +211,15 @@ class Handler(BaseHTTPRequestHandler):
     def file(self, length: int):
         """One file, sent as its bytes; the name travels URL-encoded in a header."""
         device = self.device()
-        if not device or not 0 < length <= MAX_FILE:
+        if not device:
             self.close_connection = True
-            if device:
-                self.drain(length)
-            status = HTTPStatus.REQUEST_ENTITY_TOO_LARGE if device else HTTPStatus.UNAUTHORIZED
-            return self.say(status, {})
+            return self.say(HTTPStatus.UNAUTHORIZED, {})
+        if length <= 0:
+            return self.say(HTTPStatus.BAD_REQUEST, {})
+        if length > MAX_FILE:
+            self.close_connection = True
+            self.drain(length)
+            return self.say(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {})
         data = self.rfile.read(length)
         if self.headers.get("Content-Type", "") != "application/octet-stream":
             return self.say(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {})
@@ -231,10 +235,16 @@ class Handler(BaseHTTPRequestHandler):
     def voice(self, length: int):
         """A spoken message as raw 16 kHz mono 16-bit sound; answered with the words."""
         device = self.device()
-        if not device or not 0 < length <= MAX_VOICE or length % 2:
+        if not device:
             self.close_connection = True
-            if not device:
-                return self.say(HTTPStatus.UNAUTHORIZED, {})
+            return self.say(HTTPStatus.UNAUTHORIZED, {})
+        if length <= 0 or length % 2:
+            self.close_connection = True
+            if length > 0:
+                self.drain(length)
+            return self.say(HTTPStatus.BAD_REQUEST, {})
+        if length > MAX_VOICE:
+            self.close_connection = True
             self.drain(length)
             return self.say(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {})
         sound = self.rfile.read(length)

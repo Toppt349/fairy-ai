@@ -62,7 +62,7 @@ class IslandCamera(QWidget):
             return self.island.frameGeometry()
         screen = self.island.screen() or QApplication.primaryScreen()
         area = screen.availableGeometry()
-        width, height = 208, 44
+        width, height = 84, 38
         return QRectF(
             area.center().x() - width // 2,
             area.top() + getattr(self.island, "gap", 8),

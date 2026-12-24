@@ -223,6 +223,65 @@ class CardTests(unittest.TestCase):
         self.assertGreater(ink(0.5, 0, 165), 0)
         self.assertGreater(ink(4.0, 165, 330), ink(0.5, 165, 330) * 1.5)
 
+    def test_a_long_line_gets_two_rows_and_keeps_every_word(self):
+        card = self.window().music_card
+        short, rows = card.layout("สั้น ๆ", 332)
+        self.assertFalse(rows)
+        words = "ต่อให้คืนนี้ไม่มีแสงดาวส่องลงมาที่เราสองคนก็จะเดินไปด้วยกันจนถึงเช้า"
+        items, rows = card.layout(words, 332)
+        from fairy.island_music import split_words
+
+        self.assertTrue(rows)
+        self.assertEqual(len(items), len(split_words(words)))
+        self.assertEqual(len({centre.y() > 0 for _path, centre, _share in items}), 2)
+        for path, _centre, _share in items:
+            self.assertLessEqual(abs(path.boundingRect().center().x()), 166)
+
+    def test_the_box_takes_the_colours_of_the_picture_and_is_lower_without_lyrics(self):
+        from PySide6.QtCore import QBuffer, QIODevice
+        from PySide6.QtGui import QColor, QImage
+
+        from fairy.island_view import INK
+
+        window = self.window()
+        window.motion_enabled = False
+        card = window.music_card
+        self.assertEqual(card.tones[0], QColor(INK.accent))
+        image = QImage(20, 20, QImage.Format.Format_RGB32)
+        image.fill(QColor("#A00000"))
+        data = QBuffer()
+        data.open(QIODevice.OpenModeFlag.WriteOnly)
+        image.save(data, "PNG")
+        card.set_cover(("Song", "Singer"), bytes(data.data()))
+        self.assertGreater(card.tones[0].red(), card.tones[0].blue())
+        self.assertGreater(card.tones[0].lightness(), 120)  # Light enough for a dark sign on it
+        card.set_cover(("Song", "Singer"), b"")  # Paused: Windows is not asked for the picture
+        self.assertIsNotNone(card.cover)
+        card.set_cover(("Other", "Singer"), b"")
+        self.assertIsNone(card.cover)
+        card.page.lyrics.lines = []
+        card.fit_lyrics()
+        low = card.height()
+        card.page.lyrics.lines = [(0.0, "one")]
+        card.fit_lyrics()
+        self.assertEqual(card.height() - low, 34)
+
+    def test_a_pause_keeps_the_lyrics(self):
+        window = self.window()
+        window.music_on = True
+        state = window.island.music
+        state.lyrics.fetch = lambda *_: [(0.0, "one")]
+        window.track = Track("Spotify", "Song", "Singer", True, 30.0, 200.0)
+        state.refresh()
+        desktop.until(lambda: state.lyrics.lines)
+        self.assertFalse(state.lyrics.busy)
+        window.track = Track("Spotify", "Song", "Singer", False, 30.0, 200.0)
+        state.refresh()
+        self.assertTrue(state.lyrics.lines)
+        window.track = None
+        state.refresh()
+        self.assertFalse(state.lyrics.lines)
+
     def test_the_words_of_a_line_are_timed_across_it(self):
         from fairy.island_music import line_timing, split_words
 

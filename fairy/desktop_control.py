@@ -1,4 +1,4 @@
-"""Authorized, deterministic Windows actions over a local MCP stdio session."""
+"""Authorized Windows actions over an in-process Freefall session."""
 
 import asyncio
 import base64
@@ -8,42 +8,40 @@ import json
 import logging
 import os
 import re
-import shutil
 import subprocess
-import sys
-import threading
-import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import suppress
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import paths, play_media, sysfast, tolerant
-from .apps import BROWSERS, App, installed, key, known, resolve, search_url, words
+from . import desktop_engine, desktop_shortcuts, paths, play_media, sysfast, tolerant
+from .apps import (
+    ALIAS_KEYS,
+    BROWSERS,
+    App,
+    bring_front,
+    front_window,
+    installed,
+    key,
+    known,
+    program_window,
+    resolve,
+    search_url,
+    set_window,
+    window_title,
+    words,
+)
 from .apps import launch as launch_app
+from .desktop_errors import ControlError, DesktopError
+from .freefall.session import Host
 from .research import public_url
 
 LOG = logging.getLogger(__name__)
-SESSION_IDLE_SECONDS = 120
-# Windows-MCP asks "AI is about to take control" with a countdown before each control period.
-# Fairy already has its own permission switch, so this extra prompt is off unless Settings turns it on.
 CONSENT_COUNTDOWN = 0
-# Shown on Windows-MCP's banner as the key that stops control; Fairy owns the key itself.
 STOP_KEYS = ""
-TOOLS = {
-    "App",
-    "Click",
-    "ControlStatus",
-    "Move",
-    "Screenshot",
-    "Scroll",
-    "Shortcut",
-    "Snapshot",
-    "Type",
-    "WaitFor",
-}
+PROMPT_TEXT = ""
 LEAD = re.compile(
     r"^(?:(?:fairy|แฟรี่|แฟรี|แฟร์รี่|เฟรี่)ๆ*[,\s]*)?"
     r"(?:(?:ช่วย|ชวย|ช้วย|ขอ|please|can you|could you)\s*)?",
@@ -64,13 +62,56 @@ FOLLOW_UP = re.compile(
 # "... แล้วเปิด Notepad พิมพ์ ...": more steps follow, so the tail is not just the text to type or search for
 MORE_STEPS = re.compile(
     r"(?:แล้วก็|แล้ว|จากนั้น|หลังจากนั้น|ต่อจากนั้น|และ|,|(?:and )?then\b|after that\b|and\b)\s*"
-    r"(?:เปิด|กด|คลิก|พิมพ์|ไปที่|ไป|เลือก|อ่าน|ดู|สลับ|เลื่อน|บันทึก|คัดลอก|วาง|ปิด|ลาก|ค้นหา|"
-    r"(?:open|click|press|type|go|select|read|switch|scroll|save|copy|paste|close|drag|search)\b)",
+    r"(?:เปิด|กด|คลิก|พิมพ์|ไปที่|ไป|เลือก|อ่าน|ดู|สลับ|เลื่อน|บันทึก|คัดลอก|วาง|ปิด|ลาก|ค้นหา|วาด|เปลี่ยน|แก้|คำนวณ|"
+    r"(?:open|click|press|type|go|select|read|switch|scroll|save|copy|paste|close|drag|search|draw|edit|replace|calculate)\b)",
     re.I,
 )
 POLITE = re.compile(
     r"(?:\s*(?:ให้(?:หน่อย|ที|ด้วย)?|หน่อย|หนอย|ที|ด้วย|เลย|ได้(?:ไหม|มั้ย|ป่าว|เปล่า)|please|for me|"
     r"ครับผม|คร้าบ|ค้าบ|คับ|ครับ|ค่ะ|ค่า|คร่า|คะ|ค้า|นะ|น้า|จ้า|จ้ะ|จ๊ะ|สิ|ซิ|ดิ|เถอะ|เถิด|[.!?。？]))+$",
+    re.I,
+)
+SHORTCUT_POLITE = re.compile(
+    r"(?:\s*(?:ให้(?:หน่อย|ที|ด้วย)?|หน่อย|หนอย|ที|ด้วย|เลย|please|for me|"
+    r"ครับผม|คร้าบ|ค้าบ|คับ|ครับ|ค่ะ|ค่า|คร่า|คะ|ค้า|นะ|(?<!ห)น้า|จ้า|จ้ะ|จ๊ะ|สิ|ซิ|ดิ|เถอะ|เถิด|[.!。]))+$",
+    re.I,
+)
+SHORTCUT_COMMANDS = (
+    *desktop_shortcuts.COMMANDS,
+    ("ctrl+t", re.compile(r"^(?:เปิดแท็[บป]ใหม่|(?:open\s+(?:a\s+)?)?new\s+tab)$", re.I)),
+    (
+        "ctrl+w",
+        re.compile(
+            r"^(?:ปิดแท็[บป](?:นี้|ปัจจุบัน)?|close\s+(?:this\s+|the\s+|current\s+)?tab)$", re.I
+        ),
+    ),
+    (
+        "f5",
+        re.compile(
+            r"^(?:รีเฟรช(?:หน้าเว็บ|หน้าจอ|หน้านี้|หน้า)?|"
+            r"(?:refresh|reload)(?:\s+(?:the\s+|this\s+)?(?:page|tab|window))?)$",
+            re.I,
+        ),
+    ),
+    (
+        "alt+left",
+        re.compile(
+            r"^(?:ย้อนกลับหน้า(?:เว็บ|ก่อนหน้า)|ย้อนหน้าเว็บ|go\s+back(?:\s+a\s+page)?)$", re.I
+        ),
+    ),
+    (
+        "alt+right",
+        re.compile(r"^(?:ไป(?:หน้า)?ข้างหน้า(?:หน้าเว็บ)?|go\s+forward(?:\s+a\s+page)?)$", re.I),
+    ),
+    ("ctrl+c", re.compile(r"^(?:คัดลอก(?:ข้อความนี้|อันนี้)?|ก๊อปปี้|copy)$", re.I)),
+    ("ctrl+v", re.compile(r"^(?:วาง(?:ข้อความ)?|paste)$", re.I)),
+    ("ctrl+z", re.compile(r"^(?:ย้อนกลับการพิมพ์|undo(?:\s+typing)?)$", re.I)),
+)
+# Without a word for the window only a Latin name counts: "ย่อรูปภาพ" is about a picture, "ย่อหน้า" is a paragraph
+WINDOW_COMMAND = re.compile(
+    r"(?:กด\s*)?(?:(?P<small>ย่อ|พับ|minimi[sz]e\b)|ขยาย|maximi[sz]e\b)\s*(?:(?:the|this)\s+)?"
+    r"(?P<what>หน้าต่าง|หน้าจอ|จอ|แอปพลิเคชัน|แอป|แอพ|โปรแกรม|window\b|(?=[a-z]))\s*(?P<name>.*?)"
+    r"\s*(?:นี้|window)?\s*(?:ลง(?:ไป)?|(?:ให้)?เต็มจอ)?",
     re.I,
 )
 SHORTCUT_END = re.compile(r"(?:\s*(?:หน่อย|ครับผม|ครับ|ค่ะ|คะ|นะ)|\s+please|[.!。])+$", re.I)
@@ -82,9 +123,23 @@ SHORTCUT_LEAD = re.compile(
 CLICK_COMMAND = re.compile(
     r"^(?:คลิก(?:ที่)?\s*(?:ปุ่ม)?|click\s+(?:the\s+)?(?:button\s+)?)\s*(.+)$", re.I
 )
-SCROLL_COMMAND = re.compile(
-    r"^(?:เลื่อน(?:หน้าจอ|หน้า)?\s*(ขึ้น|ลง)|scroll\s+(up|down))\s*(\d{1,2})?$", re.I
+# The page as a whole: "เลื่อนลงไปหาคำว่า ..." and "เลื่อนหน้าต่างลง" are something else, and stay a job for the model
+SCROLL_COMMANDS = (
+    re.compile(
+        r"เลื่อน\s*(?:หน้าจอ|หน้าเว็บ|หน้า|จอ|เว็บ)?(?:นี้)?(?:\s*(?:ใน|บน|ของ)\s*(?P<at>\S.*?))?\s*(?P<way>ขึ้น|ลง)(?:ไป|มา)?"
+        r"\s*(?:อีก)?\s*(?P<little>(?:นิด|หน่อย)(?:นึง|หนึ่ง|เดียว|หน่อย)?)?\s*(?P<count>\d{1,2})?\s*(?:ครั้ง|รอบ)?"
+        r"(?:\s*(?:ใน|บน|ของ)\s*(?P<place>.+))?"
+    ),
+    re.compile(
+        r"scroll\s+(?:(?:the\s+|this\s+)?(?:page|screen)\s+)?(?P<way>up|down)(?:\s+(?:the|this)\s+(?:page|screen))?"
+        r"(?:\s+(?:more|further|(?P<little>a (?:bit|little)(?: more)?)))?\s*(?P<count>\d{1,2})?(?:\s*times?)?"
+        r"(?:\s+(?:in|on)\s+(?:the\s+)?(?P<place>.+))?",
+        re.I,
+    ),
 )
+SCROLL_HERE = re.compile(r"(?:หน้าจอ|หน้าเว็บ|หน้า|จอ|เว็บ|เบราว์เซอร์|เบราเซอร์|บราวเซอร์)(?:นี้)?|(?:this )?(?:page|browser|window|screen)", re.I)
+SCROLL_NAME = re.compile(r"[a-z][a-z0-9.+-]*(?: [a-z0-9.+-]+){0,2}", re.I)
+SETTINGS_WAIT = 20.0  # Seconds for the window of Windows Settings to appear, as for any program
 SCREEN_COMMAND = re.compile(
     r"^(?:หน้าจอตอนนี้(?:มีอะไร)?|(?:อ่าน|ดู)หน้าจอ(?:ตอนนี้)?|what(?:'s| is) on (?:my|the) screen|read (?:my|the) screen)[?？]?$",
     re.I,
@@ -136,7 +191,8 @@ class Command:
     action: str
     target: str = ""
     value: str | tuple = ""
-    # The Start menu AppUserModelID the target was resolved to; not part of what was asked.
+    # The Start menu AppUserModelID the target was resolved to; not part of what was asked. For a website: the browser named.
+    # For a scroll: the program or site named.
     app_id: str = field(default="", compare=False)
 
     @property
@@ -146,6 +202,10 @@ class Command:
 
     @property
     def uses_browser(self):
+        if self.action == "window":
+            return False  # Its size, not what it shows
+        if self.action == "shortcut":
+            return desktop_shortcuts.SCOPES.get(self.target) == desktop_shortcuts.BROWSERS
         return self.action in {"website", "play"} or self.target.casefold() in BROWSERS
 
 
@@ -160,6 +220,7 @@ STRONG_VERB = re.compile(
     r"(?:open|go to|click|press|tap|close|visit|navigate)\b)",
     re.I,
 )
+FREEFALL_PREFIX = re.compile(r"^(?:freefall|คุมจอ|control screen)\s*[:：]\s*", re.I)
 EXPLICIT_CONTROL = re.compile(
     r"^(?:คุม|ควบคุม)(?:หน้าจอ|จอ|คอม(?:พิวเตอร์)?|เครื่อง)\s*[:：,]?\s*(.+)$|"
     r"^(?:control (?:my |the )?(?:screen|computer|pc)[:,]?\s*)(.+)$",
@@ -167,8 +228,8 @@ EXPLICIT_CONTROL = re.compile(
 )
 UI_NOUN = re.compile(
     r"ปุ่ม|ช่อง|แท็บ|เมนู|หน้าต่าง|หน้าจอ|ไฟล์|โฟลเดอร์|เสียง|แอป|โปรแกรม|เว็บ|ลิงก์|ลิงค์|วิดีโอ|คลิป|เพลง|"
-    r"ยูทูบ|ยูทูป|กูเกิล|เฟซบุ๊ก|เฟซบุก|แชต|แชท|โน้ต|วอลลุ่ม|ตั้งค่า|"
-    r"\b(?:tab|button|window|file|folder|volume|app|program|site|website|link|video|youtube|google|"
+    r"ยูทูบ|ยูทูป|กูเกิล|เฟซบุ๊ก|เฟซบุก|แชต|แชท|โน้ต|วอลลุ่ม|ตั้งค่า|เบราว์เซอร์|เบราเซอร์|บราวเซอร์|"
+    r"\b(?:tab|button|window|file|folder|volume|app|program|browser|site|website|link|video|youtube|google|"
     r"chrome|screen|menu|page|settings|music|song)\b",
     re.I,
 )
@@ -230,6 +291,19 @@ def browse_goal(text):
     return text.strip() if BROWSE.search(text) and not QUESTION.search(text) else None
 
 
+SCREEN_VERB = re.compile(
+    r"(?:กด|คลิก|แตะ|พิมพ์|เลื่อน|ค้นหา|เลือก(?!ตั้ง|ไม่|ยาก|อะไร|กิน)|(?:click|press|tap|type|scroll|search|select)\b)", re.I
+)
+
+
+def ordered(text, spoken=False):
+    """In control mode: the words start with something to do on the screen.
+
+    spoken: the microphone also hears the room ("ไปกินข้าวกัน"), so only words for the screen itself count."""
+    text = re.sub(r"^(?:ใน|บน)\s*[A-Za-z][\w.]*\s*[:,]?\s*(?:ให้)?\s*", "", LEAD.sub("", text.strip()))
+    return bool(SCREEN_VERB.match(text) or not spoken and CONTROL_VERB.match(text)) and not QUESTION.search(text)
+
+
 def agent_goal(text, apps):
     """A free-form request to operate the screen, or None for ordinary conversation."""
     if match := EXPLICIT_CONTROL.match(text):
@@ -248,6 +322,9 @@ def agent_goal(text, apps):
     return None
 
 
+IN_BROWSER = re.compile(r"^(.+?)\s*(?:บน|ใน|ผ่าน|\b(?:in|on)\b)\s*(?:เบราว์เซอร์|(?:the\s+)?browser\b)?\s*(.*)$", re.I)
+
+
 def website_command(text, aliases=None):
     verb = APP_VERB.match(text)
     if not verb or verb["switch"] or verb["thai_app"] or verb["app"]:
@@ -262,6 +339,10 @@ def website_command(text, aliases=None):
         return Command("website", url.host, str(url)) if url else Command("unsupported")
     if shortcut := WEBSITES.get(key(name)):
         return Command("website", *shortcut)
+    if (place := IN_BROWSER.match(original)) and (shortcut := WEBSITES.get(key(tolerant.alias_value(place[1], aliases)))):
+        browser = ALIAS_KEYS.get(key(place[2]), place[2].casefold())
+        if not browser or browser in BROWSERS:
+            return Command("website", *shortcut, app_id=browser)
     for part in FOLLOW_UP.finditer(destination):
         if part.start() == 0 or not part["search"]:
             continue
@@ -324,7 +405,19 @@ def app_command(text, apps, aliases=None):
     name = POLITE.sub("", splits[0][0] if len(splits) == 1 else splits[1][0]).strip()
     if alternatives:
         return Command("choose", name, tuple(alternatives))
-    if name and (explicit or known(name)):
+    if (
+        name
+        and (explicit or known(name))
+        and not MORE_STEPS.search(name)
+        and not (
+            len(name.split()) >= 2
+            and re.search(
+                r"เลือก|วาด|กด|คลิก|พิมพ์|ค้นหา|เปลี่ยน|แก้|คำนวณ|เลื่อน|สลับ|\b(?:select|draw|click|type|search|edit|replace|calculate|scroll)\b",
+                name,
+                re.I,
+            )
+        )
+    ):
         return Command("missing", name)
     return None
 
@@ -344,6 +437,9 @@ CONFIDENT = {
     "resize",
     "move",
     "drag",
+    "shortcut",
+    "window",
+    "settings_uri",
 }
 SLIP_VERBS = ("เปิด", "สลับไป", "รัน", "open", "launch", "start", "switch")
 
@@ -353,6 +449,9 @@ CLOSE_APP = re.compile(r"^(?:กด\s*)?ปิด\s*(?:โปรแกรม|แ
 
 def command(text, apps=None, *, aliases=None):
     """The plan for a request. A request with a typing or hearing slip is tried again corrected."""
+    if prefix := FREEFALL_PREFIX.match(text.strip()):
+        goal = text.strip()[prefix.end():].strip()
+        return Command("agent", goal) if goal else None
     plan = _command(text, apps, aliases)
     if plan is not None and plan.action in CONFIDENT:
         return plan
@@ -361,6 +460,81 @@ def command(text, apps=None, *, aliases=None):
         if better is not None and better.action in CONFIDENT:
             return better
     return plan
+
+
+AND_SWITCH = re.compile(r"^(?:ช่วย)?เปิดและสลับไป(?:ที่|ยัง)?\s*(?:หน้าต่าง|แอป|โปรแกรม)?\s*")
+
+
+def direct_launch(text, apps=None):
+    """A standalone named launch needs no planner or keyboard input."""
+    text = AND_SWITCH.sub("เปิด ", text.strip())  # Opening shows a window that is open already
+    plain = LEAD.sub("", text.strip()).strip()
+    verb = APP_VERB.match(plain)
+    if verb and not verb["switch"]:
+        candidate = POLITE.sub("", plain[verb.end():]).strip().strip('"')
+        path = Path(candidate)
+        if re.fullmatch(r"[A-Za-z]:[\\/].+\.exe", candidate, re.I) and path.is_file() and not re.search(r"uninstall|unins[0-9]*\.exe$", path.name, re.I):
+            return Command("launch", path.stem, app_id=str(path))
+    plan = command(text, apps)
+    if plan and plan.action == "launch" and not plan.value and plan.app_id:
+        return plan
+    if (lead := leading_app(text, apps)) and APP_JOB.match(lead[1]):
+        return None  # "เปิดเครื่องคิดเลขคำนวณ 12 คูณ 12": an app and its job, not an app of that name
+    if plan and plan.action in ("missing", "choose"):
+        return plan
+    if (verb and not verb["switch"] and candidate and len(candidate) <= 80
+        and not (FOLLOW_UP.search(candidate) or MORE_STEPS.search(candidate) or UI_NOUN.search(candidate))
+        and (plan is None or plan.action == "maybe")):
+        return Command("missing", candidate)
+    return None
+
+
+# Thai is written without spaces, so the name and the job after it may be one word
+APP_JOB = re.compile(r"คำนวณ|กด|คลิก|พิมพ์|วาด|เลือก|ค้นหา|เลื่อน|เล่น")
+RUN_ON = re.compile(rf"(?<=\S)(?={APP_JOB.pattern})")
+
+
+def leading_app(text, apps=None):
+    """(app, the rest) of "เปิดเครื่องคิดเลข คำนวณ ...": the longest run of first words that is exactly an app's name, or None."""
+    text = LEAD.sub("", text.strip()).strip()
+    verb = APP_VERB.match(text)
+    if not verb or verb["switch"]:
+        return None
+    rest = text[verb.end():]
+    for said in dict.fromkeys((rest, RUN_ON.sub(" ", rest, count=1))):
+        words = said.split()
+        for count in range(min(len(words), 6), 0, -1):
+            name = " ".join(words[:count])
+            app, _ = resolve(name, installed.get(10.0) if apps is None else apps)
+            if app and (known(name) or key(app.name) == key(name)):
+                return app, " ".join(words[count:])
+    return None
+
+
+def first_launch(text, apps=None):
+    """Resolve the first explicit launch in a compound control request."""
+    plan = _first_launch(text, apps)
+    if (plan is None or plan.action != "launch") and (lead := leading_app(text, apps)) and lead[1]:
+        return Command("launch", lead[0].name, app_id=lead[0].app_id)
+    return plan
+
+
+def _first_launch(text, apps):
+    match = re.match(r"^(.+?)(?:\s*(?:แล้ว(?:ก็)?|จากนั้น|and then|then|and)\s+|[;,]\s*)(.+)$", text.strip(), re.I)
+    if not match:
+        # Spoken Thai commonly has no spaces around แล้ว.
+        match = re.match(r"^(.+?)(?:แล้ว(?:ก็)?|จากนั้น)(.+)$", text.strip())
+    if not match:
+        match = re.match(r"^((?:ช่วย)?เปิด.+?)\s+((?:กด|คลิก|พิมพ์).+)$", text.strip())
+    if not match:
+        return None
+    plan = direct_launch(match[1].strip(), apps)
+    if plan is None and desktop_engine.settings_uri(match[1]) == ("ms-settings:home", "Settings"):
+        app, _ = resolve("settings", installed.get(10.0) if apps is None else apps)
+        return Command("launch", app.name, app_id=app.app_id) if app else None
+    # "เปิดแอปนาฬิกา แล้ว...": an app asked for as one but not here is told. It is no reason to work in the window in front.
+    verb = APP_VERB.match(LEAD.sub("", match[1].strip()).strip())
+    return plan if plan and (plan.action == "launch" or verb and (verb["thai_app"] or verb["app"])) else None
 
 
 def taught_phrase(text: str, aliases) -> str:
@@ -375,10 +549,70 @@ def taught_phrase(text: str, aliases) -> str:
     return corrected if corrected != bare else text
 
 
+def shortcut_command(text: str):
+    """A safe standalone keyboard shortcut command (0 model calls), else None."""
+    stripped = SHORTCUT_LEAD.sub("", text.strip()).strip()
+    if not stripped or QUESTION.search(stripped) or MORE_STEPS.search(stripped):
+        return None
+    if stripped.endswith(("?", "？")):
+        return None
+    for candidate in dict.fromkeys((stripped, SHORTCUT_POLITE.sub("", stripped).strip())):
+        for keys, pattern in SHORTCUT_COMMANDS:
+            if pattern.fullmatch(candidate):
+                return Command("shortcut", keys)
+    return None
+
+
+def window_command(text, apps=None, aliases=None):
+    """"ย่อจอ Spotify ลง": Windows makes a window small or large. No control inside it does, so no model may look for one."""
+    text = LEAD.sub("", text.strip()).strip()
+    match = WINDOW_COMMAND.fullmatch(POLITE.sub("", text))
+    if not match or QUESTION.search(text) or text.endswith(("?", "？")):
+        return None
+    state = "minimized" if match["small"] else "maximized"
+    if not match["name"]:
+        whole = match["small"] or match["what"].casefold() in ("หน้าต่าง", "window")  # "ขยายจอ" may be a video's
+        return Command("window", value=state) if whole else None
+    name = tolerant.alias_value(match["name"], aliases)
+    app, _ = resolve(name, installed.get() if apps is None else apps)
+    if app and (known(name) or key(app.name) == key(name)):
+        return Command("window", app.name, state, app_id=app.app_id)
+    return None
+
+
+def settings_command(text):
+    """"เปิดหน้าตั้งค่า Bluetooth": Windows opens its own page, so no model looks for a button in the window in front."""
+    page = desktop_engine.settings_page(POLITE.sub("", LEAD.sub("", text.strip()).strip()))
+    return Command("settings_uri", *page) if page else None
+
+
+def scroll_command(text):
+    """"เลื่อนหน้าเว็บลงใน Chrome": the mouse wheel does it, so no model looks for something to click. value: (steps,)"""
+    text = POLITE.sub("", LEAD.sub("", text.strip()).strip())
+    match = next(filter(None, (pattern.fullmatch(text) for pattern in SCROLL_COMMANDS)), None)
+    if not match or MORE_STEPS.search(text):
+        return None
+    said = match.groupdict()
+    place = (said.get("at") or said["place"] or "").strip()
+    if SCROLL_HERE.fullmatch(place):
+        place = ""
+    elif place:
+        name = ALIAS_KEYS.get(key(place)) or (place if SCROLL_NAME.fullmatch(place) else "")
+        if not name:
+            return None
+        place = name.split()[-1].casefold()  # "google chrome": the word its program file carries
+    steps = 1 if said["little"] else 2 * max(1, min(8, int(said["count"] or 1)))
+    return Command("scroll", "up" if said["way"].casefold() in ("ขึ้น", "up") else "down", (steps,), app_id=place)
+
+
 def _command(text, apps=None, aliases=None):
     text = LEAD.sub("", text.strip()).strip()
+    if plan := shortcut_command(text) or window_command(text, apps, aliases):
+        return plan
     if plan := website_command(text, aliases):
         return plan
+    if uri_hit := desktop_engine.settings_uri(POLITE.sub("", text)):
+        return Command("settings_uri", uri_hit[0], uri_hit[1])
     if not sysfast.media_request(POLITE.sub("", text)) and (name := play_media.wanted(POLITE.sub("", text))):
         return Command("play", name)
     if APP_VERB.match(text) and not QUESTION.search(text):
@@ -397,13 +631,8 @@ def _command(text, apps=None, aliases=None):
         return Command("screenshot")
     if STATUS_COMMAND.fullmatch(POLITE.sub("", text)):
         return Command("status")
-    if match := SCROLL_COMMAND.fullmatch(text):
-        thai, english, count = match.groups()
-        return Command(
-            "scroll",
-            "up" if thai == "ขึ้น" or english == "up" else "down",
-            (min(8, int(count or 1)),),
-        )
+    if plan := scroll_command(text):
+        return plan
     if match := RESIZE_COMMAND.fullmatch(text):
         name, width, height = match.groups()
         app, _ = find_app(name, installed.get() if apps is None else apps, aliases)
@@ -431,14 +660,8 @@ def _command(text, apps=None, aliases=None):
     return None
 
 
-class DesktopError(Exception):
-    def __init__(self, reason, value=""):
-        self.reason = reason
-        self.value = value
-
-
 async def start_menu_names():
-    # Windows-MCP picks a launch target by fuzzy name, so Fairy first requires an exact entry.
+    # Require an exact Start menu entry before launching an editor.
     process = await asyncio.create_subprocess_exec(
         "powershell.exe",
         "-NoProfile",
@@ -485,7 +708,7 @@ ConvertTo-Json -Compress -InputObject @{
 
 
 async def notepad_state(handle):
-    # Read the editor through UI Automation, independently of Windows-MCP and of the model.
+    # Read the editor through UI Automation, independently of Freefall and of the model.
     script = NOTEPAD_PROBE.replace("HANDLE", str(int(handle)))
     process = await asyncio.create_subprocess_exec(
         "powershell.exe",
@@ -518,21 +741,6 @@ async def notepad_state(handle):
     }
 
 
-def bundled_python():
-    """The Python with Windows-MCP that the installed or portable program carries beside itself, or None."""
-    python = Path(sys.executable).parent.parent / "mcp" / "python.exe"  # <folder>\runtime\python(w).exe
-    return python if python.is_file() else None
-
-
-def launcher():
-    if python := bundled_python():
-        return str(python)
-    if path := shutil.which("windows-mcp.exe"):
-        return path
-    path = Path.home() / ".local" / "bin" / "windows-mcp.exe"
-    return str(path) if path.is_file() else None
-
-
 CONTROL_MARK = "[[CONTROL:"
 
 
@@ -542,9 +750,7 @@ def model_capabilities(*, control, launch, marker=False):
     input_access = (
         "disabled in Fairy settings"
         if not control
-        else "enabled in Fairy settings; Windows-MCP is installed and checks live control before acting"
-        if launcher()
-        else "enabled in Fairy settings; Windows-MCP installation was not found"
+        else "enabled in Fairy settings; Freefall is installed and checks live control before acting"
     )
     if marker:
         act = (
@@ -566,7 +772,7 @@ def model_capabilities(*, control, launch, marker=False):
         )
     return (
         f"Runtime desktop configuration. Opening installed apps: {app_access}. "
-        f"Windows-MCP input, screen capture and inspection: {input_access}. "
+        f"Freefall input, screen capture and inspection: {input_access}. "
         "FAIRY HAS REAL TOOLS, run by Fairy outside this chat model (you do not call them yourself, but they exist; "
         "never say you have no tools or cannot control the PC): "
         "(1) Screen control: opening or closing apps and websites, searching or playing on YouTube, clicking, typing, "
@@ -577,6 +783,10 @@ def model_capabilities(*, control, launch, marker=False):
         "(3) Camera, after the user's permission and with a visible indicator: opening it, counting fingers, "
         "gestures, people in view, objects in view and what the user is holding. "
         "(4) Reading the screen: «ดูหน้าจอ» attaches a screenshot. "
+        "(5) Built-in assistants: coding mode (Code page / «โค้ด:»), Live Canvas (HTML/SVG preview), "
+        "PowerPoint slides & charts, screen OCR translation, AI image generation, Drop-to-Island file actions, "
+        "long-term memory & 3D brain, Daily Briefing («สรุปวันนี้»), reminders/routines, Command Palette (Ctrl+K), "
+        "Fairy's browser, voice wake/dictation, phone remote, Home Assistant, and external MCP servers. "
         f"{act} "
         "If the user asks about capability, describe these functions and limits briefly. "
         "For an ambiguous desktop request, ask for the exact app or action. Never claim an action "
@@ -602,170 +812,9 @@ def start_tool_log():
     LOG.propagate = False
 
 
-def matches(value, schema):
-    if "anyOf" in schema:
-        return any(matches(value, item) for item in schema["anyOf"])
-    if "enum" in schema and value not in schema["enum"]:
-        return False
-    kind = schema.get("type")
-    if kind == "array":
-        return isinstance(value, list) and all(matches(item, schema["items"]) for item in value)
-    types = {
-        "string": (str,),
-        "integer": (int,),
-        "boolean": (bool,),
-        "number": (int, float),
-        "null": (type(None),),
-    }
-    return type(value) in types.get(kind, ())
-
-
-class MCP:
-    def __init__(self, process):
-        self.process = process
-        self.job = None
-        self.sequence = 0
-        self.tools = {}
-
-    async def send(self, method, params=None, response=True, *, timeout=12):
-        self.sequence += 1
-        packet = {"jsonrpc": "2.0", "method": method}
-        if params is not None:
-            packet["params"] = params
-        if response:
-            packet["id"] = self.sequence
-        self.process.stdin.write((json.dumps(packet, ensure_ascii=False) + "\n").encode("utf-8"))
-        await self.process.stdin.drain()
-        if not response:
-            return None
-        async with asyncio.timeout(timeout):
-            while line := await self.process.stdout.readline():
-                incoming = json.loads(line)
-                if incoming.get("id") == self.sequence:
-                    if "error" in incoming:
-                        raise DesktopError("desktop_tool_error")
-                    return incoming["result"]
-                if "id" in incoming and "method" in incoming:
-                    reply = {
-                        "jsonrpc": "2.0",
-                        "id": incoming["id"],
-                        "error": {"code": -32601, "message": "Unsupported client method"},
-                    }
-                    self.process.stdin.write((json.dumps(reply) + "\n").encode())
-                    await self.process.stdin.drain()
-        raise DesktopError("desktop_missing")
-
-    async def initialize(self):
-        hello = await self.send(
-            "initialize",
-            {
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": {"name": "Fairy AI", "version": "0.1"},
-            },
-        )
-        if hello["serverInfo"]["name"].lower() != "windows-mcp" or hello["protocolVersion"] not in {
-            "2025-11-25",
-            "2025-06-18",
-            "2025-03-26",
-            "2024-11-05",
-        }:
-            raise DesktopError("desktop_missing")
-        await self.send("notifications/initialized", response=False)
-        cursor = None
-        for _ in range(3):
-            page = await self.send("tools/list", {"cursor": cursor} if cursor else {})
-            for tool in page["tools"]:
-                if tool["name"] in TOOLS and tool["inputSchema"].get("type") == "object":
-                    self.tools[tool["name"]] = tool["inputSchema"]
-            cursor = page.get("nextCursor")
-            if not cursor:
-                return
-
-    async def call(self, tool, **arguments):
-        schema = self.tools.get(tool)
-        if not schema:
-            raise DesktopError("desktop_capability")
-        properties = schema.get("properties", {})
-        if not set(schema.get("required", ())) <= arguments.keys() or any(
-            key not in properties or not matches(value, properties[key])
-            for key, value in arguments.items()
-        ):
-            raise DesktopError("desktop_capability")
-        timeout = 28 if tool == "App" and arguments.get("mode") == "launch" else 12
-        began = time.monotonic()
-        result = await self.send(
-            "tools/call", {"name": tool, "arguments": arguments}, timeout=timeout
-        )
-        failed = bool(result.get("isError"))
-        took = time.monotonic() - began
-        LOG.info("Windows-MCP %s %s in %.2fs", tool, "error" if failed else "returned", took)
-        if failed:
-            error = control_error(result)
-            if error.reason == "desktop_tool_error":
-                # Keep the server's own explanation for the log and for the agent to read.
-                error.value = text_content(result).strip()[:300]
-                LOG.info("Windows-MCP %s said: %s", tool, error.value.replace("\n", " "))
-            raise error
-        return result
-
-    async def status(self, *, launching=False):
-        result = await self.call("ControlStatus")
-        state = result.get("structuredContent")
-        if not isinstance(state, dict):
-            state = json.loads(text_content(result))
-        allowed = state.get("state") in {"ready", "ai"} or (
-            launching and state.get("policy") == "relaxed" and state.get("state") == "user"
-        )
-        if not state.get("enabled"):
-            raise DesktopError("desktop_mcp_disabled")
-        if not allowed:
-            if state.get("state") in {"user", "takeover_pending"}:
-                wait = state.get("wait_seconds")
-                raise ControlError(
-                    "desktop_takeover",
-                    waiting_for_idle=state.get("state") == "user"
-                    and isinstance(wait, (float, int))
-                    and 0 < wait <= 12,
-                )
-            raise ControlError("desktop_control_interrupted")
-
-
-class ControlError(DesktopError):
-    def __init__(self, reason, *, idle_preempted=False, waiting_for_idle=False):
-        super().__init__(reason)
-        self.idle_preempted = idle_preempted
-        self.waiting_for_idle = waiting_for_idle
-
-
-def control_error(result):
+async def initial_control(session, notify, *, wait):
     try:
-        error = json.loads(text_content(result))
-    except (ValueError, TypeError):
-        return DesktopError("desktop_tool_error")
-    if not isinstance(error, dict):
-        return DesktopError("desktop_tool_error")
-    code = error.get("code")
-    status = error.get("status")
-    if not isinstance(status, dict):
-        status = {}
-    if code in ("USER_CONTROL", "TAKEOVER_PENDING", "PHYSICAL_INPUT_HELD") or status.get(
-        "state"
-    ) in ("user", "takeover_pending"):
-        return ControlError("desktop_takeover")
-    if code == "CONTROL_PREEMPTED":
-        return ControlError(
-            "desktop_control_interrupted",
-            idle_preempted=status.get("state") == "ai" and status.get("executed_steps") == 0,
-        )
-    if code == "CONTROL_UNAVAILABLE":
-        return ControlError("desktop_control_interrupted")
-    return DesktopError("desktop_tool_error")
-
-
-async def initial_control(mcp, notify, *, wait):
-    try:
-        await mcp.status()
+        await session.status()
     except ControlError as error:
         if not wait or not error.waiting_for_idle:
             raise
@@ -774,7 +823,7 @@ async def initial_control(mcp, notify, *, wait):
         while asyncio.get_running_loop().time() < deadline:
             await asyncio.sleep(1)
             try:
-                await mcp.status()
+                await session.status()
                 return
             except ControlError as pending:
                 if not pending.waiting_for_idle:
@@ -782,227 +831,15 @@ async def initial_control(mcp, notify, *, wait):
         raise error
 
 
-def mcp_config():
-    """A Fairy-only Windows-MCP config; the user's global ~/.windows-mcp settings stay untouched."""
-    if not (os.environ.get("LOCALAPPDATA") or paths.portable_root()):
-        return ()
-    try:
-        folder = paths.data_dir()
-        folder.mkdir(parents=True, exist_ok=True)
-        file = folder / "windows-mcp.toml"
-        text = f"[control]\nconsent_countdown_seconds = {int(CONSENT_COUNTDOWN)}\n"
-        if not file.is_file() or file.read_text(encoding="utf-8") != text:
-            file.write_text(text, encoding="utf-8", newline="\n")
-        return ("--config", str(file))
-    except OSError:
-        return ()
+shared = Host()
 
 
-async def open_session():
-    path = launcher()
-    if not path:
-        raise DesktopError("desktop_missing")
-    appdata = os.environ.get("APPDATA", "")
-    tools_python = Path(appdata) / "uv" / "tools" / "windows-mcp" / "Scripts" / "python.exe"
-    shim = Path(__file__).with_name("mcp_shim.py")
-    # The shim starts the same server with a smaller on-screen "AI is controlling" banner.
-    entry = (str(shim),) if shim.is_file() else ("-m", "windows_mcp")
-    command_line = (str(tools_python), *entry) if appdata and tools_python.is_file() else (path,)
-    if bundled := bundled_python():
-        command_line = (str(bundled), "-s", *entry)
-    process = await asyncio.create_subprocess_exec(
-        *command_line,
-        "serve",
-        *mcp_config(),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-        limit=12 * 1024 * 1024,
-        env={
-            **os.environ,
-            "ANONYMIZED_TELEMETRY": "false",
-            "PYTHONUTF8": "1",
-            "FAIRY_MCP_STOP_KEYS": STOP_KEYS,
-        },
-    )
-    session = MCP(process)
-    try:
-        # A kept session must not outlive Fairy, even after a forced exit.
-        from .local_asr import ProcessJob
-
-        session.job = ProcessJob()
-        session.job.attach(process._transport.get_extra_info("subprocess"))
-    except (OSError, AttributeError):
-        pass
-    start_tool_log()
-    try:
-        await session.initialize()
-    except BaseException:
-        await close_session(session)
-        raise
-    return session
-
-
-async def close_session(session):
-    process = session.process
-    if process.returncode is None:
-        if "ControlStatus" in session.tools:
-            with suppress(Exception):
-                async with asyncio.timeout(1.5):
-                    await session.call("ControlStatus", release=True)
-        process.stdin.close()
-        try:
-            async with asyncio.timeout(2):
-                await process.wait()
-        except TimeoutError:
-            with suppress(ProcessLookupError):
-                process.kill()
-            await process.wait()
-    if session.job is not None:
-        session.job.close()
-        session.job = None
-
-
-@asynccontextmanager
-async def connection():
-    session = await open_session()
-    try:
-        yield session
-    finally:
-        await close_session(session)
-
-
-class Remote:
-    """A turn's view of the kept session; each request runs on the session's own loop."""
-
-    def __init__(self, host, session):
-        self.host, self.session, self.tools = host, session, session.tools
-
-    async def call(self, tool, **arguments):
-        return await self.host.run(self.session.call(tool, **arguments))
-
-    async def status(self, **kwargs):
-        return await self.host.run(self.session.status(**kwargs))
-
-
-class DesktopHost:
-    """Keep one Windows-MCP process between desktop turns.
-
-    Each turn still releases desktop control when it ends. A cancelled, timed-out or broken
-    turn discards the process, as the per-turn connection did, because a request may still be
-    running in the server.
-    """
-
-    def __init__(self, idle=SESSION_IDLE_SECONDS, *, opener=open_session, closer=close_session):
-        self.idle, self.opener, self.closer = idle, opener, closer
-        self.guard = threading.Lock()
-        self.loop = self.thread = None
-        self.session = self.expiry = None
-        self.active = False
-
-    def host_loop(self):
-        with self.guard:
-            if self.loop is None:
-                self.loop = asyncio.new_event_loop()
-                self.thread = threading.Thread(
-                    target=self.loop.run_forever, name="Fairy Windows-MCP", daemon=True
-                )
-                self.thread.start()
-            return self.loop
-
-    async def run(self, coroutine):
-        return await asyncio.wrap_future(
-            asyncio.run_coroutine_threadsafe(coroutine, self.host_loop())
-        )
-
-    async def acquire(self):
-        if self.expiry is not None:
-            self.expiry.cancel()
-            self.expiry = None
-        if self.active:
-            # The app runs one desktop turn at a time; never interleave two on one pipe.
-            return await self.opener(), False
-        self.active = True
-        try:
-            if self.session is not None and self.session.process.returncode is None:
-                LOG.info("Windows-MCP session reused")
-            else:
-                self.session = None
-                self.session = await self.opener()
-                LOG.info("Windows-MCP session started")
-        except BaseException:
-            self.active = False
-            raise
-        return self.session, True
-
-    async def finish(self, session, shared, keep):
-        if not shared:
-            await self.closer(session)
-            return
-        self.active = False
-        if keep and session.process.returncode is None and "ControlStatus" in session.tools:
-            try:
-                async with asyncio.timeout(1.5):
-                    await session.call("ControlStatus", release=True)
-            except Exception:
-                keep = False
-        else:
-            keep = False
-        if keep:
-            loop = asyncio.get_running_loop()
-            self.expiry = loop.call_later(self.idle, lambda: loop.create_task(self.expire()))
-        else:
-            await self.drop()
-
-    async def expire(self):
-        if not self.active:
-            await self.drop()
-
-    async def drop(self):
-        if self.expiry is not None:
-            self.expiry.cancel()
-            self.expiry = None
-        session, self.session = self.session, None
-        if session is not None:
-            await self.closer(session)
-            LOG.info("Windows-MCP session closed")
-
-    @asynccontextmanager
-    async def connection(self):
-        session, shared = await self.run(self.acquire())
-        keep = False
-        try:
-            yield Remote(self, session)
-            keep = True
-        except DesktopError as error:
-            # Refusals and tool errors leave the protocol in step; a closed pipe does not.
-            keep = error.reason != "desktop_missing"
-            raise
-        finally:
-            await self.run(self.finish(session, shared, keep))
-
-    def release_idle(self):
-        with self.guard:
-            loop = self.loop
-        if loop is not None:
-            asyncio.run_coroutine_threadsafe(self.expire(), loop)
-
-    def shutdown(self, timeout=5.0):
-        with self.guard:
-            loop, thread = self.loop, self.thread
-            self.loop = self.thread = None
-        if loop is None:
-            return
-        with suppress(Exception):
-            asyncio.run_coroutine_threadsafe(self.drop(), loop).result(timeout)
-        loop.call_soon_threadsafe(loop.stop)
-        thread.join(timeout)
-        if not thread.is_alive():
-            loop.close()
-
-
-shared = DesktopHost()
+def only_displays(session, names):
+    """Keep to the monitors the user allowed; names is empty when all are."""
+    if names:
+        session.indices = [i for i, d in enumerate(session.displays) if d.device in names]
+        if not session.indices:
+            raise DesktopError("desktop_agent_no_display")
 
 
 def text_content(result):
@@ -1098,6 +935,19 @@ async def open_app(plan, notify, launcher):
     return "desktop_opened_result", app.name
 
 
+def _decode_screenshot(result) -> bytes:
+    """Extract and base64-decode a PNG/JPEG screenshot block from a Freefall tool response."""
+    for block in result.get("content", ()):
+        if block.get("type") == "image" and block.get("mimeType") in {"image/png", "image/jpeg"}:
+            data = block.get("data", "")
+            if isinstance(data, str) and 0 < len(data) < 10 * 1024 * 1024:
+                try:
+                    return base64.b64decode(data, validate=True)
+                except binascii.Error:
+                    break
+    raise DesktopError("desktop_unverified")
+
+
 async def execute(
     plan,
     notify,
@@ -1108,16 +958,46 @@ async def execute(
     read_editor=notepad_state,
     launcher=launch_app,
     open_website=None,
+    displays=None,
 ):
     if plan.action == "choose":
         raise DesktopError("desktop_app_choices", ", ".join(plan.value))
     if plan.action == "missing":
         raise DesktopError("desktop_app_not_found", plan.target)
+    if plan.action == "settings_uri":
+        if not str(plan.target or "").startswith("ms-settings:"):
+            raise DesktopError("desktop_unsupported")
+        notify("desktop_acting")
+        name = f"Windows Settings ({plan.value})"
+        try:
+            (open_website or os.startfile)(plan.target)
+        except OSError:
+            raise DesktopError("desktop_launch_failed", name) from None
+        notify("desktop_verifying")
+        deadline = asyncio.get_running_loop().time() + SETTINGS_WAIT
+        while not (hwnd := program_window(App("Settings", ""))):
+            if asyncio.get_running_loop().time() >= deadline:
+                raise DesktopError("desktop_launch_unverified", name)
+            await asyncio.sleep(0.25)
+        await bring_front(hwnd)
+        return "desktop_opened_result", name
     if plan.action == "website":
         url = public_url(plan.value)
         if url is None:
             raise DesktopError("desktop_unsupported")
         notify("desktop_acting")
+        if plan.app_id:
+            browser = plan.app_id.title()
+            try:
+                async with asyncio.timeout(30):
+                    shown = await launcher(App(plan.app_id, ""), url=str(url), query=plan.target)
+            except LookupError:
+                raise DesktopError("desktop_app_not_found", browser) from None
+            except (OSError, TimeoutError):
+                raise DesktopError("desktop_launch_failed", browser) from None
+            if shown is None:
+                raise DesktopError("desktop_launch_unverified", f"{plan.target} ({browser})")
+            return "desktop_opened_result", f"{plan.target} ({browser})"
         try:
             (open_website or os.startfile)(str(url))
         except OSError:
@@ -1141,7 +1021,7 @@ async def execute(
             raise DesktopError("desktop_media_none", str(error)) from None
         return "desktop_media_result", plan.target
     if plan.action in {"volume", "filepath"}:
-        # Windows answers these itself: no Windows-MCP session, no screen reading, no mouse.
+        # Windows answers these itself: no Freefall session, no screen reading, no mouse.
         notify("desktop_acting")
         try:
             if plan.action == "volume":
@@ -1152,8 +1032,17 @@ async def execute(
             library = str(error) in {"pycaw", "pywin32"}
             reason = "desktop_fast_library" if library else f"desktop_{plan.action}_none"
             raise DesktopError(reason, str(error)) from None
+    if plan.action == "window":
+        notify("desktop_acting")
+        hwnd = program_window(App(plan.target, plan.app_id)) if plan.target else front_window()
+        if not hwnd:
+            raise DesktopError("desktop_no_window")
+        name = plan.target or window_title(hwnd)
+        if not await set_window(hwnd, plan.value):
+            raise DesktopError("desktop_unverified")
+        return f"desktop_window_{plan.value}", name
     if plan.opens_app:
-        # Opening an app is not input: no Windows-MCP session, and the result is read from Windows.
+        # Opening an app is not input: no Freefall session, and the result is read from Windows.
         return await open_app(plan, notify, launcher)
     notify("desktop_connecting")
     typing = plan.action == "launch" and bool(plan.value)
@@ -1166,47 +1055,43 @@ async def execute(
             return False
 
     try:
-        async with asyncio.timeout(72 if typing else 51), connect() as mcp:
+        async with asyncio.timeout(72 if typing else 51), connect() as session:
             await initial_control(
-                mcp, notify, wait=plan.action not in {"status", "screen", "screenshot"}
+                session, notify, wait=plan.action not in {"status", "screen", "screenshot"}
             )
             if plan.action == "status":
-                return "desktop_ready", ", ".join(sorted(mcp.tools))
+                return "desktop_ready", ", ".join(sorted(session.tools))
+            if plan.action == "scroll":
+                from .freefall import drive
+
+                only_displays(session, displays)
+                return await drive.scroll(session, plan, notify, pause)
             notify("desktop_observing")
 
             async def inspect():
-                result = await mcp.call("Snapshot", use_vision=False, use_ui_tree=True)
+                result = await session.call("Snapshot", use_vision=False, use_ui_tree=True)
                 return snapshot_text(result)
 
             async def action(tool, **kwargs):
-                if pause and await pause(mcp) and snapshot:
+                original_target = session.target if plan.action == "shortcut" else None
+                if pause and await pause(session) and snapshot:
                     observed = await inspect()
                     if (
                         focused_window(observed) != focused_window(snapshot)
                         or observed.partition("UI Tree:")[2] != snapshot.partition("UI Tree:")[2]
                     ):
                         raise DesktopError("desktop_resume_check")
-                await mcp.status()
+                await session.status()
+                if plan.action == "shortcut":
+                    if session.target != original_target:
+                        raise DesktopError("desktop_target")
+                    desktop_shortcuts.check_focus(session, plan.target)
                 notify("desktop_acting")
+                notify("desktop_mouse_busy")
                 try:
-                    return await mcp.call(tool, **kwargs)
-                except ControlError as error:
-                    if tool != "Shortcut" or not error.idle_preempted:
-                        raise
-                    # Only replay a shortcut that sent zero inputs. Recheck the lease and
-                    # the exact target after Windows-MCP has processed any pending takeover.
-                    await mcp.status()
-                    await mcp.call("ControlStatus", release=True)
-                    await asyncio.sleep(0.45)
-                    await mcp.status()
-                    before = focused_row(snapshot)
-                    current = focused_row(await inspect())
-                    if before is None or current is None or before.groups() != current.groups():
-                        raise DesktopError("desktop_target") from None
-                    if pause and await pause(mcp):
-                        raise DesktopError("desktop_resume_check") from None
-                    await mcp.status()
-                    return await mcp.call(tool, **kwargs)
+                    return await session.call(tool, **kwargs)
+                finally:
+                    notify("desktop_mouse_done")
 
             async def check_window(app):
                 # One UI tree read per check; WaitFor rebuilds the whole tree on every attempt.
@@ -1233,21 +1118,8 @@ async def execute(
             snapshot = "" if typing else await inspect()
             window = focused_window(snapshot)
             if plan.action == "screenshot":
-                result = await mcp.call("Screenshot", use_annotation=False)
-                for block in result.get("content", ()):
-                    if block.get("type") == "image" and block.get("mimeType") in {
-                        "image/png",
-                        "image/jpeg",
-                    }:
-                        data = block.get("data", "")
-                        if isinstance(data, str) and 0 < len(data) < 10 * 1024 * 1024:
-                            try:
-                                return "desktop_screenshot_result", base64.b64decode(
-                                    data, validate=True
-                                )
-                            except binascii.Error:
-                                break
-                raise DesktopError("desktop_unverified")
+                result = await session.call("Screenshot", use_annotation=False)
+                return "desktop_screenshot_result", _decode_screenshot(result)
             if plan.action == "screen":
                 if not window:
                     raise DesktopError("desktop_unverified")
@@ -1290,6 +1162,10 @@ async def execute(
                     raise DesktopError("desktop_target")
                 handle = int(row[4])
                 before = await editor_state(handle)
+                for _ in range(4):  # Just started, it is still bringing back the tabs of last time
+                    earlier, before = before, await editor_state(handle)
+                    if before == earlier:
+                        break
                 await action("Shortcut", shortcut="Ctrl+t")
                 window = await check_window("Notepad")
                 row = focused_row(snapshot)
@@ -1318,6 +1194,9 @@ async def execute(
                 if f"Cursor Position: ({plan.value[0]}, {plan.value[1]})" not in await inspect():
                     raise DesktopError("desktop_unverified")
                 return "desktop_input_result", ""
+            if plan.action == "shortcut":
+                await action("Shortcut", shortcut=plan.target)
+                return "desktop_shortcut_sent", plan.target
             if not window.casefold().endswith("notepad"):
                 raise DesktopError("desktop_target")
             if plan.action == "click":
@@ -1325,11 +1204,6 @@ async def execute(
                 if point is None:
                     raise DesktopError("desktop_unverified")
                 await action("Click", loc=point)
-            elif plan.action == "scroll":
-                editor = target_coordinate(snapshot, EDITOR_NAMES, ("document", "edit"))
-                if editor is None:
-                    raise DesktopError("desktop_unverified")
-                await action("Scroll", direction=plan.target, wheel_times=plan.value[0], loc=editor)
             elif plan.action == "drag":
                 if not document_drag(snapshot, plan.value):
                     raise DesktopError("desktop_target")
@@ -1343,7 +1217,7 @@ async def execute(
     except DesktopError:
         raise
     except (TimeoutError, OSError, ValueError, KeyError, TypeError):
-        LOG.warning("Windows-MCP: the real cause behind \"did not connect\"", exc_info=True)
+        LOG.warning("Freefall: the real cause behind \"did not connect\"", exc_info=True)
         raise DesktopError("desktop_missing") from None
     finally:
         if listing is not None and not listing.done():

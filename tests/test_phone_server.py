@@ -173,6 +173,24 @@ class Server(unittest.TestCase):
         )
         self.assertEqual(plain.status_code, 415)
         self.assertEqual(self.web.get("/etc/passwd").status_code, 404)
+        non_dict = self.web.post(
+            "/api/ask",
+            content=b"[1, 2]",
+            headers={"Origin": self.origin, "Content-Type": "application/json"},
+        )
+        self.assertEqual(non_dict.status_code, 400)
+        empty_file = self.web.post(
+            "/api/file",
+            content=b"",
+            headers={"Origin": self.origin, "Content-Type": "application/octet-stream", "X-Name": "a.txt"},
+        )
+        self.assertEqual(empty_file.status_code, 400)
+        odd_voice = self.web.post(
+            "/api/voice",
+            content=b"\x00\x01\x02",
+            headers={"Origin": self.origin, "Content-Type": "application/octet-stream"},
+        )
+        self.assertEqual(odd_voice.status_code, 400)
 
     def test_busy_and_refused_are_said_plainly(self):
         self.pair()

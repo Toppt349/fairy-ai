@@ -6,7 +6,7 @@ from ctypes import wintypes
 
 from PySide6.QtCore import QAbstractNativeEventFilter
 
-CHOICES = ("Ctrl+Alt+X", "Ctrl+Shift+X", "Ctrl+Alt+S", "Ctrl+Alt+Space", "Ctrl+Alt+Esc")
+CHOICES = ("Ctrl+Alt+X", "Ctrl+Shift+X", "Ctrl+Alt+S", "Ctrl+Alt+Space", "Ctrl+Alt+Esc", "Ctrl+Shift+Space")
 DEFAULT = CHOICES[0]
 SCREEN_CHOICES = ("Ctrl+Alt+S", "Ctrl+Alt+A", "Ctrl+Alt+F9", "Ctrl+Alt+Space")
 SCREEN_DEFAULT = SCREEN_CHOICES[0]

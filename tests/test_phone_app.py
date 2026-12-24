@@ -198,7 +198,7 @@ class Page(Base):
     def test_settings_has_the_way_in(self):
         from fairy.settings import Settings
 
-        self.assertIn("phone", [row[0] for row in Settings.SECTIONS])
+        self.assertIn("phone", next(held for key, *_, held in Settings.PAGES if key == "devices"))
 
 
 if __name__ == "__main__":

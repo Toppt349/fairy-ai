@@ -81,6 +81,8 @@ def base(endpoint: str) -> str:
     parts = urlsplit(endpoint.strip())
     if parts.scheme not in ("http", "https") or not parts.hostname or parts.username:
         raise ImageError("endpoint")
+    if parts.scheme != "https" and parts.hostname not in LOOPBACK:
+        raise ImageError("endpoint")
     return endpoint.strip().rstrip("/")
 
 
@@ -98,7 +100,13 @@ class Backend:
 
     def client(self) -> httpx.AsyncClient:
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
-        return httpx.AsyncClient(timeout=SECONDS, headers=headers, transport=self.transport, follow_redirects=False)
+        return httpx.AsyncClient(
+            timeout=SECONDS,
+            headers=headers,
+            transport=self.transport,
+            follow_redirects=False,
+            trust_env=False,
+        )
 
     async def generate(self, request: ImageRequest) -> Picture:
         try:
@@ -200,7 +208,10 @@ class ComfyUI(Backend):
                     await asyncio.sleep(POLL)
                 files = history[prompt_id]["outputs"]["9"]["images"][0]
             except asyncio.CancelledError:
-                await client.post(f"{self.endpoint}/interrupt")  # Stop the job on the server too
+                try:
+                    await client.post(f"{self.endpoint}/interrupt", timeout=3.0)  # Stop the job on the server too
+                except (httpx.HTTPError, OSError):
+                    pass
                 raise
             query = urlencode({"filename": files["filename"], "subfolder": files.get("subfolder", ""), "type": files.get("type", "output")})
             return check_picture(self.ok(await client.get(f"{self.endpoint}/view?{query}")).content, seed)

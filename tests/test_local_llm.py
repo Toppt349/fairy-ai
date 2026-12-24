@@ -125,6 +125,11 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(self.engine.running("one"))
         self.assertFalse(self.engine.running("two"))
 
+    def test_it_tells_how_much_the_model_can_hold(self):
+        held = self.engine.ensure("one").context
+        args = self.started[0].args
+        self.assertEqual((held, args[args.index("-c") + 1]), (8192, "8192"))
+
     def test_other_model_closes_the_first(self):
         self.engine.ensure("one")
         self.engine.ensure("two")
@@ -168,12 +173,126 @@ class EngineTests(unittest.TestCase):
         self.engine.ensure("one")
         self.assertTrue(self.engine.running("one"))
 
+    def test_two_engines_load_one_after_the_other(self):
+        """Both at once fought for the disk and the memory: 37 s for a model that takes 7."""
+        second = LocalEngine(
+            self.library, self.catalog, spawn=self.spawn, run=lambda *a, **k: SimpleNamespace(stdout=LISTING),
+            transport=httpx.MockTransport(lambda _: httpx.Response(200)), job=Job, words=True,
+        )
+        self.addCleanup(second.close)
+        self.health = 503  # The first is still loading
+        first = threading.Thread(target=self.engine.ensure, args=("one",), daemon=True)
+        other = threading.Thread(target=second.ensure, args=("two",), daemon=True)
+        first.start()
+        self.wait_for(lambda: self.started)
+        other.start()
+        other.join(0.5)
+        self.assertEqual(len(self.started), 1)
+        self.health = 200
+        first.join(5)
+        other.join(5)
+        self.assertTrue(self.engine.running("one") and second.running("two"))
+
+    def test_an_engine_that_waits_for_another_can_be_closed(self):
+        second = LocalEngine(
+            self.library, self.catalog, spawn=self.spawn, run=lambda *a, **k: SimpleNamespace(stdout=LISTING),
+            transport=httpx.MockTransport(lambda _: httpx.Response(200)), job=Job, words=True,
+        )
+        self.health = 503
+        stop, ends = threading.Event(), []
+
+        def load(engine, *args):
+            try:
+                engine.ensure(*args)
+            except EngineError as error:
+                ends.append(error.code)
+
+        first = threading.Thread(target=load, args=(self.engine, "one", stop), daemon=True)
+        other = threading.Thread(target=load, args=(second, "two"), daemon=True)
+        first.start()
+        self.wait_for(lambda: self.started)
+        other.start()
+        other.join(0.3)
+        second.close()
+        other.join(2)
+        self.assertEqual((ends, len(self.started)), (["cancelled"], 1))
+        stop.set()
+        first.join(5)
+
+    def wait_for(self, ready):
+        for _ in range(100):
+            if ready():
+                return
+            threading.Event().wait(0.02)
+        self.fail("waited 2 s")
+
     def test_missing_engine_and_missing_model(self):
         self.path.unlink()  # The user's own file was moved
         self.fails("model", "one")
         (self.library.engine_dir(self.catalog.engine) / "llama-server.exe").unlink()
         self.fails("engine", "two")
         self.assertEqual(self.started, [])
+
+    def test_tight_vram_keeps_mmproj_on_cpu_and_caps_default_context(self):
+        from unittest import mock
+        from fairy.local_llm import (
+            card_memory_from_listing,
+            context_cap_for_vram,
+            mmproj_fits_vram,
+            server_args,
+        )
+        from fairy.local_settings import EngineSettings
+        from fairy.model_files import Installed
+
+        vram_4g = card_memory_from_listing("  Vulkan0: NVIDIA GeForce RTX 3050 Laptop GPU (4096 MiB, 3800 MiB free)")
+        self.assertEqual(vram_4g, 4096 << 20)
+
+        tight = Installed("qwen-vl", Path("m.gguf"), Path("mm.gguf"), True)
+        with mock.patch("fairy.local_llm._file_bytes", side_effect=[int(3.12 * (1 << 30)), int(1.26 * (1 << 30))]):
+            self.assertFalse(mmproj_fits_vram(tight, vram_4g))
+        small = [int(3.19 * (1 << 30)), 350 << 20]  # Holo 3.1 4B: slow on the CPU, fits in the free margin
+        for settings, fits in (
+            (EngineSettings(), True), (EngineSettings(mode="fast"), True), (EngineSettings(gpu_layers=30), False),
+        ):  # fmt: skip
+            with mock.patch("fairy.local_llm._file_bytes", side_effect=small):
+                self.assertEqual(mmproj_fits_vram(tight, vram_4g, settings), fits)
+        with mock.patch("fairy.local_llm._file_bytes", return_value=int(3.12 * (1 << 30))):
+            self.assertEqual(context_cap_for_vram(tight, EngineSettings(), vram_4g), 4096)
+            # Explicit user context is respected
+            self.assertEqual(context_cap_for_vram(tight, EngineSettings(context=8192), vram_4g), 8192)
+
+        args = server_args(
+            Path("llama-server.exe"),
+            tight,
+            8080,
+            "Vulkan0",
+            False,
+            EngineSettings(),
+            offload_mmproj=False,
+            context_size=4096,
+        )
+        self.assertIn("--no-mmproj-offload", args)
+        self.assertEqual(args[args.index("-c") + 1], "4096")
+
+    def test_the_card_is_filled_but_for_what_reading_pictures_on_it_needs(self):
+        from unittest import mock
+
+        from fairy.local_settings import EngineSettings
+        from fairy.model_files import Installed
+
+        def target(mode, mmproj, on_card):
+            model = Installed("m", Path("m.gguf"), mmproj and Path("mm.gguf"), bool(mmproj))
+            args = server_args(Path("s.exe"), model, 1, "Vulkan1", False, EngineSettings(mode), offload_mmproj=on_card)
+            return args[args.index("--fit-target") + 1] if "--fit-target" in args else None
+
+        for mode in ("balanced", "fast"):
+            self.assertEqual(target(mode, False, True), "256")  # Words only
+            self.assertEqual(target(mode, True, False), "256")  # The chat model: its picture part is in RAM anyway
+            for size, free in ((350 << 20, "512"), (940 << 20, None), (None, None)):  # Holo, a big or an unknown part
+                with mock.patch("fairy.local_llm._file_bytes", return_value=size):
+                    self.assertEqual(target(mode, True, True), free)
+        self.assertEqual(target("saving", False, True), "1536")
+        self.assertEqual(target("saving", True, False), "1536")
 
 
 if __name__ == "__main__":

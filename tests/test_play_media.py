@@ -20,8 +20,21 @@ class WantedTests(unittest.TestCase):
         for text in (
             "เปิดเพลง", "เปิดเพลงต่อ", "เล่นเพลงถัดไป", "เปิดคลิปนี้", "เปิดเพลงใน YouTube",
             "เปิดเพลง Yellow ใน Spotify", "เปิดโฟลเดอร์เพลง", "play next song", "open notepad",
+            "เปิดคลิปวิดีโอหน้าแรกของ YouTube", "เปิดคลิปหน้าแรกของ YouTube",
+            "กดเล่นคลิปวิดีโอหน้าแรกของ YouTube", "เปิดคลิปแรกของ YouTube",
+            "open the first video on YouTube", "play home page video",
         ):
             self.assertEqual(play_media.wanted(text), "", text)
+
+    def test_onscreen_youtube_home_video_routes_to_agent(self):
+        for text in (
+            "เปิดคลิปวิดีโอหน้าแรกของ YouTube",
+            "เปิดคลิปแรกของ YouTube",
+            "กดเล่นคลิปวิดีโอหน้าแรกของ YouTube",
+        ):
+            plan = desktop_control.command(text, [])
+            self.assertIsNotNone(plan, text)
+            self.assertEqual(plan.action, "agent", text)
 
     def test_the_command_needs_no_screen_control(self):
         plan = desktop_control.command("ช่วยเปิดเพลง Love Story ให้หน่อย", [])

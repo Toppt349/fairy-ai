@@ -25,6 +25,7 @@ ANCHORS = {
     "feelings": (0.0, -0.3, 0.35),
     "habits": (-0.35, -0.65, -0.75),
     "health": (0.4, -0.5, -0.45),
+    "style": (-0.6, 0.1, 0.6),
     "other": (0.0, 0.0, 0.0),
 }
 HEMISPHERE = (0.22, 0.0, 0.0)  # Centre offset of each half of the brain

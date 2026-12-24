@@ -15,8 +15,8 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice
-from PySide6.QtGui import QCursor, QGuiApplication, QImage
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+from PySide6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QPen
 
 FOLDER = Path(tempfile.gettempdir()) / "fairy-ai-screens"
 PREFIX = "screen-"
@@ -190,6 +190,44 @@ def grab(screen=None) -> QImage | None:
         return None
     image = screen.grabWindow(0).toImage()
     return None if image.isNull() else image
+
+
+def pointer_view(image, x, y):
+    """Compose context and magnified detail from one frame, in native pixels."""
+    if not image.valid(x, y):
+        return None
+    image = image.copy()
+    image.setDevicePixelRatio(1)
+    w, h = min(280, image.width()), min(200, image.height())
+    left = max(0, min(image.width() - w, x - w // 2))
+    top = max(0, min(image.height() - h, y - h // 2))
+    painter = QPainter(image)
+    painter.setPen(QPen(QColor("#f42458"), 3))
+    painter.drawEllipse(x - 12, y - 12, 24, 24)
+    painter.end()
+    full = image.scaled(900, 700, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    zoom = image.copy(left, top, w, h).scaledToWidth(420, Qt.SmoothTransformation)
+    result = QImage(full.width() + zoom.width(), max(full.height(), zoom.height()), QImage.Format_RGB32)
+    result.fill(Qt.black)
+    painter = QPainter(result)
+    painter.drawImage(0, 0, full)
+    painter.drawImage(full.width(), 0, zoom)
+    painter.end()
+    return result
+
+
+def grab_pointed(allowed):
+    pos = QCursor.pos()
+    screen = QGuiApplication.screenAt(pos)
+    if screen is None or (allowed is not None and screen.name() not in allowed):
+        return None
+    rect = screen.geometry()
+    image = grab(screen)
+    if image is None:
+        return None
+    x = (pos.x() - rect.x()) * image.width() // rect.width()
+    y = (pos.y() - rect.y()) * image.height() // rect.height()
+    return screen.name(), image, x, y
 
 
 def save(image: QImage) -> Path | None:

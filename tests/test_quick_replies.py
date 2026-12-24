@@ -53,8 +53,9 @@ class QuickReplyTests(unittest.TestCase):
         self.assertEqual(self.ask(effort="high", kind="other")[1][0]["reasoning_effort"], "none")
 
     def test_tools_and_other_providers_keep_their_own_way(self):
-        for kind in ("code", "control", "files"):
+        for kind in ("code", "files"):
             self.assertNotIn("reasoning_effort", self.ask(kind=kind)[1][0])
+        self.assertEqual(self.ask(kind="control")[1][0]["reasoning_effort"], "none")
         self.assertNotIn("reasoning_effort", self.ask(effort=None)[1][0])
         ollama = self.ask(effort="high", provider=Provider.OLLAMA)[1][0]
         self.assertNotIn("reasoning_effort", ollama)

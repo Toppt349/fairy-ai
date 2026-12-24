@@ -23,6 +23,7 @@ from PySide6.QtCore import (
     QSize,
     QStandardPaths,
     Qt,
+    QThread,
     QTimer,
     QUrl,
     QVariantAnimation,
@@ -30,12 +31,12 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QDesktopServices,
+    QIcon,
     QImage,
     QKeySequence,
     QLinearGradient,
     QPainter,
     QPainterPath,
-    QPalette,
     QPen,
     QPixmap,
     QRadialGradient,
@@ -60,6 +61,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QMessageBox,
+    QPushButton,
     QScrollArea,
     QSizeGrip,
     QSizePolicy,
@@ -75,15 +77,23 @@ from . import (
     asking,
     auto_chart,
     brevity,
+    briefing,
     context,
+    context_anchor,
     continuity,
+    control_model,
+    copilot_guide,
+    copilot_overlay,
     deck_agent,
     deck_store,
     desktop_control,
+    desktop_session,
+    desktop_trainer,
     diary,
     drafts,
     effects,
     escalate,
+    features,
     folder_index,
     guess,
     home_iot,
@@ -111,6 +121,8 @@ from . import (
     translating,
     updates,
     web_pane,
+    window_live,
+    window_tools,
 )
 from . import character as fairy_character
 from . import memory as remembered
@@ -122,6 +134,7 @@ from .appearance import (
     MOTION,
     SIDEBAR_NARROW,
     SIDEBAR_WIDE,
+    qt_palette,
     scale_for,
     scaled,
     stylesheet,
@@ -147,6 +160,7 @@ from .code_ui import Approval
 from .companion import Companion, blocked
 from .core import (
     CLOUD_PROVIDERS,
+    DEFAULT_ENDPOINTS,
     Failure,
     FairyError,
     Message,
@@ -161,7 +175,6 @@ from .deck_ui import DeckWorker
 from .desktop_control import (
     Command,
     browse_goal,
-    continues_control,
     model_capabilities,
     taught_phrase,
 )
@@ -172,12 +185,12 @@ from .habits import Habits
 from .hotkey import DEFAULT as DEFAULT_HOTKEY
 from .hotkey import QUICK_DEFAULT, QUICK_ID, SCREEN_DEFAULT, SCREEN_ID, StopHotkey
 from .hotkey import label as hotkey_label
-from .icons import icon
+from .icons import icon, pixmap
 from .inner import Inner
 from .island import FairyIsland
 from .liquid import NavDrop
 from .local_llm import preload, shared
-from .local_llm_ui import LocalSetupDialog
+from .local_task import Downloads
 from .mascot import app_icon
 from .material import apply_backdrop, style_titlebar
 from .media_session import MediaWatcher
@@ -185,7 +198,6 @@ from .memory_page import MemoryPage
 from .mind import Mind
 from .minecraft_page import LOCAL_STATUS as GAME_STATUS
 from .minecraft_page import MinecraftPage, game_order
-from .model_browser import ModelBrowser
 from .music_card import MusicCard
 from .orb import Orb
 from .persona import DRAWINGS, clock_note, drawing_hint, wants_drawing
@@ -208,49 +220,61 @@ from .voice_ui import Voice
 from .web_window import WebWindow
 from .widgets import (
     ChatInput,
-    ClickToggle,
     EdgeFade,
     FlowLayout,
-    Fold,
-    Hero,
+    Greeting,
     NavButton,
     RenderedMessage,
-    StatusCard,
     TitleBar,
     TypingDots,
     append_sources,
     button,
     dialog_header,
     eye_avatar,
-    fade_in,
     guard_wheel,
     label,
     reveal_label,
+    translate_boxes,
 )
 from .worker import ChatWorker, Files, RequestWorker
 from .workroom import Workroom
 from .workspace import Hardware, memory
 
 CONVERSATION_ROWS = 4  # Conversations the sidebar list always has room for
-SHORT_WINDOW = 820  # Window height under which the menu starts with the system group folded
+SHORT_WINDOW = 820  # Window height under which the pages sit closer together
+LEARN_PAUSE = 180  # Seconds without chat before Fairy picks memories out of it, in one request
+LEARN_RETRY = 1800  # Seconds before a request that failed is tried again
+MAX_WISHES = 12  # How the user wants to be talked to: the newest ones, in every answer
 WINDOW_RADIUS = 26  # Corner radius of the main window; square when maximised or full screen
 SUGGESTIONS = (
-    ("draft", "spark"),
+    ("draft", "edit"),
+    ("try_search", "web"),
+    ("try_youtube", "music"),
+    ("try_screen", "desktop"),
     ("explain", "spark"),
     ("ideas", "spark"),
-    ("try_search", "web"),
-    ("try_youtube", "desktop"),
-    ("try_screen", "desktop"),
     ("try_fingers", "camera"),
 )
-FIRST_SUGGESTIONS = ("draft", "try_search", "try_screen", "try_youtube")  # The rest are behind "more"
+FIRST_SUGGESTIONS = ("draft", "try_search", "try_youtube", "try_screen")  # The rest are behind "more"
+HOME_WIDTH = 760  # Widest the greeting, the message box and the suggestions of the home page get
 READING_WIDTH = (
     920  # Widest the column of messages and the message box get, so lines stay easy to read
 )
 
 
 # The sidebar route of each page of the stack, by its index.
-PAGES = ("home", "chat", "usage", "memory", "code", "bench", "vision", "teach", "minecraft")
+PAGES = ("chat", "chat", "usage", "memory", "code", "bench", "vision", "teach", "minecraft")
+HEADINGS = (
+    "home",
+    "chat",
+    "nav_usage",
+    "nav_memory",
+    "nav_code",
+    "nav_bench",
+    "vision_heading",
+    "nav_teach",
+    "nav_minecraft",
+)
 
 
 class MainWindow(QWidget):
@@ -262,6 +286,7 @@ class MainWindow(QWidget):
         # Read the installed apps in the background so the first "open …" request needs no wait.
         installed_apps.get(wait=0)  # Reads only when there is no fresh list
         self.store = store
+        window_tools.restore_live_settings(store)
         self.credentials = credentials
         self.mind = Mind(store.folder / "mind.json")
         self.inner = Inner(store.folder / "inner.json")
@@ -315,6 +340,20 @@ class MainWindow(QWidget):
         self.code_consents: set[tuple[str, str]] = set()
         screen_ask.sweep()
         self.ai_cursor: AICursor | None = None
+        self.copilot_overlay: copilot_overlay.CopilotOverlay | None = None
+        self.pending_steer: str | None = None
+        self.copilot_step_label: str = ""
+        self.copilot_step_num: int = 0
+        self.copilot_speed: str = self.store.preference("copilot_speed", "normal")
+        self.takeover_guard = copilot_guide.MouseTakeoverGuard()
+        self.takeover_timer = QTimer(self, interval=180)
+        self.takeover_timer.timeout.connect(self._check_mouse_takeover)
+        self.desktop_session = desktop_session.DesktopSession()
+        self.esc_detector = copilot_guide.DoubleEscDetector(window_s=1.0)
+        self.gemini_live_worker = None
+        self.live_handover = False  # True while a job from Gemini Live is being started
+        self._gemini_live_buf: list[str] = []
+        self._live_words = False  # They stand on the Island because its voice is off
         QApplication.instance().installNativeEventFilter(self.stop_key)
         QApplication.instance().installNativeEventFilter(self.screen_key)
         QApplication.instance().installNativeEventFilter(self.quick_key)
@@ -348,6 +387,8 @@ class MainWindow(QWidget):
         self.music_on = False
         self.tray = None  # Made the first time the chat is put away
         self.deck_worker = None  # The request that is making a presentation, while it runs
+        self.downloads = Downloads(self)
+        self.downloads.changed.connect(self.fit_strip)
         self.deck_progress = ""  # Its latest step, for "how far are you?"
         self.approval_dialog = None  # The open question to the user, so that "stop" can close it
         self.desktop_held = False  # Screen control paused only while a spoken command is heard
@@ -356,6 +397,8 @@ class MainWindow(QWidget):
         self.turn_prompt = ""  # What the user wrote in the turn being answered
         self.last_reply = None  # The message view of the newest finished reply
         self.learning = None  # The request that picks memories out of a chat, while it runs
+        self.learning_turns: list[int] = []  # The turns it reads
+        self.learn_after = time.monotonic() + LEARN_PAUSE  # Not before the chat has paused
         self.workroom = None
         self.web_window = None
         self.noted_song = ""  # The last song written in the diary
@@ -396,11 +439,12 @@ class MainWindow(QWidget):
         apply_backdrop(self)
         self.windowHandle().screenChanged.connect(lambda _: self.island.place(self.island.phase))
         QShortcut(QKeySequence("Ctrl+Shift+I"), self, activated=self.island_toggle.click)
-        QShortcut(QKeySequence("Ctrl+K"), self, activated=self.search.setFocus)
+        self.palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
         self.input.setFocus()
         QShortcut(QKeySequence("Ctrl+I"), self, activated=self.focus_island)
-        QShortcut(QKeySequence("Ctrl+Return"), self, activated=self.send)
-        QShortcut(QKeySequence("Ctrl+Enter"), self, activated=self.send)
+        # Belong to the pages, so nothing is sent from under the settings
+        QShortcut(QKeySequence("Ctrl+Return"), self.stack, activated=self.send)
+        QShortcut(QKeySequence("Ctrl+Enter"), self.stack, activated=self.send)
         QShortcut(QKeySequence("Ctrl+N"), self, activated=self.new_chat)
         QShortcut(QKeySequence("Ctrl+,"), self, activated=self.open_settings)
         QShortcut(QKeySequence("Ctrl+B"), self, activated=self.toggle_sidebar)
@@ -408,6 +452,8 @@ class MainWindow(QWidget):
         self.companion.configure()
         self.mind_timer = QTimer(self)
         self.mind_timer.timeout.connect(self.tick_mind)
+        self.mind_timer.timeout.connect(self.show_memory_use)
+        self.mind_timer.timeout.connect(self.learn_waiting)
         self.mind_timer.start(60_000)
 
     def load_preferences(self) -> None:
@@ -415,12 +461,23 @@ class MainWindow(QWidget):
         desktop_control.CONSENT_COUNTDOWN = (
             10 if self.store.preference("desktop_prompt", "0") == "1" else 0
         )
+        from .freefall import session as freefall_session
+        freefall_session.SHARED_MOUSE = self.store.preference("desktop_shared_mouse", "0") == "1"
         spec = self.store.preference("desktop_hotkey", DEFAULT_HOTKEY)
         desktop_control.STOP_KEYS = hotkey_label(spec)
         if self.store.preference("desktop_control") == "1":
             self.stop_key.register(spec)
         else:
             self.stop_key.unregister()
+            desktop_host.shutdown()
+            live = getattr(self, "gemini_live_worker", None)
+            if live is not None:
+                live.revoke_control()
+        live = getattr(self, "gemini_live_worker", None)
+        if live is not None and live.allowed_displays != display_choice(
+            self.store.preference("desktop_displays", "all")
+        ):
+            live.stop()
         self.screen_spec = self.store.preference("screen_hotkey", SCREEN_DEFAULT)
         if self.screen_spec == "off" or not self.screen_key.register(self.screen_spec):
             self.screen_key.unregister()
@@ -435,22 +492,31 @@ class MainWindow(QWidget):
             "island_holo", "medium"
         )  # off, light, medium or full
         self.t = Strings(self.store.preference("language", "th"))
+        desktop_control.PROMPT_TEXT = self.t("freefall_confirm")
         self.persona = self.store.persona()
         self.colors = replace(
             LIGHT if self.store.preference("theme") == "light" else DARK,
-            finish=self.store.preference("glass_style", "clear"),
+            finish=self.store.preference("card_style", "off"),
         )
-        # Markdown links use the palette, so keep them readable in both themes.
-        palette = QApplication.palette()
-        for role in (QPalette.ColorRole.Link, QPalette.ColorRole.LinkVisited):
-            palette.setColor(role, QColor(self.colors.accent))
-        QApplication.setPalette(palette)
-        provider = Provider(self.store.preference("provider", Provider.LM_STUDIO))
-        self.profile = self.store.profile(provider)
+        QApplication.setPalette(qt_palette(self.colors))
+        translate_boxes(self.t.language)
+        self.profile = self.mode_profile()
+        if hasattr(self, "preload_cancel"):
+            self.release_stale_local_model()
         self.setStyleSheet(scaled(stylesheet(self.colors), getattr(self, "text_scale", 1.0)))
         self.update_media()
         if hasattr(self, "companion"):
             self.companion.configure()
+
+    def chat_provider(self) -> Provider:
+        return Provider(self.store.preference("provider", Provider.LM_STUDIO))
+
+    def mode_profile(self) -> Profile:
+        """The model of the mode in use: controlling the screen may have its own."""
+        chat = self.store.profile(self.chat_provider())
+        if not getattr(self, "control_only", False):
+            return chat
+        return control_model.resolve(self.store, shared().library, chat)
 
     def update_media(self) -> None:
         """Start or stop reading what is playing, following the setting (read once, not on every paint)."""
@@ -507,6 +573,7 @@ class MainWindow(QWidget):
         speaking = (
             self.store.preference("companion_voice", "1") == "1"
             and self.store.preference("voice_tts") == "1"
+            and not window_tools.live_muted(self)
         )
         if speaking:
             if self.voice.process and self.voice.armed:
@@ -592,9 +659,15 @@ class MainWindow(QWidget):
         root.setSpacing(0)
         root.addWidget(self.title_bar())
 
-        body = QHBoxLayout()
+        self.area = QStackedWidget()  # The sidebar and its pages, or the settings
+        self.settings_page: Settings | None = None
+        self.settings_used = False
+        root.addWidget(self.area, 1)
+        pages = QWidget()
+        self.area.addWidget(pages)
+        body = QHBoxLayout(pages)
+        body.setContentsMargins(0, 0, 0, 0)
         body.setSpacing(0)
-        root.addLayout(body, 1)
         self.sidebar = sidebar = QWidget()
         sidebar.setObjectName("sidebar")
         self.sidebar_open = self.store.preference("sidebar", "1") == "1"
@@ -610,11 +683,12 @@ class MainWindow(QWidget):
         side.setSpacing(4)
         self.sidebar_top = top = QBoxLayout(QBoxLayout.Direction.LeftToRight)
         top.setSpacing(6)
-        self.new = button("", primary=True)
+        self.new = button("")
+        self.new.setObjectName("newChat")
         self.new.setFixedHeight(40)
         self.new.setIconSize(QSize(18, 18))
         self.new.clicked.connect(self.new_chat)
-        self.icon_roles.append((self.new, "plus", "ink"))
+        self.icon_roles.append((self.new, "plus", "text"))
         top.addWidget(self.new, 1)
         self.collapse = button("", iconButton=True)
         self.collapse.setFixedSize(40, 40)
@@ -639,22 +713,13 @@ class MainWindow(QWidget):
             EdgeFade(self.nav_scroll, "top", lambda: self.colors.sidebar),
             EdgeFade(self.nav_scroll, "bottom", lambda: self.colors.sidebar),
         )
-        self.workspace = label("", section=True)
         self.nav_box = QVBoxLayout()  # The entries live here so that they can be put in a new order
         self.nav_box.setContentsMargins(0, 0, 0, 0)
         self.nav_box.setSpacing(2)
         nav_layout.addLayout(self.nav_box)
         self.nav_drop = NavDrop(nav_area)
         self.nav = {}
-        self.nav_sections = {}
-        self.section_labels = []
-        for group, routes in nav_order.GROUPS:
-            section = self.workspace if group == "nav_main" else label("", section=True)
-            section.setProperty("key", group)
-            self.nav_sections[group] = section
-            self.section_labels.append(section)
-            # A group title folds its entries away (remembered), to make room in a short window.
-            ClickToggle(section, lambda key=group: self.fold_section(key))
+        for _, routes in nav_order.GROUPS:
             for route in routes:
                 item = NavButton(
                     nav_order.ICONS[route],
@@ -666,9 +731,11 @@ class MainWindow(QWidget):
                     lambda position, target=route: self.nav_menu(target, position)
                 )
                 self.nav[route] = item
+        self.nav_more = NavButton("more")  # Opens and closes the list of the less used entries
+        self.nav_more.clicked.connect(lambda: self.show_more_tools(not self.more_tools))
+        self.more_tools = self.store.preference("nav_more", "0") == "1"
         self.arrange_nav()
-        self.workspace.setProperty("key", "nav_main")
-        self.nav_drop.follow(self.nav["home"])
+        self.nav_drop.follow(self.nav["chat"])
         nav_layout.addSpacing(6)
         self.history = label("", section=True)
         nav_layout.addWidget(self.history)
@@ -678,8 +745,6 @@ class MainWindow(QWidget):
         self.conversations = QListWidget()
         self.conversations.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.conversations.setTextElideMode(Qt.TextElideMode.ElideRight)
-        # Enough for a few conversations; a short window scrolls the whole menu instead of squeezing the list.
-        self.conversations.setMinimumHeight(CONVERSATION_ROWS * 34 + 12)
         self.conversations.currentItemChanged.connect(self.select_chat)
         nav_layout.addWidget(self.conversations, 1)
         self.nav_spacer = QSpacerItem(0, 0, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
@@ -693,9 +758,6 @@ class MainWindow(QWidget):
         self.icon_roles.append((self.remove, "trash", "muted"))
         self.remove.clicked.connect(self.delete_chat)
         side.addWidget(self.remove)
-        self.island_toggle = NavButton("island", checkable=True)
-        self.island_toggle.toggled.connect(self.toggle_island)
-        side.addWidget(self.island_toggle)
         self.settings = NavButton("settings")
         self.settings.clicked.connect(self.open_settings)
         side.addWidget(self.settings)
@@ -709,13 +771,6 @@ class MainWindow(QWidget):
         self.heading = label("", heading=True)
         header.addWidget(self.heading)
         header.addStretch()
-        self.mode = label("", chipLabel=True)
-        header.addWidget(self.mode)
-        self.model = button("", pill=True)
-        self.model.setIconSize(QSize(16, 16))
-        self.icon_roles.append((self.model, "models", "accent"))
-        self.model.clicked.connect(lambda: self.navigate("models"))
-        header.addWidget(self.model)
         pane.addLayout(header)
 
         self.stack = QStackedWidget()
@@ -745,56 +800,98 @@ class MainWindow(QWidget):
         row_layout = QHBoxLayout(self.composer_row)
         row_layout.setContentsMargins(0, 0, 0, 0)
         row_layout.addWidget(self.composer)
-        pane.addWidget(self.composer_row)
-        footer = QHBoxLayout()
-        self.hint = label("", muted=True)
-        self.mic_status = button("", flat=True)
-        self.mic_status.setCheckable(True)
-        self.mic_status.clicked.connect(self.voice.options)
-        footer.addWidget(self.mic_status)
-        footer.addWidget(self.hint)
-        footer.addStretch()
-        self.phone_badge = button("", flat=True)  # Shown while a phone may connect
-        self.phone_badge.clicked.connect(self.open_phone)
-        self.phone_badge.hide()
-        footer.addWidget(self.phone_badge)
-        self.grip = QSizeGrip(self)
-        footer.addWidget(self.grip)
-        pane.addLayout(footer)
+        self.home_slot.addWidget(self.composer_row)  # `switch_page` moves it below the messages of a chat
+        root.addWidget(self.status_line())
         self.apply_sidebar_width()
         self.refresh_language()
         self.refresh_history()
         self.refresh_controls()
 
+    def foot_button(self, glyph: str, action, *, checkable=False) -> QPushButton:
+        item = button("", foot=True)
+        item.setIconSize(QSize(15, 15))
+        item.setCheckable(checkable)
+        item.clicked.connect(action)
+        self.icon_roles.append((item, glyph, "state" if checkable else "muted"))
+        return item
+
+    def status_line(self) -> QWidget:
+        """The strip along the foot of the window: what is in use and what is listening, on every page."""
+        line = QWidget()
+        line.setObjectName("statusLine")
+        foot = QHBoxLayout(line)
+        foot.setContentsMargins(12, 3, 4, 4)
+        foot.setSpacing(4)
+        self.model = self.foot_button("models", lambda: self.navigate("models"))
+        self.ram = self.foot_button("hardware", lambda: self.navigate("hardware"))
+        self.mic_status = self.foot_button("voice", self.voice.options, checkable=True)
+        self.camera_status = self.foot_button("camera", lambda: self.navigate("vision"))
+        self.live_button = self.foot_button("listen", self._toggle_live_session, checkable=True)
+        self.live_sound = button("", foot=True)  # Shown while the live assistant is on
+        self.live_sound.setIconSize(QSize(15, 15))
+        self.live_sound.clicked.connect(lambda: window_tools.toggle_live_mute(self))
+        self.live_sound.hide()
+        self.island_toggle = self.foot_button("island", lambda: None, checkable=True)
+        self.island_toggle.toggled.connect(self.toggle_island)
+        self.phone_badge = button("", flat=True)  # Shown while a phone may connect
+        self.phone_badge.clicked.connect(self.open_phone)
+        self.phone_badge.hide()
+        self.download_status = self.foot_button(
+            "models", lambda: self.open_settings(section="find")
+        )
+        self.download_status.hide()
+        self.hint = self.foot_button("search", self.open_palette)
+        self.grip = QSizeGrip(self)
+        for item in (
+            self.model,
+            self.ram,
+            self.mic_status,
+            self.camera_status,
+            self.live_button,
+            self.live_sound,
+            self.island_toggle,
+        ):
+            foot.addWidget(item)
+        foot.addStretch()
+        for item in (self.download_status, self.phone_badge, self.hint, self.grip):
+            foot.addWidget(item)
+        return line
+
     def apply_tab_order(self):
-        """Tab follows the visual reading order: sidebar, header, page, composer, window controls."""
+        """Tab follows the visual reading order: sidebar, page, message box, status line, window controls."""
         order = [
             self.new,
             self.collapse,
-            *self.nav.values(),
+            *(self.nav[route] for route in nav_order.GROUPS[0][1]),
+            self.nav_more,
+            *(self.nav[route] for route in nav_order.GROUPS[1][1]),
             self.search,
             self.conversations,
             self.remove,
-            self.island_toggle,
             self.settings,
-            self.model,
-            *self.suggestions.values(),
-            self.more_chip,
-            self.provider_card,
-            self.hardware_card,
-            self.recent_card,
-            self.detail_title,
-            self.desktop_card,
-            self.web_card,
-            self.voice_card,
+            self.local_button,
             self.scroll,
             self.input,
+            self.chat_mode_btn,
+            self.freefall_btn,
+            self.tools_btn,
             self.attach,
+            self.screen_btn,
+            self.effort_btn,
             self.talk,
             self.pause,
             self.stop,
             self.submit,
+            *self.suggestions.values(),
+            self.more_chip,
+            self.model,
+            self.ram,
             self.mic_status,
+            self.camera_status,
+            self.live_button,
+            self.live_sound,
+            self.island_toggle,
+            self.hint,
             *(control for control, _ in self.chrome),
         ]
         for first, second in zip(order, order[1:]):
@@ -830,11 +927,12 @@ class MainWindow(QWidget):
         if getattr(self, "sidebar_narrow", None) == narrow:
             return
         self.sidebar_narrow = narrow
-        for item in (*self.nav.values(), self.island_toggle, self.settings):
+        for item in (*self.nav.values(), self.nav_more, self.settings):
             item.set_narrow(narrow)
-        for widget in (*self.section_labels, self.history, self.search, self.conversations):
-            widget.setVisible(not narrow)
-        self.arrange_nav()
+        self.show_history()
+        self.new.setProperty("narrow", narrow)
+        self.new.style().unpolish(self.new)
+        self.new.style().polish(self.new)
         self.history_spacer.setVisible(narrow)
         self.sidebar_top.setDirection(
             QBoxLayout.Direction.TopToBottom if narrow else QBoxLayout.Direction.LeftToRight
@@ -865,43 +963,40 @@ class MainWindow(QWidget):
             nav_order.GROUPS, nav_order.parse(self.store.preference("nav_order", ""))
         )
 
-    def folded_sections(self) -> set[str]:
-        chosen = self.store.preference("nav_folded", "auto")
-        if chosen == "auto":
-            # Until the user folds or unfolds something, a short window starts with the system group folded,
-            # so the conversation list has room; a tall one shows everything.
-            return {"nav_system"} if self.height() < SHORT_WINDOW else set()
-        return {k for k in chosen.split(",") if k}
+    def show_history(self) -> None:
+        talking = self.stack.currentIndex() in (0, 1) and not self.sidebar_narrow
+        roomy = self.height() >= 620  # Without the room for it, Ctrl+K searches the chats
+        self.history.setVisible(talking)
+        self.conversations.setVisible(talking)
+        self.conversations.setMinimumHeight((CONVERSATION_ROWS if roomy else 3) * 34 + 12)
+        self.search.setVisible(talking and roomy)
 
-    def fold_section(self, key: str) -> None:
-        folded = self.folded_sections() ^ {key}
-        self.store.set_preference("nav_folded", ",".join(sorted(folded)))
+    def show_more_tools(self, shown: bool) -> None:
+        self.more_tools = shown
+        self.store.set_preference("nav_more", "1" if shown else "0")
         self.arrange_nav()
-        self.label_sections()
+        self.label_more()
 
-    def label_sections(self) -> None:
-        folded = self.folded_sections()
-        for section in self.section_labels:
-            key = section.property("key")
-            name = self.t(key).upper()
-            section.setText(f"{name}  {'+' if key in folded else '−'}")
-            section.setToolTip(self.t("nav_unfold" if key in folded else "nav_fold"))
-            section.setAccessibleName(f"{self.t(key)} · {section.toolTip()}")
+    def label_more(self) -> None:
+        name = self.t("nav_more")
+        self.nav_more.set_label(f"{name}  {'−' if self.more_tools else '+'}")
+        self.nav_more.setAccessibleName(
+            f"{name} · {self.t('nav_fold' if self.more_tools else 'nav_unfold')}"
+        )
 
     def arrange_nav(self) -> None:
         if getattr(self, "closing", False):
             return
         while self.nav_box.count():
             self.nav_box.takeAt(0)  # The widgets stay; they are put back in the new order
-        folded = self.folded_sections()
-        narrow = getattr(self, "sidebar_narrow", False) or getattr(self, "sections_hidden", False)
         for key, routes in self.nav_groups():
-            self.nav_box.addWidget(self.nav_sections[key])
+            if key == "nav_more":
+                self.nav_box.addWidget(self.nav_more)
             for route in routes:
                 self.nav_box.addWidget(self.nav[route])
-                # Folded entries hide, except the page that is open and in the narrow icon bar.
+                # The less used entries hide, except the page that is open.
                 self.nav[route].setVisible(
-                    narrow or key not in folded or self.nav[route].isChecked()
+                    key == "nav_main" or self.more_tools or self.nav[route].isChecked()
                 )
 
     def move_nav(self, route: str, delta: int) -> None:
@@ -932,22 +1027,16 @@ class MainWindow(QWidget):
             self.reset_nav()
 
     def switch_page(self, index):
+        self.heading.setText(self.t(HEADINGS[index]))
+        self.heading.setVisible(index != 0)  # The home page greets instead
         if self.stack.currentIndex() == index:
             return
+        typing = self.focusWidget() is self.input  # Qt hands the focus on when the page changes
         self.stack.setCurrentIndex(index)
-        self.nav["home"].setChecked(index == 0)
-        self.nav["chat"].setChecked(index == 1)
-        self.nav["usage"].setChecked(index == 2)
-        self.nav["memory"].setChecked(index == 3)
-        self.nav["code"].setChecked(index == 4)
-        self.nav["bench"].setChecked(index == 5)
-        self.nav["vision"].setChecked(index == 6)
-        self.nav["teach"].setChecked(index == 7)
-        self.nav["minecraft"].setChecked(index == 8)
+        self.mark_page()
         # What belongs to talking with Fairy is shown only on the pages where one talks with Fairy.
         talking = index in (0, 1)
-        for part in (self.hint, self.history, self.search, self.conversations):
-            part.setVisible(talking)
+        self.show_history()
         self.nav_spacer.changeSize(
             0,
             0,
@@ -955,19 +1044,18 @@ class MainWindow(QWidget):
             QSizePolicy.Policy.Fixed if talking else QSizePolicy.Policy.Expanding,
         )
         self.nav_layout.invalidate()
-        self.arrange_nav()  # The open page's entry shows even inside a folded group
+        self.arrange_nav()  # The open page's entry shows even in the folded list
         self.nav_drop.follow(self.nav[PAGES[index]])
-        talks = index not in (
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-        )  # A statistics page has no use for the message box
-        self.composer.setVisible(talks)
-        self.composer_row.setVisible(talks)
+        focused = self.focusWidget()
+        if not talking and focused is not None and self.composer.isAncestorOf(focused):
+            # Otherwise Qt moves the focus on to the microphone, which then looks chosen.
+            self.stack.currentWidget().setFocus()
+        self.composer.setVisible(talking)
+        self.composer_row.setVisible(talking)
+        if talking:
+            self.place_composer(index == 0)
+            if typing or index == 0:
+                self.input.setFocus()
         if hasattr(self, "reading_room"):
             self.fit_reading_column(self.reading_room)
         page = self.stack.currentWidget()
@@ -983,6 +1071,19 @@ class MainWindow(QWidget):
         fade.finished.connect(lambda: page.setGraphicsEffect(None))
         fade.start(QVariantAnimation.DeletionPolicy.DeleteWhenStopped)
 
+    def mark_page(self) -> None:
+        here = PAGES[self.stack.currentIndex()]
+        for route in PAGES:
+            self.nav[route].setChecked(route == here)
+
+    def place_composer(self, home: bool) -> None:
+        """One message box: under the greeting on the home page, below the messages of a chat."""
+        slot, row = (self.home_slot, 0) if home else (self.pane, 2)
+        if slot.indexOf(self.composer_row) >= 0:
+            return
+        slot.insertWidget(row, self.composer_row)
+        self.composer_row.show()
+
     def refresh_icons(self):
         dpr = self.devicePixelRatioF()
         tones = {
@@ -991,14 +1092,22 @@ class MainWindow(QWidget):
             "accent": self.colors.accent,
             "text": self.colors.text,
             "danger": self.colors.danger,
+            "state": self.colors.muted,
         }
         for widget, glyph, role in self.icon_roles:
-            widget.setIcon(icon(glyph, tones[role], 18, dpr))
-        for item in (*self.nav.values(), self.island_toggle, self.settings):
+            drawn = icon(glyph, tones[role], 18, dpr)
+            if role == "ink":  # Drawn for a bright button; a button that is off is not bright
+                drawn.addPixmap(pixmap(glyph, self.colors.muted, 18, dpr), QIcon.Mode.Disabled)
+            elif role == "state":  # Lit while it is on
+                lit = pixmap(glyph, self.colors.accent, 18, dpr)
+                drawn.addPixmap(lit, QIcon.Mode.Normal, QIcon.State.On)
+            widget.setIcon(drawn)
+        for item in (*self.nav.values(), self.nav_more, self.settings):
             item.recolor()
         for control, glyph in self.chrome:
             control.setIcon(icon(glyph, self.colors.text, 16, dpr))
         self.refresh_sidebar_labels()
+        window_tools.sync_live_button(self)
 
     def chat_on_screen(self) -> bool:
         """Is the big window where the user can see it: not hidden, minimised, or covered at its middle?"""
@@ -1022,9 +1131,7 @@ class MainWindow(QWidget):
     def focus_island(self):
         self.island_toggle.setChecked(True)
         self.island.show()
-        self.island.expand(True)
-        self.island.activateWindow()
-        self.island.entry.setFocus()
+        self.island.ask_again()
 
     def paintEvent(self, event):
         # The ambient backdrop is cached per size and appearance; children repaint over it.
@@ -1033,15 +1140,17 @@ class MainWindow(QWidget):
         key = (self.size(), self.colors, self.quality, self.glass_alpha, dpr, radius)
         if key != self.backdrop_key:
             self.backdrop_key = key
-            alpha = 255 if self.quality == "Eco" else self.glass_alpha
+            plain = self.colors.finish == "off"
+            alpha = 255 if plain or self.quality == "Eco" else self.glass_alpha
             self.backdrop = QPixmap(round(self.width() * dpr), round(self.height() * dpr))
             self.backdrop.setDevicePixelRatio(dpr)
             self.backdrop.fill(Qt.GlobalColor.transparent)
             p = QPainter(self.backdrop)
             p.setRenderHint(QPainter.RenderHint.Antialiasing)
             outline = QPainterPath()
+            inset = 0.5 if radius else 0  # Square and without an edge line it fills the window
             outline.addRoundedRect(
-                QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), radius, radius
+                QRectF(self.rect()).adjusted(inset, inset, -inset, -inset), radius, radius
             )
             p.setClipPath(outline)
             gradient = QLinearGradient(0, 0, self.width(), self.height())
@@ -1054,8 +1163,8 @@ class MainWindow(QWidget):
                 tone.setAlpha(alpha)
                 gradient.setColorAt(point, tone)
             p.fillRect(self.rect(), gradient)
-            if self.quality != "Eco":
-                for x, y, radius, value, strength in (
+            if self.quality != "Eco" and not plain:
+                for x, y, reach, value, strength in (
                     # Pools of colour behind the glass, so there is something to see through it.
                     (0.18, -0.05, 0.55, self.colors.accent, 16),
                     (0.95, 1.05, 0.65, self.colors.violet, 24),
@@ -1065,7 +1174,7 @@ class MainWindow(QWidget):
                     glow = QRadialGradient(
                         self.width() * x,
                         self.height() * y,
-                        max(self.width(), self.height()) * radius,
+                        max(self.width(), self.height()) * reach,
                     )
                     tone = QColor(value)
                     tone.setAlpha(strength)
@@ -1073,7 +1182,11 @@ class MainWindow(QWidget):
                     tone.setAlpha(0)
                     glow.setColorAt(1, tone)
                     p.fillRect(self.rect(), glow)
-            if radius:
+            if radius and plain:
+                p.setClipping(False)
+                p.setPen(QPen(QColor(self.colors.line), 1.2))
+                p.drawPath(outline)
+            elif radius:
                 # A thin glass edge: lit at the top left, violet at the bottom right, with a faint inner highlight along the top.
                 p.setClipping(False)
                 edge = QLinearGradient(0, 0, self.width(), self.height())
@@ -1116,9 +1229,6 @@ class MainWindow(QWidget):
             return  # A closed window is not laid out again (its parts may already be going away)
         compact = self.height() < 620
         short = self.height() < SHORT_WINDOW
-        if self.store.preference("nav_folded", "auto") == "auto" and hasattr(self, "nav_box"):
-            self.arrange_nav()
-            self.label_sections()
         usable = self.width() - self.sidebar.width()
         gutter = max(
             18, int(usable * 0.025)
@@ -1128,22 +1238,13 @@ class MainWindow(QWidget):
         self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
         self.fit_reading_column(usable - 2 * gutter)
         self.pane.setSpacing(7 if compact else 12 if short else 14)
-        vertical = 10 if compact else 22 if short else 34
-        margins = self.hero.layout().contentsMargins()
-        self.hero.layout().setContentsMargins(30, vertical, margins.right(), vertical)
-        self.intro.setVisible(not short)
-        # The hero grows with its text; only tall windows add extra breathing room.
-        self.hero.setMinimumHeight(0 if short else min(320, int(self.height() * 0.3)))
-        self.welcome.setStyleSheet(
-            "font-size: 28px;" if compact else "font-size: 32px;" if short else ""
-        )
-        for section in self.section_labels:
-            section.setVisible(not compact and not self.sidebar_narrow)
-        if getattr(self, "sections_hidden", None) != compact:
-            # Without their titles the groups cannot be unfolded, so every entry shows.
-            self.sections_hidden = compact
-            self.arrange_nav()
-        self.input.setFixedHeight(40 if compact else 46 if short else 58)
+        eye = 64 if compact else 78 if short else 96
+        self.hero.eye.setFixedSize(eye, eye)
+        self.greeting.setStyleSheet("font-size: 25px;" if compact else "")
+        self.home_page.setSpacing(12 if compact else 18 if short else 24)
+        self.show_history()
+        self.fit_strip()
+        self.input.setFixedHeight(46 if short else 58)
 
     def fit_text(self, factor: float) -> None:
         """Larger text on a large window; the style is rebuilt only when the size step changes."""
@@ -1162,7 +1263,14 @@ class MainWindow(QWidget):
         # Switched off, the Island was only there while the chat was put away.
         self.island.setVisible(self.island_toggle.isChecked())
 
+    def label_island(self) -> None:
+        shown = self.island_toggle.isChecked()
+        self.island_toggle.setText(self.t("island_shown" if shown else "island_hidden"))
+        self.island_toggle.setToolTip(self.t("toggle_island"))
+        self.island_toggle.setAccessibleName(self.t("toggle_island"))
+
     def toggle_island(self, enabled):
+        self.label_island()
         try:
             self.store.set_preference("island", str(int(enabled)))
         except FairyError as error:
@@ -1260,75 +1368,58 @@ class MainWindow(QWidget):
 
     def welcome_page(self) -> QWidget:
         page = QWidget()
-        layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 4, 0)
-        layout.setSpacing(14)
-        self.hero = hero = Hero(self)
-        content = QVBoxLayout(hero)
-        content.setContentsMargins(34, 28, 30, 26)
-        content.setSpacing(8)
-        self.greeting = label("", eyebrow=True)
-        content.addWidget(self.greeting)
-        self.welcome = label("", heroTitle=True)
-        content.addWidget(self.welcome)
+        rows = QVBoxLayout(page)
+        rows.setContentsMargins(0, 0, 4, 0)
+        middle = QHBoxLayout()
+        rows.addStretch(4)
+        rows.addLayout(middle)
+        rows.addStretch(5)
+        self.home_column = QWidget()
+        middle.addStretch(1)
+        middle.addWidget(self.home_column, 1000)
+        middle.addStretch(1)
+        self.home_page = layout = QVBoxLayout(self.home_column)
+        layout.setContentsMargins(0, 8, 0, 8)
+        self.hero = Greeting(self)
+        hello = QHBoxLayout(self.hero)
+        hello.setContentsMargins(6, 0, 0, 0)
+        hello.setSpacing(22)
+        hello.addWidget(self.hero.eye)
+        words = QVBoxLayout()
+        words.setSpacing(2)
+        words.addStretch()
+        self.greeting = label("", heroTitle=True)
+        words.addWidget(self.greeting)
         self.intro = label("", muted=True)
-        content.addWidget(self.intro)
+        self.intro.setWordWrap(True)
+        words.addWidget(self.intro)
+        words.addStretch()
+        hello.addLayout(words, 1)
+        layout.addWidget(self.hero)
         self.local_failed = False  # The last local reply could not reach its server
         self.local_button = button(self.t("local_button"), primary=True)
         self.local_button.clicked.connect(lambda: self.navigate("local"))
-        content.addWidget(self.local_button, 0, Qt.AlignmentFlag.AlignLeft)
-        content.addStretch()
-        layout.addWidget(hero)
+        layout.addWidget(self.local_button, 0, Qt.AlignmentFlag.AlignLeft)
+        self.home_slot = QVBoxLayout()
+        layout.addLayout(self.home_slot)
         # Things to try: writing help, and Fairy's own tools (the web, the screen, the camera).
         # A click puts the words in the message box; nothing is sent until the user sends it.
-        chips = QWidget()
-        chips.setObjectName("feed")
-        shortcuts = FlowLayout(chips, spacing=10)
         self.suggestions = {}
-        for key, symbol in SUGGESTIONS:
-            item = button("", chip=True)
-            item.setIconSize(QSize(16, 16))
+        ideas = QGridLayout()
+        ideas.setHorizontalSpacing(12)
+        ideas.setVerticalSpacing(2)
+        for number, (key, symbol) in enumerate(SUGGESTIONS):
+            item = button("", idea=True)
+            item.setIconSize(QSize(18, 18))
             self.icon_roles.append((item, symbol, "accent"))
             item.clicked.connect(lambda checked=False, name=key: self.suggest(name))
             self.suggestions[key] = item
-            shortcuts.addWidget(item)
-        self.more_chip = button("", chip=True)
+            ideas.addWidget(item, *divmod(number, 2))
+        self.more_chip = button("", idea=True, more=True)
         self.more_chip.clicked.connect(lambda: self.show_suggestions(True))
-        shortcuts.addWidget(self.more_chip)
+        ideas.addWidget(self.more_chip, len(SUGGESTIONS), 0, 1, 2, Qt.AlignmentFlag.AlignLeft)
         self.show_suggestions(False)
-        layout.addWidget(chips)
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(12)
-        grid.setVerticalSpacing(12)
-        self.provider_card = StatusCard("models")
-        self.provider_card.clicked.connect(lambda: self.navigate("models"))
-        self.hardware_card = StatusCard("hardware")
-        self.hardware_card.clicked.connect(lambda: self.navigate("hardware"))
-        self.recent_card = StatusCard("chat")
-        self.recent_card.clicked.connect(self.open_recent)
-        for column, card in enumerate((self.provider_card, self.hardware_card, self.recent_card)):
-            grid.addWidget(card, 0, column)
-            grid.setColumnStretch(column, 1)
-        layout.addLayout(grid)
-        self.detail_panel = QWidget()
-        detail = QHBoxLayout(self.detail_panel)
-        detail.setContentsMargins(0, 0, 0, 0)
-        detail.setSpacing(12)
-        self.desktop_card = StatusCard("desktop")
-        self.desktop_card.clicked.connect(lambda: self.navigate("desktop"))
-        self.web_card = StatusCard("web")
-        self.web_card.clicked.connect(lambda: self.navigate("web"))
-        self.voice_card = StatusCard("voice")
-        self.voice_card.clicked.connect(lambda: self.navigate("voice"))
-        self.camera_card = StatusCard("camera")
-        self.camera_card.clicked.connect(lambda: self.navigate("vision"))
-        for card in (self.desktop_card, self.web_card, self.voice_card, self.camera_card):
-            detail.addWidget(card, 1)
-        self.detail_title = label("", section=True)
-        self.detail_fold = Fold(self.detail_title, self.detail_panel)
-        layout.addWidget(self.detail_title)
-        layout.addWidget(self.detail_panel)
-        layout.addStretch()
+        layout.addLayout(ideas)
         scroll = QScrollArea()
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.setWidgetResizable(True)
@@ -1344,82 +1435,31 @@ class MainWindow(QWidget):
         self.more_chip.setVisible(not every)
 
     def camera_state_shown(self, *_):
-        if hasattr(self, "camera_card"):
-            self.refresh_dashboard()
+        if hasattr(self, "camera_status"):
+            self.show_camera_state()
 
-    def refresh_dashboard(self):
-        t = self.t
-        model = self.profile.model
-        place = t("local" if self.profile.local else "cloud")
-        self.provider_card.set_content(
-            t("card_model"),
-            model or t("unconfigured"),
-            f"{self.profile.provider} · {place}",
-            state=bool(model),
-        )
-        seen = self.profile.endpoint in self.seen_endpoints
-        self.provider_card.setToolTip(t("seen" if seen else "unverified"))
-        ram = memory()
-        if ram:
-            used, total = (ram.total - ram.free) / 2**30, ram.total / 2**30
-            self.hardware_card.set_content(
-                t("hardware"),
-                f"RAM {ram.load}%",
-                t("ram_used", used=used, total=total),
-                meter=ram.load / 100,
-            )
-        else:
-            self.hardware_card.set_content(t("hardware"), "RAM —")
-        records = self.store.conversations()
-        self.recent_card.setEnabled(bool(records))
-        self.recent_card.set_content(
-            t("recent"),
-            records[0].title if records else t("none_yet"),
-            t("conversation_count", count=len(records)) if records else "",
-        )
-        control = self.store.preference("desktop_control") == "1"
-        launch = self.store.preference("desktop_launch") == "1"
-        self.desktop_card.set_content(
-            t("nav_desktop"),
-            t("state_on" if control else "state_launch_only" if launch else "state_off"),
-            t("desktop_detail"),
-            state=control or launch,
-        )
-        mode = self.store.preference("web_mode", "auto")
-        consent = self.store.preference("web_consent", "0") == "1"
-        self.web_card.set_content(
-            t("nav_web"),
-            t("web_" + mode),
-            t("search_allowed" if consent else "search_blocked"),
-            state=consent and mode != "offline",
-        )
+    def show_camera_state(self) -> None:
         camera = getattr(self, "camera", None)
         live = camera is not None and camera.state == "live"
-        self.camera_card.set_content(
-            t("nav_vision"),
-            t("camera_card_on" if live else "camera_card_off"),
-            t("camera_card_detail"),
-            state=live,
-        )
-        voice = getattr(self, "voice", None)
-        state = voice.state if voice else "off"
-        self.voice_card.set_content(
-            t("nav_voice"),
-            t("mic_" + state),
-            t("voice_options"),
-            state=state not in ("off", "paused"),
-        )
+        self.camera_status.setText(self.t("camera_live" if live else "camera_idle"))
+        self.camera_status.setAccessibleName(self.camera_status.text())
+        tone = self.colors.accent if live else self.colors.muted
+        self.camera_status.setIcon(icon("camera", tone, 18, self.devicePixelRatioF()))
 
-    def open_recent(self):
-        rows = self.store.conversations()
-        if rows and self.worker is None:
-            self.clear_chat_followups()
-            self.conversation = rows[0].id
-            self.render_chat()
-            self.refresh_history()
-            self.refresh_controls()
+    def show_memory_use(self) -> None:
+        use = memory()
+        self.ram.setText(self.t("ram_short", load=use.load) if use else "RAM —")
+        self.ram.setAccessibleName(f"{self.t('hardware')} · {self.ram.text()}")
+        self.ram.setToolTip(self.t("hardware"))
+
+    def refresh_dashboard(self):
+        self.show_model()
+        self.show_memory_use()
+        self.show_camera_state()
 
     def navigate(self, route):
+        if route in PAGES or route == "home":
+            self.close_settings()
         if route in ("desktop", "web"):
             self.open_settings(section=route)
         elif route == "voice":
@@ -1428,22 +1468,10 @@ class MainWindow(QWidget):
             dialog = Hardware(self)
             dialog.exec()
             dialog.deleteLater()
-        elif route == "models" and self.worker is None:
-            dialog = ModelBrowser(self)
-            if dialog.exec():
-                self.load_preferences()
-                self.refresh_language()
-                self.refresh_controls()
-            dialog.deleteLater()
-        elif route == "local" and self.worker is None and self.deck_worker is None:
-            dialog = LocalSetupDialog(self)
-            if dialog.exec():
-                self.local_failed = False
-                self.load_preferences()
-                self.refresh_language()
-                self.refresh_controls()
-                self.load_local_model()
-            dialog.deleteLater()
+        elif route == "models":
+            self.choose_model()
+        elif route == "local":
+            self.open_settings(section="mine")
         elif route == "toolcheck":
             dialog = ToolCheckDialog(self)
             dialog.exec()
@@ -1459,46 +1487,38 @@ class MainWindow(QWidget):
             dialog = self.activity_dialog()
             dialog.exec()
             dialog.deleteLater()
-        elif route in {"providers", "settings"}:
+        elif route == "providers":
+            self.open_settings(section="provider")
+        elif route == "settings":
             self.open_settings()
         elif route == "mascot":
             self.focus_island()
         elif route == "memory":
             self.memory_page.refresh()
             self.switch_page(3)
-            self.heading.setText(self.t("nav_memory"))
         elif route == "code":
             self.code_page.refresh_header()
             self.switch_page(4)
-            self.heading.setText(self.t("nav_code"))
         elif route == "vision":
             self.vision_page.refresh()
             self.switch_page(6)
-            self.heading.setText(self.t("vision_heading"))
         elif route == "teach":
             self.teach_page.refresh()
             self.switch_page(7)
-            self.heading.setText(self.t("nav_teach"))
         elif route == "minecraft":
             self.minecraft_page.refresh()
             self.switch_page(8)
-            self.heading.setText("Minecraft")
         elif route == "bench":
             self.bench_page.refresh()
             self.switch_page(5)
-            self.heading.setText(self.t("nav_bench"))
         elif route == "usage":
             self.usage_page.refresh()
             self.switch_page(2)
-            self.heading.setText(self.t("nav_usage"))
         elif route == "home":
             self.switch_page(0)
             self.refresh_dashboard()
-            self.heading.setText(self.t("home"))
         elif route == "chat":
-            self.render_chat()
-            if self.conversation is None:
-                self.switch_page(1)
+            self.render_chat()  # Without an open conversation: the home page, which has the message box
             self.input.setFocus()
 
     def activity_dialog(self) -> QDialog:
@@ -1566,6 +1586,12 @@ class MainWindow(QWidget):
         self.attached_bar.layout().setSpacing(6)
         self.attached_bar.hide()
         compose.addWidget(self.attached_bar)
+        self.drop_magic_bar = QWidget()
+        self.drop_magic_bar.setObjectName("dropMagicBar")
+        QHBoxLayout(self.drop_magic_bar).setContentsMargins(0, 0, 0, 0)
+        self.drop_magic_bar.layout().setSpacing(6)
+        self.drop_magic_bar.hide()
+        compose.addWidget(self.drop_magic_bar)
         self.input = ChatInput()
         self.input.files_dropped.connect(self.take_files)
         self.input.submitted.connect(self.send)
@@ -1579,6 +1605,26 @@ class MainWindow(QWidget):
         actions.setSpacing(6)
         self.status = label("", muted=True)
         self.status.setWordWrap(True)
+        self.control_only = False
+        switch = QWidget()  # Talk or control the screen: two halves of one switch
+        switch.setObjectName("modeSwitch")
+        halves = QHBoxLayout(switch)
+        halves.setContentsMargins(3, 3, 3, 3)
+        halves.setSpacing(2)
+        self.chat_mode_btn = button("")
+        self.chat_mode_btn.clicked.connect(lambda: self.select_input_mode(False))
+        self.freefall_btn = button("")
+        self.freefall_btn.clicked.connect(lambda: self.select_input_mode(True))
+        for half in (self.chat_mode_btn, self.freefall_btn):
+            half.setCheckable(True)
+            halves.addWidget(half)
+        actions.addWidget(switch)
+        self.tools_btn = button("", iconButton=True)
+        self.tools_btn.setFixedSize(38, 38)
+        self.tools_btn.setIconSize(QSize(18, 18))
+        self.icon_roles.append((self.tools_btn, "plus", "muted"))
+        self.tools_btn.clicked.connect(self.open_tools_menu)
+        actions.addWidget(self.tools_btn)
         self.attach = button("", iconButton=True)
         self.attach.setFixedSize(38, 38)
         self.attach.setIconSize(QSize(18, 18))
@@ -1591,16 +1637,17 @@ class MainWindow(QWidget):
         self.icon_roles.append((self.screen_btn, "desktop", "muted"))
         self.screen_btn.clicked.connect(self.ask_screen)
         actions.addWidget(self.screen_btn)
-        self.talk = button("")
-        self.talk.setIconSize(QSize(17, 17))
+        self.effort_btn = button("", flat=True)
+        self.effort_btn.clicked.connect(self.choose_effort)
+        actions.addWidget(self.effort_btn)
+        actions.addWidget(self.status, 1)
+        self.talk = button("", iconButton=True)
+        self.talk.setFixedSize(38, 38)
+        self.talk.setIconSize(QSize(18, 18))
         self.icon_roles.append((self.talk, "voice", "muted"))
         self.talk.pressed.connect(self.voice.press)
         self.talk.released.connect(self.voice.release)
         actions.addWidget(self.talk)
-        self.effort_btn = button("")
-        self.effort_btn.clicked.connect(self.choose_effort)
-        actions.addWidget(self.effort_btn)
-        actions.addWidget(self.status, 1)
         self.stop = button("")
         self.stop.setIconSize(QSize(16, 16))
         self.icon_roles.append((self.stop, "stop", "danger"))
@@ -1618,6 +1665,23 @@ class MainWindow(QWidget):
         actions.addWidget(self.submit)
         compose.addLayout(actions)
         return card
+
+    def prefill_prompt(self, prefix: str) -> None:
+        """Fill the chat input with a tool starter so the user only types the topic."""
+        self.input.setPlainText(prefix)
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        self.input.setFocus()
+
+    def open_tools_menu(self, checked=False) -> None:
+        window_tools.open_tools_menu(self)
+
+    def open_palette(self, checked=False):
+        return window_tools.open_palette(self)
+
+    def open_canvas(self, checked=False):
+        return window_tools.open_last_canvas(self)
 
     def attach_text(self):
         patterns = " ".join("*" + suffix for suffix in sorted(SUPPORTED))
@@ -1804,15 +1868,18 @@ class MainWindow(QWidget):
         conversation = self.conversation
 
         worker = self.voice_window_worker = RequestWorker(screen_ask.capture_window(target), self)
-        worker.outcome.connect(
-            lambda state, image: self.finish_voice_window(
-                worker, state, image, target, endpoint, conversation, prompt, quick_prompt
-            )
-        )
+        worker._meta = (target, endpoint, conversation, prompt, quick_prompt)
+        worker.outcome.connect(self._on_voice_window_done)
         worker.finished.connect(worker.deleteLater)
         self.island.sync()
         worker.start()
         return True
+
+    def _on_voice_window_done(self, state, image) -> None:
+        worker = self.sender()
+        meta = getattr(worker, "_meta", None)
+        if meta is not None:
+            self.finish_voice_window(worker, state, image, *meta)
 
     def finish_voice_window(
         self, worker, state, image, target, endpoint, conversation, prompt, quick_prompt
@@ -1944,12 +2011,16 @@ class MainWindow(QWidget):
         self.status.setText(self.t("deck_started"))
         self.island.set_state("desktop_deck_plan")
         worker.step.connect(self.deck_step)
-        worker.outcome.connect(
-            lambda state, result: self.deck_finished(state, result, api, quick_prompt, brief)
-        )
+        worker._meta = (api, quick_prompt, brief)
+        worker.outcome.connect(self._on_deck_done)
         worker.finished.connect(worker.deleteLater)
         self.refresh_controls()
         worker.start()
+
+    def _on_deck_done(self, state, result) -> None:
+        meta = getattr(self.sender(), "_meta", None)
+        if meta is not None:
+            self.deck_finished(state, result, *meta)
 
     def deck_step(self, name, detail) -> None:
         if self.closing:
@@ -2104,6 +2175,7 @@ class MainWindow(QWidget):
             or desktop_command(
                 command_prompt, aliases=aliases if command_prompt == prompt else None
             )
+            or copilot_guide.guide_target(prompt)
         )
 
     def taught_aliases(self):
@@ -2279,14 +2351,16 @@ class MainWindow(QWidget):
                 return "fail", error.code
 
         worker = RequestWorker(work(), self)
-        worker.outcome.connect(
-            lambda state, result: self.translation_done(
-                state, result, api, image, screen, prompt, quick_prompt, target
-            )
-        )
+        worker._meta = (api, image, screen, prompt, quick_prompt, target)
+        worker.outcome.connect(self._on_translation_done)
         worker.finished.connect(worker.deleteLater)
         self.translate_worker = worker
         worker.start()
+
+    def _on_translation_done(self, state, result) -> None:
+        meta = getattr(self.sender(), "_meta", None)
+        if meta is not None:
+            self.translation_done(state, result, *meta)
 
     def translation_done(self, state, result, api, image, screen, prompt, quick_prompt, target):
         try:
@@ -2347,14 +2421,17 @@ class MainWindow(QWidget):
 
     def run_ar(self, quick_prompt, query, title, scan, ocr) -> None:
         worker = ar_screen.ArWorker(query, scan, ocr, self)
-        worker.done.connect(
-            lambda found, why: self.ar_found(
-                quick_prompt, query, title, found, why, ocr is not None
-            )
-        )
+        worker._meta = (quick_prompt, query, title, ocr is not None)
+        worker.done.connect(self._on_ar_done)
         worker.finished.connect(worker.deleteLater)
         self.ar_worker = worker
         worker.start()
+
+    def _on_ar_done(self, found, why) -> None:
+        meta = getattr(self.sender(), "_meta", None)
+        if meta is not None:
+            quick_prompt, query, title, read_text = meta
+            self.ar_found(quick_prompt, query, title, found, why, read_text)
 
     def ar_found(self, quick_prompt, query, title, found, why, read_text) -> None:
         if self.closing:
@@ -2508,6 +2585,7 @@ class MainWindow(QWidget):
             layout.addWidget(chip)
         layout.addStretch()
         bar.setVisible(bool(self.attachments))
+        window_tools.refresh_drop_suggestions(self)
         self.refresh_controls()
         self.island.sync_files()
 
@@ -2546,19 +2624,14 @@ class MainWindow(QWidget):
 
     def refresh_language(self) -> None:
         for item, key in (
-            (self.heading, "chat"),
-            (self.welcome, "welcome"),
-            (self.intro, "intro"),
-            (self.hint, "shortcut"),
-            (self.submit, "send"),
+            (self.hint, "find_all"),
             (self.stop, "stop"),
             (self.local_button, "local_button"),
         ):
             item.setText(self.t(key))
-        self.label_sections()
-        self.history.setText(self.t("history").upper())
+        self.label_more()
+        self.history.setText(self.t("history"))
         for route, key in (
-            ("home", "home"),
             ("chat", "chat"),
             ("desktop", "nav_desktop"),
             ("web", "nav_web"),
@@ -2577,9 +2650,12 @@ class MainWindow(QWidget):
         ):
             self.nav[route].set_label(self.t(key))
         NavButton.current_hint = self.t("current_place")
-        self.island_toggle.set_label("Fairy Island")
-        self.settings.set_label(self.t("settings"))
+        self.label_island()
+        self.settings.set_label(self.t("settings_short"))
         self.voice.sync()
+        window_tools.sync_live_button(self)
+        self.tools_btn.setToolTip(self.t("tools_menu_tip"))
+        self.tools_btn.setAccessibleName(self.t("tools_menu"))
         self.attach.setToolTip(self.t("attach"))
         self.attach.setAccessibleName(self.t("attach"))
         tip = self.t(
@@ -2588,18 +2664,11 @@ class MainWindow(QWidget):
         )
         self.screen_btn.setToolTip(tip)
         self.screen_btn.setAccessibleName(tip)
+        self.sync_input_mode()
         self.show_effort()
         title = self.persona.title(self.t.language)
         self.greeting.setText(self.t("greeting", title=f" {title}" if title else ""))
-        self.nav["home"].setChecked(self.stack.currentIndex() == 0)
-        self.nav["chat"].setChecked(self.stack.currentIndex() == 1)
-        self.nav["usage"].setChecked(self.stack.currentIndex() == 2)
-        self.nav["memory"].setChecked(self.stack.currentIndex() == 3)
-        self.nav["code"].setChecked(self.stack.currentIndex() == 4)
-        self.nav["bench"].setChecked(self.stack.currentIndex() == 5)
-        self.nav["vision"].setChecked(self.stack.currentIndex() == 6)
-        self.nav["teach"].setChecked(self.stack.currentIndex() == 7)
-        self.nav["minecraft"].setChecked(self.stack.currentIndex() == 8)
+        self.mark_page()
         self.usage_page.retranslate()
         self.memory_page.retranslate()
         self.code_page.restyle()
@@ -2611,29 +2680,14 @@ class MainWindow(QWidget):
         self.bench_page.retranslate()
         self.vision_page.retranslate()
         self.refresh_dashboard()
-        if self.stack.currentIndex() == 0:
-            self.heading.setText(self.t("home"))
-        elif self.stack.currentIndex() == 2:
-            self.heading.setText(self.t("nav_usage"))
-        elif self.stack.currentIndex() == 3:
-            self.heading.setText(self.t("nav_memory"))
-        elif self.stack.currentIndex() == 4:
-            self.heading.setText(self.t("nav_code"))
-        elif self.stack.currentIndex() == 5:
-            self.heading.setText(self.t("nav_bench"))
-        elif self.stack.currentIndex() == 6:
-            self.heading.setText(self.t("vision_heading"))
-        elif self.stack.currentIndex() == 7:
+        self.switch_page(self.stack.currentIndex())  # The heading in the chosen language
+        if self.stack.currentIndex() == 7:
             self.teach_page.refresh()
-            self.heading.setText(self.t("nav_teach"))
         elif self.stack.currentIndex() == 8:
             self.minecraft_page.refresh()
-            self.heading.setText("Minecraft")
         self.hero.eye.schedule()
         self.island.eye.schedule()
         self.island.sync()
-        self.island_toggle.setToolTip(self.t("toggle_island"))
-        self.island_toggle.setAccessibleName(self.t("toggle_island"))
         self.new.setText("" if self.sidebar_narrow else "  " + self.t("new"))
         self.remove.setText("" if self.sidebar_narrow else " " + self.t("delete"))
         self.remove.setAccessibleName(self.t("delete"))
@@ -2644,23 +2698,29 @@ class MainWindow(QWidget):
         self.scroll.setAccessibleName(self.t("chat"))
         self.input.setPlaceholderText(self.t("prompt"))
         self.input.setAccessibleName(self.t("prompt"))
+        self.input.setToolTip(self.t("shortcut"))
         for item, key in self.chrome:
             name = "close_hide" if key == "close" else key
             item.setToolTip(self.t(name))
             item.setAccessibleName(self.t(name))
         for key, item in self.suggestions.items():
-            item.setText(" " + self.t(key))
+            item.setText("  " + self.t(key))
             item.setAccessibleName(self.t(key))
         self.more_chip.setText(self.t("home_more"))
         self.more_chip.setAccessibleName(self.t("home_more"))
-        self.detail_fold.rename(self.t("home_status"))
         self.refresh_icons()
-        self.mode.setText(self.t("local" if self.profile.local else "cloud"))
-        self.mode.setVisible(bool(self.profile.endpoint))
+        self.show_camera_state()
+
+    def show_model(self) -> None:
         model = self.profile.model
-        self.model.setText((model[:34] + "…") if len(model) > 35 else model or self.t("connect"))
+        place = self.t("local" if self.profile.local else "cloud")
+        name = (model[:31] + "…") if len(model) > 32 else model
+        self.model.setText(f"{name} · {place}" if name else self.t("connect"))
         self.model.setAccessibleName(f"{self.t('model')}: {model or self.t('unconfigured')}")
-        self.model.setToolTip(f"{self.profile.provider}  ·  {model or self.t('unconfigured')}")
+        seen = self.t("seen" if self.profile.endpoint in self.seen_endpoints else "unverified")
+        self.model.setToolTip(
+            f"{self.profile.provider}  ·  {model or self.t('unconfigured')}\n{seen}"
+        )
 
     def show_effort(self) -> None:
         level = self.store.preference("think_effort", "")
@@ -2714,13 +2774,21 @@ class MainWindow(QWidget):
         )
         self.stop.setText(self.t(stop))
         self.submit.setVisible(not busy)
-        self.submit.setText(
-            self.t(
-                "send" if self.profile.model or self.model_free_prompt(self.prompt()) else "connect"
-            )
+        action = self.t(
+            "send" if self.profile.model or self.model_free_prompt(self.prompt()) else "connect"
+        )
+        self.submit.setText("" if action == self.t("send") else action)  # The arrow says "send"
+        self.submit.setAccessibleName(action)
+        self.submit.setToolTip(action)
+        can_steer = (
+            self.worker is not None
+            and not self.capturing
+            and self.store.preference("copilot_mode", "0") == "1"
+            and bool(self.prompt())
         )
         self.submit.setEnabled(
-            not busy and (not self.profile.model or bool(self.prompt()) or bool(self.attachments))
+            can_steer
+            or (not busy and (not self.profile.model or bool(self.prompt()) or bool(self.attachments)))
         )
         self.island.sync()
 
@@ -2762,6 +2830,7 @@ class MainWindow(QWidget):
     def new_chat(self) -> None:
         if self.worker is not None:
             return
+        self.close_settings()
         self.clear_chat_followups()
         self.conversation = None
         self.input.clear()
@@ -2792,7 +2861,8 @@ class MainWindow(QWidget):
         column = round(READING_WIDTH * max(1.0, getattr(self, "text_scale", 1.0)))
         side = max(0, (width - column) // 2)
         self.feed.setContentsMargins(max(4, side), 12, max(14, side), 12)
-        # Only the chat narrows the message box; the home page's cards above it use the full width.
+        self.home_column.setMaximumWidth(round(HOME_WIDTH * max(1.0, self.text_scale)))
+        # In a chat the message box follows the messages; on the home page it fills that page's own column.
         chatting = self.stack.currentIndex() == 1
         self.composer_row.layout().setContentsMargins(
             *((side, 0, side, 0) if chatting else (0, 0, 0, 0))
@@ -2804,7 +2874,6 @@ class MainWindow(QWidget):
             old.hide()  # Hidden now; deleted later. Otherwise it can show under the new messages for a frame.
             old.deleteLater()
         self.last_feed_stop = self.scroll
-        self.heading.setText(self.t("chat"))
         self.switch_page(int(self.conversation is not None))
         try:
             messages = self.store.messages(self.conversation)
@@ -3172,39 +3241,116 @@ class MainWindow(QWidget):
         return dialog.clickedButton() is yes
 
     def open_settings(self, checked=False, *, section=None) -> None:
-        if self.worker is not None:
+        """Settings takes the place of the sidebar and the open page until the user goes back."""
+        if self.settings_page is None:
+            if self.worker is not None:
+                return
+            self.settings_used = False
+            self.prompt_in_use = self.store.preference("desktop_prompt", "0")
+            try:
+                self.show_settings()
+            except FairyError as error:
+                self.say_error(error)
+                return
+        if section:
+            self.settings_page.show_section(section)
+
+    def choose_model(self) -> None:
+        """Open the settings where the model of this mode is chosen, with the provider's models listed."""
+        online = self.chat_provider() != Provider.FAIRY
+        place = "provider" if online else "mine"
+        self.open_settings(section="control_model" if self.control_only else place)
+        page = self.settings_page
+        if online and page is not None and page.worker is None:
+            page.fetch()
+
+    def answering(self) -> bool:
+        """Whether a model is at work, so that the local one must not be stopped."""
+        return self.worker is not None or self.deck_worker is not None or self.phone.busy
+
+    def use_local_model(self, name: str) -> None:
+        """Talk with a model on this PC from the next question on."""
+        profile = Profile.checked(Provider.FAIRY, DEFAULT_ENDPOINTS[Provider.FAIRY], name)
+        self.store.save_settings(
+            profile, self.t.language, self.store.preference("theme", "dark")
+        )
+        self.local_failed = False
+        self.apply_settings()
+        if self.settings_page is not None:
+            self.settings_page.model_in_use(Provider.FAIRY)
+
+    def fit_strip(self) -> None:
+        """The strip at the foot: how far a download is, and what can also be reached elsewhere gives
+        way before anything is cut."""
+        percent = int(self.downloads.share * 100)
+        words = self.t("local_downloading", percent=percent)
+        self.download_status.setText(words if self.width() >= 940 else f"{percent}%")
+        self.download_status.setToolTip(words)
+        self.download_status.setAccessibleName(words)
+        self.download_status.setVisible(self.downloads.worker is not None)
+        room = self.width()
+        for badge in (self.download_status, self.phone_badge, self.live_sound):
+            room -= 0 if badge.isHidden() else badge.sizeHint().width()
+        self.hint.setVisible(room >= 1040)
+        self.ram.setVisible(room >= 940)
+
+    def show_settings(self) -> None:
+        page = Settings(self, self.store, self.credentials, self.chat_provider(), self.t)
+        page.applied.connect(self.apply_settings)
+        page.left.connect(self.close_settings)
+        self.settings_page = page
+        self.area.addWidget(page)
+        self.area.setCurrentWidget(page)
+
+    def reopen_settings(self) -> None:
+        """Build the open settings page again, in the language, look and model that are used now."""
+        old = self.settings_page
+        if old is None:
             return
-        try:
-            dialog = Settings(self, self.store, self.credentials, self.profile.provider, self.t)
-            dialog.setStyleSheet(scaled(stylesheet(self.colors), getattr(self, "text_scale", 1.0)))
-            fade_in(dialog, self.motion_enabled)
-            if section:
-                dialog.show_section(section)
-            prompt_was = [self.store.preference("desktop_prompt", "0")]
+        self.show_settings()
+        page, place = self.settings_page, old.scroll.verticalScrollBar().value()
+        page.scroll_to(old.place)
+        held = next((name for name, item in vars(old).items() if item is old.focusWidget()), "")
+        if held:
+            getattr(page, held).setFocus()
+        QTimer.singleShot(0, page, lambda: page.scroll.verticalScrollBar().setValue(place))
+        self.area.removeWidget(old)
+        old.deleteLater()
 
-            def apply_live():
-                prompt_was[0] = self.apply_settings(prompt_was[0])
-                dialog.setStyleSheet(scaled(stylesheet(self.colors), getattr(self, "text_scale", 1.0)))
+    def close_settings(self) -> None:
+        """Back to the page that was open before."""
+        page = self.settings_page
+        if page is None:
+            return
+        problem = page.finish()
+        self.settings_page = None
+        self.area.setCurrentIndex(0)
+        self.area.removeWidget(page)
+        page.deleteLater()
+        shown = self.stack.currentIndex()
+        if self.settings_used and self.worker is None:
+            self.render_chat()  # In the language and look chosen now
+            if shown > 1:
+                self.switch_page(shown)
+        if shown < 2:
+            self.input.setFocus()
+        if problem:  # Something typed could not be saved
+            self.status.setText(problem)
 
-            dialog.applied.connect(apply_live)
-            if dialog.exec():
-                self.apply_settings(prompt_was[0])
-            dialog.deleteLater()
-        except FairyError as error:
-            self.say_error(error)
-
-    def apply_settings(self, prompt_before: str) -> str:
-        """Make the saved settings take effect now; returns the Windows-MCP prompt setting in use."""
+    def apply_settings(self) -> None:
+        """Make the saved settings take effect now."""
+        self.settings_used = True
+        look = self.t.language, self.colors
         prompt = self.store.preference("desktop_prompt", "0")
-        if prompt != prompt_before:
-            # The kept Windows-MCP process reads its prompt setting when it starts.
+        if prompt != self.prompt_in_use:
+            # Revoke a running lease if the confirmation policy changed.
+            self.prompt_in_use = prompt
             desktop_host.shutdown()
-        if "1" not in (
-            self.store.preference("desktop_control"),
-            self.store.preference("desktop_launch"),
-        ):
-            desktop_host.release_idle()
+        before = self.profile
         self.load_preferences()
+        if self.profile != before and not self.answering():
+            self.local_failed = False
+            self.load_local_model()  # Also frees one that is no longer used
         effects.configure()
         apply_backdrop(self)
         self.island.configure()
@@ -3214,9 +3360,189 @@ class MainWindow(QWidget):
         self.refresh_language()
         self.refresh_controls()
         self.status.clear()
+        if (self.t.language, self.colors) != look:
+            self.reopen_settings()
+
+    def _send_while_busy(self, quick_prompt, local_text):
+        """Handle live Gemini session input, mid-task Co-Pilot speed commands, or live steering."""
+        if self.gemini_live_worker is not None and local_text is None and not self.live_handover:
+            incoming_live = (self.prompt() if quick_prompt is None else quick_prompt).strip()
+            if incoming_live:
+                if not self.gemini_live_worker.send_text(incoming_live):
+                    self.status.setText(self.t("waiting"))
+                    return False
+                if quick_prompt is None:
+                    self.input.clear()
+                self.status.setText(self.t("waiting"))
+                return True
         if self.worker is None:
-            self.render_chat()
-        return prompt
+            return None
+        incoming = (self.prompt() if quick_prompt is None else quick_prompt).strip()
+        if local_text is None and (new_speed := copilot_guide.speed_command(incoming)):
+            window_tools.set_copilot_speed(self, new_speed)
+            if quick_prompt is None:
+                self.input.clear()
+            return True
+        if (
+            local_text is None
+            and incoming
+            and (
+                self.store.preference("copilot_mode", "0") == "1"
+                or copilot_overlay.is_steer_request(incoming)
+            )
+        ):
+            live = window_tools.live_session_active(self)
+            cleaned = "" if routing.busy_command(incoming) == "stop" else copilot_overlay.strip_steer_prefix(incoming)
+            if cleaned and self.control_only and self.worker.desktop and not live and not copilot_overlay.is_steer_request(incoming):
+                goal, plan = self.read_order(cleaned)
+                if not plan and not desktop_control.ordered(goal, spoken=quick_prompt is not None):
+                    self.status.setText(self.t("mode_control_refused"))
+                    return False  # Refused before the job is ended for it, not after
+            if cleaned and live and self.worker.desktop:
+                old = self.worker.desktop[0].target
+                cleaned = "Freefall: " + self.t("live_correct_goal", old=old[:2000], new=cleaned)
+            self.pending_steer = cleaned or None
+            if quick_prompt is None:
+                self.input.clear()
+            notice = self.t("copilot_steering") if cleaned else self.t("cancelled")
+            self.status.setText(notice)
+            self.island.say_notice(notice)
+            self.worker.cancel()
+            return True
+        return False
+
+    def read_order(self, goal: str):
+        """(the words with what the user taught, the plan these are in Control mode or None)."""
+        from .freefall import calculator
+
+        if calculator.parse(goal):
+            return goal, Command("agent", goal)
+        aliases = self.taught_aliases()
+        goal = taught_phrase(goal, aliases)  # A whole order the user taught in their own words
+        plan = desktop_command(goal, aliases=aliases)
+        if not plan or plan.action == "maybe":
+            plan = desktop_session.followup_command(
+                goal, session_active=self.desktop_session.active(), copilot_on=False
+            )
+        return goal, plan
+
+    def _try_local_command(self, prompt: str, quick_prompt):
+        """Match zero-model local commands in strict priority order.
+
+        Returns ('return', result), ('local', text), or None when no local shortcut applies.
+        """
+        if action := schedule.manage(prompt):
+            rows = [row for row in self.store.jobs() if row.enabled]
+            if action == "clear":
+                for row in rows:
+                    self.store.delete_job(row.id)
+                self.job_timer.stop()
+                shown = self.t("jobs_cleared", count=len(rows))
+            else:
+                shown = "\n".join(
+                    f"{n}. {schedule.describe(row.job)} · {row.job.text}"
+                    for n, row in enumerate(rows, 1)
+                ) or self.t("jobs_none")
+            return ("local", shown)
+        if routine_cmd := routines.command(prompt):
+            replay = self.routine_answer(*routine_cmd)
+            if isinstance(replay, tuple):
+                goal, self.pending_replay = replay
+                return ("return", self.send(quick_prompt=goal, forced_plan=Command("agent", goal)))
+            return ("local", replay)
+        if quick_text.command(prompt) and not self.quick_source():
+            return ("local", self.t("quick_none"))
+        if memory_care.command(prompt):
+            return ("local", self.tidy_memories())
+        if (magnet_cmd := hand_magnet.command(prompt)) is not None:
+            self.camera.hands.set_magnet(magnet_cmd)
+            return ("local", self.t("magnet_on" if magnet_cmd else "magnet_off"))
+        if ar_cmd := ar_screen.command(prompt):
+            kind, query = ar_cmd
+            if kind == "screen":
+                return ("return", self.start_ar(quick_prompt, query))
+            if kind in ("holo", "holo_window"):
+                opened = self.holo is not None or self.open_holo()
+                if opened and kind == "holo_window":
+                    opened = self.holo.add_window(query)
+                    text = (
+                        self.t("holo_win_added", title=query)
+                        if opened
+                        else self.t("holo_win_none", what=query)
+                    )
+                else:
+                    text = self.t("holo_opened" if opened else "holo_failed")
+                return ("local", text)
+            if kind in ("camera", "view"):
+                self.open_ar_view(query)
+                return ("local", self.t("ar_view_opened"))
+            if kind in ("clear", "off"):
+                self.clear_ar()
+                if kind == "off":
+                    self.store.set_preference("ar_screen_on", "0")
+                return ("local", self.t("ar_off" if kind == "off" else "ar_cleared"))
+        if briefing.wants_briefing(prompt):
+            return ("local", window_tools.briefing_text(self))
+        if not self.profile.model and features.asks_about_features(prompt):
+            return ("local", features.guide_markdown(self.store, self.t.language))
+        if guide_name := copilot_guide.guide_target(prompt):
+            return ("local", window_tools.run_copilot_guide(self, guide_name))
+        if folder_cmd := folder_index.command(prompt):
+            return ("local", self.folder_answer(*folder_cmd))
+        if (job := schedule.request(prompt, datetime.now())) is not None:
+            self.store.add_job(job, datetime.now())
+            self.job_timer.start()
+            return ("local", self.t("job_added", when=schedule.describe(job), text=job.text or prompt[:40]))
+        return None
+
+    def sync_input_mode(self):
+        for btn, key, active in (
+            (self.chat_mode_btn, "mode_chat", not self.control_only),
+            (self.freefall_btn, "mode_control", self.control_only),
+        ):
+            btn.setText(self.t(key))
+            btn.setChecked(active)
+            btn.setAccessibleName(self.t(key))
+            btn.setToolTip(self.t(key + "_hint"))
+
+    def select_input_mode(self, control):
+        if control != self.control_only:
+            if window_tools.live_session_active(self):
+                return window_tools.move_live_session(self, control)
+            if self.gemini_live_worker is not None:
+                window_live.stop_gemini_live(self)
+            if self.worker:
+                self.stop_response()
+            self.pending_steer = self.pending_replay = self.guessed = None
+            self.ask_goal = self.ask_context = ""
+            self.desktop_session.reset()
+            self.voice.end_command()
+            self.voice.clear_pointed_frame()
+            self.control_only = control
+            self.profile = self.mode_profile()
+            if control or self.profile.provider is Provider.FAIRY:
+                self.load_local_model()  # Also frees the other mode's model
+            else:  # Live turned off and on again: loading the control model anew takes up to a minute
+                QTimer.singleShot(60_000, self, self.release_stale_local_model)
+            self.refresh_controls()
+            self.refresh_dashboard()
+        self.sync_input_mode()
+        hint = "mode_control_hint" if control else "mode_chat_hint"
+        if control and self.store.preference("desktop_control") != "1":
+            hint = "desktop_disabled"
+        self.status.setText(self.t(hint))
+
+    def start_freefall(self):
+        if self.worker or self.capturing or self.phone.busy:
+            return
+        self.select_input_mode(True)
+        goal = desktop_control.FREEFALL_PREFIX.sub("", self.prompt()).strip()
+        if goal:
+            return self.send(forced_plan=Command("agent", goal))
+        self.input.setPlainText("Freefall: ")
+        self.input.moveCursor(QTextCursor.MoveOperation.End)
+        self.input.setFocus()
+        self.status.setText(self.t("freefall_hint"))
 
     def send(
         self,
@@ -3229,12 +3555,86 @@ class MainWindow(QWidget):
         code_task=None,
         scoped_window=False,
     ):
-        if self.worker is not None or self.capturing:
+        if self.capturing:
+            return
+        if not self.control_only and forced_plan and forced_plan.action not in {"image", "browse"}:
+            self.status.setText(self.t("freefall_hint"))
+            return False
+        busy_handled = self._send_while_busy(quick_prompt, local_text)
+        if busy_handled is True:
+            return True
+        if busy_handled is False:
             return
         if self.phone.busy:  # One question at a time: the model is answering the phone
             self.status.setText(self.t("phone_busy_pc"))
             return False
         prompt = self.prompt() if quick_prompt is None else quick_prompt
+        # The answer to "did you mean …?": yes runs those words (and remembers the slip), no drops it.
+        # Read before the modes part ways, so a yes to what Fairy offered also opens it in chat mode.
+        pending, found, answered = self.guessed, None, None
+        if (
+            pending
+            and local_text is None
+            and forced_plan is None
+            and code_task is None
+            and not self.attachments
+            and not looked
+            and (reply := asking.decision(prompt))
+            and (question := self.latest_question()) is not None
+            and question.text == pending.question
+        ):
+            if reply == "yes":
+                if pending.heard:
+                    self.teach_reply(pending.heard, pending.phrase)
+                prompt = pending.phrase
+                forced_plan = desktop_command(prompt)
+            else:
+                if pending.habit:
+                    self.habits.refuse(pending.habit)
+                answered = self.t("habit_declined" if pending.habit else "guess_declined")
+        if self.control_only and answered is None:
+            if local_text is not None or code_task or looked or (forced_plan and forced_plan.action in {"image", "browse"}):
+                self.status.setText(self.t("mode_control_hint"))
+                return False
+            if forced_plan is None:
+                goal = prompt.strip()
+                if self.ask_goal and goal and (question := self.latest_question()):
+                    if asking.decision(goal) == "no" and continuity.stops(goal, question):
+                        self.ask_goal = self.ask_context = ""
+                        answered = self.t("followup_declined")
+                    else:
+                        forced_plan = Command("agent", continuity.resume(self.ask_goal, goal))
+                else:
+                    goal, forced_plan = self.read_order(goal)
+                unclear = answered is None and not forced_plan
+                if unclear and not self.live_handover and not self.attachments:
+                    found = guess.read(goal, installed_apps.get(wait=0))
+                if found:  # A slip of the keyboard or the microphone: asked back, never done on a guess
+                    forced_plan, answered = None, asking.compose(found.question, ["ใช่", "ไม่"])
+                # Control was chosen, so "กดเล่น" is an order even though it names no app or button.
+                elif unclear and (
+                    self.live_handover
+                    or desktop_control.ordered(goal, spoken=quick_prompt is not None or self.voice.pending)
+                ):
+                    forced_plan = Command("agent", goal)
+                if answered is None and not forced_plan:
+                    self.status.setText(self.t("mode_control_refused" if goal else "mode_control_hint"))
+                    if goal and not self.voice.live_submission:  # Not for every word the open microphone hears
+                        self.island.say_notice(self.t("mode_control_refused"))
+                    return False
+                if forced_plan and (
+                    forced_plan.action in {"click", "drag", "move"}
+                    or self.store.preference("drive_mode", "drive") != "drive" and forced_plan.action != "agent"
+                ):
+                    forced_plan = Command("agent", goal)
+        if forced_plan is not None and forced_plan.action == "agent" and self.store.preference("drive_mode","drive") == "drive":
+            launch = desktop_control.direct_launch(forced_plan.target)
+            if launch:
+                forced_plan = launch
+        self.guessed = found
+        if answered is not None:
+            local_text, looked = answered, True
+        explicit_control = self.control_only
         project = None
         project_sources = ()
         direct = (
@@ -3244,22 +3644,6 @@ class MainWindow(QWidget):
             and not self.attachments
             and not looked
         )
-        # The answer to "did you mean …?": yes runs those words (and remembers the slip), no drops it.
-        pending, self.guessed = self.guessed, None
-        declined_guess = False
-        if pending and direct and (reply := asking.decision(prompt)):
-            question = self.latest_question()
-            if question is not None and question.text == pending.question:
-                if reply == "yes":
-                    if pending.heard:
-                        self.teach_reply(pending.heard, pending.phrase)
-                    prompt = pending.phrase
-                else:
-                    if pending.habit:
-                        self.habits.refuse(pending.habit)
-                    answer = "habit_declined" if pending.habit else "guess_declined"
-                    local_text, looked, direct = self.t(answer), True, False
-                    declined_guess = True
         # "เกม ..." goes to the Minecraft bot: answered here, with no model and no other tool
         game = game_order(prompt) if direct else None
         # A question Fairy is waiting on keeps its answer, even one that reads like a bot order
@@ -3278,74 +3662,10 @@ class MainWindow(QWidget):
         if game:
             direct, looked = False, True
             local_text = self.minecraft_page.order(game)
-        if direct and (action := schedule.manage(prompt)):
-            rows = [row for row in self.store.jobs() if row.enabled]
-            if action == "clear":
-                for row in rows:
-                    self.store.delete_job(row.id)
-                self.job_timer.stop()
-                shown = self.t("jobs_cleared", count=len(rows))
-            else:
-                shown = "\n".join(
-                    f"{n}. {schedule.describe(row.job)} · {row.job.text}"
-                    for n, row in enumerate(rows, 1)
-                ) or self.t("jobs_none")
-            direct, looked, local_text = False, True, shown
-        if direct and (routine_cmd := routines.command(prompt)):
-            replay = self.routine_answer(*routine_cmd)
-            if isinstance(replay, tuple):
-                goal, self.pending_replay = replay
-                return self.send(quick_prompt=goal, forced_plan=Command("agent", goal))
-            direct, looked, local_text = False, True, replay
-        if direct and quick_text.command(prompt) and not self.quick_source():
-            direct, looked, local_text = False, True, self.t("quick_none")
-        if direct and memory_care.command(prompt):
-            direct, looked, local_text = False, True, self.tidy_memories()
-        if direct and (magnet_cmd := hand_magnet.command(prompt)) is not None:
-            self.camera.hands.set_magnet(magnet_cmd)
-            direct, looked, local_text = (
-                False,
-                True,
-                self.t("magnet_on" if magnet_cmd else "magnet_off"),
-            )
-        if direct and (ar_cmd := ar_screen.command(prompt)):
-            kind, query = ar_cmd
-            if kind == "screen":
-                return self.start_ar(quick_prompt, query)
-            if kind in ("holo", "holo_window"):
-                direct, looked = False, True
-                opened = self.holo is not None or self.open_holo()
-                if opened and kind == "holo_window":
-                    opened = self.holo.add_window(query)
-                    local_text = (
-                        self.t("holo_win_added", title=query)
-                        if opened
-                        else self.t("holo_win_none", what=query)
-                    )
-                else:
-                    local_text = self.t("holo_opened" if opened else "holo_failed")
-            if kind in ("camera", "view"):
-                self.open_ar_view(query)
-                direct, looked, local_text = False, True, self.t("ar_view_opened")
-        if direct and ar_cmd and ar_cmd[0] in ("clear", "off"):
-            kind = ar_cmd[0]
-            self.clear_ar()
-            if kind == "off":
-                self.store.set_preference("ar_screen_on", "0")
-            direct, looked, local_text = (
-                False,
-                True,
-                self.t("ar_off" if kind == "off" else "ar_cleared"),
-            )
-        if direct and (folder_cmd := folder_index.command(prompt)):
-            direct, looked, local_text = False, True, self.folder_answer(*folder_cmd)
-        if direct and (job := schedule.request(prompt, datetime.now())) is not None:
-            self.store.add_job(job, datetime.now())
-            self.job_timer.start()
-            direct, looked = False, True
-            local_text = self.t(
-                "job_added", when=schedule.describe(job), text=job.text or prompt[:40]
-            )
+        if direct and (shortcut := self._try_local_command(prompt, quick_prompt)) is not None:
+            if shortcut[0] == "return":
+                return shortcut[1]
+            direct, looked, local_text = False, True, shortcut[1]
         lesson = tolerant.teach_command(prompt) if direct else None
         aliases = self.taught_aliases() if direct and not lesson else {}
         command_prompt = taught_phrase(prompt, aliases) if not asking.decision(prompt) else prompt
@@ -3380,51 +3700,23 @@ class MainWindow(QWidget):
         elif choice and tool_question.options and not confirmation:
             self.status.setText(self.t("followup_choose"))
             return False
-        plan = (
-            None
-            if game or project_request or home_query or lesson or declined or declined_guess
-            else forced_plan
-            or desktop_command(
-                command_prompt, aliases=aliases if command_prompt == prompt else None
-            )
-        )
+        plan = forced_plan
         if (
-            self.store.preference("browser_on", "0") == "1"
-            and plan is not None
-            and plan.action in ("agent", "maybe", "website")
+            not explicit_control
+            and self.store.preference("browser_on", "0") == "1"
+            and (wish := plan or desktop_command(command_prompt)) is not None
+            and wish.action in ("agent", "maybe", "website")
             and (goal := browse_goal(prompt))
         ):
             plan = Command("browse", goal)  # She was asked to work in her own browser
         if (
-            self.store.preference("imagegen_backend", "")
+            not explicit_control
+            and self.store.preference("imagegen_backend", "")
             and (plan is None or plan.action in ("agent", "maybe", "website"))
             and not (game or project_request or home_query or lesson)
             and (goal := imagegen.image_goal(prompt))
         ):
             plan = Command("image", goal)  # She was asked to draw a picture
-        if (
-            plan is None
-            and local_text is None
-            and forced_plan is None
-            and not project_request
-            and not home_query
-            and continues_control(prompt)
-            and self.last_turn_was_desktop()
-        ):
-            plan = Command(
-                "maybe", prompt
-            )  # "again", "the second one": the model reads it with the chat
-        if (
-            direct
-            and local_text is None
-            and not lesson
-            and not self.deck_goal
-            and (plan is None or plan.action == "maybe")
-            and (found := guess.read(command_prompt, installed_apps.get(wait=0.5)))
-        ):
-            # A likely typing slip: ask, and do nothing until the user agrees.
-            self.guessed, plan, looked = found, None, True
-            local_text = asking.compose(found.question, ["ใช่", "ไม่"])
         if (
             forced_plan is None
             and local_text is None
@@ -3490,25 +3782,27 @@ class MainWindow(QWidget):
             local_text = None
         if not looked and code is None and (target := self.should_translate(prompt, forced_plan)):
             return self.start_translation(prompt, quick_prompt, target)
+        # Looking is not controlling: the switch "screen_auto" decides, not the mode (control mode never gets here).
         if not looked and code is None and self.should_look(prompt, plan, forced_plan):
             if self.voice.pending:
+                frame = self.voice.pointed_frame if self.voice.live_submission else None
+                if (
+                    frame
+                    and self.voice.window_target is None
+                    and frame[:2] == (self.conversation, self.profile)
+                ):
+                    allowed = display_choice(self.store.preference("desktop_displays", "all"))
+                    if (allowed is None or frame[2] in allowed) and (
+                        item := self.screen_item(screen_ask.pointer_view(*frame[3:]))
+                    ):
+                        self.attachments.append(item)
+                        self.refresh_attachments()
+                        sent = self.send(quick_prompt=quick_prompt, looked=True)
+                        if not sent and item in self.attachments:
+                            self.remove_attachment(self.attachments.index(item))
+                        return sent
                 return self.look_at_voice_window(prompt, quick_prompt)
             return self.look_then_send(prompt, quick_prompt)
-        if (
-            (plan is None or plan.action == "maybe")
-            and self.ask_goal
-            and tool_question
-            and not project_request
-            and not home_query
-            and not self.attachments
-            and len(prompt) <= 200
-            and self.store.preference("desktop_control") == "1"
-        ):
-            exact = prompt.strip().casefold() in {
-                option.casefold() for option in tool_question.options
-            }
-            action = "agent" if exact or choice and confirmation else "maybe"
-            plan = Command(action, continuity.resume(self.ask_goal, prompt.strip()))
         asked = continuity.rounds(plan.target) if plan else 0
         carried = ""  # What a resumed screen task asked and did, as context only
         if asked:
@@ -3563,7 +3857,7 @@ class MainWindow(QWidget):
             and project is None
             and home_query is None
         ):
-            self.open_settings()
+            self.open_settings(section="provider")
             return
         if not prompt:
             return
@@ -3626,6 +3920,27 @@ class MainWindow(QWidget):
             self.refresh_feeling()
         if self.inner_on():
             self.inner.heard(self.turn_asked, datetime.now())
+        screen_ok = profile is None or profile.local or profile.endpoint in self.screen_consents
+        control_marker = (
+            self.t
+            if profile is not None
+            and local is None
+            and not attached
+            and self.control_marker_allowed(profile, mode)
+            else None
+        )
+        playbook_hint = ""
+        if screen_ok and (
+            (plan is not None and plan.action in {"agent", "maybe"})
+            or control_marker is not None
+        ):
+            target_or_prompt = plan.target if plan is not None and plan.target else self.turn_asked
+            try:
+                playbook_hint = desktop_trainer.format_playbook_guidance(
+                    target_or_prompt, self.store.desktop_playbooks(limit=80)
+                )
+            except Exception:  # noqa: BLE001
+                playbook_hint = ""
         self.worker = ChatWorker(
             api,
             context,
@@ -3634,7 +3949,8 @@ class MainWindow(QWidget):
             desktop=(plan, self.t) if plan else None,
             offline=mode == "offline",
             displays=display_choice(self.store.preference("desktop_displays", "all")),
-            screen_ok=profile is None or profile.local or profile.endpoint in self.screen_consents,
+            # Fairy's own browser is not the user's screen, so its jobs also run in chat mode
+            screen_ok=screen_ok and (self.control_only or bool(plan and plan.action == "browse")),
             pointer=self.store.preference("desktop_cursor", "1") == "1",
             files=Files(documents, images, self.t, bool(profile and profile.local), screen)
             if documents or images
@@ -3656,16 +3972,15 @@ class MainWindow(QWidget):
             scoped_window=scoped_window,
             can_ask=self.turn_can_ask,
             code=(*code, self.t) if code else None,
-            control_marker=(
-                self.t
-                if profile is not None
-                and local is None
-                and not attached
-                and self.control_marker_allowed(profile, mode)
-                else None
-            ),
+            control_marker=control_marker,
+            playbook_hint=playbook_hint,
         )
-        self.worker.screen_context = carried
+        session_note = (
+            self.desktop_session.context_note()
+            if plan is not None and self.store.preference("desktop_control") == "1"
+            else ""
+        )
+        self.worker.screen_context = "\n".join(filter(None, (carried, session_note)))
         self.worker.limit = brevity.limit_for(self.turn_asked, self.persona.detail)
         self.start_worker(prompt, quick_prompt, local)
         return True
@@ -3721,7 +4036,7 @@ class MainWindow(QWidget):
             topic = remembered.recall_request(prompt)
             if topic is not None:
                 local = self.recall_reply(topic)
-                private_recall = True
+                private_recall = local is not None
                 plan = None
         if local is None and plan is None and not self.attachments and not tool_request:
             if lesson:
@@ -3790,7 +4105,7 @@ class MainWindow(QWidget):
                     api = ChatProvider(image_profile, self.credentials.read(image_profile), persona=self.persona)
             if plan.action in ("agent", "browse"):
                 if not self.profile.model:
-                    self.open_settings()
+                    self.open_settings(section="provider")
                     return None
                 profile = Profile.checked(
                     self.profile.provider, self.profile.endpoint, self.profile.model
@@ -3812,7 +4127,7 @@ class MainWindow(QWidget):
                     profile,
                     self.credentials.read(profile),
                     persona=self.persona,
-                    memory_context=self.memory_context(plan.target, profile),
+                    memory_context=self.memory_context(plan.target, profile, wishes=False),
                 )
         else:
             prepared = self.prepare_chat(prompt, mode, quick_prompt, scoped_window=scoped_window)
@@ -3876,13 +4191,41 @@ class MainWindow(QWidget):
         )
         return recent, previous_lessons
 
+    def spare_model(self, profile):
+        """What a chat worker calls to get the model on this PC when an online one cannot answer."""
+        if profile is None or profile.local:
+            return None
+        liked = [self.store.profile(Provider.FAIRY).model, *self.store.local_chat_models()]
+        return partial(control_model.spare, liked, shared())
+
     def start_worker(self, prompt, quick_prompt, local) -> None:
         """Connect the new worker, show the turn, and run it."""
         self.worker.approval.connect(self.show_approval)
+        self.worker.drive_options = {k: self.store.preference(k, v) for k,v in (("drive_mode","drive"),("drive_speed","balanced"),("drive_edge","1280"),("drive_json","auto"),("music_island","1"))}
+        running = getattr(self.worker.provider, "profile", None)
+        self.worker.spare = self.spare_model(running)
+        if running and running.local and self.worker.desktop:
+            self.worker.drive_options["helper"] = control_model.helper(self.store, self.credentials)
+            if running.provider is Provider.FAIRY:
+                from .freefall import picker
+
+                if name := picker.installed():
+                    self.worker.drive_options["picker"] = name
+                    picker.warm(name)
+        self.worker.full_access = (self.store.preference("desktop_control") == "1" and self.store.preference("desktop_prompt", "0") == "0")
         self.worker.plan_preview = self.store.preference("plan_preview", "0") == "1"
         self.worker.plan_title = self.t("plan_title")
         self.worker.inline_sources = self.store.preference("inline_sources", "0") == "1"
+        window_live.wire_chat_mcp(self, self.worker)
         self.worker.replay_steps, self.pending_replay = self.pending_replay, None
+        if (
+            self.worker.replay_steps is None
+            and self.worker.desktop
+            and self.worker.desktop[0].action == "agent"
+        ):
+            matched_routine = routines.match_saved(prompt, self.store.routines())
+            if matched_routine is not None:
+                self.worker.replay_steps = matched_routine[2]
         self.worker.progress.connect(self.island.set_progress)
         self.worker.progress.connect(self.note_step)
         self.worker.detail.connect(self.island.set_detail)
@@ -3891,6 +4234,30 @@ class MainWindow(QWidget):
                 self.ai_cursor = AICursor(accent=self.colors.accent, violet=self.colors.violet)
             self.ai_cursor.colors(self.colors.accent, self.colors.violet)
             self.worker.cursor_event.connect(self.ai_cursor.handle)
+            if self.store.preference("copilot_mode", "0") == "1":
+                self.worker.pointer = True
+                if self.copilot_overlay is None:
+                    self.copilot_overlay = copilot_overlay.CopilotOverlay(
+                        accent=self.colors.accent,
+                        violet=self.colors.violet,
+                        motion=self.motion_enabled,
+                    )
+                self.copilot_overlay.set_theme(
+                    self.colors.accent, self.colors.violet, self.motion_enabled
+                )
+                self.worker.cursor_event.connect(self._on_copilot_cursor)
+                self.worker.progress.connect(self._on_copilot_progress)
+                self.worker.pace = self._copilot_pace
+                if self.worker.desktop:
+                    self.takeover_guard.reset(copilot_guide.current_cursor_pos())
+                    self.takeover_timer.start()
+                    mic_on = bool(self.voice.process and self.voice.armed)
+                    self.copilot_overlay.set_hud(
+                        "กำลังเตรียมคุมหน้าจอ…",
+                        mic_state="listening" if mic_on else "",
+                        heard="",
+                        level=0.0,
+                    )
         self.worker.question = prompt
         if local is None:
             self.worker.chart = partial(auto_chart.build, self.turn_asked)
@@ -3919,7 +4286,7 @@ class MainWindow(QWidget):
         self.events.append((datetime.now().strftime("%H:%M:%S"), "waiting"))
         self.island.set_state("waiting")
         self.island.typed_here = quick_prompt is not None
-        self.island.begin_reply()
+        self.island.begin_reply(prompt)
         loading = (
             local is None
             and self.profile.provider is Provider.FAIRY
@@ -3935,6 +4302,7 @@ class MainWindow(QWidget):
         key = "phone_badge_control" if self.phone.controlled() else "phone_badge"
         self.phone_badge.setText(self.t(key))
         self.phone_badge.setVisible(self.phone.server is not None)
+        self.fit_strip()
 
     def open_phone(self) -> None:
         dialog = PhoneDialog(self)
@@ -3944,8 +4312,18 @@ class MainWindow(QWidget):
     def may_share_memories(self, profile) -> bool:
         return profile.local or self.store.preference("memory_cloud", "0") == "1"
 
-    def memory_context(self, prompt, profile) -> str:
-        """What the user asked Fairy to remember, for the model's instructions; may be empty."""
+    def talking_to(self, profile):
+        """Fairy's character, with how the user asked to be talked to when this model may know it."""
+        if self.store.preference("memory_on", "1") != "1" or not self.may_share_memories(profile):
+            return self.persona
+        asked = [m.text for m in self.store.memory_items() if m.category == "style"]
+        return replace(self.persona, wishes=tuple(asked[-MAX_WISHES:]))
+
+    def memory_context(self, prompt, profile, wishes=True) -> str:
+        """What the user asked Fairy to remember, for the model's instructions; may be empty.
+
+        `wishes`: with how the user wants to be talked to, which a screen task has no use for.
+        """
         self.turn_memories = []
         if self.store.preference("memory_on", "1") != "1":
             return ""
@@ -3964,28 +4342,42 @@ class MainWindow(QWidget):
             if last_topic:
                 prompt = f"{prompt}\n{last_topic}"
         budget = remembered.LOCAL_BUDGET if profile.local else remembered.ONLINE_BUDGET
-        items = self.store.memory_items()
+        if not profile.local and remembered.recall_request(prompt) is not None:
+            budget *= 3  # The question is about the memories themselves
+        items = [m for m in self.store.memory_items() if m.category != "style"]
+        manner = self.talking_to(profile).wishes if wishes else ()
         picked = remembered.recall(items, prompt, budget)
         self.turn_memories = [(m.id, m.text) for m in picked]
         if len(picked) < len(items):  # Only when it had to choose does "used" mean something
             self.store.touch_memories([m.id for m in picked])
-        return remembered.block([m.text for m in picked])
+        return remembered.block([m.text for m in picked], manner)
 
-    def recall_reply(self, topic: str) -> str:
+    def recall_reply(self, topic: str) -> str | None:
+        """What is saved about the topic, or None when the model should read the memories and answer."""
         if self.store.preference("memory_on", "1") != "1":
             return self.t("memory_off")
-        picked = remembered.lookup(self.store.memory_items(), topic)
+        items = self.store.memory_items()
+        picked = remembered.lookup(items, topic)
+        profile = self.profile
+        if (
+            not picked
+            and items
+            and profile.model
+            and self.may_share_memories(profile)
+            and (profile.local or self.store.preference("web_mode", "auto") != "offline")
+        ):
+            return None  # Perhaps saved in other words, which a model can see
         if not picked:
             return self.t("memory_recall_none")
         self.store.touch_memories([item.id for item in picked])
         return self.t("memory_recall_found", lines="\n".join(f"- {item.text}" for item in picked))
 
     def learn_from_turn(self, reply: str) -> None:
-        """After a reply, let the model pick what is worth remembering about the user (with a notice)."""
+        """After a reply: keep how the user wants to be talked to at once; facts wait for `learn_waiting`."""
         worker, store = self.worker, self.store
+        self.learn_after = time.monotonic() + LEARN_PAUSE
         if (
             worker is None
-            or self.learning is not None
             or worker.local_reply is not None
             or worker.home_query
             or worker.code
@@ -3994,20 +4386,62 @@ class MainWindow(QWidget):
             or worker.desktop
             or worker.research_failed
             or not self.profile.model
-            or store.preference("memory_on", "1") != "1"
-            or store.preference("memory_auto", "1") != "1"
-            or not remembered.worth_learning(self.turn_prompt)
+            or not self.may_learn()
         ):
             return
-        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
+        wishes = [wish] if (wish := remembered.style_wish(self.turn_asked)) else []
+        if self.inner_on():
+            wishes += self.inner.repeated
+        if wishes:
+            self.keep_learned([(wish, "style", 4, "") for wish in wishes])
+        elif remembered.worth_learning(self.turn_prompt) and self.response_id is not None:
+            store.wait_to_learn(self.response_id, self.profile.endpoint)
+
+    def may_learn(self) -> bool:
+        preference = self.store.preference
+        return preference("memory_on", "1") == "1" and preference("memory_auto", "1") == "1"
+
+    def learn_waiting(self) -> None:
+        """Once the chat has paused, one request picks the memories out of all that was said since the last one."""
+        store = self.store
+        if (
+            self.closing
+            or self.worker is not None
+            or self.learning is not None
+            or time.monotonic() < self.learn_after
+            or not self.profile.model
+        ):
+            return
+        try:
+            if not self.may_learn():
+                return
+            profile = Profile.checked(
+                self.profile.provider, self.profile.endpoint, self.profile.model
+            )
+            # What was said to one online model, or only to this PC, is not told to another
+            turns = store.turns_to_learn(None if profile.local else profile.endpoint)
+            if not turns or profile.local and self.companion.facts()["full_screen"]:
+                return  # A game or a film keeps the graphics card to itself
+            self.start_learning(turns, profile)
+        except FairyError as error:
+            self.learn_after = time.monotonic() + LEARN_RETRY
+            self.say_error(error)
+
+    def start_learning(self, turns, profile) -> None:
+        store = self.store
         api = ChatProvider(profile, self.credentials.read(profile))
         api.kind = "memory"
         api.effort = (
             ""  # Picking facts out of a message needs no thinking (and a small model is slow at it)
         )
-        known = [m.text for m in store.memory_items()]
-        shown = known if profile.local or store.preference("memory_cloud", "0") == "1" else []
-        messages = [Message("user", remembered.learn_prompt(self.turn_prompt, reply, shown))]
+        said = [(remembered.with_date(asked, day), reply) for _, day, asked, reply in turns]
+        shown = []
+        if self.may_share_memories(profile):
+            everything = " ".join(asked for asked, _ in said)
+            picked = remembered.recall(store.memory_items(), everything, remembered.LOCAL_BUDGET)
+            shown = [m.text for m in picked]
+        messages = [Message("user", remembered.learn_prompt(said, shown))]
+        self.learning_turns = [response for response, *_ in turns]
 
         async def work():
             text = ""
@@ -4018,10 +4452,16 @@ class MainWindow(QWidget):
             return text
 
         job = RequestWorker(work(), self)
-        job.outcome.connect(lambda state, result: self.memory_learned(state, result, api))
+        job._api = api
+        job.outcome.connect(self._on_memory_learned)
         job.finished.connect(job.deleteLater)
         self.learning = job
         job.start()
+
+    def _on_memory_learned(self, state, result) -> None:
+        api = getattr(self.sender(), "_api", None)
+        if api is not None:
+            self.memory_learned(state, result, api)
 
     def memory_learned(self, state, result, api) -> None:
         self.learning = None
@@ -4030,15 +4470,24 @@ class MainWindow(QWidget):
         except FairyError:
             pass
         if state != "complete":
+            self.learn_after = time.monotonic() + LEARN_RETRY  # The turns wait
             return
+        turns, self.learning_turns = self.learning_turns, []
+        self.store.learned(turns)
         known = [m.text for m in self.store.memory_items()]
+        limit = remembered.MAX_LEARNED_PER_TURN * max(1, len(turns))
+        self.keep_learned(remembered.accept(remembered.parse_learned(result), known, limit))
+
+    def keep_learned(self, facts) -> None:
+        """Save (text, category, importance, the fact it replaces) and tell the user."""
         added = []
-        for text, category, importance in remembered.accept(
-            remembered.parse_learned(result), known
-        ):
-            outcome, row_id = self.store.add_memory(text, "auto", category, importance)
+        for text, category, importance, replaces in facts:
+            outcome, row_id = self.store.add_memory(
+                text, "auto", category, importance, replaces
+            )
             if outcome == "added":
-                added.append((row_id, text))
+                added.append(row_id)
+        added = [(m.id, m.text, m.old) for m in self.store.memory_items() if m.id in added]
         if not added:
             return
         self.memory_page.refresh()
@@ -4058,16 +4507,18 @@ class MainWindow(QWidget):
             QVBoxLayout(bar).setContentsMargins(0, 4, 0, 0)
             bar.layout().setSpacing(4)
             view.parentWidget().layout().addWidget(bar)
-        for row_id, memo in added:
+        for row_id, memo, old in added:
             line = QWidget()
             row = QHBoxLayout(line)
             row.setContentsMargins(0, 0, 0, 0)
             row.setSpacing(6)
-            note = label(t("memory_learned", text=memo), usageLine=True)
+            told = t("memory_learned", text=memo)
+            note = label(f"{told} ({t('memory_instead', old=old)})" if old else told, usageLine=True)
             note.setWordWrap(True)
-            forget = button(t("memory_undo"), quick=True)
-            forget.setToolTip(t("memory_delete") + ": " + memo)
-            forget.setAccessibleName(t("memory_delete") + ": " + memo)
+            forget = button(t("memory_back" if old else "memory_undo"), quick=True)
+            does = f"{t('memory_back')}: {old}" if old else f"{t('memory_delete')}: {memo}"
+            forget.setToolTip(does)
+            forget.setAccessibleName(does)
             forget.clicked.connect(lambda _=False, i=row_id, w=line: self.forget_learned(i, w))
             row.addWidget(note, 1)
             row.addWidget(forget)
@@ -4075,7 +4526,7 @@ class MainWindow(QWidget):
         bar.show()
 
     def forget_learned(self, row_id, line) -> None:
-        self.store.delete_memory(row_id)
+        self.store.undo_memory(row_id)
         line.hide()
         line.deleteLater()
         self.memory_page.refresh()
@@ -4098,10 +4549,14 @@ class MainWindow(QWidget):
         if kind == "remember":
             if remembered.is_secret(text):
                 return t("memory_secret")
-            state, _ = store.add_memory(text, "chat")
+            state, row_id = store.add_memory(text, "chat")
             self.memory_page.refresh()
             key = {"added": "memory_saved", "exists": "memory_exists", "full": "memory_full"}[state]
-            return t(key, text=text)
+            kept = next((m for m in store.memory_items() if m.id == row_id), None)
+            reply = t(key, text=kept.text if kept else text)
+            if state == "added" and kept and kept.old:
+                reply += "\n" + t("memory_instead", old=kept.old)
+            return reply
         found = remembered.matches(store.memories(), text)
         if not found:
             return t("memory_none", text=text)
@@ -4118,7 +4573,7 @@ class MainWindow(QWidget):
             camera_live=self.camera.state == "live",
             attachments=bool(self.attachments),
             coding=code_task is not None or self.coding_request(prompt) is not None,
-            screen_control_on=self.store.preference("desktop_control") == "1",
+            screen_control_on=self.control_only and self.store.preference("desktop_control") == "1",
             has_model=bool(self.profile.model),
             after_screen_task=self.last_turn_was_desktop(),
             web_mode=self.store.preference("web_mode", "auto"),
@@ -4138,7 +4593,7 @@ class MainWindow(QWidget):
         """May the chat model start screen control itself (with [[CONTROL: goal]])? Only when the user allowed
         control, the screen text may go to this model, and nothing is offline."""
         return (
-            self.store.preference("desktop_control") == "1"
+            self.control_only and self.store.preference("desktop_control") == "1"
             and mode != "offline"
             and (profile.local or profile.endpoint in self.screen_consents)
         )
@@ -4275,10 +4730,10 @@ class MainWindow(QWidget):
         api = ChatProvider(
             profile,
             self.credentials.read(profile),
-            persona=self.persona,
+            persona=self.talking_to(profile),
             desktop_context=model_capabilities(
-                control=self.store.preference("desktop_control") == "1",
-                launch=self.store.preference("desktop_launch") == "1",
+                control=self.control_only and self.store.preference("desktop_control") == "1",
+                launch=self.control_only and self.store.preference("desktop_launch") == "1",
                 marker=self.control_marker_allowed(profile, mode),
             )
             + "\n\n"
@@ -4288,7 +4743,8 @@ class MainWindow(QWidget):
             + (f"\n\n{line}" if (line := self.window_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{line}" if (line := self.quick_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{drafts.INSTRUCTION}" if drafts.wanted(prompt) else "")
-            + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else ""),  # Only when it could help
+            + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else "")  # Only when it could help
+            + (f"\n\n{note}" if (note := features.context_note(prompt, self.store, self.t.language)) else ""),
             memory_context=memory_context,
         )
         api.effort = self.store.preference("think_effort", "")
@@ -4323,13 +4779,23 @@ class MainWindow(QWidget):
         ordinary_turns = []
         desktop_turn = False
         allow_saved_history = self.may_share_memories(profile)
+        local_kinds = {
+            home_iot.LOCAL_STATUS: "ไฟบ้าน",
+            project_tasks.LOCAL_STATUS: "งาน",
+            screen_ask.LOCAL_STATUS: "หน้าจอ",
+        }
         saved_turns = self.store.messages(self.conversation, limit=30)
         for message in saved_turns:
-            if message.status in {
-                home_iot.LOCAL_STATUS,
-                project_tasks.LOCAL_STATUS,
-                screen_ask.LOCAL_STATUS,
-            }:
+            if message.status in local_kinds:
+                if message.role == "assistant" and not profile.local:
+                    # What the screen, the home or a project showed stays on this PC
+                    add_machine_reply(ordinary_turns, message.content, False)
+                    continue
+                brief = context_anchor.compact_local_turn(
+                    message.role, message.content, local_kinds[message.status]
+                )
+                if brief:
+                    ordinary_turns.append(replace(message, content=brief, status="complete"))
                 continue
             if message.role == "user":
                 earlier = desktop_command(message.content)
@@ -4358,16 +4824,35 @@ class MainWindow(QWidget):
             )
         ):
             hint = asking.follow_up_hint(ordinary_turns[-1].content, prompt)
-        context = chat_context(ordinary_turns, prompt + hint)
+        budget = context_anchor.history_budget(profile.model, profile.local)
+        context = chat_context(ordinary_turns, prompt + hint, max_chars=budget)
+        if anchor := context_anchor.rolling_anchor(ordinary_turns, context):
+            api.desktop_context = (
+                f"{api.desktop_context}\n\n{anchor}" if api.desktop_context else anchor
+            )
+        if pin := context_anchor.followup_anchor(prompt, context):
+            context[-1] = replace(context[-1], content=context[-1].content + pin)
         # For the model only; the chat keeps what the user typed.
+        if (
+            profile.local
+            and self.voice.live_submission
+            and self.voice.pointed_frame
+            and any(item.temp for item in self.attachments)
+        ):
+            hint = "\nThe right panel enlarges the red ring in the left screenshot at speech onset. Answer about that point."
+            context[-1] = replace(context[-1], content=context[-1].content + hint)
         if hint := drawing_hint(prompt) or brevity.full_hint(prompt):
             context[-1] = replace(context[-1], content=context[-1].content + hint)
         if profile.local and self.store.preference("memory_on", "1") == "1":
             if continuity.refers_back(prompt, not saved_turns):
                 if note := self.earlier_chat_note():
                     context[-1] = replace(context[-1], content=context[-1].content + note)
-            known = [item.text for item in self.store.memory_items()]
-            if hint := remembered.near_question(known, prompt):
+            known = [m.text for m in self.store.memory_items() if m.category != "style"]
+            if remembered.recall_request(prompt) is not None:
+                hint = remembered.recall_note([text for _, text in self.turn_memories])
+            else:
+                hint = remembered.near_question(known, prompt)
+            if hint:
                 context[-1] = replace(context[-1], content=context[-1].content + hint)
         return profile, api, context, research
 
@@ -4382,10 +4867,21 @@ class MainWindow(QWidget):
     def show_research_step(self, step):
         if self.closing:
             return
-        self.research_state = step if step not in ("web_ready", "web_unavailable") else ""
+        if step == "desktop_mouse_busy":
+            self.takeover_guard.begin_fairy_action()
+            return
+        if step == "desktop_mouse_done":
+            self.takeover_guard.end_fairy_action()
+            return
+        if step == "desktop_acting":
+            self.takeover_guard.begin_fairy_action()
+        elif step in ("desktop_verifying", "desktop_observing", "desktop_agent_thinking", "desktop_asking_cloud"):
+            if self.takeover_guard.fairy_acting:
+                self.takeover_guard.end_fairy_action()
+        self.research_state = step if step not in ("web_ready", "web_unavailable", "chat_spare") else ""
         self.events.append((datetime.now().strftime("%H:%M:%S"), step))
         self.status.setText(self.t(step))
-        self.island.set_state(step)
+        self.island.set_state("waiting" if step == "chat_spare" else step)
         self.refresh_controls()
 
     def show_delta(self, text: str) -> None:
@@ -4397,6 +4893,7 @@ class MainWindow(QWidget):
             self.status.setText(self.t("streaming"))
             self.refresh_controls()
         self.parts.append(text)
+        self.voice.stream_delta(text)
         if not self.update_stream.isActive():
             self.update_stream.start()
 
@@ -4473,10 +4970,26 @@ class MainWindow(QWidget):
 
         return line
 
+    def release_stale_local_model(self) -> None:
+        """Unload Fairy's running llama-server immediately when switching to another model or provider."""
+        engine = shared()
+        if engine.status() is None:
+            return
+        if self.profile.provider is not Provider.FAIRY or not engine.running(self.profile.model):
+            self.preload_cancel.set()
+            engine.close()
+            self.preload_cancel = threading.Event()
+
     def load_local_model(self) -> None:
         """Load Fairy's own model ahead of the first question, when the user switched that on."""
+        self.release_stale_local_model()
         if self.profile.provider is Provider.FAIRY:
-            preload(shared(), self.profile.model, self.preload_cancel)
+            loading = preload(shared(), self.profile.model, self.preload_cancel)
+            if loading and self.control_only:
+                from .freefall import picker
+
+                if name := picker.installed(shared().library):
+                    picker.warm(name, after=loading)  # Loading it with the first order made the first answer take 31 s, not 5
 
     def note_local_result(self, state: str, result) -> None:
         """Offer the local model after a model on this PC could not answer."""
@@ -4672,26 +5185,27 @@ class MainWindow(QWidget):
             return self.t("folder_done", count=report.indexed, skipped=report.skipped)
 
         worker = RequestWorker(work(), self)
-        worker.outcome.connect(
-            lambda state, text: None if self.closing else self.island.say_notice(text)
-        )
+        worker.outcome.connect(self._on_folder_done)
         worker.finished.connect(worker.deleteLater)
         self.folder_worker = worker
         worker.start()
         return self.t("folder_started", path=argument)
 
+    def _on_folder_done(self, state, text) -> None:
+        if not self.closing and isinstance(text, str):
+            self.island.say_notice(text)
+
     def name_chat(self, conversation) -> None:
         """Ask the model for a short name once a new chat has its first reply. The chat keeps its first question on any failure."""
-        if self.store.preference("auto_title", "1") != "1":
-            return
+        profile = getattr(self.worker, "switched", None) or self.profile
+        if self.store.preference("auto_title", "1") != "1" or not profile.local:
+            return  # A name is not worth one of an online model's requests for the day
         try:
             found = self.store.untitled(conversation)
             if found is None:
                 return
             old = " ".join(found[0].split())[:72]
-            profile = Profile.checked(
-                self.profile.provider, self.profile.endpoint, self.profile.model
-            )
+            profile = Profile.checked(profile.provider, profile.endpoint, profile.model)
             api = ChatProvider(profile, self.credentials.read(profile))
         except FairyError:
             return
@@ -4701,12 +5215,17 @@ class MainWindow(QWidget):
             return await titles.make(api, *found)
 
         worker = RequestWorker(work(), self)
-        worker.outcome.connect(
-            lambda state, title: self.chat_named(conversation, old, state, title, api)
-        )
+        worker._meta = (conversation, old, api)
+        worker.outcome.connect(self._on_chat_named)
         worker.finished.connect(worker.deleteLater)
         self.title_worker = worker
         worker.start()
+
+    def _on_chat_named(self, state, title) -> None:
+        meta = getattr(self.sender(), "_meta", None)
+        if meta is not None:
+            conversation, old, api = meta
+            self.chat_named(conversation, old, state, title, api)
 
     def chat_named(self, conversation, old, state, title, api) -> None:
         if self.closing:
@@ -4770,6 +5289,7 @@ class MainWindow(QWidget):
                     self.worker.project[2],
                 )
             calls = list(getattr(self.worker.provider, "calls", ()))
+            calls += getattr(getattr(self.worker, "drive_options", {}).get("helper"), "calls", ())
             self.store.record_usage(calls, self.response_id)
             if self.stack.currentIndex() == 2:
                 self.usage_page.refresh()
@@ -4791,6 +5311,17 @@ class MainWindow(QWidget):
                 )
                 if kept:
                     self.last_routine = (self.worker.desktop[0].target, kept)
+                try:
+                    pb = desktop_trainer.build_playbook(
+                        self.worker.desktop[0].target,
+                        self.worker.routine_steps,
+                        verified=False,
+                        seconds=getattr(self.worker, "desktop_elapsed", 0.0),
+                    )
+                    if pb is not None:
+                        self.store.save_desktop_playbook(pb)
+                except (FairyError, sqlite3.Error):
+                    pass
         if self.worker.route_events:
             try:
                 self.store.record_routes(self.worker.route_events)  # Even a stopped job taught which way works
@@ -4803,11 +5334,17 @@ class MainWindow(QWidget):
                 pass  # Optional feedback cannot invalidate an already completed task.
         if self.active_message is not None:
             self.show_usage_line(self.active_message, calls_usage(calls))
+            if self.worker.switched and state == "complete":
+                line = self.active_message.usage_line
+                by = self.t("chat_spare_by", model=self.worker.switched.model)
+                line.setText(by if line.isHidden() else f"{by} · {line.text()}")
+                line.setVisible(True)
             if state == "complete":
                 self.show_memory_line(self.active_message)
             self.show_escalation(self.active_message, content, state, calls_usage(calls))
             if state != "complete":
-                content += ("\n\n" if content else "") + self.t(state)
+                why = self.t.error(result) if state == "error" else self.t(state)
+                content += ("\n\n" if content else "") + why
             shown = content
             if question is not None:
                 shown = self.question_text(question)
@@ -4823,6 +5360,8 @@ class MainWindow(QWidget):
                     self.ask_context = self.worker.screen_context
                 if self.worker.code:
                     self.code_goal = self.worker.code[1]
+                if self.worker.desktop and not self.worker.desktop_failed:
+                    self.desktop_session.record(self.turn_asked, content)
             append_sources(
                 self.active_message,
                 sources if self.worker.local_project else self.visible_sources(sources),
@@ -4856,7 +5395,9 @@ class MainWindow(QWidget):
             and not (reading_aloud or self.worker.research_failed or self.worker.desktop)
         ):
             play_reply_sound()
-        if state == "complete" and not (self.worker.research_failed or self.worker.desktop):
+        if state == "complete" and not (
+            self.worker.research_failed or self.worker.desktop or self.worker.switched
+        ):
             self.seen_endpoints.add(self.profile.endpoint)
         if state == "complete":
             self.learn_from_turn(content)
@@ -4869,11 +5410,21 @@ class MainWindow(QWidget):
     def request_finished(self) -> None:
         if self.closing:
             return
-        self.camera.hands.mcp_end()
+        if not getattr(getattr(self, "gemini_live_worker", None), "_allow_control", False):
+            self.camera.hands.mcp_end()
         self.desktop_held = False
-        alert = ""
+        alert = note = ""
         if self.worker is not None:
             alert = getattr(self.worker, "alert", "")
+            if getattr(self.worker, "live_task", False):
+                note = window_live.task_note(self.worker, self.status.text())
+                self.voice.turn_result = None  # Gemini Live says it
+            elif self.worker.desktop and window_tools.live_session_active(self):
+                self.voice.turn_result = window_live.without_steps(self.voice.turn_result or "") or None
+                if self.worker.desktop_failed and self.voice.queue and not self.pending_steer:  # The next one may count on this one
+                    dropped = self.t("live_queue_dropped", count=len(self.voice.queue))
+                    self.voice.turn_result = "\n\n".join(filter(None, (self.voice.turn_result, dropped)))
+                    self.voice.queue.clear()
             self.worker.deleteLater()
             self.worker = None
         self.motion_enabled = self.quality != "Eco" and self.store.preference("motion", "1") == "1"
@@ -4885,6 +5436,159 @@ class MainWindow(QWidget):
         self.island.sync()
         self.island.eye.start_motion()
         self.refresh_controls()
+        if self.copilot_overlay is not None:
+            self.copilot_overlay.clear()
+        self.island.clear_live_voice()
+        self.takeover_timer.stop()
+        self.takeover_guard.reset()
+        self.copilot_step_label = ""
+        self.copilot_step_num = 0
+        if note and self.gemini_live_worker is not None:
+            self.gemini_live_worker.task_ended(note)
+        if self.pending_steer and not self.closing:
+            QTimer.singleShot(40, self._run_pending_steer)
+
+    def _toggle_live_session(self) -> None:
+        window_tools.toggle_live_session(self)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape and self.esc_detector.press():
+            self._emergency_stop_all()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def _emergency_stop_all(self) -> None:
+        """Emergency kill-switch (Double-Esc): stop active worker, Gemini Live, overlay, and speech."""
+        self.pending_steer = None
+        self.stop_response()
+        if self.gemini_live_worker is not None:
+            self.stop_gemini_live()
+        if self.copilot_overlay is not None:
+            self.copilot_overlay.clear()
+        self.island.clear_live_voice()
+        self.takeover_timer.stop()
+        msg = self.t("copilot_esc_stop")
+        self.status.setText(msg)
+        self.island.say_notice(msg)
+
+    def toggle_gemini_live(self) -> bool:
+        """Start or stop a Gemini Multimodal Live WebSocket session (requires explicit cloud consent)."""
+        return window_live.toggle_gemini_live(self)
+
+    def stop_gemini_live(self) -> None:
+        window_live.stop_gemini_live(self)
+
+    def update_live_transcript(self, text):
+        if self.gemini_live_worker is not None:
+            self.update_copilot_mic("hearing", heard=text[-160:])
+
+    def _on_gemini_live_ready(self) -> None:
+        window_live.on_gemini_live_ready(self)
+
+    def _on_gemini_live_delta(self, text: str) -> None:
+        window_live.on_gemini_live_delta(self, text)
+
+    def _on_gemini_live_turn_done(self) -> None:
+        window_live.on_gemini_live_turn_done(self)
+
+    def _on_gemini_live_task(self, goal: str) -> None:
+        window_live.on_gemini_live_task(self, goal)
+
+    def _on_gemini_live_task_stop(self) -> None:
+        window_live.on_gemini_live_task_stop(self)
+
+    def _on_gemini_live_draw(
+        self,
+        shape: str,
+        nx: float,
+        ny: float,
+        nw: float,
+        nh: float,
+        from_nx: float,
+        from_ny: float,
+        label: str,
+    ) -> None:
+        window_live.on_gemini_live_overlay(self, shape, nx, ny, nw, nh, from_nx, from_ny, label)
+
+    def _on_gemini_live_confirm(self, action_summary: str, risk_level: str) -> None:
+        window_live.on_gemini_live_confirm(self, action_summary, risk_level)
+
+    def _on_gemini_live_clear(self) -> None:
+        window_live.on_gemini_live_clear(self)
+
+    def _on_gemini_live_failed(self, detail: str) -> None:
+        window_live.on_gemini_live_failed(self, detail)
+
+    def _on_gemini_live_finished(self) -> None:
+        window_live.on_gemini_live_finished(self)
+
+    def _copilot_pace(self) -> float:
+        return copilot_guide.speed_factor(self.copilot_speed)
+
+    def _gemini_live_fps(self) -> float:
+        return 2.0 if self.copilot_speed == "fast" else 1.0
+
+    def update_copilot_mic(
+        self,
+        mic_state: str | None = None,
+        *,
+        heard: str | None = None,
+        level: float | None = None,
+    ) -> None:
+        """Show live mid-task mic level & recognized words cleanly inside Fairy Island (zero overlap)."""
+        if self.closing:
+            return
+        self.island.set_live_voice(mic_state, heard=heard, level=level)
+        if self.copilot_overlay is not None:
+            self.copilot_overlay.set_hud(mic_state=mic_state, heard=heard, level=level)
+
+    def _on_copilot_progress(self, text: str, step: int, total: int) -> None:
+        if not self.closing:
+            self.copilot_step_label = (text or "").strip()
+            self.copilot_step_num = step or 0
+            if self.copilot_overlay is not None:
+                label = copilot_overlay.format_callout(
+                    "action", self.copilot_step_label, self.t.language, step=self.copilot_step_num
+                )
+                self.copilot_overlay.set_hud(label)
+
+    def _on_copilot_cursor(self, kind: str, x: int, y: int) -> None:
+        if self.closing or self.copilot_overlay is None:
+            return
+        if kind == "hide":
+            self.copilot_overlay.clear()
+            return
+        display_kind = "click" if kind == "uia_click" else kind
+        text = copilot_overlay.format_callout(
+            display_kind, self.copilot_step_label, self.t.language, step=self.copilot_step_num
+        )
+        if kind != "uia_click" and (x or y):
+            self.takeover_guard.note_fairy_move(x, y)
+        self.copilot_overlay.show_action(x, y, text, physical=True)
+
+    def _check_mouse_takeover(self) -> None:
+        if self.store.preference("desktop_shared_mouse", "0") == "1":
+            self.takeover_timer.stop()
+            return
+        if self.closing or self.worker is None or not getattr(self.worker, "desktop", None):
+            self.takeover_timer.stop()
+            return
+        if self.takeover_guard.check_human_takeover(copilot_guide.current_cursor_pos()):
+            self.takeover_timer.stop()
+            self.pending_steer = None
+            self.stop_response()
+            if self.copilot_overlay is not None:
+                self.copilot_overlay.clear()
+            msg = self.t("copilot_takeover")
+            self.status.setText(msg)
+            self.island.say_notice(msg)
+
+    def _run_pending_steer(self) -> None:
+        if self.closing or self.worker is not None or not self.pending_steer:
+            return
+        prompt, self.pending_steer = self.pending_steer, None
+        self.send(quick_prompt=prompt)
 
     def show_desktop_image(self, browser, data):
         source = QImage.fromData(data)
@@ -4903,7 +5607,10 @@ class MainWindow(QWidget):
 
     def toggle_mic(self) -> None:
         """Quick action: open the microphone to wait for the name, or close it."""
-        if self.voice.process and self.voice.armed:
+        if window_tools.live_session_active(self):
+            window_tools.toggle_live_session(self)
+            self.voice.stop()
+        elif self.voice.process and self.voice.armed:
             self.voice.stop()
         else:
             self.voice.start(True)
@@ -4913,8 +5620,6 @@ class MainWindow(QWidget):
         """Quick action: allow or forbid screen control without opening Settings."""
         enabled = self.store.preference("desktop_control") != "1"
         self.store.set_preference("desktop_control", "1" if enabled else "0")
-        if not enabled and self.store.preference("desktop_launch") != "1":
-            desktop_host.release_idle()
         self.load_preferences()
         self.refresh_controls()
         self.refresh_dashboard()
@@ -4929,12 +5634,14 @@ class MainWindow(QWidget):
         self.island.sync()
 
     def stop_response(self) -> None:
+        self.voice.queue.clear()
         if self.voice_window_worker is not None:
             self.voice_window_worker.cancel()
         if self.deck_worker is not None:
             self.deck_worker.cancel()
         if self.worker is not None:
             self.worker.cancel()
+        self.voice.stop_speaking()
         if self.approval_dialog is not None:
             self.approval_dialog.reject()  # Stopping is never a yes
 
@@ -5059,6 +5766,9 @@ class MainWindow(QWidget):
         self.status.setText(self.t.error(error.code))
 
     def closeEvent(self, event) -> None:
+        if self.settings_page is not None:
+            self.settings_page.finish()
+        self.downloads.close()
         if self.update_worker is not None:
             self.update_worker.cancel()
             self.update_worker.wait(2000)
@@ -5087,6 +5797,13 @@ class MainWindow(QWidget):
         self.quick_key.unregister()
         self.close_translation()
         self.clear_ar()
+        self.takeover_timer.stop()
+        if self.gemini_live_worker is not None:
+            self.gemini_live_worker.stop()
+            self.gemini_live_worker.wait(1500)
+            self.gemini_live_worker = None
+        if self.copilot_overlay is not None:
+            self.copilot_overlay.shutdown()
         if self.ar_view is not None:
             self.ar_view.close()
         if self.holo is not None:
@@ -5105,11 +5822,12 @@ class MainWindow(QWidget):
                     return
         self.closing = True
         self.phone.stop()
-        # Requests still running (memory picking and the like) must end before the window goes.
-        for job in self.findChildren(RequestWorker):
+        # Requests still running (memory picking, AR scan and the like) must end before the window goes.
+        for job in self.findChildren(QThread):
             if job.isRunning():
                 job.blockSignals(True)  # Their answers have nowhere to go now
-                job.cancel()
+                if hasattr(job, "cancel"):
+                    job.cancel()
                 job.wait(2000)
         for path in list(self.temp_paths):
             screen_ask.discard(path)

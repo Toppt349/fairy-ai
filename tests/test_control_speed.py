@@ -1,53 +1,29 @@
-"""Screen control must not sit idle after each input, and its log must show where the time goes."""
+"""Freefall action timing and early frame rejection."""
 
-import os
-import subprocess
 import unittest
-from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
-from fairy import desktop_control
+from PIL import Image
 
-PYTHON = Path(os.environ.get("APPDATA", "")) / "uv/tools/windows-mcp/Scripts/python.exe"
-PROBE = """
-import inspect, sys
-sys.path.insert(0, sys.argv[1])
-import mcp_shim
-from windows_mcp import uia
-
-def waits():
-    return [
-        inspect.signature(getattr(uia, name)).parameters["waitTime"].default
-        for name in ("Click", "RightClick", "MiddleClick", "SendKeys", "WheelDown", "WheelUp")
-    ]
-
-before = waits()
-mcp_shim.patch_quick_input()
-print(max(before), max(waits()), min(waits()))
-print(inspect.signature(uia.SendKeys).parameters["interval"].default)
-"""
-
-
-@unittest.skipUnless(PYTHON.is_file(), "Windows-MCP is not installed")
-class QuickInputTests(unittest.TestCase):
-    def test_the_pause_after_a_click_key_or_scroll_is_short_but_not_gone(self):
-        folder = Path(__file__).resolve().parent.parent / "fairy"
-        done = subprocess.run(
-            [str(PYTHON), "-c", PROBE, str(folder)], capture_output=True, text=True, timeout=60
-        )
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout.splitlines(), ["0.5 0.2 0.2", "0.01"])
+from fairy import desktop_control, live_stream
+from fairy.freefall.session import Session
+from tools.control_timing import summarize
 
 
 class TimingLogTests(unittest.IsolatedAsyncioTestCase):
-    async def test_each_tool_call_is_logged_with_how_long_it_took(self):
-        mcp = desktop_control.MCP.__new__(desktop_control.MCP)
-        mcp.tools = {"ControlStatus": {"type": "object", "properties": {}}}
-        mcp.send = AsyncMock(return_value={"content": []})
+    async def test_log_has_timing_without_input_text(self):
+        session = Session.__new__(Session)
+        session._call = AsyncMock()
         with self.assertLogs(desktop_control.LOG, "INFO") as logs:
-            await mcp.call("ControlStatus")
-        self.assertRegex(logs.output[0], r"Windows-MCP ControlStatus returned in \d+\.\d\ds")
+            await session.call("Type", text="private test")
+        self.assertNotIn("private test", str(logs.output))
+        self.assertEqual(len(summarize(logs.output)[0]["freefall"]), 1)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_unchanged_frame_skips_jpeg_encoding_until_forced(self):
+        frame = Image.new("RGB", (320, 180))
+        stream = live_stream.ScreenChangeStreamer(grabber=lambda: frame)
+        with patch.object(live_stream, "encode_jpeg", return_value=b"jpeg") as encode:
+            self.assertIsNotNone(stream.poll(now=0))
+            self.assertIsNone(stream.poll(now=1))
+            self.assertIsNotNone(stream.poll(now=2, force=True))
+            self.assertEqual(encode.call_count, 2)

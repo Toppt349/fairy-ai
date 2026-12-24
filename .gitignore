@@ -9,3 +9,14 @@ build/
 dist/
 node_modules/
 /fairy-eye.png
+/docs/ui-audit/island-design.html
+/docs/ui-audit/island-design.png
+/docs/ui-audit/thinking-3d-25.html
+/docs/ui-audit/island-quiet.png
+# Other people's projects, kept here only to read
+/freefall-0.3.0/
+/open-skydive-0.1.4/
+/opensky-0.9.9/
+# Pictures, old copies and raw results of checks on this PC
+/docs/ui-audit/
+/docs/ai-test/

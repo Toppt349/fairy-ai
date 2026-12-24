@@ -18,7 +18,9 @@ CHAT = re.compile(
 WANTS_MORE = re.compile(
     r"อธิบาย|ทำไม|ยังไง|อย่างไร|วิธี|สรุป|เปรียบเทียบ|รายการ|ลิสต์|ขั้นตอน|แนะนำ|เขียน|แต่ง|แปล|เล่า|สูตร|"
     r"โค้ด|กราฟ|สไลด์|ตาราง|ละเอียด|ยาว|หลาย|บอก|สอน|ช่วย|ขอ(?!บ|ง|โทษ)|คิด(?:ให้|ไอเดีย)|ไฟล์|รูป|ข้อ|"
-    r"explain|how|why|list|write|code|summar|compare|steps|detail|translate|recipe|idea|help|tell",
+    r"ฟีเจอร์|ความสามารถ|เครื่องมือ|ทำ(?:อะไร|ไร)ได้|"
+    r"explain|how|why|list|write|code|summar|compare|steps|detail|translate|recipe|idea|help|tell|"
+    r"features?|capabilit|what can you do",
     re.I,
 )
 ENDING = re.compile(r"(?:[.!?…]|ค่ะ|คะ|ครับ|นะคะ|จ้า|จ้ะ)(?=\s|$)|\n")

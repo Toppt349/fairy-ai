@@ -76,6 +76,18 @@ class MemoryRow(QWidget):
         if row.uses:
             meta += " · " + main.t("memory_used", n=row.uses)
         layout.addWidget(label(meta, note=True))
+        self.instead = self.back = None
+        if row.old:
+            line = QHBoxLayout()
+            line.setSpacing(6)
+            self.instead = label(main.t("memory_instead", old=row.old), note=True)
+            self.instead.setWordWrap(True)
+            line.addWidget(self.instead, 1)
+            self.back = button(main.t("memory_back"), quick=True)
+            self.back.setAccessibleName(f"{main.t('memory_back')}: {row.old}")
+            self.back.clicked.connect(lambda: page.bring_back(self.row_id))
+            line.addWidget(self.back)
+            layout.addLayout(line)
 
     def begin(self):
         self.shown.hide()
@@ -497,6 +509,11 @@ class MemoryPage(QScrollArea):
 
     def delete(self, row_id):
         self.main.store.delete_memory(row_id)
+        self.refresh()
+
+    def bring_back(self, row_id):
+        """The fact this one took the place of was right after all."""
+        self.main.store.undo_memory(row_id)
         self.refresh()
 
     def ask_clear(self):

@@ -43,6 +43,7 @@ class TaughtCommands(unittest.TestCase):
         self.store.set_preference("desktop_launch", "1")
         self.store.add_alias("โต๊ะบันเทิง", "เปิดยูทูป")
         window = self.window()
+        window.select_input_mode(True)
         action = AsyncMock(return_value=("desktop_done", "YouTube"))
         with patch("fairy.worker.execute", new=action):
             window.island.entry.setText("แฟรี่ โต๊ะบันเทิงครับ")
@@ -63,6 +64,7 @@ class TaughtCommands(unittest.TestCase):
     def test_learned_tool_phrase_never_bypasses_launch_permission(self):
         self.store.add_alias("โต๊ะบันเทิง", "เปิดยูทูป")
         window = self.window()
+        window.select_input_mode(True)
         with (
             patch.object(window, "confirm", return_value=False) as confirm,
             patch("fairy.worker.execute", new_callable=AsyncMock) as action,

@@ -110,7 +110,7 @@ class HomeAndFollowUps(unittest.TestCase):
         settings.home_token.setText("fixture-token")
         for kind, value in (("temperature", "sensor.room"), ("light", "light.desk")):
             settings.home_entities[kind].setText(value)
-        settings.save_profile()
+        settings.save_now()
         self.assertEqual(self.vault.read(key), "fixture-token")
         with patch.object(ChatProvider, "stream", side_effect=AssertionError("model used")):
             self.assertTrue(window.send(quick_prompt="ห้องทำงานกี่องศา"))
@@ -133,7 +133,7 @@ class HomeAndFollowUps(unittest.TestCase):
         chat, reply = self.store.begin_turn(None, "ช่วยร่างแผนห้องทำงาน")
         self.store.finish_turn(reply, "ให้ทำแผนสำหรับโต๊ะตัวเดิมใช่ไหม?", "complete")
         window = self.window()
-        window.open_recent()
+        window.conversations.setCurrentRow(0)
         self.assertEqual(window.conversation, chat)
         contexts = []
 
@@ -152,6 +152,7 @@ class HomeAndFollowUps(unittest.TestCase):
         self.chat_model()
         self.store.set_preference("desktop_control", "1")
         window = self.window()
+        window.select_input_mode(True)
         goals, contexts = [], []
         question = asking.compose("ให้เปิด Chrome ใช่ไหม?", ["ใช่", "ไม่"])
 
@@ -174,6 +175,9 @@ class HomeAndFollowUps(unittest.TestCase):
             desktop.until(lambda: window.worker is None)
             self.assertTrue(window.send(quick_prompt="ยกเลิก"))  # "ไม่" now looks for another
             desktop.until(lambda: window.worker is None)
+            self.assertEqual(
+                self.store.messages(window.conversation)[-1].content, window.t("followup_declined")
+            )
             self.assertEqual(len(goals), 3)
             self.assertTrue(window.send(quick_prompt="คุมจอ: เปิดเบราว์เซอร์"))
             desktop.until(lambda: window.worker is None)

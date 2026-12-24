@@ -34,7 +34,10 @@ ORDER = re.compile(r"^\s*(?:ช่วย|ตั้ง|เตือน|เปิ�
 
 SIGNALS = {
     "long": re.compile(r"ยาวไป|ยาวเกิน|too long", re.I),
-    "unclear": re.compile(r"ไม่เข้าใจ|งงมาก|^งง|confus", re.I),
+    # Not "I do not understand my friend": nothing else may follow
+    "unclear": re.compile(
+        r"ไม่เข้าใจ(?=\s*(?:เลย|อ่ะ|อะ|นะ|ค่ะ|คะ|ครับ|ที่(?:ตอบ|บอก|อธิบาย|พูด)|คำตอบ|ตรงนี้|[.!…]|$))|งงมาก|^งง|confus", re.I
+    ),
     "wrong": re.compile(r"ตอบผิด|ผิดแล้ว|ไม่ถูกต้อง|that'?s wrong|\bincorrect\b", re.I),
 }
 LESSONS = {
@@ -81,6 +84,7 @@ class Inner:
     def __init__(self, file: Path | None) -> None:
         self.file = file
         self.asking = ""  # The words of the event the last note brought up
+        self.repeated: list[str] = []  # What the last message complained of again, days later: worth keeping
         self.reset(save=False)
         try:
             data = json.loads(file.read_text(encoding="utf-8"))
@@ -126,8 +130,11 @@ class Inner:
         said = " ".join(text.split())[:KEPT_WORDS]
         if (due := event_in(said, today)) and said not in [e["said"] for e in self.events]:
             self.events = [*self.events, {"said": said, "due": due.isoformat(), "asked": False}][-KEPT_EVENTS:]
+        before, self.repeated = self.lessons(today), []
         for name, pattern in SIGNALS.items():
             if pattern.search(text):
+                if name in before:
+                    self.repeated.append(LESSONS[name][0])
                 self.signals[name] = today.isoformat()
         self.save()
 

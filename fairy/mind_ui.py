@@ -5,7 +5,6 @@ from datetime import date, datetime
 from PySide6.QtCore import QPointF, QSize, Qt
 from PySide6.QtGui import QColor, QPainter, QRadialGradient
 from PySide6.QtWidgets import (
-    QCheckBox,
     QDialog,
     QHBoxLayout,
     QProgressBar,
@@ -15,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from .inner import LESSONS
 from .material import style_titlebar
-from .widgets import ClickToggle, button, icon_badge, label, scroll_body
+from .widgets import ClickToggle, Toggle, button, icon_badge, label, scroll_body
 
 METERS = ("energy", "cheer", "closeness", "focus")
 WISHES = ("social", "curious", "helpful")
@@ -59,7 +58,7 @@ class MoodDot(QWidget):
 class MindDialog(QDialog):
     def __init__(self, main):
         super().__init__(main)
-        self.main, self.t = main, main.t
+        self.main, self.t, self.colors = main, main.t, main.colors
         t = self.t
         self.setWindowTitle(t("mind_title"))
         self.setObjectName("voiceOptions")  # Borrows the themed check box of that dialog's style
@@ -172,11 +171,11 @@ class MindDialog(QDialog):
             body.addWidget(text)
         return card, body
 
-    def switch_row(self, layout, text: str, preference: str, default: str) -> QCheckBox:
-        """A check box with text that wraps, since a long sentence on the box itself would run off the window."""
+    def switch_row(self, layout, text: str, preference: str, default: str) -> Toggle:
+        """A switch with text that wraps, since a long sentence on the box itself would run off the window."""
         row = QHBoxLayout()
         row.setSpacing(10)
-        box = QCheckBox()
+        box = Toggle("")
         box.setChecked(self.main.store.preference(preference, default) == "1")
         box.setAccessibleName(text)
         box.toggled.connect(lambda on: self.switch(preference, on))

@@ -1,5 +1,695 @@
 # Changelog
 
+## 2026-12-25: Version 0.4.0
+
+- Everything below down to version 0.3.0 (2026-12-14) is in this release: Freefall screen control, a model of its own for control, local models that fill the graphics card, the thinking level for local models, the new Dynamic Island, one page for the models, and a memory that keeps up with changes.
+
+## 2026-12-25: Scrolling no longer fails now and then
+
+- An order to scroll could end with an error after Fairy had been open for a while. The check that looks whether the page moved now works every time, and so does the one after a click in a picture.
+
+## 2026-12-24: Screen control answers sooner
+
+- Holo 4B gets more of a 4 GB graphics card (30 of 33 layers, before 23), so each look at the screen takes about a third less time.
+
+## 2026-12-24: The thinking level works with the model on this PC
+
+- Low, medium, high and extra high now let Fairy's own local model think before it answers, for up to 256, 768, 1536 or 3072 tokens. Off and automatic stay as quick as before.
+- In a long chat it thinks less, so that the answer still fits. When the local model steps in for an online one, it keeps the level.
+
+## 2026-12-24: The chat model on this PC uses the whole graphics card
+
+- A local chat model gets as much of the graphics card as it can use. On a 4 GB card gemma-4-E4B now fits completely and writes about 2.7 times as fast.
+- Speed "เร็ว" no longer slows screen control down: Holo reads a screenshot in about 2 s, not 17.
+
+## 2026-12-24: Fairy keeps up with what changes, and with how you want to be talked to
+
+- A new fact takes the place of the old one ("เพิ่งย้ายมาอยู่ขอนแก่น" after "อยู่เชียงใหม่"). Fairy says which one it replaced, and "ใช้ของเดิม" brings it back, under the answer or on the Memory page.
+- "พรุ่งนี้" and "เดือนหน้า" are saved as real dates.
+- "จำได้ไหมว่า …" works in other words than the ones you used, if the chat model may use your memories.
+- Say "ไม่ต้องลงท้ายว่าค่ะ", "อย่าใช้อีโมจิ" or "ต่อไปนี้เรียกฉันว่าบอส" once and Fairy keeps to it in every chat. See and delete it on the Memory page under "วิธีคุยกับคุณ".
+- Fairy also learns from sentences without "ฉัน" or "ผม". She reads what you told her in one request after about 3 minutes without chat, not one after each message.
+
+## 2026-12-24: Fairy knows again when you are away
+
+- Some USB microphones and headsets send a signal all the time, and Windows then never calls the PC idle. Fairy now sees through that: her eye and the Island get sleepy again, and she does not start a chat while nobody is there.
+
+## 2026-12-24: The Island stays small when Fairy answers or works on the screen
+
+- An answer opens the Island as a small card with its first two lines. Point at it or press it to read the whole answer, copy it or ask on; it closes when the pointer leaves. The card with the whole answer is lower too, and scrolls.
+- While Fairy controls the screen the Island is only the small capsule: how many steps are done, or a moving picture. What the microphone hears is no longer written there; the rim turns green instead.
+- With the live assistant in Control mode the result of a job no longer opens the Island when it is spoken. With its voice off the small card shows it. The whole result is still there when you point at the Island.
+
+## 2026-12-24: Fairy knows when a link has opened
+
+- "กดลิงก์ ข่าววันนี้ ใน Chrome" ends as soon as the page is open. Before, Fairy pressed the right link, then looked for it again and said she could not go on.
+- "เปิดลิงก์ ..." presses that link too, and a part of a long link name is enough.
+- Tried on the real screen with test pages: 7 of 7 rounds right. Real web sites are not tried yet.
+
+## 2026-12-24: Scroll a page, open a Windows settings page, calculate and write it down
+
+- "เลื่อนหน้าเว็บลงใน Chrome", "เลื่อนลง 3 ครั้ง" and "scroll down" now turn the mouse wheel over the program you mean, at once and without a model. Before, Fairy clicked something instead, or only did it in Notepad. She says "scrolled" when the page is seen to move, and says so when it did not.
+- "เปิดหน้าตั้งค่า Bluetooth", "เปิดตั้งค่าเสียง" and "open display settings" open that page of Windows Settings. Before, Fairy looked for a button in the window in front.
+- "เปิดเครื่องคิดเลขคำนวณ 12 คูณ 12 แล้วเปิด Notepad พิมพ์ผลลัพธ์" works without a space or "แล้ว" after the name of the program. "พิมพ์ผล" and "พิมพ์คำตอบ" work too.
+- Tried on the real screen: scrolling and the Bluetooth page 3 of 3 each, the calculator 1 of 1. Typing the result into Notepad was tried with stand-ins only.
+
+## 2026-12-24: The chat goes on when the online model cannot answer
+
+- When the online model is out of requests for the day, cannot be reached, or stays silent for 45 seconds, a model on this PC answers instead. Fairy says so while it opens, and the line under the answer names the model. It takes the one you chat with most.
+- It does not do this while a game or another program fills the screen; the chat says why.
+- One question to an online model is now one request. Fairy no longer spends extra ones on naming the chat (it keeps your first question as its name) or on asking whether to search. Learning a memory still takes one, only when you say something about yourself.
+- A failed answer says the reason in the chat.
+- Questions about who, when and where are looked up on the web again with an online model, and still answered if nothing is found. Fixed: a sum such as "3 ตัว ตัวละ 129 บาท ลด 15% กี่บาท" was searched on the web instead of worked out.
+
+## 2026-12-24: Choose the 3D animation Fairy thinks with
+
+- Twenty 3D pictures for the Island while Fairy thinks: fairy wings, fairy dust, crystal ball, lotus, Saturn, atom, galaxy, eclipse, cube in a cube, puzzle cube, gem, glass ring, double helix, spring, waves, whirlwind, web of thought, book, bouncing balls and hourglass. The three blocks used until now stay as one more choice.
+- Change it in ตั้งค่า → หน้าตาและ Island → แอนิเมชันตอนกำลังคิด, or press the animation on the open Island while Fairy thinks for the next one. It is remembered.
+- Fairy wings are shown until something else is chosen. Fairy's eye is unchanged.
+
+## 2026-12-24: Minimize or maximize a program by name
+
+- Fixed: "ย่อจอ Spotify ลง" pressed buttons inside Spotify. Now Windows makes the window small, at once and without a model. Also "พับจอ Spotify", "ขยายหน้าต่าง Chrome ให้เต็มจอ" and "minimize Spotify".
+- "ย่อจอลง" and "ย่อหน้าต่าง" without a name mean the window you are using, not Fairy's own.
+
+## 2026-12-24: Screen jobs no longer end by themselves
+
+- Fixed: talk near the microphone, or a message that Control mode refuses, could end the job that was running. Now it takes a stop, a correction ("เปลี่ยนเป็น...") or, when typed, another order.
+- Fixed: closing Fairy while `ผู้ช่วยสด` was on left its voice settings switched on. They are put back at the next start, also those left on by earlier versions: reading answers aloud, sending when you finish speaking, talking over Fairy and Co-Pilot are off again unless you switch them on.
+- Control mode loads both of its models ahead of the first order, one after the other.
+- The control log says what stopped a job.
+
+## 2026-12-24: The music box matches the Island
+
+- The box with the song and its lyrics is black like the Island, with the same corners, and lit by the colours of the song's picture. The picture is now shown.
+- The words are bigger; a long line gets two rows instead of losing its end, and a new line comes up from below.
+- Folded, it is the picture in a small circle beside the Island, with a ring that shows how far the song is.
+- The box is lower when a song has no lyrics, and says when it is still looking for them.
+- Fixed: a pause no longer throws the lyrics away.
+
+## 2026-12-24: The open Island is smaller
+
+- Pointing at the Island opens a card 135 px high instead of 229, and 360 px wide instead of 400. The eye stands beside the message box; the greeting and the model's name are gone from it, and "เปิดแชต" is the speech bubble at the right. The cards for thinking, answers, screen control, questions and errors are lower too.
+- An answer scrolls from 240 px (it was 320).
+- The model's name is only shown while Fairy thinks. It no longer leads to the models page; the strip in the main window does.
+- Fixed: the short glow when an answer is finished had been lost in the new Island.
+
+## 2026-12-24: The new Dynamic Island
+
+- A black floating capsule like the one on phones, with Fairy's own eye. It is as small as what it has to say: only the eye when idle, `3/12` with a ring while it controls the screen, green bars while it listens.
+- Open, it shows one card for what is going on: ask, listen, think, answer, control the screen, question, permission, failure. The buttons are larger and have names.
+- A click opens it ready to type. Number keys pick an answer. A failed answer says why and has "ลองใหม่". Pull up, Escape or move away to close.
+- The latest answer stays for two minutes, then one press brings it back.
+
+## 2026-12-24: Mute the live assistant
+
+- "ปิดเสียง" beside ผู้ช่วยสด stops Fairy's voice at once. It answers in text and goes on listening; press again to hear it.
+
+## 2026-12-24: One page for the models
+
+- Everything about models is in Settings > โมเดล AI, in four tabs: my models, find a new one, online services and other apps, speed. It used to be three windows and a section of Settings. The model's name in the strip, the menu, the Island and "ใช้โมเดลในเครื่อง" all lead there.
+- One press uses a model. The model in use says whether it is loaded, where it runs and how fast it wrote.
+- Search results that should run well on this PC come first and say so. The button says how much will really be downloaded.
+- A download goes on while you do something else. The strip along the bottom shows how far it is on every page, and the Island tells when it is done.
+- After adding a folder of models they are all listed; there is no question in between. A single file is used at once.
+- Speed settings are saved by themselves. "ทำไมช้า?", freeing the memory and the engine's version are on the same tab.
+- In control mode the model's name opens the choice of the model for control, with the models your provider offers.
+- "ฟีเจอร์ทั้งหมดของ Fairy" and the tool check name the new place.
+- Fixed: an engine version that could not be switched was said to be in use.
+- Fixed: in a small window the strip cut the model's name when another badge joined it.
+- Fixed: the Tab key jumped back up the page in three sections of Settings (screen control, look and Island, tools).
+
+## 2026-12-23: Settings in the main window
+
+- Settings is a page of the main window with 7 sections instead of a window of its own with 14: AI models, voice and chat, screen control, look and Island, tools, phone and home, general. Cards on a page say what belongs together, and what is seldom needed is folded.
+- Everything is saved by itself; there is no Save button any more. A typed field is saved when you leave it. What is wrong is said in red under the title.
+- Choosing another provider keeps the model in use until the new one has a model (and a key, if it needs one).
+- A key is taken out of its field once it is stored.
+- The connection to the home keeps what you typed so far and starts when nothing is missing.
+- The search also finds captions of switches, and shows only the cards that match.
+- "กลับ" or Esc goes back to the page you came from (it used to be the chat).
+- Changing the language or theme changes the open Settings page too.
+- Fixed: the number in number boxes stood against the left edge.
+
+## 2026-12-23: A calmer look
+
+- New look, calm and clear: plain grounds and cards instead of gradients and glass, in both themes. Glass can be chosen again in Settings > หน้าตาและภาษา.
+- The first page is a greeting, the message box and a few things to try. The model, memory, microphone, camera, live helper and Island are in a strip along the bottom of every page; each can be clicked.
+- The menu has four daily entries. The rest are under "เครื่องมืออื่น" (remembered open or closed).
+- One message box moves between the greeting and the chat and keeps what you typed.
+- On/off choices are the same switch everywhere.
+- Fixed: the command or change you were asked to allow was black on black in the light theme.
+- Fixed: the chosen row of drop-downs was a black bar.
+- Fixed: the list and the switches of the MCP window were not drawn.
+- Fixed: the Island cut the words of its pause and stop buttons, and the stop key, while it controls the screen.
+- Fixed: the buttons of question boxes were in English; "&" was missing from two menu titles.
+- Fixed: leaving the chat page put the keyboard on the microphone button, and choosing a section in Settings put it on "ปิด".
+- Fixed: a maximised window showed a thin line of the desktop at its edges.
+
+## 2026-12-23: What the Chat and Control modes had switched off
+
+- Fairy looks at the screen by itself again in Chat mode when the words point at it ("ตรงนี้แปลว่าอะไร"). The two switches in Settings decide whether it looks and whether an online model gets the picture without a question.
+- Control mode asks back after a slip ("เปิดดครม": "หมายถึง เปิด Google Chrome ใช่ไหม") and remembers it after a yes. A yes to a habit Fairy offers opens it.
+- Orders you taught in your own words work in Control mode.
+- With only the permission to open apps, Control mode opens apps and websites and refuses the rest.
+- A phone with the control permission works whichever mode the PC is in, and the PC keeps its own mode.
+- Jobs for Fairy's own browser run again.
+- "ยกเลิก" to a question of a screen task is answered and saved in the chat.
+- "เปิดเบราว์เซอร์" is no longer looked up as the name of a program.
+- Fixed: readings from the home, the screen and project checks no longer reach an online chat model with the next question.
+
+## 2026-12-23: A separate model for screen control
+
+- Fixed: when the screen answered more than 1.5 s after the one press asked for, Control mode still pressed another place. It stops there now and says that it saw no change.
+- Fixed: after a job had ended, Control mode could look stuck for most of a minute, until a second model had finished loading.
+- Control mode says when it is loading its model, and when an answer takes longer than usual.
+- `ผู้ช่วยสด` turned off and on again within a minute no longer loads the control model anew. The two models load one after the other.
+- "เปิด YouTube บน Chrome" opens the site in the browser that was named, also for Edge, Firefox, Brave and Opera.
+- Fixed: a button with a hidden one listed over it was never pressed (Chrome's Back lies under "Extensions" and "Tab groups"). Of overlapping controls the one Windows shows at that place counts now.
+- Fixed: after the one press a request asks for, Control mode went on pressing other things. It now stops there and says when the result could not be seen.
+- Fixed: right after Chrome opened, Control mode chose from the toolbar because the page's own links were not listed yet. It waits for them now.
+- Fixed: a press that had opened a new page was called unsuccessful when the model could not see it, and the next order in the queue was dropped. A new window title now counts, without asking the model.
+- `ผู้ช่วยสด` on this PC loads its two models as soon as it is turned on.
+- "กดปุ่ม Back ใน YouTube": the program's name is no longer taken as part of the button's name.
+- When a button was found but not pressed, Fairy (and Gemini Live) says so, instead of "the model gave no usable command". The log keeps the reason.
+- Gemini Live: "หยุดเพลง" no longer stops the job that is to pause the music.
+- Paint: choosing the pencil no longer counts as having drawn the picture.
+- Voice on this PC knows the usual screen-control words, and four common mishearings in spoken orders are repaired ("เปิดเพลน" is Paint, "เลือกหน้าจอลง" is เลื่อน). Text to be typed stays as heard.
+- Fixed: Gemini Live no longer hears itself in the speakers and goes on talking alone. It does not listen while it speaks.
+- Gemini Live: a job asked for while another runs waits for its turn instead of being refused. "หยุด", a failed job or the stop button empties the queue. Gemini is told to say only "รับทราบค่ะ" and wait for the checked result.
+- Fixed: a correct press was reported as not confirmed when each step is checked ("แม่นยำ"). What Windows shows as switched on now counts before the model's look at the picture.
+- Gemini Live tells the control model the exact label or key to press ("เปิดจอเต็ม" in YouTube becomes the f key), and a label or key named exactly is pressed without asking the small model or the cloud helper.
+- Fixed: Gemini Live cannot press anything itself any more. Every job on the screen goes to the control model, which checks the result.
+- `ผู้ช่วยสด` on this PC: a request said during a job waits for its turn instead of cutting the job. "หยุด" stops the job and empties the queue; "เปลี่ยนเป็น..." still replaces the job.
+- `ผู้ช่วยสด` on this PC answers aloud when it takes a job and when the job ends. The spoken-reply setting is put back when it is turned off.
+- Fixed: Gemini Live opens the microphone chosen in Settings, and the reason stays on screen when it cannot start.
+- Fixed: Control mode stood still when the pointing model was unsure. A second small model on this computer (Gemma 4 E2B, on the processor) now reads the button names and chooses. The cloud helper is asked only when that one is unsure too. Buttons that delete, send or pay are still refused.
+- Fixed: with "แม่นยำ" a job ended after its first step when the model could not confirm that step from the picture. It now goes on, and the end of the job is still checked.
+- Fixed: `พิมพ์ "..."` goes straight into the text box with the keyboard, also Notepad's page, and Windows confirms the text.
+- Calculator takes numbers said as words: "กดเครื่องคิดเลขห้าคูณสามเท่ากับ".
+- Fixed: going on talking just before a press dropped the whole job.
+- Understood now: "เลือกดินสอ" by voice, "กดปุ่มกากบาทปิด Notepad", "เปิดและสลับไปที่หน้าต่าง ...", "กดคีย์ Page Down".
+- New setting "ตัวช่วยเมื่อคุมจอติด": a cloud model that is asked only when the local one is stuck or unsure. It gets text, never a picture, at most 3 times per task. Off until you choose one.
+- New setting "ปุ่มผู้ช่วยสดใช้": this PC, or Gemini Live, which listens and talks while the control model does the job on the screen and reports the checked result. Say "หยุด" to stop the job.
+- A Gemini Live session goes on when Google closes the connection, and a repeated call is not done twice.
+- "เปิดแอป ... แล้ว ..." says when that app is not installed, instead of working in the window in front.
+- Fairy sees which buttons and check boxes are switched on, so it can tell that a tool or mode was really chosen.
+- New setting "โมเดลสำหรับคุมจอ" under Windows control: automatic (Holo when installed), same as chat, a local model that reads pictures, or a configured provider. The chat model is kept.
+- `ผู้ช่วยสด` now starts in Control mode with that model when Windows control is allowed, and restores the earlier mode and model when turned off. Press `คุย` during the session for live chat.
+- Control mode reads the screen reliably while Fairy's own window is open, and one slow reading no longer blinds it for a minute.
+- "เปิด Spotify แล้วเล่นเพลง ..." searches Spotify and plays the song, without a model.
+- Open programs are reused also when a request goes from one to another.
+- Control mode opens the app named first and can go on to a second one, taking the calculator's result along into a new Notepad tab.
+- Gemini Live works on through several steps until the request is finished, and calls music done only when Windows says it plays.
+- Gemini Live connects again: it picks a model that can see the screen and uses the current message format.
+- "เปิด Spotify กดเล่นเพลย์ลิสที่ถูกใจ" and other playlists by name work from start to finish, with Thai words matched to an English screen.
+- Control mode can press the buttons in Spotify and similar apps. Before, none of them could be pressed.
+- Control mode no longer stops after one click when asked to play something, tells buttons with the same name apart, and checks with Windows that something really plays.
+- Control mode accepts plain orders such as "กดเล่น", and says so when a message was not sent.
+- Control mode works on the program behind Fairy, or the one you name, instead of on Fairy itself. Opening a program that is already open shows that window. Settings requests keep their later steps.
+- Control mode reads the whole window (deep web pages and long tables included) and no longer drops a slow scan. Plain chains such as "กดค้นหา แล้วพิมพ์ กาแฟ แล้วกด Enter" run one step at a time with local models.
+- Qwen3-VL file names without a hyphen (`Qwen3VL-...`) are read on the 0-1000 grid. `tools/click_bench.py` has `--format`.
+- Settings opened in Control mode edit the chat provider; a model picked from the model list in Control mode is saved for control only.
+## 2026-12-23: Local models hit buttons again
+
+- Holo clicks are understood: coordinates inside `element`, no invented element numbers, a close-up prompt that asks for a click, and the first point is kept when the close-up agrees within 40 px.
+- Gemma 3/4 and Qwen 3.6 to 3.9 coordinates are read on the 0-1000 grid. The Qwen part follows its family's convention and was not measured.
+- A small picture reader (up to half of the free video memory margin) runs on the graphics card, so Holo 4B reads a screen in about 2 s instead of 16 s.
+- Added `tools/click_bench.py`. Picture-only result with Holo 4B: 14/20 (English labels 14/14, Thai labels 0/6), 7.6 s each.
+
+## Windows control architecture
+
+Added checked AutomationId lookup, short-lived UIA path hints, Windows event capture wakeups, watched click regions, bounded stale recovery, 11 scoped shortcuts and an optional local crop reader. Fixed repeated UIA calls on reused COM threads. 14/14 selected modules passed. Real fixture callbacks passed 6/6 then 9/9. Next benchmark model target selection and per-display Windows DPI. [Details](docs/FAIRY_CONTROL_PLAN_TH.md)
+
+## More precise targeting for small and large models
+
+Added UIA rectangle checks, native Drive activation outside shared mouse mode, local OCR hints, automatic crop review and repeat-click suppression. Nine modules and eight new targeting tests passed. Next benchmark real Windows button hits across monitor scales. [Thai guide](docs/CLICK_ACCURACY_TH.md)
+
+## Windows keyboard navigation
+
+Added ten Thai and English shortcut intents and shared navigation with Freefall Drive. Scoped commands reject mismatched foreground processes. Seven targeted modules and a simulated live voice key sequence passed. Next check physical tab switching and rejection in Notepad using [the Thai guide](docs/WINDOWS_SHORTCUTS_TH.md).
+
+## Windows app discovery
+
+Fairy now includes desktop shortcuts to local executables without arguments, prioritizes exact names over fuzzy aliases and retries missing names against a refreshed catalog in Drive and Gemini Live. Six targeted modules and two launch tests passed. Next verify a real portable app launch after adding a shortcut.
+
+## More precise Windows clicks
+
+Drive uses the active window's monitor for single-monitor windows, keeps the origin on each frame and clicks the freshly verified native control center. Explicit Thai button-name commands can resolve directly through the numbered Windows controls.
+
+## Opensky 0.9.9 adaptations
+
+Added native-resolution detail requests for local JSON vision, checks on zoom area and mapped points, browser viewport and document binding, verified CDP activation for supported controls, UIA selection and focus readback, speculative local speech decoding, and interruption-aware Gemini Live frames.
+
+## Screen questions and click review
+
+Local Live screen questions can refer to the cursor at speech onset. Freefall checks a fresh image around unnamed clicks before drawing the pointer, using Opensky's neighborhood comparison.
+
+Explicit on/off requests naming a verified checkbox now avoid toggling an already correct state in shared-mouse Drive.
+
+## Named rows in Windows control
+
+Freefall can distinguish same-name controls by accessible parent row, retain relevant rows when pruning the element list, and reject a named target whose row changed between observation and action.
+
+## Direct Windows controls
+
+Extended shared-mouse Drive activation to verified tabs, list and radio items, checkboxes, invokable menu items and links, and editable field focus. Right clicks and double clicks retain their existing semantics.
+
+## Guard against clicking through to another window
+
+Freefall Drive hit-tests the intended window at the click location and rechecks physical mouse presses after hover.
+
+## Click target selection
+
+Drive re-observes ambiguous named controls and uses the freshly verified button for shared-mouse UI Automation invocation. A nearby button can no longer capture a coordinate click through a second, wider proximity search.
+
+## Windows cursor accuracy
+
+Applied Open Skydive's pixel-center approach to Freefall's native pointer backend. Corrected adjacent-pixel rounding on interior points and prevented clicks from being clamped to the desktop edge after a monitor layout change.
+
+## Screen coordinate accuracy
+
+Bound screen observations and numbered targets to the correct foreground and model turn. Added a multi-monitor coordinate mapping regression.
+
+## Groq Cloud provider
+
+Added Groq Cloud to the provider dropdown with its preset endpoint, API key support, model discovery and screen vision compatibility.
+
+## Realtime audio/video Live Co-Pilot
+
+Integrated direct Gemini Live audio/video streams into the Live Co-Pilot button with explicit consent, compatible model discovery, bounded microphone input, asynchronous interruptible tools, frame invalidation and transcript HUD.
+
+## Deterministic calculator and Gemini latency
+
+Added verified model-free Calculator arithmetic for simple integer expressions and automatic Calculator launch. Updated Gemini control reasoning levels for supported newer models.
+
+## Hybrid target selection and step verification
+
+Unified numbered target selection, guarded re-identification of named controls, fresh post-action observations, same-frame retry suppression, and Open Skydive-style individual step verification in Deliberate mode.
+
+## Full Access step confirmations
+
+Full Access suppresses Freefall step approval pop-ups. Ordinary low-risk Enter and text proceed automatically; sensitive or uncertain actions stop without a modal.
+
+## Continuous Live microphone
+
+Live Co-Pilot listens continuously until switched off, hides the finite listening countdown, resumes after replies and supports separate stop-speaking and stop-listening commands.
+
+## Expanded Windows application discovery
+
+Expanded direct app launch to registry App Paths and explicit local .exe paths, with executable-name lookup and no GUI search fallback for unrecognized standalone app requests.
+
+## Direct Windows launch fix
+
+Fixed explicit app launch routing in Live Co-Pilot, Freefall button, prefix, and direct agent drive. Verified hosted Calculator process and prevented unrelated new foreground windows from counting as app launch success.
+
+## Open Skydive integration
+
+Adapted Open Skydive normal window close, guarded pointer-free UIA invocation for supported buttons, and prevention of repeated coordinate actions on one stale frame. Preserved MIT attribution and added targeted tests.
+
+## Local VLM Windows control
+
+Added Local VLM JSON mode, compact normalized control IDs, DPI initialization, capture presets and first-dispatch timing. Added Freefall Drive/Guide/Dry-run settings and a scoped Full Access close exception for explicit Calculator closure. Existing safety checks remain for other risky operations.
+
+## Live voice and mouse fixes
+
+Send completed Live Co-Pilot speech independently of the composer draft. Added optional non-cancelling mouse movement to Windows control settings.
+
+## Freefall in Live Co-Pilot
+
+Integrated Freefall Brain with the Live Co-Pilot button, added a configurable faster transcription endpoint, carried spoken corrections into replacement tasks and rejected actions based on stale foreground frames.
+
+Added the bilingual Full Access preset to Windows control settings. Turning it off restores the start prompt.
+
+## Windows capture and Live responsiveness
+
+- Reduced native capture calls for adjacent equal-height screens and removed an extra image copy for single-screen capture.
+- Discarded Live frames captured during a foreground switch. Added numeric observation and first-chunk timing to the Freefall chat path. Windows selected suite passed 33 tests.
+
+## Freefall Brain for Windows chat (2026-12-21)
+
+- Added the Freefall button and explicit chat routing into the bundled Freefall Brain, parser, capture loop, safety gate and executor. Added bilingual consent text and stopped repeated prose-only replies after three turns.
+- Passed 29 selected modules and 5 final Brain cases. Verified real input on a disposable Qt editor using a scripted provider. Live cloud verification remains pending.
+
+## 2026-12-21 — Freefall Windows desktop control
+
+- Replaced the Windows-MCP driver and bundled Python service with the adapted Freefall Windows backend. Included its MIT license. Chat, replay, benchmark and Gemini Live use the same exclusive session.
+- Added per-character interruption, drag cleanup, target rechecks, validated button sequences, guarded Live chains and change detection before encoding. Corrected Thai open/close highlighting. Updated launcher, checks and bilingual labels.
+- 28 selected modules passed, plus 8 simulated desktop cases and 17 integration cases with a fake credential reader. Real editor checks and broader suite limitations are recorded in PROJECT_STATE.
+- Next, verify intentional physical takeover during typing and subsequent recovery.
+
+## 2026-12-18 — Slow-Snapshot Auto-Skip (`>2.5s` → Vision Mode), Calculator Display Pinning & Safe Close-Window Guidance
+
+- `fairy/agent.py`:
+  - Added `_SLOW_SNAPSHOT_APPS` (`SLOW_SNAPSHOT_SECONDS = 2.5`, `SLOW_SNAPSHOT_TTL = 300.0`) in `Agent.observe()` so heavy Electron/IDE/game apps whose `Windows-MCP Snapshot` exceeds `2.5s` are cached and automatically bypass the slow UI tree dump on subsequent turns, switching directly to fast `~0.23s` Vision + OCR mode (`self.look = True`) while preserving `self.bounds`.
+  - Pinned `"Display is ..."` controls in `screen_state()` so Windows Calculator result readouts are never dropped by `MAX_ELEMENTS` trimming (preventing repeated `Equals` clicks).
+  - Updated `SYSTEM` prompt to instruct the model never to press blocked `alt+f4` when closing windows/tabs (click the `Close` button or use `ctrl+w` instead).
+- Tests: added `test_screen_state_pins_calculator_display_readout` and `test_observe_auto_skips_slow_snapshot_app_into_vision_mode` in `tests/test_screen_control_stress.py`; verified `compileall -q fairy tests` and `215/215` tests OK across 14 modules (`10.37s`).
+
+## 2026-12-18 — Frontier GUI-Agent Internals (`desktop_engine.py`): Sub-Goal Checklist, 120x120px Pixel Diff, Foreground Wait & `ms-settings:` Fast-Path
+
+- `fairy/desktop_engine.py` (new, 100% Qt-free):
+  - `TaskChecklist`: splits multi-step Thai/English goals into tracked sub-goals (`[✓]`, `[→]`, `[ ]`) so models never lose track mid-run.
+  - `capture_region()` + `pixel_diff()`: <3ms Win32 BitBlt 120×120px crop diff around physical click coordinates so Paint/YouTube/Canvas clicks are visually verified even when UIA does not change.
+  - `wait_for_foreground()`: event-style foreground window polling (40ms) replacing fixed blind sleeps after `open_app()`.
+  - `settings_uri()`: strictly whitelisted `ms-settings:` URI resolver for Display, Sound, Bluetooth, Wi-Fi, Personalization, About, Update, Privacy, Storage, Apps, and System (0.1s, 0 model calls).
+- `fairy/agent.py` & `fairy/desktop_control.py`: wired `TaskChecklist`, 120×120px visual click diff into `Click receipt`, `wait_for_foreground` + `ms-settings:` launch fallback into `_step_open_app`, and `settings_uri` fast-path into `desktop_control.command()`/`execute()`.
+- Tests: added `tests/test_desktop_engine.py` (5/5 OK); verified `185/185` tests OK across 11 modules.
+
+## 2026-12-18 — Faster Voice End-of-Speech Response & Stronger Background Noise Rejection
+
+- `fairy/voice_worker.py`: tightened `Endpointer` (`window=0.30`, `vad_mode=3 if self.armed else 2`) to reject ambient room sounds and reduced trailing silence commit from `25` → `14` frames (`~400ms` faster action after speaking finishes).
+- `fairy/voice_audio.py`: tuned quiet-room adaptive noise gate (`bar = max(210.0, 3.2 * ambient)`, `peak_bar = max(310.0, 4.0 * ambient)`) to reject distant room/background sounds while still working cleanly at desk distance.
+- Tests: updated `tests/test_voice_speed.py`; verified `test_voice`, `test_voice_speed`, and `test_duplex` (`49/49` OK).
+
+## 2026-12-18 — Skydive Real-Time Gemini Live Upgrades: Playbook Injection, UIA `click_control`, 5-Step Chains & Post-Action Instant Frame
+
+- `fairy/gemini_live.py`: added `click_control` tool declaration (direct UIA click by control name without mouse coordinate guessing), expanded `chain_actions` from 3 → 5 validated safe steps (adding `open_app` and `click_control` while preserving `BLOCKED_HOTKEYS`), and added `playbook_context` injection into `build_setup_message()` / `GeminiLiveClient`.
+- `fairy/live_bridge.py`: wired `uia.Internal` direct control clicking for `click_control`, supported `open_app` inside `chain_actions`, lowered JPEG quality to `64` (`1280px`), and added `_force_frame` (`asyncio.Event`) so `_screen_loop` immediately pushes a fresh post-action frame over WebSocket right after any desktop action instead of waiting for the next poll interval.
+- `fairy/window_live.py`: added `build_live_playbook_context()` to inject top verified, secret-free `desktop_playbooks` into every Gemini Live session at startup.
+- Tests: expanded `tests/test_gemini_live.py`; verified `test_gemini_live`, `test_window_live`, `test_desktop_trainer`, and `test_worker_signals`.
+
+## 2026-12-18 — Adaptive Quiet-Room USB Mic Threshold & 6x Safe ASR Gain Boost
+
+- `fairy/voice_audio.py`: added an adaptive quiet-room threshold in `plausible_speech()` when measured `0 < ambient < 120` (lowering `bar` from `350` → `140` and `peak_bar` from `600` → `200`, matching desk-distance USB microphones like `DM30 USB Microphone`) and expanded safe gain boost in `prepare_speech_pcm()` (`peak >= 220`, up to `6x`) so users no longer have to hold the microphone right next to their mouth for transcription.
+- Tests: added `test_quiet_room_usb_mic_speech_passes_without_holding_to_mouth` in `tests/test_voice_speed.py`; verified `test_voice`, `test_voice_speed`, and `test_duplex` (`49/49` OK).
+
+## 2026-12-18 — Visual Click Verification (Green Last-Click Target Ring & Auto-Look on Unchanged Streak)
+
+- `fairy/vision.py` & `fairy/agent.py`: added `draw_last_click()` (bright green target ring + crosshair at `last_point` on every screenshot so the Vision model sees exactly where its previous click landed) and auto-triggered `self.look = True` after 2 consecutive unchanged clicks (`_unchanged_clicks >= 2`) to visually verify hit vs miss without slowing down normal 1-click steps.
+- Tests: added `test_last_click_ring_drawn_on_screenshot` in `tests/test_screen_control_stress.py`; verified `test_screen_control_stress`, `test_agent`, `test_agent_upgrades`, and `test_uia` (`96/96` OK).
+
+## 2026-12-18 — Set-of-Mark (SoM) Visual Badges, Thai→EN UI Token Mapping & Compact State Diff
+
+- `fairy/vision.py`: added `draw_marks()` and extended `screenshot_jpeg(..., marks=(), bounds=None)` to paint high-contrast Set-of-Mark red numbered badges `[1]`, `[2]`... directly onto interactive controls on attached screenshots (with collision avoidance, capped at 35 marks, ~0.02s CPU, zero extra VRAM).
+- `fairy/agent.py`:
+  - Wired Set-of-Mark `marks` + `bounds` into `Agent.look_at_screen()` (also expanding `visual_goal` to cover Paint/drawing prompts and fixing stray `last_others`/`_cdp_miss_until` resets).
+  - Added `THAI_UI_MAP` (40+ Thai→English Windows/Paint/Calculator/Settings UI mappings) into `goal_tokens()` so Thai commands highlight English UIA buttons with `★`.
+  - Compacted verbose control names/notes in `describe()` (cutting snapshot token bloat) and added `screen_diff_note()` (`State diff:`) between consecutive turns to prevent loops while keeping `system_prompt()` immutable for KV-Cache.
+- Tests: added 3 regression tests in `tests/test_screen_control_stress.py`; verified `208/208` tests OK across 11 modules (`test_screen_control_stress`, `test_agent`, `test_agent_upgrades`, `test_uia`, `test_desktop_control`, `test_desktop_session`, `test_providers`, `test_local_llm`, `test_control_bench`, `test_desktop_trainer`, `test_train_cycle`).
+
+## 2026-12-18 — Disable Slow Hidden Thinking in `tool_turn()` & Gemini Screen Control (20x Speedup)
+
+- `fairy/providers.py`:
+  - Defaulted `Provider.GEMINI` `_effort()` to `"none"` for `control`/`desktop` turns so Gemini 2.5/3.x Flash skips its default 35–42s hidden thinking chain when returning short screen-control JSON actions.
+  - Wired `reasoning_effort` and `Provider.FAIRY` `chat_template_kwargs: {"enable_thinking": False}` into `tool_turn()` (used by `Agent.request()`), with automatic clean retry stripping unsupported keys on HTTP 400/422.
+- Tests: added `test_gemini_control_disables_thinking_and_retries_on_400` in `tests/test_providers.py`; verified `test_providers`, `test_agent`, and `test_screen_control_stress` (`81/81` OK).
+
+## 2026-12-18 — VRAM-Aware Local Engine Architecture (`--no-mmproj-offload` & Context Cap)
+
+- `fairy/local_llm.py`: added `card_memory_from_listing()`, `mmproj_fits_vram()`, and `context_cap_for_vram()` so when a local Vision model (`model.gguf + mmproj.gguf`, e.g., `Qwen2.5-VL-7B-IQ3_XS` 3.12 GB + BF16 `mmproj` 1.26 GB) exceeds 80% of detected NVIDIA VRAM (e.g., 4 GB RTX 3050), `llama-server` automatically keeps `mmproj` on system RAM/CPU (`--no-mmproj-offload`) and caps default context to `4096` (while honoring explicit user context overrides), preventing Vulkan Out-of-VRAM crashes on screenshots.
+- Tests: added `test_tight_vram_keeps_mmproj_on_cpu_and_caps_default_context` in `tests/test_local_llm.py`; verified `13/13` tests OK.
+
+## 2026-12-18 — Universal Screen-Control Hardening (All Apps) & `control_bench` COMError / Fast-Path Fixes
+
+- `fairy/agent.py`:
+  - Blocked `_step_type()` from typing into non-editable controls (`button`, `tab`, `menu item`, `hyperlink`, etc.) and returned a `Closest elements:` recovery hint pointing to actual text boxes (`edit`/`document`/`search`), preventing small models from typing into buttons across any app.
+  - Refined `check_target()` so `RISKY` keywords gate action controls (`button`/`menu item`/etc.) without false-blocking harmless `tab item`/`document`/`text` titles (such as a Notepad tab named `"รายการซื้อของ"`), while `SECRET` still strictly blocks passwords/OTPs on every role.
+  - Added a `0.35s` foreground settle wait after live `open_app()` launches so the next `observe()` sees the newly opened app instead of the previous window.
+- `fairy/desktop_control.py`: expanded `MORE_STEPS` and `app_command()` so multi-step app prompts (`"เปิดโปรแกรม Paint เลือกสีน้ำเงินแล้ววาด..."`, `"เปิดโปรแกรม Paint เลือกสีแดง"`) route to `Command("agent", ...)` instead of returning `"ไม่พบแอปชื่อ..."`.
+- `fairy/control_bench.py` & `tools/train_cycle.py`: guarded `windows()` against transient UIA `COMError` on vanishing windows, recorded fast-path `basic` task steps so `notepad-type`/`notepad-two` save as `verified` playbooks, printed live task progress, and improved unavailable-model/saturation exit checks.
+- Tests: added 3 universal screen-control regression tests in `tests/test_screen_control_stress.py` and UIA vanished-window test in `tests/test_control_bench.py`; verified `158/158` tests OK across 7 modules.
+
+## 2026-12-17 — Loop-Until-Saturated Training Mode, Rate-Limit Cooldown & Skip-Trained
+
+- `fairy/control_bench.py` & `tools/train_cycle.py`: added `--until-saturated` (`--saturate`), `--skip-trained`, `--cooldown`, and `--max-rounds` (default `5`), automatically skipping already-verified playbooks, pausing between tasks, backing off on `provider:rate_limit`, and stopping cleanly when all tasks pass, when 2 consecutive rounds show zero new progress, or on 3 consecutive service failures.
+- Tests: added `SaturationTests` in `tests/test_control_bench.py` and `test_saturate_flags_forwarded` in `tests/test_train_cycle.py`; verified `58/58` tests OK.
+
+## 2026-12-17 — Expanded 33-Task Multi-Platform, Paint Drawing & Full-Calculator Training Curriculum
+
+- `fairy/control_bench.py`: expanded `LEVELS` with `"platforms"` (`19` new tasks, `33` total across 4 levels) and added `chrome` (`Chrome_WidgetWin_1`) & `paint` (`MSPaintApp`) UIA inspection to `KINDS`/`read()` plus Thai/English `"Don't save"` / `"ไม่บันทึก"` close handling, covering full Calculator modes (subtract, divide, percent, Scientific `2^10`, `sqrt`, history-to-Notepad), Paint drawing (open, rectangle, red circle, brush line), Google Chrome search, YouTube search & first-video play, Facebook, Instagram, Spotify, Windows Settings (`Display`, `Personalization`), and safe draft messaging in Notepad.
+- `fairy/storage.py`: raised `save_desktop_playbook` retention limit `keep` from `200` → `1000`.
+- `tools/train_cycle.py`: added `--level platforms` option alongside `basic`, `intermediate`, `complex`, and `all`.
+- Tests: updated `tests/test_control_bench.py`; verified `test_control_bench`, `test_train_cycle`, `test_desktop_trainer`, `test_agent`, and `test_desktop_control` (`134/134` OK).
+
+## 2026-12-17 — One-Click Continuous Training Launcher & Free Colab QLoRA Notebook
+
+- `Train Fairy.cmd` & `tools/train_cycle.py`: added 1-click continuous screen-control training runner that reads the active provider/model from `Storage`, enforces explicit cloud consent before sending screen text remotely, runs `control_bench --level all --train`, prints `desktop_trainer --stats`, and exports a sanitized ChatML SFT dataset to `%LOCALAPPDATA%/Fairy AI/exports/desktop_sft.jsonl` (outside the repo checkout).
+- `tools/colab_qlora_trainer.ipynb`: added ready-to-run free Google Colab T4 Unsloth QLoRA fine-tuning notebook exporting a `q4_k_m` `.gguf` file sized for 4 GB VRAM.
+- Tests: added `tests/test_train_cycle.py` (3/3 OK); verified `test_train_cycle`, `test_desktop_trainer`, and `test_control_bench` (`55/55` OK).
+
+## 2026-12-17 — Fix On-Screen YouTube Home/Ordinal Video Routing (`play_media`)
+
+- `fairy/play_media.py`: fixed `wanted()` hijacking on-screen YouTube home/ordinal video commands (such as `"เปิดคลิปวิดีโอหน้าแรกของ YouTube"`, `"เปิดคลิปแรกของ YouTube"`, and `"กดเล่นคลิป..."`) as literal YouTube search queries; updated `THAI`, `ON_YOUTUBE`, and `NOT_A_NAME` so on-screen/home-feed/button-press video requests route to `Command("agent", ...)` screen control instead of opening a background search tab.
+- Tests: added regression cases in `tests/test_play_media.py`; verified `test_play_media`, `test_desktop_control`, `test_desktop_session`, and `test_agent` (`88/88` OK).
+
+## 2026-12-17 — Continuous Screen-Control Training System: Playbooks, 3-Tier Curriculum & SFT Export
+
+- `fairy/desktop_learning.py`: expanded task classification and guidance (`TASKS`, `TASK_HINTS`, `EXAMPLES`) with `"multi_app"`, `"edit"`, `"media"`, and `"settings"` alongside existing `"search"`, `"text"`, `"navigate"`, and `"general"`.
+- `fairy/desktop_trainer.py`: added Qt-free self-learning playbook engine (`PlaybookRecord`, `contains_secret`, `sanitize_text`, `infer_app_hint`, `build_playbook`, `retrieve_playbooks`, `format_playbook_guidance`, atomic ChatML `export_sft_jsonl`, and `--stats` / `--export` CLI).
+- `fairy/control_bench.py`: expanded real-desktop benchmark from 6 to 14 tasks across 3 levels (`basic`, `intermediate`, `complex`) including Windows Settings UIA heading checks, plus `--level`, `--list`, and UIA-gated `--train` (`record_verified_runs`).
+- `fairy/storage.py`, `fairy/agent.py`, `fairy/worker.py`, `fairy/window.py`: added parameterized `desktop_playbooks` SQLite persistence and wired live playbook retrieval (`playbook_hint` in immutable `Agent.guidance` preserving KV-Cache) and post-run saving into `MainWindow`.
+- Tests: added `tests/test_desktop_trainer.py` (17/17 OK) and `tests/test_control_bench.py` (35/35 OK); verified 171/171 tests across 9 modules (`test_desktop_trainer`, `test_control_bench`, `test_agent`, `test_agent_upgrades`, `test_uia`, `test_desktop_control`, `test_desktop_session`, `test_screen_control_stress`, `test_worker_signals`), CLI `--list`/`--stats`/`--export`, and temp `Storage` E2E integration.
+
+## 2026-12-17 — 1280px Vision Screenshot Compression & CDP Fast-Observe Wiring
+
+- `fairy/vision.py`: lowered `MAX_WIDTH` (`1920` → `1280`) and JPEG `QUALITY` (`72` → `64`) to cut screenshot payload and vision token latency by ~56% while keeping the 10-column pointing grid.
+- `fairy/browser_cdp.py` & `fairy/agent.py`: added `cdp_snapshot()` with fast 30s miss backoff and wired it into `Agent.observe()` for ~0.04s Chrome/Edge DOM observation when debug port `9222` is open.
+- Tests: verified 5/5 modules (`test_browser_cdp`, `test_screen_control_stress`, `test_agent`, `test_agent_upgrades`, `test_uia`).
+
+## 2026-12-17 — Full Top-5 Long-Function Refactor (`settings`, `window`, `island`, `agent`, `desktop_control`)
+
+- `fairy/settings.py`: split `Settings.__init__()` (663 → 154 lines) into `_build_core_sections()`, `_build_ui_sections()`, and `_build_companion_sections()`.
+- `fairy/window.py`: extracted `_send_while_busy()` and `_try_local_command()` out of `MainWindow.send()` (506 → 408 lines).
+- `fairy/island.py`: extracted `_build_details_panel()` (146 lines) out of `FairyIsland.__init__()` (353 → 208 lines).
+- `fairy/agent.py`: split `Agent.run_step()` (250 → 77 lines) into `_step_open_app()`, `_step_click_or_hover()`, and `_step_type()`.
+- `fairy/desktop_control.py`: extracted `_decode_screenshot()` out of `execute()`.
+- Tests: verified `test_layout_fit.SettingsTests` (4/4 OK), `test_agent` (54/54 OK), `test_agent_upgrades`, `test_screen_control_stress` (11/11 OK), `test_desktop_control`, `test_island_gap`, `test_island_pixels`, `test_island_play`, `test_island_quiet`, `test_island_confirm`, `test_worker_signals`.
+
+## 2026-12-17 — Per-App UIA Cache, Click Snapshot Age & Idle Timer/Import Optimization
+
+- `fairy/uia.py`: cached slow windows by app suffix (`_app_key(title)`, e.g. `Google Chrome`) so navigating tabs/videos never repeats `0.60s` UIA timeouts.
+- `fairy/agent.py`: raised `CLICK_SNAPSHOT_AGE` (`2.0s` → `6.0s`) to eliminate redundant `~0.9s` pre-click `Windows-MCP Snapshot` calls after normal 3–4s model turns.
+- `fairy/window.py` & `fairy/island.py`: removed eager `live_bridge` startup import from `window.py` and relaxed idle timers (`takeover_timer` 180ms, `sleep_timer` 4000ms, `watch` 2000ms) to cut background CPU wakeups.
+- Tests: expanded `tests/test_screen_control_stress.py` (11/11 OK) and verified 8/8 modules (`test_screen_control_stress`, `test_uia`, `test_agent`, `test_island_gap`, `test_island_pixels`, `test_island_confirm`, `test_window_live`, `test_gemini_live`).
+
+## 2026-12-17 — Swarm Project-Wide Polish: Backup UI, Browser CDP, Island Inline Approve, `window_live` & Chat MCP Bridge
+
+- `fairy/backup.py`, `fairy/window_tools.py`, `fairy/strings.py`: added Qt-free 1-click `.zip` backup (`sqlite3.Connection.backup()`, `manifest.json`, zip-slip checks, zero credentials) wired into `+` menu and `Ctrl+K`; removed unused `fairy/audio_duck.py` and `tests/test_audio_duck.py`; archived 2,685 old lines of `PROJECT_STATE.md` to `docs/PROJECT_STATE_ARCHIVE.md`.
+- `fairy/browser_cdp.py`: added Qt-free loopback-only (`127.0.0.1`) Chrome/Edge CDP client (`discover_tabs`, `list_elements` with YouTube/main-content prioritization, `click`, `type_text`, `navigate`, `scroll`, secret-field protection).
+- `fairy/island.py`: added inline Approve/Deny confirmation bar (`ask_confirmation` / `clear_confirmation`, Escape-to-deny, idempotent resolution) without altering idle/collapsed geometry.
+- `fairy/window_live.py`, `fairy/window.py`: extracted Gemini Live controller out of `window.py` (-102 lines), connected confirmations to Island's inline Approve/Deny bar, and wired `wire_chat_mcp(window, worker)` for approval-gated `[[MCP: ...]]` chat tool calls.
+- Tests: added `tests/test_backup.py`, `tests/test_browser_cdp.py`, `tests/test_island_confirm.py`, `tests/test_window_live.py`; verified 12/12 modules (`test_backup`, `test_browser_cdp`, `test_island_confirm`, `test_window_live`, `test_gemini_live`, `test_screen_control_stress`, `test_island_gap`, `test_island_pixels`, `test_island_play`, `test_island_quiet`, `test_wow_wiring`, `test_worker_signals`) and 1,279 string keys (0 parity errors).
+
+## 2026-12-17 — Non-Mutating Snapshot Reuse, Transient Preempt Retry & Dynamic Island Speed Pill
+
+- `fairy/voice_ui.py`: removed automatic per-app Windows audio ducking during voice wake/listening/speaking per user request so talking to Fairy never alters other apps' volume.
+- `fairy/agent.py`: reused the cached observation on non-mutating turns (`look`, `zoom`, invalid JSON, `done` checks, `stuck` pushbacks, repeat nudges) to avoid redundant `0.7s` `Windows-MCP Snapshot` calls, and added a 1-shot `0.35s` settle retry for transient `waiting_for_idle`/`idle_preempted` `ControlError`s in `_mouse_mcp`.
+- `fairy/island.py`: added a 1-click live Speed button (`⚡ ปกติ` / `⚡ เร็วสุด` / `🐢 ช้า`) next to `pause`/`stop` during desktop control and extended the 2px amber step progress bar to both collapsed and expanded states.
+- Tests: expanded `tests/test_screen_control_stress.py` (11/11 OK) and verified `test_agent` (54/54 OK), `test_island_*`, `test_copilot`, `test_copilot_guide`, `test_worker_signals`.
+
+## 2026-12-17 — Skydive-Speed Harness Upgrades: KV-Cache Prefix, Smart Routine Recall & Full Gemini Live Tool Bridge
+
+- `fairy/play_media.py` & `fairy/desktop_session.py`: fixed ordinal on-screen video requests (`"กดเล่นคลิปวิดีโอแรก"`, `"เปิดคลิปที่ 2"`, `"play the first video"`) being hijacked by `play_media.wanted()` as a literal YouTube search query (e.g. searching `"วิดีโอแรก"` and playing an unrelated video); they now route cleanly to desktop screen control.
+- `fairy/copilot_guide.py`, `fairy/desktop_control.py`, `fairy/agent.py`, `fairy/window.py`: added `begin_fairy_action()` / `end_fairy_action()` synchronized around EVERY physical mouse-moving MCP call in both `Agent` and direct `desktop_control.execute()` (plus `desktop_acting` → `desktop_verifying`/`desktop_observing` state transitions) so AI's own mouse movement can never trigger a false human-takeover cancellation.
+- `fairy/agent.py`: moved Goal + Guidance + Background into an immutable `system_prompt()` prefix for cross-turn KV-Cache hits on Ollama/llama.cpp/OpenAI/Gemini and trimmed `Other windows:` output to 5 entries.
+- `fairy/routines.py` & `fairy/window.py`: expanded `keep()`/`describe()` to support public `https://` `open_url`, `click(name)`, and `scroll`; added `match_saved()` fuzzy goal matcher so repeating saved routines naturally offers fast replay (guarded by `preview_plan`).
+- `fairy/gemini_live.py` & `fairy/live_bridge.py`: added `open_url`, `open_app`, and `chain_actions` (1–3 validated safe sub-steps per WebSocket tool call) with strict scheme/hotkey validation.
+- Tests: expanded `tests/test_screen_control_stress.py` and `tests/test_gemini_live.py`; verified 7/7 modules (`test_screen_control_stress`, `test_gemini_live`, `test_routines`, `test_agent`, `test_agent_upgrades`, `test_desktop_session`, `test_worker_signals`).
+
+## 2026-12-17 — Deep Screen-Control Stability & Continuity Audit + Fixes
+
+- `fairy/copilot_guide.py`, `fairy/agent.py`, `fairy/window.py`: fixed false-positive `MouseTakeoverGuard` cancellations after UIA-only clicks/typing or >180 ms Windows-MCP clicks by switching to physical cursor delta from a resting anchor (`SETTLE_SECONDS = 0.65`, `DEFAULT_THRESHOLD_PX = 75`) and tagging UIA-only pointer visuals as `"uia_click"`.
+- `fairy/uia.py`: fixed `UIA scan failed: TimeoutError` repeating every step by caching slow foreground window titles via fast Win32 `GetWindowTextW` on outer timeout/COM errors so subsequent steps skip UIA in 0.00 s.
+- `fairy/agent.py`: fixed YouTube/web ordinal clicks (`"กดเล่นคลิปวิดีโอแรก"`) clicking sidebar channels instead of main videos by reserving 3/4 of `MAX_ELEMENTS` for main-viewport content (`x >= 240, y >= 150`), auto-attaching a visual screenshot on ordinal/color goals even in Fast mode, and adding explicit main-content rules to `SYSTEM`.
+- `fairy/agent.py`: fixed 20 s `open_app` stalls/crashes when the target app is already open (switches or tells the model immediately, and recovers from `desktop_launch_unverified`), and fixed `self.shot_bytes` so the Windows OCR fallback actually runs on custom-rendered/canvas apps.
+- `fairy/desktop_session.py`: expanded Thai follow-up matching (`"เปลี่ยน ... เป็น ..."`, `"กด <target>"`) so natural edits and clicks stay inside the continuous desktop session.
+- Tests: added `tests/test_screen_control_stress.py`; verified 8/8 modules (`test_screen_control_stress`, `test_uia`, `test_agent`, `test_agent_upgrades`, `test_desktop_session`, `test_copilot`, `test_copilot_guide`, `test_worker_signals`).
+
+## 2026-12-17 — App-Agnostic Continuous Desktop Control & Natural Follow-Up Routing
+
+- `fairy/desktop_session.py`: added 100% Qt-free `DesktopSession` (5-minute continuity memory + automatic `foreground_window_title()` detection) and stress-tested app-agnostic `followup_command()` across 8 app categories (browsers, editors/Office, Excel/Sheets, media players, File Explorer, dialogs/Settings/forms, chat navigation, English cross-app) with 56 positive & 9 safety/negative cases.
+- `fairy/window.py`: wired `DesktopSession` into `send()` and `finalize()` so natural follow-up commands continue directly on the active foreground program with prior task context.
+- Tests: expanded `tests/test_desktop_session.py` (56 cross-app positive + 9 negative/safety cases OK); verified 5/5 modules (`test_desktop_session`, `test_agent`, `test_agent_upgrades`, `test_copilot_guide`, `test_worker_signals`).
+
+## 2026-12-17 — Fixed Audio Ducking Volume Restore after Speaking
+
+- `fairy/voice_ui.py` & `fairy/audio_duck.py`: fixed other apps staying quiet after speaking when `voice_follow` kept the mic in idle `listening` for 60 s — now ducks only during active `wake`/`begin`/`barge_in`/`speaking`, restores immediately on `final`/`review`/`armed`/`off`, adds a safety auto-restore timer, and preserves the highest original volume per PID for multi-session browsers.
+- Tests: updated `tests/test_audio_duck.py`; verified 4/4 modules (`test_audio_duck`, `test_duplex`, `test_voice`, `test_copilot`).
+
+## 2026-12-17 — In-chat Flowchart + Visual Plan Table triggers & Quick Tools shortcut
+
+- `fairy/persona.py`: expanded `DRAWING_WORDS` / `FLOW_WORDS` with Thai/English roadmap, timeline, workflow, mindmap, and plan-table terms, added `PLAN_TABLE_WORDS` + `FLOW_AND_TABLE_HINT` (draws both a visual ` ```flow ` diagram and a clean Markdown plan table), and added a branching decision example to `DRAWINGS`.
+- `fairy/strings.py` & `fairy/window_tools.py`: added `วาดผังงาน / แผนตาราง (Flowchart)` shortcut to `+` → `สร้างงาน & ช่วยทำ ▸` and `Ctrl+K`.
+- Tests: added `tests/test_persona_flow.py`; verified 4/4 modules (`test_persona_flow`, `test_charts`, `test_wow_wiring`, `test_ux_polish`).
+
+## 2026-12-17 — Safe 3-Step Action Chaining & Speed-Coupled 2 FPS Gemini Live Boost
+
+- `fairy/agent.py`: added `{"do":"chain","sequence":[...]}` (capped at 3 safe sub-steps from `click`/`type`/`key`/`scroll`/`wait`, stops immediately on any error/rejection, preserves all safety checks) to cut multi-step screen-control turns by 40–60%.
+- `fairy/live_bridge.py` & `fairy/window.py`: added dynamic `fps_fn` (`_gemini_live_fps`) to `GeminiLiveWorker` — 1.0 FPS in Normal/Slow mode to save Gemini API quota, automatically boosting to 2.0 FPS when Co-Pilot Speed is `เร็วสุด` (`fast`).
+- Tests: expanded `tests/test_agent_upgrades.py` (5/5 OK) and `tests/test_gemini_live.py` (7/7 OK); verified 5/5 modules (`test_agent_upgrades`, `test_agent` 54/54 OK, `test_gemini_live`, `test_copilot_guide`, `test_worker_signals`).
+
+## 2026-12-17 — Unified Dynamic Island live voice & Co-Pilot status (removed overlapping HUD pill)
+
+- `fairy/window_tools.py`: stopped `toggle_live_session()` and `toggle_duplex()` from auto-enabling `voice_tts` behind the user's back (respects the user's own TTS setting).
+- `fairy/copilot_overlay.py`: removed duplicate top-center HUD pill drawing so `CopilotOverlay` only draws target rings/boxes/arrows at button positions and never overlaps Fairy Island.
+- `fairy/island.py` & `fairy/window.py`: moved all live mid-task voice/hearing cues (`set_live_voice`, `clear_live_voice`, emerald green `#34D399` animated equalizer bars + green rim when hearing speech, amber `#F59E0B` rim when controlling screen, live `"🎤 กำลังฟังคุณพูด…"` / `"ได้ยินว่า: ..."` text inside the Island) directly into Fairy Island.
+- Tests: updated `tests/test_copilot.py` and verified 6/6 modules (`test_copilot`, `test_copilot_guide`, `test_island_gap`, `test_island_pixels`, `test_island_play`, `test_island_quiet`).
+
+## 2026-12-17 — Faster UIA scanning & Fast-mode screenshot skipping
+
+- `fairy/uia.py`: lowered `SCAN_SECONDS` (`1.5` → `0.6` s), `SCAN_BUDGET` (`0.8` → `0.42` s), `SCAN_ELEMENTS` (`60` → `45`), and max tree depth (`25` → `14`) to eliminate multi-second UIA timeouts on heavy Chrome/Electron windows.
+- `fairy/agent.py`: skipped redundant automatic screenshots in Fast mode (`pace <= 0.5`) when clickable UI controls are already present (still attaches on explicit `look`/`zoom` or `count == 0`).
+- Tests: expanded `tests/test_agent_upgrades.py` (4/4 OK); verified 4/4 modules (`test_uia`, `test_agent`, `test_agent_upgrades`, `test_copilot_guide`).
+
+## 2026-12-17 — Automatic per-app audio ducking while talking to Fairy
+
+- `fairy/strings.py`, `fairy/usage_page.py`, `fairy/agent.py`, `fairy/providers.py`: fixed startup `KeyError: 'usage_kind_desktop'` in `UsagePage.draw_breakdowns` by switching `Agent.request()` to the canonical `"control"` usage kind, adding `"usage_kind_desktop"` for existing DB rows, and adding a safe `usage_kind_other` fallback in `usage_page.py`.
+- `fairy/audio_duck.py`: added Qt-free `AudioDucker` (Windows Core Audio via `pycaw`) that lowers all other active apps' audio sessions to 20% when Fairy is listening/transcribing/speaking (keeping Fairy and its voice worker at full volume) and restores exact original volumes when standby/off or on exit (`atexit`).
+- `fairy/voice_ui.py` & `fairy/strings.py`: wired automatic duck/restore into `Voice.set_state()` / `Voice.stop()` and added the `voice_duck` toggle (enabled by default) in Voice Options.
+- Tests: added `tests/test_audio_duck.py` (2/2 OK); verified 5/5 modules (`test_audio_duck`, `test_duplex`, `test_voice`, `test_copilot`, `test_worker_signals`).
+
+## 2026-12-17 — Fairy Island clear Listening vs. Screen-Control visual cues
+
+- `fairy/island.py`: added unmistakable emerald green (`#34D399`) rim glow for active listening/transcribing and amber (`#F59E0B`) rim glow for active screen control, kept live mic equalizer bars visible during active workers while listening, and added explicit `คุมจอ · ... · 🎤 ฟังอยู่` (`Control · ... · 🎤 Listening`) status text on the collapsed Island pill.
+- Tests: verified 6/6 modules (`test_island_gap`, `test_island_music`, `test_island_pixels`, `test_island_play`, `test_island_quiet`, `test_copilot`).
+
+## 2026-12-17 — Faster Screen-Control Steps & Floating Co-Pilot Live Mic HUD
+
+- `fairy/providers.py` & `fairy/agent.py`: added `"desktop"` to `QUICK_KINDS`, disabled hidden `<think>` reasoning chains during desktop-control turns (`enable_thinking: False` for `Provider.FAIRY`, `effort = "none"` in `Agent.request()`), lowered `SETTLE` (`1.5` → `0.85` s), and trimmed `MAX_ELEMENTS` (`50` → `36`) to cut per-step latency dramatically.
+- `fairy/copilot_overlay.py`, `fairy/voice_ui.py`, `fairy/window.py`: added a click-through top-center floating Co-Pilot HUD pill showing live step status, 5 animated mic equalizer bars, and live heard words (`กำลังฟังคุณพูด…` / `ได้ยินว่า: ...` / `✓ ...`), and stopped `Voice.handle_event()` from dropping `begin`/`partial`/`level` events while a worker is busy.
+- Tests: expanded `tests/test_copilot.py` to 8 tests (8/8 OK); verified 7/7 modules (`test_copilot`, `test_copilot_guide`, `test_agent`, `test_agent_upgrades`, `test_duplex`, `test_providers`, `test_worker_signals`).
+
+## 2026-12-17 — Smart Local Audio File Summarizer (MP3 / WAV / M4A / OGG / FLAC / WEBM)
+
+- `fairy/audio_summary.py`: added 100% Qt-free local audio decoder (`wave` fast-path + PyAV `av` + `ffmpeg` fallback), quiet-valley chunk splitter (`split_pcm_chunks`), local Qwen3-ASR / `faster-whisper` chunked transcriber (`transcribe_pcm`), and `[MM:SS]` timestamped document formatter with easy-to-understand summary instructions.
+- `fairy/attachments.py`, `fairy/documents.py`, `fairy/drop_magic.py`, `fairy/window_tools.py`, `fairy/strings.py`, `fairy/features.py`: added `"audio"` as a first-class attachment kind, wired `documents.read_pieces()` for multi-chunk audio summarization, added 3 Thai/English Drop-to-Island audio chips (`สรุปให้เข้าใจง่าย`, `สรุปประชุม + สิ่งที่ต้องทำ`, `ถอดเสียงละเอียดพร้อมเวลา`), and added `สรุปไฟล์เสียง` to `+` → `สร้างงาน & ช่วยทำ ▸` and `Ctrl+K`.
+- Tests: added `tests/test_audio_summary.py` (4/4 OK); verified 6/6 modules (`test_audio_summary`, `test_drop_magic`, `test_attachments`, `test_documents`, `test_features`, `test_wow_wiring`).
+
+## 2026-12-17 — Skydive-Style Complete Upgrade (Overlay Box/Arrow A→B, Double-Esc, 720p Streamer, Live PCM Audio & Gemini Live + Confirmation Gate)
+
+- `fairy/copilot_overlay.py` & `fairy/copilot_guide.py`: added normalized `0..1000` coordinate conversion (`norm_to_screen`, `norm_callout`), glowing `"box"` highlight rectangles and custom A→B `"arrow"` pointers (`from_x`/`from_y` with `atan2` arrowhead) in `CopilotOverlay`, and `DoubleEscDetector` (press `Esc` twice within 1 s to stop all tasks immediately).
+- `fairy/live_stream.py` & `fairy/live_audio.py`: added Qt-free 720p JPEG `ScreenChangeStreamer` (skips unchanged frames via `32x18` thumbnail diffing) and `LiveAudioIO` (`16 kHz` mono PCM mic input + `24 kHz` mono PCM speaker output + instant `flush_output()` on barge-in `interrupted`).
+- `fairy/gemini_live.py` & `fairy/live_bridge.py`: added Gemini Multimodal Live API WebSocket client (`x-goog-api-key` header only, user-configured model, 8 validated tools including `drag_screen`, `request_confirmation`, and custom A→B `draw_overlay`) and Qt thread bridge with explicit cloud consent gate, fail-closed Approve/Deny confirmation popup, Windows Credential Manager key loading, and permission-gated screen control.
+- `fairy/window.py`, `fairy/window_tools.py`, `fairy/strings.py`: wired Double-Esc kill-switch, `toggle_gemini_live()`, `_on_gemini_live_confirm()`, and menu entries in `+` → ตั้งค่าด่วน & ขั้นสูง and `Ctrl+K`.
+- Tests: added `tests/test_gemini_live.py` (7/7 OK); verified 4/4 modules (`test_gemini_live`, `test_copilot_guide`, `test_copilot`, `test_worker_signals`).
+
+## 2026-12-17 — Screen-control upgrades 1–3 (`submit=true`, bilingual `by_names` & offline OCR fallback)
+
+- `fairy/agent.py`: accepted `"submit": true` as an alias for `"enter": true` in `type`, upgraded `by_names()` with unambiguous bilingual Thai↔English UI synonym matching (`UI_SYNONYMS`), and wired automatic offline OCR element fallback in `Agent.observe_ready()` when UIA/MCP returns fewer than 3 clickable controls.
+- `fairy/ocr_elements.py`: added 100% Qt-free offline Windows WinRT OCR helper (`read_png_boxes()`, `lines_to_elements()`, `scan_png_elements()`) producing deduplicated clickable `ocr` elements.
+- Tests: added `tests/test_agent_upgrades.py` (3/3 OK); verified 4/4 modules (`test_agent_upgrades`, `test_agent`, `test_copilot_guide`, `test_worker_signals`).
+
+## 2026-12-17 — Coding assistant upgrades (fuzzy block hints, instant syntax check & `/preview`)
+
+- `fairy/code_tools.py` & `fairy/coder.py`: upgraded `propose_edit()` miss hints with `closest_block_hint()` (returns verbatim numbered indented lines for 1-turn recovery on small models) and added safe in-process `syntax_check()` (`ast.parse` for `.py`, `json.loads` for `.json`) run immediately after `apply()` so syntax errors are surfaced before test runs.
+- `fairy/code_page.py`: added `/preview [file.html]` command to open workspace `.html`/`.htm`/`.svg` files directly in Fairy's sandboxed Live Canvas (`CanvasDialog`).
+- Tests: added `tests/test_code_upgrades.py` (3/3 OK); verified 4/4 modules (`test_code_upgrades`, `test_coder` 39/39 OK, `test_code_tools`, `test_worker_signals`).
+
+## 2026-12-17 — Local model auto-unload on model or provider switch
+
+- `fairy/window.py`: added `release_stale_local_model()` (called in `load_preferences()` and `load_local_model()`) so switching from a running local GGUF model to another model or to another provider (LM Studio, Ollama, OpenAI, Claude, Gemini) immediately closes `llama-server.exe` and frees RAM/VRAM, while keeping the loaded model warm if the user stays on the same model.
+- Tests: added `tests/test_local_unload.py` (3/3 OK); verified alongside `test_local_llm` and `test_worker_signals`.
+
+## 2026-12-17 — 1-Click Live Co-Pilot Session button
+
+- `fairy/window_tools.py`, `fairy/window.py`, `fairy/strings.py`: added a compact **`ผู้ช่วยสด`** (`Live Co-Pilot`) toggle button right beside the microphone button (and at the top of `Ctrl+K` Command Palette), and decluttered the `+` Quick Tools popup from 17 flat rows down to 6 clean rows (3 core actions + `สร้างงาน & ช่วยทำ ▸` and `ตั้งค่าด่วน & ขั้นสูง ▸` submenus + `Ctrl+K`).
+- Tests: expanded `tests/test_copilot_guide.py` to 8 tests (8/8 OK); verified 6/6 modules (`test_copilot_guide`, `test_copilot`, `test_ux_polish`, `test_wow_wiring`, `test_worker_signals`, `test_layout_fit`).
+
+## 2026-12-17 — Fairy Live Co-Pilot Phase 2 (Guide-Only pointing, Mouse Takeover & Live Speed Control)
+
+- `fairy/copilot_guide.py`: added 100% Qt-free `guide_target()`, `match_elements()`, `scan_visible_elements()`, `build_callouts()`, `format_guide_reply()`, `MouseTakeoverGuard` + `current_cursor_pos()`, and live speed control helpers (`SPEED_FACTORS`, `speed_factor()`, `speed_command()`).
+- `fairy/agent.py`, `fairy/worker.py`, `fairy/window_tools.py`, `fairy/window.py`, `fairy/strings.py`, `fairy/features.py`: wired 0-model local guide-only pointing, 120 ms physical mouse takeover detection, live mid-task speed scaling (`pace` callable in `Agent.observe_ready()` / `Agent.glide()`, mid-task `"เร่งหน่อย"` / `"ช้าลงหน่อย"` / `"speed up"` / `"slow down"` without cancelling the worker), and `ความเร็ว Co-Pilot` (`ปกติ / เร็วสุด / ช้า`) in `+` Quick Tools and `Ctrl+K` Command Palette.
+- Tests: added `tests/test_copilot_guide.py` (7/7 OK); verified `test_copilot`, `test_agent`, `test_features`, `test_duplex`, `test_context_anchor`, and `test_worker_signals`.
+
+## 2026-12-17 — Context retention & small-model understanding upgrades
+
+- `fairy/context_anchor.py`: added 100% Qt-free `compact_local_turn()` (retains bounded `[หน้าจอ]`/`[งาน]`/`[ไฟบ้าน]` summaries instead of skipping local tool turns), `rolling_anchor()` (summarizes dropped earlier topics when long chats exceed the history budget), `followup_anchor()` (pins the immediate previous turn for short Thai/English deictic follow-ups like `"อันนั้น"`, `"ตรงนี้"`, `"ทำต่อ"`, `"fix it"`), and `history_budget()` (tunes history char budget for small local 2B–4B models vs. larger/cloud models).
+- `fairy/core.py` & `fairy/window.py`: added optional backward-compatible `max_chars` parameter to `chat_context()` and wired all 4 context helpers into `MainWindow.prepare_chat()`.
+- Tests: added `tests/test_context_anchor.py` (6/6 OK); verified 5/5 modules (`test_context_anchor`, `test_core`, `test_continuity`, `test_asking`, `test_worker_signals`).
+
+## 2026-12-17 — Full-Duplex Voice (instant barge-in, streaming TTS & live Co-Pilot voice steering)
+
+- `fairy/duplex.py`: added 100% Qt-free `BargeInDetector` (0.35 s startup grace period, 4-frame sustained speech confirmation, `is_low_freq_rumble()` + `mostly_rumble()` rejection, onset PCM preservation via `take_onset()`) and `SentenceStream` (incremental Thai/English sentence splitter that strips Markdown, code fences, `<think>`/`<thought>` blocks, and internal `[[CONTROL:]]`/`[[MCP:]]` markers).
+- `fairy/voice_worker.py`: added `duplex` mode barge-in during `"speaking"` (halts TTS immediately, preserves onset audio, emits `barge_in`) and seamless `speak_chunk` / `stop_speaking` TTS queue commands.
+- `fairy/voice_ui.py`, `fairy/window_tools.py`, `fairy/window.py`, `fairy/strings.py`: wired `stream_delta()` into `MainWindow.show_delta()` and `stop_speaking()` into `stop_response()`, enabled hands-free voice mid-task steering for Co-Pilot when Full-Duplex is on, and added `คุยสดพูดแทรกทันที (Full-Duplex)` toggle to Voice Options, `+` Quick Tools, and `Ctrl+K` Command Palette.
+- Tests: added `tests/test_duplex.py` (10/10 OK); verified alongside `test_copilot`, `test_wow_wiring`, `test_ux_polish`, `test_worker_signals`, `test_voice`, `test_voice_speed`, `test_busy_voice`, `test_wake_judge`, and `test_wake_voice`.
+
+## 2026-12-17 — Fairy Live Co-Pilot Phase 1.1 (audit fixes, visual polish & steering hardening)
+
+- `fairy/copilot_overlay.py`: added `CANCEL_ONLY_RE` and `strip_steer_prefix()` (strips Thai/English redirect prefixes so the redirected command routes cleanly, and returns `""` on cancel-only phrases), upgraded `format_callout(..., step=0)` to include `ขั้นที่ N · ...` / `Step N · ...`, added smooth fade-in/out opacity and `placed_badges` anti-overlap placement, fixed dark frosted pill fill (`NoBrush` before `drawPath`), and added Windows Thai font fallbacks (`IBM Plex Sans Thai`, `Leelawadee UI`, `Segoe UI`, `Tahoma`).
+- `fairy/window.py`: enabled `worker.pointer = True` and connected `worker.progress` to bound slot `_on_copilot_progress()` when Co-Pilot mode is ON, kept the Send button enabled while busy for mid-task steering (`can_steer` in `refresh_controls()`), and routed mid-task steers through `strip_steer_prefix()` so cancel-only phrases stop cleanly without re-sending.
+- Tests: expanded `tests/test_copilot.py` to 7 tests (7/7 OK) and verified `test_features`, `test_wow_wiring`, `test_ux_polish`, `test_worker_signals`, `test_layout_fit` (6/6 modules passed) plus offscreen PNG visual verification.
+
+## 2026-12-17 — Faster and more accurate local speech-to-text
+
+- `fairy/local_asr.py`: scaled Qwen3-ASR threads to physical cores (`4..8`, `asr_threads()`), raised batch size (`-b 512 -ub 512`), removed `BELOW_NORMAL_PRIORITY_CLASS`, enabled `cache_prompt: true` to reuse system-prompt KV state, and expanded `VOCABULARY` with common Thai/English Fairy commands and app names.
+- `fairy/voice_audio.py` & `fairy/voice_worker.py`: added `prepare_speech_pcm()` (trims excess leading/trailing silence beyond 140 ms and gently boosts quiet speech without clipping short 1-word commands) before final decoding, and bumped `part_at` from `2.0` s to `2.6` s so short commands do not queue behind a partial preview.
+- Tests: added `tests/test_voice_speed.py` (5/5 OK); all 6 voice test modules pass.
+
+## 2026-12-17 — Fairy Live Co-Pilot Phase 1 (Skydive-style overlay & mid-task steering)
+
+- `fairy/copilot_overlay.py`: added click-through transparent `CopilotOverlay` drawing glowing target rings and Thai/English action callout badges over the desktop (`show_action`, numbered `show_callouts`, respects reduced motion), plus Qt-free `is_steer_request()` and `format_callout()`.
+- `fairy/window.py`: added mid-task steering (cancels the current job and smoothly starts the new prompt when Co-Pilot mode is enabled or an explicit redirect phrase is sent), wired live `cursor_event` callouts during screen control, and added clean shutdown in `closeEvent()`.
+- `fairy/window_tools.py` & `fairy/strings.py`: added opt-in `โหมดผู้ช่วยสด (Co-Pilot)` toggle to `+` Quick Tools and `Ctrl+K` Command Palette.
+- Tests: added `tests/test_copilot.py` (4/4 OK); verified alongside `test_features`, `test_wow_wiring`, `test_ux_polish`, and `test_worker_signals`.
+
+## 2026-12-17 — Live feature self-awareness
+
+- `fairy/features.py`: added Qt-free capability question detector (`asks_about_features`), live-status Thai/English Markdown guide (`guide_markdown`), and on-demand prompt brief (`context_note`) injected into `MainWindow.prepare_chat()` so any model answers `"มีฟีเจอร์อะไรบ้าง"` / `"ทำอะไรได้บ้าง"` / `"what can you do?"` accurately with live ON/OFF settings (and falls back locally even before a model is configured).
+- `fairy/desktop_control.py`: expanded `model_capabilities()` with a compact summary of Fairy's newer assistants (Code page, Live Canvas, slides/charts, OCR translation, image generation, Drop-to-Island, memory, Daily Briefing, `Ctrl+K`, browser, voice, phone, Home Assistant, MCP).
+- `fairy/brevity.py` & `fairy/research.py`: prevented short-mode truncation and false web searches when the user asks about Fairy's own features (e.g. `"มีฟีเจอร์ใหม่ล่าสุดอะไรบ้าง"`).
+- `fairy/window_tools.py` & `fairy/strings.py`: added `"ฟีเจอร์ทั้งหมดของ Fairy"` (`tool_features`) to the `+` Quick Tools menu and `Ctrl+K` Command Palette.
+- Tests: added `tests/test_features.py` (6/6 OK); 8/8 related test modules pass.
+
+## 2026-12-16 — Fairy Live Canvas, Drop-to-Island Magic & Ctrl+K Command Palette
+
+- `fairy/canvas.py`: added Fairy Live Canvas with Qt-free `Artifact`, `extract_artifact()` (last `html`/`htm`/`svg` fence `>= 20` chars + `<title>` parsing), `build_document()` (strict `CSP_META` locking out external network & `file://`), and sandboxed `CanvasDialog` (`SandboxPage` allowing only `data:`/`about:blank`, off-the-record `QWebEngineProfile` cancelling downloads & denying permissions, idempotent `shutdown()`, Reload/Copy/Save `.html`/Close, and `QPlainTextEdit` fallback).
+- `fairy/drop_magic.py`: added 100% Qt-free `DropAction`, `classify_files()` (`image`/`document`/`code`/`mixed`), and `suggest_actions()` returning 2–3 tailored Thai/English 1-click actions.
+- `fairy/palette.py`: added `PaletteItem`, pure `filter_items()` (prefix-first substring/token ranking), and modal `CommandPalette` (`minSize 520x420`, Up/Down while focus stays in search input, single-fire Enter/click, Esc reject).
+- `fairy/window_tools.py`, `fairy/strings.py`, `fairy/window.py`: wired `Ctrl+K` `QShortcut` to `open_palette` (all sidebar routes, Quick Tools, top 15 recent chats), added hidden `drop_magic_bar` under `attached_bar` showing prefill-only suggestion chips (never auto-sends) when files are attached, added `open_last_canvas` + Quick Tools `+` entries for Command Palette and Live Canvas, and added 6 Thai/English string keys (`palette_open`, `palette_hint`, `canvas_open`, `canvas_none`, `tool_palette`, `tool_canvas`).
+- Tests: added `tests/test_canvas.py` (13 tests), `tests/test_drop_magic.py` + `tests/test_palette.py` (20 tests), and `tests/test_wow_wiring.py` (4 tests); verified `tools/run_tests.py` 8/8 modules pass (`test_canvas`, `test_drop_magic`, `test_palette`, `test_wow_wiring`, `test_ux_polish`, `test_layout_fit`, `test_nav_order`, `test_worker_signals`, 46s total) and 1,241 string catalog keys checked with 0 parity issues.
+
+## 2026-12-16 — Unified tool router & chat MCP bridge
+
+- `fairy/routing.py`: unified `"briefing"`, `"image"`, `"browse"`, and `"mcp"` into `KINDS`, `Route.explain()` (Thai labels: `"สรุปประจำวัน"`, `"วาดรูปด้วย AI"`, `"เบราว์เซอร์ของ Fairy"`, `"เครื่องมือ MCP ภายนอก"`), `Context` (backward-compatible `image_on=False`, `browser_on=False`, `mcp_servers=()`), and `candidates()` with disabled-tool and word-boundary gating; added small-model intent classifier helpers `available_tools()`, `intent_prompt()`, `parse_intent()` (strips closed/unclosed `<thought>`/`<think>` blocks, defaults safely to `"CHAT"`), and `async classify_intent()` (80-char cap, `aclosing`, preserves `CancelledError`).
+- `fairy/mcp_bridge.py`: added 100% Qt-free chat-to-MCP bridge with `MCP_MARK`/`MCP_PREFIX`, `parse_mcp_call()`, `capabilities_note()`, `execute_mcp_call()` (verifies server exists & enabled, always requires explicit user approval before `mcp_client.run_tool(..., approved=True)`), `followup_prompt()` (untrusted output fencing), and `format_failure()`.
+- `fairy/worker.py`: added optional backward-compatible `mcp_registry=None, mcp_approve=None` to `ChatWorker.__init__` and mirrored `[[CONTROL:` prefix hold-back in `ChatWorker.stream_answer` for `[[MCP:` with `allow_markers=False` on the follow-up stream to prevent loops.
+- Tests: added `tests/test_routing_unified.py` (21 tests) and `tests/test_mcp_bridge.py` (6 tests); verified `tools/run_tests.py` 8/8 modules pass (`test_routing`, `test_routing_unified`, `test_mcp_client`, `test_mcp_bridge`, `test_tool_check`, `test_briefing`, `test_imagegen`, `test_worker_signals`; 27 new tests OK).
+
+## 2026-12-16 — Web-research upgrades: direct keyless APIs, safe redirects, snippet fallback, Thai tokenization & compact evidence
+
+- `fairy/research_direct.py`: added Qt-free Thai-aware tokenizer `thai_tokens()` (Windows ICU word boundaries via `fairy.thai_text` with compound-stem fallback, filler stripping preserving city names like `หาดใหญ่`, and English/numeric token preservation) and `direct_sources()` for bounded HTTPS-only keyless public APIs (`follow_redirects=False`, 5s timeout, byte limits, never raises): Open-Meteo weather (Thai/English cities), Frankfurter exchange rates (Thai currency names + ISO codes), and PyPI/npm package versions (strict `^[A-Za-z0-9][A-Za-z0-9._-]{0,60}$` validation).
+- `fairy/research.py`:
+  - `read_public()` now safely follows up to `MAX_REDIRECTS = 2` HTTPS redirects while keeping `follow_redirects=False` and re-checking `public_url()`, DNS public IP pinning (`getaddrinfo`), loop detection, and `robots.txt` on every hop (blocking non-HTTPS, private/loopback/internal/DNS-rebound targets, robots-disallowed paths, and >2 hops).
+  - Added `SearchHit(str)` retaining title/snippet metadata across Brave, Tavily, Serper, SearXNG, DuckDuckGo, and Bing, plus `fill_snippets()` fallback (`date_kind="snippet"`) when pages fail 403/timeout and `len(sources) < target`.
+  - Wired `research_direct.thai_tokens` into `query_words()` / `answers()` for unspaced Thai queries and integrated `research_direct.direct_sources()` into `Research.run()` for instant verified answers without web scraping in non-deep modes.
+  - Replaced raw JSON in `evidence_prompt()` with compact Markdown `[i] title (date, kind) | url\ntext` blocks (~30%+ smaller overhead for 2B–4B local models) while preserving all untrusted-evidence safety rules and source metadata.
+- Tests: added `tests/test_research_direct.py` (13 tests) and `tests/test_research_upgrades.py` (10 tests); verified `tools/run_tests.py` 8/8 modules pass (`test_research`, `test_research_direct`, `test_research_upgrades`, `test_search_channels`, `test_search_depth`, `test_search_question`, `test_sources_inline`, `test_worker_signals`) with zero live network.
+
+## 2026-12-16 — Small-model screen-control upgrades, deterministic shortcut fast-paths & UIA `[control]` extras
+
+- `fairy/agent.py`: upgraded screen control for small local models (2B–4B GGUF) — `parse_action()` strips `<thought>`/`<think>` blocks, accepts `"action"`/`"tool"` aliases for `"do"`, and coerces numeric string `id`/`ids`; single-`"name"` `click`/`type` resolves safely through `by_names()` + full `RISKY`/`SECRET` checks; `screen_state()` and `describe()` extract Thai/English `goal_tokens()`, prioritize matching elements within `MAX_ELEMENTS`, and mark them with `★`; text-only providers (`not provider.sees()`) use compact `SYSTEM_TEXT_ONLY` (no vision rules, 3 concise few-shot JSON examples); unknown/ambiguous `id` or `name` errors include up to 3 safe `Closest elements:` hints.
+- `fairy/desktop_control.py`: added 10 standalone 0-model-call Thai/English shortcut fast-paths (`ctrl+t`, `ctrl+w`, `f5`, `alt+left`, `alt+right`, `ctrl+c`, `ctrl+v`, `ctrl+z`, `win+down`, `win+up`) guarded against questions and `MORE_STEPS` while keeping desktop control permission and takeover checks intact.
+- `.venv`: installed `[control]` optional extras (`uiautomation==2.0.29`, `pycaw==20260927`, `pywin32==312`) for direct Windows UI Automation.
+- Tests: added `tests/test_agent_small_model.py` and `tests/test_desktop_fastpath.py`; verified `python -m fairy.desktop_evals` (8/8 pass, 0 wrong/repeated inputs) and `tools/run_tests.py` across 11 modules (`test_agent`, `test_agent_small_model`, `test_desktop_evals`, `test_desktop_control`, `test_desktop_fastpath`, `test_uia`, `test_sysfast`, `test_beat`, `test_routing`, `test_guess`, `test_tolerant` — 11/11 pass).
+
+## 2026-12-16 — General MCP servers, Daily Briefing, Code Page /compact + image paste + web search, and core PySide6-Addons
+
+- `pyproject.toml` & `THIRD_PARTY_NOTICES.md`: moved `PySide6-Addons` into core dependencies so sound effects (`QtMultimedia`), quit firework, and Fairy's browser work out of the box on fresh `Start Fairy.cmd` installs.
+- `fairy/briefing.py` + `Storage.all_project_notes`: added local Daily Briefing (`สรุปวันนี้` / `daily briefing` / Quick Tools `+` menu) aggregating today's schedule, upcoming events, project work notes, active goals/projects, and diary without any model or cloud call.
+- `fairy/coder.py` & `fairy/code_page.py`: added `/compact` to compress long session history, `Ctrl+V` clipboard image paste (up to 3 bounded JPEGs per turn), and a consent/offline-gated `web` search action with untrusted data fencing.
+- `fairy/mcp_client.py` & `fairy/mcp_ui.py`: added general stdio MCP server registry (`mcp_servers.json`), JSON-RPC 2.0 client (`initialize`, `tools/list`, `tools/call`) with strict opt-in, approval gate, and output fencing, plus a management dialog in Quick Tools `+`.
+- `fairy/window_tools.py`: extracted Quick Tools menu, Daily Briefing, and MCP dialog wiring out of `fairy/window.py`.
+- Tests: added `tests/test_briefing.py`, `tests/test_mcp_client.py`, and `tests/test_code_v2.py` (13/13 pass alongside `test_worker_signals` and `test_ux_polish`; `test_coder` and `test_code_extras` pass).
+
+## 2026-12-16 — UX polish & fresh-install startup fix
+
+- Chat composer (`fairy/window.py`): added a `+` Quick Tools button opening a menu for attach, screen ask, screen translate, PowerPoint slides, AI image generation, web search, memory, and Fairy's browser (prefills the prompt without auto-sending).
+- Settings (`fairy/settings.py`): added a live search box filtering sections by title and control text, wrapped the left index in a scroll area (`INDEX_WIDTH = 254`), and assigned distinct section icons (`spark`, `file`, `listen`, `refresh`).
+- Sidebar (`fairy/icons.py`, `fairy/nav_order.py`): added 4 new vector icons (`teach`, `cube`, `bench`, `wrench`) so Teach, Minecraft, Model Tests, Tool Check, and Activity no longer share duplicate icons.
+- Startup fix (`fairy/effects.py`): guarded `from PySide6.QtMultimedia import QSoundEffect` so Fairy starts cleanly on a default `PySide6-Essentials` environment without `PySide6-Addons`.
+- Verified in `.venv` (PySide6 6.11.3): 11/11 test modules pass including new `tests/test_ux_polish.py`, `Start Fairy.cmd -Check` OK, and rendered dark-theme UI snapshots inspected.
+
+## 2026-12-16 — Stability & security audit fixes
+
+- Fixed 10 cross-thread Qt signal connections (`fairy/window.py`, `fairy/companion.py`, `fairy/camera/holo.py`) where `QThread` signals (`outcome` / `done`) connected to raw `lambda` functions ran UI and SQLite work on background threads; all now connect to bound `QObject` methods. Added `LIVE_LOCK` around `fairy/camera/holo_windows.py` `LIVE` set.
+- `MainWindow.closeEvent` now stops and waits for all `QThread` children (including `ArWorker`), preventing `QThread: Destroyed while thread is still running` on exit.
+- `fairy/imagegen.py`: require `https://` for non-local image backends, disable environment proxies (`trust_env=False`), and ignore HTTP/network errors from ComfyUI `/interrupt` during cancellation so cancelling stays a clean cancel.
+- `fairy/phone_server.py`: replaced `assert isinstance(data, dict)` with an explicit check, and returned `400 Bad Request` (instead of `413`) for 0-byte file/voice uploads or odd-byte voice payloads.
+- Fixed literal `\n\n` and a corrupted `\vision` path in `README.md`.
+- Added regression tests in `tests/test_imagegen.py`, `tests/test_phone_server.py`, and `tests/test_worker_signals.py` (38/38 pass on Python 3.12; Qt suites pending `.venv`).
+
 ## 2026-12-14 — Version 0.3.0: updates are seen again
 
 - The installer and the portable copy now carry the eye picture of the PC that builds them, so other PCs show the same eye and not the drawn stand-in.

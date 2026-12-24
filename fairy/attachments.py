@@ -23,11 +23,13 @@ OFFICE_SUFFIXES = frozenset(".docx .xlsx .pptx .odt .ods .odp .rtf".split())
 LEGACY_SUFFIXES = frozenset(".doc .xls .ppt".split())  # Binary Office files need other tools
 IMAGE_SUFFIXES = frozenset(".png .jpg .jpeg .webp .gif .bmp".split())
 PDF_SUFFIXES = frozenset({".pdf"})
+AUDIO_SUFFIXES = frozenset(".mp3 .wav .m4a .ogg .flac .webm .aac .wma .opus".split())
 KINDS = (
     ("text", TEXT_SUFFIXES),
     ("office", OFFICE_SUFFIXES),
     ("pdf", PDF_SUFFIXES),
     ("image", IMAGE_SUFFIXES),
+    ("audio", AUDIO_SUFFIXES),
 )
 SECRET_NAME = re.compile(
     r"(^|[\\/._-])(env|secrets?|passwords?|passwd|credentials?|tokens?|private[-_ ]?key|id_rsa|"
@@ -84,7 +86,7 @@ def kind_of(path):
     return None
 
 
-SUPPORTED = TEXT_SUFFIXES | OFFICE_SUFFIXES | PDF_SUFFIXES | IMAGE_SUFFIXES
+SUPPORTED = TEXT_SUFFIXES | OFFICE_SUFFIXES | PDF_SUFFIXES | IMAGE_SUFFIXES | AUDIO_SUFFIXES
 
 
 def decode(data):

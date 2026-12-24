@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import tempfile
 import unittest
@@ -25,6 +26,8 @@ from fairy.camera.objects import (
 )
 from fairy.camera.trackers import ModelMissing
 from tests.test_vision import BLANK, Factory, FakeTracker, raw_hand
+
+HAS_OPENCV = importlib.util.find_spec("cv2") is not None
 
 
 def raw_output(*placed):
@@ -61,6 +64,7 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(thai_name("something else"), "something else")
         self.assertEqual(len(set(COCO_TH)), 80)
 
+    @unittest.skipUnless(HAS_OPENCV, "OpenCV scales the picture")
     def test_a_picture_is_scaled_to_fit_padded_grey_and_given_in_bgr(self):
         rgb = np.zeros((480, 640, 3), np.uint8)
         rgb[:, :] = (255, 0, 0)  # Red in RGB

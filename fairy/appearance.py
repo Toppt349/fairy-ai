@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
 
-from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtGui import QColor, QFontDatabase, QPalette
 
 FONT_FAMILY = "IBM Plex Sans Thai"
 FONTS = Path(__file__).with_name("assets") / "fonts"
@@ -35,46 +35,47 @@ class Palette:
     hero_start: str
     hero_end: str
     violet: str
-    finish: str = "clear"  # The panes: "clear" glass, "frosted" glass, or "off" (solid cards)
+    finish: str = "off"  # The panes: "off" (plain solid cards), "clear" glass or "frosted" glass
 
 
+# Flat: shell, sidebar and hero_end are one colour, so nothing behind the content shades from one to another.
 DARK = Palette(
-    "#080B16",
-    "#0C1122",
-    "#121A31",
-    "#1B2443",
-    "#26314F",
+    "#0A1020",
+    "#0A1020",
+    "#121B30",
+    "#1A2540",
+    "#243150",
     "#EEF3FF",
-    "#93A0BD",
+    "#9DAAC6",
     "#62E6FF",
     "#A3F2FF",
     "#04131A",
-    "#FF6E7C",
-    "#121A35",
-    "#231F4D",
+    "#FF7D89",
+    "#121B30",
+    "#0A1020",
     "#A68BFA",
 )
 LIGHT = Palette(
-    "#eef2fa",
-    "#e3ebf9",
-    "#fafcff",
-    "#dbe6f8",
-    "#c5d2e9",
-    "#182542",
-    "#455571",
-    "#0c6278",
-    "#154d61",
-    "#ffffff",
-    "#9e2138",
-    "#edf4ff",
-    "#d5e4fc",
-    "#66499c",
+    "#F6F8FC",
+    "#F6F8FC",
+    "#FFFFFF",
+    "#E9EFF8",
+    "#D3DDEC",
+    "#172440",
+    "#53627D",
+    "#0C6278",
+    "#154D61",
+    "#FFFFFF",
+    "#B0263F",
+    "#FFFFFF",
+    "#F6F8FC",
+    "#66499C",
 )
 
 
 # Design tokens shared by Qt style sheets and custom painting.
 SPACE = (4, 8, 12, 16, 20, 24, 32, 40)
-RADIUS = {"small": 8, "control": 11, "card": 16, "panel": 20, "pill": 18}
+RADIUS = {"small": 8, "control": 10, "card": 16, "panel": 16, "pill": 18}
 TYPE = {"caption": 12, "label": 13, "body": 15, "title": 17, "heading": 24, "display": 38}
 MOTION = {"fast": 120, "base": 200, "slow": 320}
 SIDEBAR_WIDE = 244
@@ -129,39 +130,94 @@ def glass(p: Palette) -> str:
 
 
 def glass_edge(p: Palette) -> str:
-    if p.finish == "off" or QColor(p.shell).lightness() > 128:
+    if p.finish == "off":
+        return rgba(p.line, 0.6)
+    if QColor(p.shell).lightness() > 128:
         return rgba(p.line, 0.95)
     return rgba("#ffffff", 0.10 if p.finish == "frosted" else 0.22)
 
 
+def qt_palette(p: Palette) -> QPalette:
+    """The theme for controls without a style of their own.
+
+    Left to Windows' palette they are unreadable when its light/dark mode is not the one chosen in Fairy.
+    """
+    palette, role = QPalette(), QPalette.ColorRole
+    for color, roles in (
+        (p.shell, (role.Window,)),
+        (p.surface, (role.Base, role.Button, role.ToolTipBase)),
+        (p.sidebar, (role.AlternateBase,)),
+        (p.hover, (role.Light, role.Midlight)),
+        (p.line, (role.Mid, role.Dark, role.Shadow)),
+        (p.text, (role.WindowText, role.Text, role.ButtonText, role.BrightText, role.ToolTipText)),
+        (p.muted, (role.PlaceholderText,)),
+        (p.accent, (role.Highlight, role.Link, role.LinkVisited)),
+        (p.ink, (role.HighlightedText,)),
+    ):
+        for name in roles:
+            palette.setColor(name, QColor(color))
+    for name in (role.WindowText, role.Text, role.ButtonText):
+        palette.setColor(QPalette.ColorGroup.Disabled, name, QColor(p.muted))
+    return palette
+
+
 def stylesheet(p: Palette) -> str:
     load_fonts()
+    flat = p.finish == "off"
+    # Buttons and fields: a plain tone that shows on the window as well as on a card, brighter under the pointer.
+    field, field_edge, lifted = (
+        (p.hover, "transparent", p.line) if flat else (glass(p), glass_edge(p), p.hover)
+    )
+    bar = (
+        p.accent
+        if flat
+        else f"qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {p.accent},stop:1 {p.violet})"
+    )
     return f"""
         QWidget {{
             color: {p.text}; font-family: "IBM Plex Sans Thai", "Leelawadee UI", "Segoe UI"; font-size: 15px;
         }}
         QWidget#window {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:0.62 {p.sidebar},stop:1 {p.hero_end}); border: 1px solid {p.line}; }}
-        QWidget#titlebar {{ border-bottom: 1px solid {p.line}; }}
         QWidget#sidebar {{ background: {rgba(p.sidebar, {"clear": 0.30, "frosted": 0.88}.get(p.finish, 0.72))}; border-right: 1px solid {rgba(p.line, 0.8)}; }}
         QLabel#wordmark {{ font-size: 15px; font-weight: 600; letter-spacing: 0.4px; }}
         QLabel#wordmarkSub {{ font-size: 12px; color: {p.muted}; }}
-        QLabel[section="true"] {{ color: {p.muted}; font-size: 11px; font-weight: 600;
-            letter-spacing: 1px; padding: 8px 12px 1px 12px; }}
+        QLabel[section="true"] {{ color: {p.muted}; font-size: 13px; font-weight: 500;
+            padding: 8px 12px 1px 12px; }}
         QPushButton[nav="true"] {{ text-align: left; padding: 0px 12px; min-height: 30px; max-height: 30px;
-            background: transparent; border: 1px solid transparent; border-radius: 11px;
+            background: transparent; border: 1px solid transparent; border-radius: 9px;
             color: {p.muted}; font-weight: 500; }}
         QPushButton[nav="true"]:hover {{ background: {rgba(p.hover, 0.85)}; color: {p.text}; }}
         QPushButton[nav="true"]:checked, QPushButton[nav="true"][current="true"] {{ color: {p.text};
             background: transparent; }}
+        QWidget#settingsIndex QPushButton[nav="true"][current="true"] {{ background: {rgba(p.accent, 0.17)}; }}
         QPushButton[nav="true"]:focus {{ border-color: {p.accent}; }}
         QPushButton[nav="true"][narrow="true"] {{ text-align: center; padding: 0px; }}
         QPushButton[iconButton="true"] {{ padding: 0px; min-height: 0px; border-radius: 10px;
             background: transparent; border: 1px solid transparent; }}
         QPushButton[iconButton="true"]:hover {{ background: {rgba(p.hover, 0.9)}; }}
         QPushButton[iconButton="true"]:focus {{ border-color: {p.accent}; }}
-        QPushButton[chip="true"] {{ border-radius: 17px; padding: 7px 15px 7px 11px;
-            border: 1px solid {glass_edge(p)}; background: {glass(p)}; }}
-        QPushButton[chip="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; background: {rgba(p.hover, 0.9)}; }}
+        QPushButton[idea="true"] {{ text-align: left; border-radius: 10px; padding: 8px 12px;
+            background: transparent; border: 1px solid transparent; }}
+        QPushButton[idea="true"]:hover {{ background: {p.hover}; }}
+        QPushButton[idea="true"]:focus {{ border-color: {p.accent}; }}
+        QPushButton[idea="true"][more="true"] {{ color: {p.muted}; }}
+        QPushButton#newChat {{ text-align: left; padding: 0px 12px; font-weight: 600; background: {p.surface};
+            border: 1px solid {glass_edge(p)}; }}
+        QPushButton#newChat[narrow="true"] {{ text-align: center; padding: 0px; }}
+        QPushButton#newChat:hover {{ background: {p.hover}; }}
+        QPushButton#newChat:focus {{ border-color: {p.accent}; }}
+        QWidget#statusLine {{ border-top: 1px solid {rgba(p.line, 0.8)}; }}
+        QPushButton[foot="true"] {{ color: {p.muted}; font-size: 13px; padding: 2px 8px; min-height: 22px;
+            border-radius: 8px; background: transparent; border: 1px solid transparent; }}
+        QPushButton[foot="true"]:hover {{ background: {p.hover}; color: {p.text}; }}
+        QPushButton[foot="true"]:checked {{ background: transparent; border-color: transparent; color: {p.text}; }}
+        QPushButton[foot="true"]:focus {{ border-color: {p.accent}; }}
+        QWidget#modeSwitch {{ background: {p.shell}; border-radius: 10px; }}
+        QWidget#modeSwitch QPushButton {{ background: transparent; border: 1px solid transparent; color: {p.muted};
+            border-radius: 8px; padding: 2px 13px; min-height: 24px; font-size: 14px; font-weight: 500; }}
+        QWidget#modeSwitch QPushButton:hover {{ color: {p.text}; }}
+        QWidget#modeSwitch QPushButton:checked {{ background: {rgba(p.accent, 0.17)}; color: {p.text}; font-weight: 600; }}
+        QWidget#modeSwitch QPushButton:focus {{ border-color: {p.accent}; }}
         QPushButton[quick="true"] {{ border-radius: 13px; padding: 2px 11px; font-size: 12px;
             color: {p.muted}; border: 1px solid {p.line}; background: {rgba(p.hover, 0.55)}; }}
         QPushButton[quick="true"]:hover {{ border-color: {rgba(p.accent, 0.55)}; color: {p.text}; }}
@@ -173,77 +229,54 @@ def stylesheet(p: Palette) -> str:
             background: {rgba(p.accent, 0.10)}; }}
         QPushButton[ask="true"]:hover {{ background: {rgba(p.accent, 0.22)}; border-color: {p.accent}; }}
         QPushButton[quick="true"]:focus {{ border: 1px solid {p.accent}; }}
-        QPushButton[chip="true"]:focus, QPushButton[pill="true"]:focus {{ border: 1px solid {p.accent}; }}
+        QPushButton[pill="true"]:focus {{ border: 1px solid {p.accent}; }}
         QListWidget:focus {{ border: 1px solid {p.accent}; border-radius: 12px; }}
         QPushButton[pill="true"] {{ border-radius: 16px; padding: 6px 14px 6px 10px;
             background: {rgba(p.surface, 0.8)}; }}
-        QLabel[chipLabel="true"] {{ color: {p.accent}; font-size: 12px; font-weight: 600;
+        QLabel[chipLabel="true"] {{ color: {p.accent}; font-size: 13px; font-weight: 600;
             padding: 4px 10px; border-radius: 12px; background: {rgba(p.accent, 0.10)}; }}
         QLabel[eyebrow="true"] {{ color: {p.accent}; font-size: 14px; font-weight: 600; letter-spacing: 0.3px; }}
         QWidget#assistantBubble {{ border-radius: 18px; border-top-left-radius: 6px;
             border: 1px solid {glass_edge(p)}; background: {glass(p)}; }}
         QWidget#userBubble {{ border-radius: 18px; border-top-right-radius: 6px;
-            border: 1px solid {rgba(p.violet, 0.35)}; background: {rgba(p.violet, 0.13 if p.finish == "clear" else 0.22)}; }}
+            border: 1px solid {"transparent" if flat else rgba(p.violet, 0.35)};
+            background: {p.hover if flat else rgba(p.violet, 0.13 if p.finish == "clear" else 0.22)}; }}
         QLabel[sender="true"] {{ font-size: 12px; font-weight: 600; color: {p.accent}; }}
         QPushButton#closeButton:hover {{ background: #E5484D; }}
-        QPushButton#statusCard {{ min-height: 86px; max-height: 86px; padding: 0px;
-            border: none; background: transparent; }}
         QWidget#settingsFields {{ background: {p.shell}; }}
-        QLabel#islandReplyTitle {{ color: {p.muted}; font-size: 12px; font-weight: 700; }}
-        QTextBrowser#islandReplyBody {{ background: transparent; border: 0; font-size: 15px; }}
-        QTextBrowser#islandReplyBody QScrollBar:vertical {{ width: 5px; background: transparent; margin: 2px 0px; border: 0; }}
-        QTextBrowser#islandReplyBody QScrollBar::handle:vertical {{ background: {rgba(p.muted, 0.45)}; border-radius: 2px; min-height: 18px; }}
-        QTextBrowser#islandReplyBody QScrollBar::add-line:vertical, QTextBrowser#islandReplyBody QScrollBar::sub-line:vertical {{ height: 0px; }}
-        QTextBrowser#islandReplyBody QScrollBar::add-page:vertical, QTextBrowser#islandReplyBody QScrollBar::sub-page:vertical {{ background: transparent; }}
-        QWidget#islandFileBar {{ background: transparent; }}
-        QPushButton[qbtn="true"] {{ border: 1px solid transparent; background: transparent; border-radius: 14px;
-            padding: 0px; min-height: 0px; color: {p.accent}; font-size: 12px; font-weight: 700; }}
-        QPushButton[qbtn="true"]:hover {{ background: {rgba(p.accent, 0.14)}; }}
-        QPushButton[qbtn="true"]:checked {{ background: {rgba(p.accent, 0.18)}; border-color: {rgba(p.accent, 0.55)}; }}
-        QPushButton[qbtn="true"]:disabled {{ background: transparent; }}
-        QPushButton[qbtn="true"]:focus {{ border: 1px solid {p.accent}; }}
-        QWidget#islandToolStrip {{ background: {rgba(p.shell, 0.62)};
-            border: 1px solid {rgba(p.line, 0.95)}; border-radius: 17px; }}
-        QPushButton[answer="true"] {{ text-align: left; padding: 3px 12px; border-radius: 10px; font-size: 13px; }}
-        QPushButton#islandModelLink {{ text-align: left; color: {p.muted}; font-size: 12px;
-            background: transparent; border: 1px solid transparent; padding: 0px 1px; min-height: 0px; }}
-        QPushButton#islandModelLink:hover {{ background: {rgba(p.accent, 0.12)}; border-radius: 7px; }}
-        QPushButton#islandModelLink:focus {{ border: 1px solid {p.accent}; border-radius: 7px; }}
-        QLineEdit#islandPrompt {{ background: {p.shell}; border-radius: 12px; }}
-        QLineEdit#islandPrompt:focus {{ border-color: {p.accent}; }}
         QMenu {{ background: {p.surface}; border: 1px solid {p.line}; padding: 6px; }}
         QMenu::item {{ padding: 7px 24px; }} QMenu::item:selected {{ background: {p.hover}; }}
         QMenu::item:disabled {{ color: {p.muted}; }}
-        QPushButton[nav="true"] {{ text-align: left; padding-left: 14px; font-weight: 600; }}
+        QPushButton[nav="true"] {{ text-align: left; padding-left: 14px; }}
         QPushButton[card="true"] {{ text-align: left; padding: 15px; border-radius: 13px; background: {p.hero_start}; }}
         QPushButton[card="true"]:hover {{ border-color: {p.violet}; }}
         QProgressBar {{ background: {p.line}; color: {p.text}; border: none; border-radius: 4px;
             max-height: 8px; min-height: 8px; }}
         QProgressBar::chunk {{ border-radius: 4px;
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {p.accent},stop:1 {p.violet}); }}
-        QDialog#voiceOptions QCheckBox::indicator {{ width: 15px; height: 15px;
-            border-radius: 4px; border: 1px solid {p.muted}; background: {p.surface}; }}
-        QDialog#voiceOptions QCheckBox::indicator:checked {{ background: {p.accent}; border-color: {p.accent}; }}
-        QDialog#voiceOptions QCheckBox:focus {{ color: {p.accent}; }}
+            background: {bar}; }}
         QDialog {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {p.shell},stop:1 {p.sidebar}); }}
         QLabel#iconBadge {{ background: {rgba(p.accent, 0.12)}; border-radius: 11px; }}
-        QWidget#settingsIndex {{ background: {rgba(p.sidebar, 0.85)}; border-right: 1px solid {rgba(p.line, 0.8)}; }}
-        QWidget#settingsCard {{ border: 1px solid {glass_edge(p)}; border-radius: 20px;
+        QWidget#settingsIndex {{ background: {rgba(p.sidebar, 0.72)}; border-right: 1px solid {rgba(p.line, 0.8)}; }}
+        QWidget#settingsCard {{ border: 1px solid {glass_edge(p)}; border-radius: 16px;
             background: {glass(p)}; }}
         QWidget#settingsCard QLabel {{ color: {p.muted}; font-size: 13px; }}
         QWidget#settingsCard QLabel[cardTitle="true"] {{ color: {p.text}; font-size: 16px; font-weight: 600; }}
-        QWidget#settingsCard QLabel[note="true"] {{ color: {p.muted}; font-size: 12px; }}
+        QWidget#settingsRows QLabel {{ color: {p.text}; font-size: 15px; }}
+        QWidget#settingsRows QLabel[rowName="true"] {{ font-weight: 600; }}
+        QWidget#settingsRows QLabel[accent="true"] {{ color: {p.accent}; font-weight: 600; }}
+        QWidget#settingsCard QLabel[note="true"] {{ color: {p.muted}; font-size: 13px; }}
         QWidget#dialogFooter {{ border-top: 1px solid {rgba(p.line, 0.8)}; background: {rgba(p.sidebar, 0.6)}; }}
-        QWidget#meterCard {{ border: 1px solid {glass_edge(p)}; border-radius: 20px;
+        QWidget#meterCard {{ border: 1px solid {glass_edge(p)}; border-radius: 16px;
             background: {glass(p)}; }}
         QLabel[metric="true"] {{ font-size: 28px; font-weight: 600; color: {p.text}; }}
         QSlider::groove:horizontal {{ height: 6px; border-radius: 3px; background: {p.line}; }}
         QSlider::sub-page:horizontal {{ border-radius: 3px;
-            background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {p.accent},stop:1 {p.violet}); }}
+            background: {bar}; }}
         QSlider::handle:horizontal {{ width: 18px; height: 18px; margin: -6px 0; border-radius: 9px;
             background: {p.text}; border: 2px solid {p.accent}; }}
         QSlider:focus {{ outline: none; }}
-        QSpinBox {{ background: {p.surface}; border: 1px solid {p.line}; border-radius: 10px; padding: 7px 10px; }}
+        QSpinBox {{ background: {field}; border: 1px solid {field_edge}; border-radius: 10px; padding: 7px 10px; }}
+        QSpinBox QLineEdit {{ background: transparent; border: none; padding: 0px; }}
         QSpinBox:focus {{ border-color: {p.accent}; }}
         QSpinBox::up-button, QSpinBox::down-button {{ width: 18px; border: none; background: transparent; }}
         QDialog QListWidget {{ background: {rgba(p.surface, 0.7)}; border: 1px solid {p.line}; border-radius: 14px; padding: 6px; }}
@@ -251,7 +284,7 @@ def stylesheet(p: Palette) -> str:
         QDialog QListWidget::item:selected {{ background: {rgba(p.accent, 0.16)}; color: {p.text}; }}
         QLabel[muted="true"] {{ color: {p.muted}; }}
         QLabel[bigNumber="true"][medium="true"] {{ font-size: 34px; }}
-        QLabel[usageLine="true"] {{ color: {p.muted}; font-size: 11px; }}
+        QLabel[usageLine="true"] {{ color: {p.muted}; font-size: 12px; }}
         QLabel[bigNumber="true"] {{ color: {p.text}; font-size: 50px; font-weight: 700; }}
         QLabel[deltaChip="true"] {{ color: {p.accent}; font-size: 12px; font-weight: 600;
             background: {rgba(p.accent, 0.12)}; border: 1px solid {rgba(p.accent, 0.35)};
@@ -263,19 +296,20 @@ def stylesheet(p: Palette) -> str:
         QPushButton[segment="true"]:checked {{ background: {rgba(p.accent, 0.18)};
             border-color: {p.accent}; color: {p.accent}; }}
         QLabel[accent="true"] {{ color: {p.accent}; }}
+        QLabel[danger="true"] {{ color: {p.danger}; }}
         QLabel[heading="true"] {{ font-size: 22px; font-weight: 600; }}
         QLabel[brand="true"] {{ font-family: "Segoe UI"; font-weight: 700; letter-spacing: 2px; }}
-        QLabel[heroTitle="true"] {{ font-size: 38px; font-weight: 600; }}
+        QLabel[heroTitle="true"] {{ font-size: 30px; font-weight: 600; }}
         QLabel[problem="true"] {{ color: {p.danger}; }}
         QPushButton, QLineEdit, QComboBox {{
-            background: {glass(p)}; border: 1px solid {glass_edge(p)}; border-radius: 12px;
+            background: {field}; border: 1px solid {field_edge}; border-radius: 10px;
             padding: 8px 12px; min-height: 20px;
         }}
         QComboBox::drop-down {{ border: 0; width: 24px; }}
         QComboBoxPrivateContainer {{ background: transparent; border: none; }}
         QComboBox QAbstractItemView {{
             background: {p.surface}; color: {p.text}; border: 1px solid {rgba(p.accent, 0.45)};
-            border-radius: 14px; padding: 6px; outline: 0; selection-background-color: transparent;
+            border-radius: 14px; padding: 6px; outline: 0; selection-background-color: {p.surface};
         }}
         QComboBox QAbstractItemView::item {{
             min-height: 30px; padding: 4px 12px; border-radius: 9px; margin: 1px 0;
@@ -285,11 +319,11 @@ def stylesheet(p: Palette) -> str:
             background: {rgba(p.accent, 0.2)}; color: {p.text}; font-weight: 600;
         }}
         QComboBox QLineEdit {{ background: transparent; border: none; }}
-        QPushButton:checked {{ color: {p.violet}; background: {p.hero_start}; border-color: {p.violet}; }}
+        QPushButton:checked {{ color: {p.text}; background: {rgba(p.accent, 0.17)}; border-color: {rgba(p.accent, 0.5)}; }}
         QPushButton:pressed {{ border-color: {p.accent}; }}
-        QPushButton:hover {{ background: {p.hover}; }}
+        QPushButton:hover {{ background: {lifted}; }}
         QPushButton:focus, QLineEdit:focus, QComboBox:focus {{ border-color: {p.accent}; }}
-        QPushButton:disabled {{ color: {p.muted}; background: {p.sidebar}; }}
+        QPushButton:disabled {{ color: {p.muted}; background: {rgba(p.hover, 0.45)}; }}
         QPushButton[primary="true"]:enabled {{
             background: {p.accent}; color: {p.ink}; font-weight: 700; border-color: {p.accent};
         }}
@@ -297,22 +331,9 @@ def stylesheet(p: Palette) -> str:
         QPushButton[flat="true"] {{ background: transparent; border-color: transparent; }}
         QPushButton[flat="true"]:hover {{ background: {p.hover}; }}
         QPushButton[flat="true"]:focus {{ border-color: {p.accent}; }}
-        QPushButton#islandHeader {{ text-align: left; padding: 0px 1px;
-            background: transparent; font-weight: 600; min-height: 0px; }}
-        QPushButton#islandHeader[centered="true"] {{ text-align: center; padding: 0px 46px 0px 46px; }}
-        QPushButton#islandMic {{ background: {rgba(p.accent, 0.10)}; border-color: {rgba(p.accent, 0.27)};
-            border-radius: 16px; padding: 0px; min-height: 0px; }}
-        QPushButton#islandMic:hover:enabled {{ background: {rgba(p.accent, 0.19)}; }}
-        QPushButton#islandMic:focus {{ border-color: {p.accent}; }}
-        QPushButton#islandHeader:focus, QPushButton#islandHeader:hover, QPushButton#islandHeader:pressed {{ border-color: transparent; background: transparent; }}
-        QPushButton#islandHeader[centered="false"]:focus {{ border-color: {p.accent}; border-radius: 7px; }}
-        QPushButton#islandBud {{ border-radius: 13px; padding: 0px; min-height: 0px;
-            background: transparent; border: 1px solid transparent; }}
-        QPushButton#islandBud:hover {{ background: {p.hover}; }}
-        QPushButton#islandBud:focus {{ border-color: {p.accent}; }}
         QPushButton[chrome="true"] {{ border-radius: 0; padding: 0; font-family: "Segoe UI"; }}
         QTextEdit#composer {{ background: transparent; border: none; padding: 5px 6px; }}
-        QWidget#composeCard {{ background: {glass(p)}; border: 1px solid {glass_edge(p)}; border-radius: 24px; }}
+        QWidget#composeCard {{ background: {glass(p)}; border: 1px solid {glass_edge(p)}; border-radius: 16px; }}
         QWidget#composeCard[focused="true"] {{ border-color: {p.accent}; }}
         QTabWidget::pane {{ border: none; border-top: 1px solid {p.line}; }}
         QTabBar::tab {{ background: transparent; color: {p.muted}; border: none;
@@ -320,6 +341,9 @@ def stylesheet(p: Palette) -> str:
         QTabBar::tab:hover {{ color: {p.text}; background: {p.hover}; }}
         QTabBar::tab:selected {{ color: {p.text}; border-bottom-color: {p.accent}; }}
         QTabBar::tab:focus {{ background: {p.surface}; }}
+        QTabBar#settingsTabs::tab {{ padding: 8px 14px; margin-top: 4px;
+            border-top-left-radius: 8px; border-top-right-radius: 8px; }}
+        QTabBar#settingsTabs::tab:focus {{ background: {p.hover}; }}
         QFrame#card {{ background: {p.surface}; border: 1px solid {p.line}; border-radius: 12px; }}
         QListWidget, QScrollArea, QWidget#feed {{ background: transparent; border: none; }}
         QListWidget::item {{ padding: 8px; margin-bottom: 2px; border-radius: 7px; }}

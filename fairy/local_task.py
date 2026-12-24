@@ -1,14 +1,13 @@
-"""Network work for the local model dialogs: one job at a time, with progress and cancel."""
+"""Slow work for the model page, done in a thread: searching, looking at this PC, and downloads."""
 
 import threading
+from time import monotonic
 
-from PySide6.QtCore import Qt, QThread, Signal
-from PySide6.QtWidgets import QDialog, QHBoxLayout, QProgressBar, QVBoxLayout
+from PySide6.QtCore import QObject, QThread, Signal
 
 from . import errorlog
-from .material import style_titlebar
+from .core import FairyError
 from .model_files import DownloadError
-from .widgets import button, dialog_header, label
 
 
 def size_words(count: int) -> str:
@@ -23,10 +22,17 @@ class InstallWorker(QThread):
         super().__init__(parent)
         self.operation = operation
         self.stop = threading.Event()
+        self.told = 0.0
+
+    def tell(self, got, total) -> None:
+        """Bytes arrive hundreds of times a second; the window hears of them ten times."""
+        if got >= total or monotonic() - self.told > 0.1:
+            self.told = monotonic()
+            self.progress.emit(got, total)
 
     def run(self):
         try:
-            result = self.operation(progress=self.progress.emit, cancelled=self.stop.is_set)
+            result = self.operation(progress=self.tell, cancelled=self.stop.is_set)
         except DownloadError as exc:
             self.outcome.emit("local_error_" + exc.code, None)
         except (ValueError, OSError):
@@ -38,142 +44,99 @@ class InstallWorker(QThread):
             self.outcome.emit("", result)
 
 
-class Embeddable(QDialog):
-    """A dialog that can also be a page inside another window."""
+class Job(QObject):
+    """One piece of slow work at a time. The thread belongs to the window: leaving a page never waits for it."""
 
-    embedded = False
-    head = None
+    changed = Signal()  # It started, got further or ended
 
-    def embed(self):
-        self.embedded = True
-        self.setWindowFlags(Qt.WindowType.Widget)
-        self.head.hide()  # The host window has its own heading
-        self.layout().setContentsMargins(0, 0, 0, 0)
-        return self
-
-    def reject(self):
-        if self.embedded:
-            self.window().reject()  # Escape closes the window, not just this page
-        else:
-            super().reject()
-
-
-class TaskDialog(Embeddable):
-    """A dialog with a body, a progress line, a footer, and at most one running job."""
-
-    def __init__(self, main, title: str, subtitle: str, width: int, height: int):
-        super().__init__(main)
-        self.main, self.t, self.colors = main, main.t, main.colors
+    def __init__(self, main, parent=None):
+        super().__init__(parent or main)
+        self.main = main
         self.worker = None
-        self.then = None
-        self.busy_items = []  # Controls that wait while a job runs
-        self.setWindowTitle(self.t(title))
-        screen = self.screen().availableGeometry()
-        self.resize(min(width, screen.width() - 40), min(height, screen.height() - 60))
-        root = QVBoxLayout(self)
-        root.setContentsMargins(22, 20, 22, 16)
-        root.setSpacing(10)
-        self.head = dialog_header(
-            "models", self.t(title), self.t(subtitle), self.colors, main.devicePixelRatioF()
-        )
-        root.addWidget(self.head)
-        self.body = QVBoxLayout()
-        self.body.setSpacing(8)
-        root.addLayout(self.body, 1)
-        self.bar = QProgressBar()
-        self.bar.setRange(0, 1000)
-        self.bar.setAccessibleName(self.t("local_progress"))
-        self.bar.hide()
-        root.addWidget(self.bar)
-        self.status = label("", muted=True)
-        self.status.setWordWrap(True)
-        root.addWidget(self.status)
-        self.footer = QHBoxLayout()
-        self.footer.addStretch()
-        self.stop = button(self.t("cancel"), flat=True)
-        self.stop.clicked.connect(self.cancel)
-        self.footer.addWidget(self.stop, 0, Qt.AlignmentFlag.AlignRight)
-        root.addLayout(self.footer)
+        self.got = self.total = 0
 
-    def embed(self):
-        super().embed()
-        self.stop.hide()  # Shown only while there is a job to cancel
-        return self
+    def start(self, operation, then, failed) -> None:
+        """Run operation(progress, cancelled), then then(result) or failed(the key of what went wrong)."""
+        if self.worker is not None:
+            return
+        self.then, self.failed, self.got, self.total = then, failed, 0, 0
+        self.worker = worker = InstallWorker(operation, self.main)
+        worker.progress.connect(self.advance)
+        worker.outcome.connect(self.finish)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+        self.changed.emit()
 
-    def stop_job(self):
-        if self.worker:
+    def advance(self, got, total) -> None:
+        if self.worker is not None and total:
+            self.got, self.total = got, total
+            self.changed.emit()
+
+    def finish(self, error: str, result) -> None:
+        if self.worker is None:  # Fairy is closing
+            return
+        self.worker = None
+        self.changed.emit()
+        if error:
+            self.failed(error)
+        else:
+            self.then(result)
+
+    def cancel(self) -> None:
+        if self.worker is not None:
             self.worker.stop.set()
-            self.release()
 
-    def showEvent(self, event):
-        super().showEvent(event)
-        style_titlebar(self, self.colors)
+
+class Downloads(Job):
+    """What the window is downloading. It goes on when the page that asked for it is left."""
+
+    def model(self, operation) -> None:
+        self.start(operation, self.model_ready, self.trouble)
+
+    def engine(self, operation) -> None:
+        self.start(operation, self.engine_ready, self.trouble)
 
     @property
-    def offline(self) -> bool:
-        return self.main.store.preference("web_mode") == "offline"
+    def share(self) -> float:
+        return self.got / self.total if self.total else 0.0
 
-    def run_job(self, operation, then, message: str):
-        """Run operation(progress, cancelled) in a thread; then(result) when it succeeds."""
-        if self.worker:
-            return
-        self.then = then
-        self.worker = InstallWorker(operation, self)
-        self.worker.progress.connect(self.advance)
-        self.worker.outcome.connect(self.finish)
-        self.busy(True)
-        self.status.setText(self.t(message))
-        self.worker.start()
+    def words(self) -> str:
+        if not self.total:
+            return self.main.t("local_working")
+        if self.got >= self.total:
+            return self.main.t("local_checking")
+        return self.main.t("local_got", done=size_words(self.got), total=size_words(self.total))
 
-    def busy(self, busy: bool):
-        for item in self.busy_items:
-            item.setEnabled(not busy)
-        if self.embedded:
-            self.stop.setVisible(busy)
-        if not busy:
-            self.bar.hide()
-            self.refresh()
-
-    def refresh(self):
-        """Overridden to enable what the current selection allows."""
-
-    def advance(self, done, total):
-        if self.worker is None or not total:
-            return
-        self.bar.show()
-        self.bar.setValue(int(done * 1000 / total))
-        self.status.setText(
-            self.t("local_got", done=size_words(done), total=size_words(total))
-            if done < total
-            else self.t("local_checking")
-        )
-
-    def finish(self, error: str, result):
-        if self.worker is None:  # The dialog was closed meanwhile
-            return
-        then = self.then
-        self.release()
-        self.busy(False)
-        if error:
-            self.status.setText(self.t(error))
+    def say(self, text: str, tone: str = "muted") -> None:
+        """On the settings page when it is open, else on the Island and, as that may be off, by the message box."""
+        page = self.main.settings_page
+        if page is not None:
+            page.tell(text, tone)
         else:
-            self.status.setText("")
-            then(result)
+            self.main.island.say_notice(text)
+            self.main.status.setText(text)
 
-    def release(self):
-        worker, self.worker = self.worker, None
-        if worker:
+    def model_ready(self, installed) -> None:
+        """Use the new model when the user is waiting for it or has none; never in the middle of a chat."""
+        main = self.main
+        if not main.answering() and (main.settings_page is not None or not main.profile.model):
+            try:
+                main.use_local_model(installed.name)
+            except FairyError as error:
+                self.say(main.t.error(error.code), "danger")
+        else:
+            self.say(main.t("local_installed", name=installed.name))
+
+    def engine_ready(self, build: str) -> None:
+        self.say(self.main.t("engine_switched", build=build))
+
+    def trouble(self, error: str) -> None:
+        self.say(self.main.t(error), "danger")
+
+    def close(self) -> None:
+        """Fairy is closing: what was downloaded so far is kept for next time."""
+        self.worker = None
+        for worker in self.main.findChildren(InstallWorker):
+            worker.stop.set()
+            # shortcut: waits for a checksum already running; make hashing cancellable if closing feels stuck
             worker.wait()
-            worker.deleteLater()
-
-    def cancel(self):
-        if self.worker:
-            self.worker.stop.set()
-        else:
-            self.reject()
-
-    def done(self, result):
-        if self.worker:
-            self.worker.stop.set()
-            self.release()
-        super().done(result)

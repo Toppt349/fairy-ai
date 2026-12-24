@@ -2,8 +2,10 @@
 
 import asyncio
 import unittest
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
-from fairy.uia import Internal
+from fairy.uia import Internal, _Cached
 
 
 class Pattern:
@@ -15,6 +17,7 @@ class Pattern:
         self.log.append(("invoke", self.owner))
 
     def Select(self):
+        self.IsSelected = True
         self.log.append(("select", self.owner))
 
     def Toggle(self):
@@ -42,6 +45,7 @@ class Control:
         return self.parent
 
     def SetFocus(self):
+        self.HasKeyboardFocus = True
         self.log.append(("focus", self.Name))
 
     def GetInvokePattern(self):
@@ -77,6 +81,41 @@ def run(coroutine):
 
 
 class Click(unittest.TestCase):
+    def test_automation_id_rechecks_tree_and_caches_only_success(self):
+        from types import SimpleNamespace
+
+        button = Control(self.log, "OK", patterns=("invoke",))
+        button.ProcessId = 7
+        button.ControlTypeName = "ButtonControl"
+        button.AutomationId = "confirmButton"
+        button.BoundingRectangle = SimpleNamespace(left=0, top=0, right=20, bottom=20)
+        children = [button]
+        root = SimpleNamespace(ProcessId=7, NativeWindowHandle=11, GetChildren=lambda: children)
+        api = Automation()
+        api.GetForegroundControl = lambda: root
+        api.ControlFromPoint = lambda *_: self.fail("must use UIA identity")
+        reader = Internal(api)
+
+        def attempt():
+            return run(reader.invoke_exact("OK",10,10,7,lambda: None,
+                automation_id="confirmButton",hwnd=11,bounds=(0,0,20,20)))
+
+        self.assertTrue(attempt())
+        self.assertEqual(len(reader._paths), 1)
+        self.assertTrue(attempt())
+        children.append(button)
+        self.assertIsNone(attempt())
+        children.pop()
+        button.AutomationId = "different"
+        self.assertIsNone(attempt())
+        button.AutomationId = "confirmButton"
+        button.IsEnabled = False
+        self.assertIsNone(attempt())
+        button.IsEnabled = True
+        root.NativeWindowHandle = 99
+        self.assertIsNone(attempt())
+        self.assertEqual(self.log, [("invoke", "OK")] * 2)
+
     def setUp(self):
         self.log = []
 
@@ -87,6 +126,111 @@ class Click(unittest.TestCase):
         button = Control(self.log, "Send", patterns=("invoke",))
         self.assertEqual(run(self.internal(button).click("Send", 10, 10)), "invoke")
         self.assertEqual(self.log, [("invoke", "Send")])
+
+    def test_exact_invoke_rejects_foreign_process_or_renamed_button(self):
+        button = Control(self.log, "OK", patterns=("invoke",))
+        button.ProcessId = 7
+        button.ControlTypeName = "ButtonControl"
+        internal = self.internal(button)
+        self.assertFalse(run(internal.invoke_exact("O", 1, 1, 7, lambda: None)))
+        self.assertFalse(run(internal.invoke_exact("OK", 1, 1, 8, lambda: None)))
+        self.assertEqual(self.log, [])
+        self.assertTrue(run(internal.invoke_exact("OK", 1, 1, 7, lambda: None)))
+        self.assertEqual(self.log, [("invoke", "OK")])
+
+    def test_a_control_behind_a_bare_frame_is_found_by_its_place(self):
+        # Spotify: the point gives a nameless pane for every button, and several are called "Play"
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        def play(left):
+            button = Control(self.log, "Play", patterns=("invoke",))
+            button.ProcessId, button.ControlTypeName = 7, "ButtonControl"
+            button.BoundingRectangle = SimpleNamespace(left=left, top=0, right=left + 20, bottom=20)
+            button.GetChildren, button.live = lambda: [], lambda: button
+            return button
+
+        first, second = play(0), play(100)
+        second.made["invoke"].owner = "second"
+        frame = Control(self.log, "")
+        frame.ProcessId, frame.ControlTypeName = 7, "PaneControl"
+        api = Automation(frame)
+        api.GetForegroundControl = lambda: SimpleNamespace(ProcessId=7, NativeWindowHandle=11)
+        reader = Internal(api)
+
+        def press(bounds):
+            return run(reader.invoke_exact("Play", 110, 10, 7, lambda: None, hwnd=11, bounds=bounds))
+
+        with patch.object(reader, "_tree", return_value=SimpleNamespace(GetChildren=lambda: [first, second])):
+            self.assertIs(press((100, 0, 120, 20)), True)
+            self.assertEqual(self.log, [("invoke", "second")])
+            self.assertIs(press((300, 0, 320, 20)), False)  # Not there: the mouse may try
+            cover = Control(self.log, "Delete", patterns=("invoke",))
+            cover.ProcessId, cover.ControlTypeName = 7, "ButtonControl"
+            api.found = cover
+            self.assertIsNone(press((100, 0, 120, 20)))  # Something lies over it: stop
+        self.assertEqual(len(self.log), 1)
+
+    def test_a_button_of_a_store_app_belongs_to_the_window_around_it(self):
+        # Calculator, Settings, Photos: the window is process 7 (the frame), its buttons are process 8 (the app)
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        button = Control(self.log, "Open Navigation", patterns=("invoke",))
+        button.ProcessId, button.ControlTypeName, button.AutomationId = 8, "ButtonControl", "TogglePaneButton"
+        button.BoundingRectangle = SimpleNamespace(left=0, top=0, right=20, bottom=20)
+        button.GetChildren, button.live = lambda: [], lambda: button
+        api = Automation(button)
+        api.GetForegroundControl = lambda: SimpleNamespace(ProcessId=7, NativeWindowHandle=11)
+        reader = Internal(api)
+
+        def press(**known):
+            return run(
+                reader.invoke_exact("Open Navigation", 10, 10, 7, lambda: None, hwnd=11, bounds=(0, 0, 20, 20), **known)
+            )
+
+        with patch.object(reader, "_tree", return_value=SimpleNamespace(GetChildren=lambda: [button])):
+            with patch("fairy.apps.window_pids", return_value={7}):  # Another program's button: never
+                self.assertIsNone(press(automation_id="TogglePaneButton"))
+                self.assertIsNone(press())
+                self.assertFalse(reader.pressed)  # The run may go on: nothing was pressed
+            self.assertEqual(self.log, [])
+            with patch("fairy.apps.window_pids", return_value={7, 8}):
+                self.assertIs(press(automation_id="TogglePaneButton"), True)
+                self.assertIs(press(), True)
+                self.assertTrue(reader.pressed)
+        self.assertEqual(len(self.log), 2)
+
+    def test_exact_invoke_uncertainty_does_not_report_not_attempted(self):
+        button = Control(self.log, "OK", patterns=("invoke",))
+        button.ProcessId = 7
+        button.ControlTypeName = "ButtonControl"
+        def failed():
+            raise RuntimeError("COM failed after dispatch")
+        button.made["invoke"].Invoke = failed
+        reader = self.internal(button)
+        self.assertIsNone(run(reader.invoke_exact("OK", 1, 1, 7, lambda: None)))
+        self.assertTrue(reader.pressed)  # Uncertain: never press it again
+
+    def test_exact_control_uses_role_specific_action(self):
+        for role, kind, pattern in (
+            ("tab item", "TabItemControl", "select"),
+            ("list item", "ListItemControl", "select"),
+            ("radio button", "RadioButtonControl", "select"),
+            ("check box", "CheckBoxControl", "toggle"),
+            ("menu item", "MenuItemControl", "invoke"),
+            ("hyperlink", "HyperlinkControl", "invoke"),
+            ("edit", "EditControl", "focus"),
+        ):
+            with self.subTest(role=role):
+                control = Control(self.log, "Target", patterns=(pattern,))
+                control.ControlTypeName = kind
+                control.ProcessId = 7
+                control.HasKeyboardFocus = False
+                reader = self.internal(control)
+                self.assertFalse(run(reader.invoke_exact("Target", 1, 1, 7, lambda: None)))
+                self.assertTrue(run(reader.invoke_exact("Target", 1, 1, 7, lambda: None, role=role)))
+                self.assertEqual(self.log.pop(), (pattern, "Target"))
 
     def test_tabs_lists_and_checkboxes(self):
         self.assertEqual(
@@ -100,6 +244,34 @@ class Click(unittest.TestCase):
             "toggle",
         )
         self.assertEqual([entry[0] for entry in self.log], ["select", "toggle"])
+
+    def test_already_on_checkbox_is_not_toggled(self):
+        box = Control(self.log, "Dark", patterns=("toggle",))
+        box.ControlTypeName, box.ProcessId = "CheckBoxControl", 7
+        box.made["toggle"].ToggleState = 1
+        reader = self.internal(box)
+        self.assertTrue(run(reader.invoke_exact("Dark", 1, 1, 7, lambda: None, role="check box", checked=True)))
+        self.assertEqual(self.log, [])
+        self.assertIsNone(run(reader.invoke_exact("Dark", 1, 1, 7, lambda: None, role="check box", checked=False)))
+        self.assertEqual(self.log, [("toggle", "Dark")])
+
+    def test_selection_without_state_change_stops_without_mouse_retry(self):
+        tab = Control(self.log, "Settings", patterns=("select",))
+        tab.ControlTypeName, tab.ProcessId = "TabItemControl", 7
+        tab.made["select"].IsSelected = False
+        tab.made["select"].Select = lambda: None
+        result = run(self.internal(tab).invoke_exact("Settings", 1, 1, 7, lambda: None, role="tab item"))
+        self.assertIsNone(result)
+
+    def test_exact_invoke_rechecks_current_parent_row(self):
+        row = Control(self.log, "April.xlsx")
+        row.ProcessId, row.ControlTypeName = 7, "DataItemControl"
+        button = Control(self.log, "Edit", patterns=("invoke",), parent=row)
+        button.ProcessId, button.ControlTypeName = 7, "ButtonControl"
+        reader = self.internal(button)
+        self.assertIsNone(run(reader.invoke_exact("Edit", 1, 1, 7, lambda: None, row="May.xlsx")))
+        self.assertTrue(run(reader.invoke_exact("Edit", 1, 1, 7, lambda: None, row="April.xlsx")))
+        self.assertEqual(self.log, [("invoke", "Edit")])
 
     def test_the_name_must_match_and_a_parent_may_stand_for_its_label(self):
         button = Control(self.log, "Send", patterns=("invoke",))
@@ -199,7 +371,7 @@ class Node:
     ):
         self.ControlTypeName, self.Name, self.BoundingRectangle = kind, name, Rect(*box)
         self.IsOffscreen, self.children, self.NativeWindowHandle = offscreen, list(children), 7
-        self.HasKeyboardFocus = False
+        self.HasKeyboardFocus, self.IsEnabled = False, True
         if value is not None:
             self.GetValuePattern = lambda: type("V", (), {"Value": value})()
         if selected is not None:
@@ -222,6 +394,52 @@ class Scan(unittest.TestCase):
 
         return Fake()
 
+    @patch("fairy.apps.app_windows", dict)
+    def test_a_page_chrome_has_not_listed_yet_is_read_again(self):
+        toolbar = '├── (9,9) button "Reload"\n├── (50,50) document ""'
+        page = toolbar + '\n├── (50,50) document "Recipes"\n├── (20,20) hyperlink "Soup"'
+        for answers, expected, reads in (([toolbar, toolbar, page], page, 3), ([toolbar] * 9, toolbar, 4), ([page], page, 1)):
+            reader, left = Internal(SimpleNamespace()), list(answers)
+            with patch.object(reader, "_guarded", lambda work, left=left: left.pop(0)), patch("fairy.uia.asyncio.sleep", AsyncMock()):
+                self.assertEqual(asyncio.run(reader.snapshot()), expected)
+                self.assertEqual(len(answers) - len(left), reads)
+                if expected == toolbar:  # Asked once, not at every look
+                    asyncio.run(reader.snapshot())
+                    self.assertEqual(len(answers) - len(left), reads + 1)
+
+    def test_of_overlapping_controls_the_one_at_the_pixel_counts(self):
+        Fake = SimpleNamespace
+
+        def control(kind, name, box, parent=None):
+            return Fake(ControlTypeName=kind, Name=name, BoundingRectangle=Fake(**dict(zip(("left", "top", "right", "bottom"), box, strict=True))),
+                        GetParentControl=lambda: parent)
+
+        back = Fake(role="button", name="Back", bounds=(0, 46, 40, 80))
+        hidden = Fake(role="button", name="Extensions", bounds=(0, 40, 34, 74))
+        shown = control("TextControl", "arrow", (10, 50, 30, 70), control("ButtonControl", "Back", (0, 46, 40, 80)))
+        for at, number in ((shown, 2), (control("PaneControl", "", (0, 0, 9, 9)), None), (None, None)):
+            reader = Internal(Fake(ControlFromPoint=lambda x, y, at=at: at))
+            self.assertEqual(reader._on_top(19, 62, [hidden, back]), number)
+
+    def test_a_button_that_is_switched_on_shows_it(self):
+        tools = [Node("ButtonControl", "Pencil"), Node("ButtonControl", "Eraser"), Node("CheckBoxControl", "Rulers")]
+        for tool, state in zip(tools, (0, 1, 1)):  # Windows' own numbers: 0 off, 1 on
+            element = SimpleNamespace(CachedControlType=0, GetCachedPropertyValue={30086: state, 30036: False}.get)
+            tool.ToggledOn = _Cached(SimpleNamespace(ControlTypeNames={}), element).ToggledOn
+        self.assertIn(30086, _Cached.PROPERTIES)
+        text = run(Internal(self.automation(Node("WindowControl", "Paint", (0, 0, 800, 600), tools))).snapshot())
+        shown = {name: "[selected]" in line for line in text.splitlines() for name in ("Pencil", "Eraser", "Rulers") if f'"{name}"' in line}
+        self.assertEqual(shown, {"Pencil": False, "Eraser": True, "Rulers": True})
+
+    @patch("fairy.apps.app_windows", dict)
+    def test_repeated_text_does_not_keep_out_the_heading_of_the_page(self):
+        texts = [Node("TextControl", name, (0, i, 50, i + 9)) for i, name in enumerate(["HEX", "0", "DEC", "0"] * 5)]
+        heading = Node("TextControl", "Programmer Calculator mode", (0, 90, 50, 99))
+        window = Node("WindowControl", "Calculator", (0, 0, 800, 600), [*texts, heading])
+        text = run(Internal(self.automation(window)).snapshot())
+        self.assertEqual([text.count(f'text "{name}"') for name in ("HEX", "0", "Programmer Calculator mode")], [1, 1, 1])
+
+    @patch("fairy.apps.app_windows", lambda: {7: ("Search - Chrome", ""), 8: ("Notepad", "")})
     def test_the_front_window_becomes_a_windows_mcp_style_snapshot(self):
         from fairy.agent import parse_bounds, screen_state
 
@@ -260,12 +478,61 @@ class Scan(unittest.TestCase):
         )
         self.assertTrue(parse_bounds(text))
 
+    @patch("fairy.apps.app_windows", dict)
+    def test_a_greyed_out_button_is_not_offered(self):
+        from fairy.agent import screen_state
+
+        window = Node("WindowControl", "Calculator")
+        grey, usable = Node("ButtonControl", "Open memory flyout"), Node("ButtonControl", "Memory store", (0, 50, 99, 90))
+        grey.IsEnabled, usable.IsEnabled = False, True
+        bulk = Node("WindowControl", "Calculator", children=[grey, usable])
+        with patch("fairy.uia._Cached.read", return_value=bulk):
+            text = run(Internal(self.automation(window)).snapshot())
+        self.assertEqual([e.name for e in screen_state(text)[2]], ["Memory store"])
+
     def test_an_unreadable_window_means_ask_windows_mcp(self):
         empty = Node("WindowControl", "Game", children=[Node("PaneControl", "canvas")])
         self.assertIsNone(run(Internal(self.automation(empty)).snapshot()))
         self.assertIsNone(run(Internal(Automation(None)).snapshot()))  # No library call works
         nameless = Node("WindowControl", "", children=[Node("ButtonControl", "Go")])
         self.assertIsNone(run(Internal(self.automation(nameless)).snapshot()))
+
+    def test_duplicate_buttons_keep_their_parent_row(self):
+        from fairy.agent import screen_state
+
+        labels = ["เมษายน.xlsx", "พฤษภาคม.xlsx"]
+        rows = [Node("DataItemControl", name, children=[Node("ButtonControl", "แก้ไข")]) for name in labels]
+        window = Node("WindowControl", "Files", children=rows)
+        text = run(Internal(self.automation(window)).snapshot())
+        self.assertEqual([e.row for e in screen_state(text)[2]], labels)
+
+    def test_a_bulk_read_reaches_deep_and_late_controls_on_a_crowded_page(self):
+        from unittest.mock import patch
+
+        from fairy.agent import MAX_ELEMENTS, screen_state
+
+        rows = [
+            Node("DataItemControl", f"Row {n}", children=[Node("ButtonControl", f"Edit {n}", (0, n * 5, 40, n * 5 + 4))])
+            for n in range(150)
+        ]
+        page = Node("GroupControl", "page", children=rows)
+        for _ in range(30):  # As deep as an Electron page
+            page = Node("GroupControl", "g", children=[page])
+        window = Node("WindowControl", "Busy", children=[page])
+        with patch.object(Internal, "_tree", lambda self, front: Node("WindowControl", "Busy", children=[page])):
+            text = run(Internal(self.automation(window)).snapshot())
+        elements = screen_state(text, "click Edit 140")[2]
+        self.assertEqual(len(elements), MAX_ELEMENTS)
+        self.assertIn(("Edit 140", "Row 140"), [(e.name, e.row) for e in elements])
+
+    def test_a_walk_that_runs_out_of_time_keeps_what_it_read(self):
+        groups = [Node("GroupControl", "g", children=[Node("ButtonControl", f"B{n}")]) for n in range(9)]
+        internal = Internal(self.automation(Node("WindowControl", "Slow", children=groups)))
+        ticks = iter(range(10_000))
+        internal.clock = lambda: next(ticks) * 0.36
+        text = run(internal.snapshot())
+        self.assertIn("B0", text)
+        self.assertNotIn("B8", text)
 
     def test_a_slow_window_is_given_up_on_and_not_tried_again_at_once(self):
         window = Node(
@@ -277,12 +544,23 @@ class Scan(unittest.TestCase):
         )
         internal = Internal(self.automation(window))
         ticks = iter(range(1000))
-        internal.clock = lambda: next(ticks) * 0.5  # Every look at the clock costs half a second
+        internal.clock = lambda: next(ticks) * 2.0  # Every look at the clock costs two seconds
         self.assertIsNone(run(internal.snapshot()))
         self.assertIn("Big page", internal._slow)
+        internal.clock = lambda: internal._slow["Big page"] - 0.1
         self.assertIsNone(run(internal.snapshot()))  # Skipped without walking the tree
+        self.assertEqual(internal._misses["Big page"], 1)
         internal.clock = lambda: 10_000.0  # Long after the pause the window is read again
         self.assertIn("Go", run(internal.snapshot()))
+
+
+    def test_one_slow_reading_does_not_blind_fairy_for_long(self):
+        internal, pauses = Internal(self.automation(None)), []
+        internal.clock = lambda: 100.0
+        for _ in range(6):
+            internal._missed("Song - Spotify")
+            pauses.append(internal._slow["spotify"] - 100)
+        self.assertEqual(pauses, [0.5, 2, 8, 32, 60, 60])
 
 
 class Observing(unittest.TestCase):

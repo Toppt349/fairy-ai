@@ -9,7 +9,7 @@ SEPARATOR = "|"
 
 
 class Display(NamedTuple):
-    device: str  # For example \\.\DISPLAY1; the same name Windows-MCP lists.
+    device: str  # For example \\.\DISPLAY1; the same name Freefall lists.
     left: int
     top: int
     right: int

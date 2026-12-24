@@ -10,7 +10,10 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, QUrl
-from PySide6.QtMultimedia import QSoundEffect
+try:
+    from PySide6.QtMultimedia import QSoundEffect
+except ImportError:  # PySide6-Essentials omits QtMultimedia; sounds stay silent without PySide6-Addons
+    QSoundEffect = None
 from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSlider,
@@ -258,6 +261,8 @@ player: Player | None = None
 
 def start(main) -> None:
     global player
+    if QSoundEffect is None:
+        return
     player = Player(main)
 
 

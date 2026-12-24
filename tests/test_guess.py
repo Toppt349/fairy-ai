@@ -87,6 +87,7 @@ class AskingInTheChat(unittest.TestCase):
         self.store.set_preference("desktop_control", "1")
         self.store.set_preference("memory_auto", "0")
         window = self.window()
+        window.select_input_mode(True)  # Chat mode gives no orders, so there is no slip to ask about
         opened = []
 
         async def execute(plan, *args, **kwargs):

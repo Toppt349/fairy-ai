@@ -50,6 +50,7 @@ class ScreenQuestions(unittest.TestCase):
         self.chat_model()
         self.store.set_preference("desktop_control", "1")
         window = self.window()
+        window.select_input_mode(True)
         seen = []
 
         async def run(task):

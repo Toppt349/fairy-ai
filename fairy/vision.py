@@ -4,8 +4,8 @@ import base64
 import binascii
 import re
 
-MAX_WIDTH = 1920
-QUALITY = 72
+MAX_WIDTH = 1280
+QUALITY = 64
 MAX_BYTES = 1_500_000
 CELL = re.compile(r"^\s*([A-Za-z])\s*(\d{1,2})\s*$")
 
@@ -66,10 +66,85 @@ def draw_grid(image):
     painter.end()
 
 
-def screenshot_jpeg(result, *, grid=False, min_width=0):
-    """(jpeg bytes, width, height) from a Windows-MCP Screenshot result, or None.
+def draw_marks(image, marks, bounds):
+    """Draw compact Set-of-Mark (SoM) numbered badges [1], [2]... at interactive control centers."""
+    if not marks or not bounds:
+        return
+    left, top, right, bottom = bounds
+    span_x = max(1, right - left)
+    span_y = max(1, bottom - top)
 
-    grid draws the labelled pointing grid; min_width enlarges a small zoomed capture.
+    from PySide6.QtCore import QRectF, Qt
+    from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
+
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    font = QFont("Segoe UI")
+    font.setPixelSize(11)
+    font.setBold(True)
+    painter.setFont(font)
+
+    placed: list[tuple[float, float]] = []
+    w, h = image.width(), image.height()
+    for number, x, y in marks[:35]:
+        px = (x - left) * w / span_x
+        py = (y - top) * h / span_y
+        if not (0 <= px <= w and 0 <= py <= h):
+            continue
+        # Skip marks that would stack directly on top of an earlier badge
+        if any(abs(px - ox) < 20 and abs(py - oy) < 16 for ox, oy in placed):
+            continue
+        placed.append((px, py))
+        label = str(number)
+        bw = 16 if len(label) == 1 else 22
+        bh = 15
+        bx = max(2.0, min(w - bw - 2.0, px - bw / 2))
+        by = max(2.0, min(h - bh - 2.0, py - bh / 2))
+        rect = QRectF(bx, by, bw, bh)
+        painter.setPen(QPen(QColor(255, 255, 255, 240), 1.2))
+        painter.setBrush(QBrush(QColor(215, 38, 56, 225)))
+        painter.drawRoundedRect(rect, 3.5, 3.5)
+        painter.setPen(QColor(255, 255, 255, 255))
+        painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, label)
+    painter.end()
+
+
+def draw_last_click(image, last_point, bounds):
+    """Draw a high-contrast green target ring + crosshair showing where the previous click landed."""
+    if not last_point or not bounds or len(last_point) < 2:
+        return
+    left, top, right, bottom = bounds
+    span_x = max(1, right - left)
+    span_y = max(1, bottom - top)
+    w, h = image.width(), image.height()
+    px = (last_point[0] - left) * w / span_x
+    py = (last_point[1] - top) * h / span_y
+    if not (0 <= px <= w and 0 <= py <= h):
+        return
+
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QColor, QPainter, QPen
+
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    center = QPointF(px, py)
+    # Dark outer halo + bright green inner ring so it stands out on both light and dark UIs
+    for pen in (QPen(QColor(0, 0, 0, 220), 4.5), QPen(QColor(0, 230, 118, 255), 2.5)):
+        painter.setPen(pen)
+        painter.drawEllipse(center, 11.0, 11.0)
+        painter.drawLine(QPointF(px - 16, py), QPointF(px - 5, py))
+        painter.drawLine(QPointF(px + 5, py), QPointF(px + 16, py))
+        painter.drawLine(QPointF(px, py - 16), QPointF(px, py - 5))
+        painter.drawLine(QPointF(px, py + 5), QPointF(px, py + 16))
+    painter.end()
+
+
+def screenshot_jpeg(result, *, grid=False, min_width=0, marks=(), bounds=None, last_point=None):
+    """(jpeg bytes, width, height) from a Freefall Screenshot result, or None.
+
+    grid draws the labelled pointing grid; marks draws Set-of-Mark [id] badges;
+    last_point draws a green target ring at the previous click;
+    min_width enlarges a small zoomed capture.
     """
     from PySide6.QtCore import QBuffer, QIODevice, Qt
     from PySide6.QtGui import QGuiApplication, QImage
@@ -88,9 +163,14 @@ def screenshot_jpeg(result, *, grid=False, min_width=0):
             image = image.scaledToWidth(MAX_WIDTH, Qt.TransformationMode.SmoothTransformation)
         elif image.width() < min_width:
             image = image.scaledToWidth(min_width, Qt.TransformationMode.SmoothTransformation)
-        if grid and QGuiApplication.instance() is not None:  # Text needs the font database
+        if (grid or marks or last_point) and QGuiApplication.instance() is not None:  # Text needs the font database
             image = image.convertToFormat(QImage.Format.Format_RGB32)
-            draw_grid(image)
+            if grid:
+                draw_grid(image)
+            if marks and bounds:
+                draw_marks(image, marks, bounds)
+            if last_point and bounds:
+                draw_last_click(image, last_point, bounds)
         buffer = QBuffer()
         buffer.open(QIODevice.OpenModeFlag.WriteOnly)
         image.save(buffer, "JPEG", QUALITY)

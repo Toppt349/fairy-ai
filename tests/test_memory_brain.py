@@ -116,7 +116,7 @@ class FilterTests(unittest.TestCase):
         ]
         kept = memory.accept(candidates, known)
         self.assertEqual(
-            kept,
+            [fact[:3] for fact in kept],
             [
                 ("ชอบเล่นเกม RPG", "likes", 5),
                 ("มีแมวชื่อมะลิ", "people", 3),
@@ -129,7 +129,7 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(len(kept), 1)
 
     def test_the_learning_request_names_the_user_not_the_assistant_and_lists_known_facts(self):
-        text = memory.learn_prompt("ฉันชอบส้มตำ", "ส้มตำอร่อยค่ะ", ["ชอบกาแฟ"])
+        text = memory.learn_prompt([("ฉันชอบส้มตำ", "ส้มตำอร่อยค่ะ")], ["ชอบกาแฟ"])
         self.assertIn("- ชอบกาแฟ", text)
         self.assertIn("User's message:\nฉันชอบส้มตำ", text)
         self.assertIn("context only", text)

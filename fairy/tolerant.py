@@ -40,6 +40,26 @@ def skeleton(text: str) -> str:
     return THAI_MARKS.sub("", clean(text).casefold())
 
 
+# Slips the speech engines made on real screen orders, each only where the words around it leave no other reading.
+AFTER = r"(?=แล้ว|ให้|หน่อย|ที|ขึ้น|อีก|นิด|ครับ|ค่ะ|คะ|นะ|[\s.!?]|$)"
+MISHEARD = (
+    (re.compile(r"เลือก(?=\s*(?:หน้าจอ|จอ|หน้าเว็บ)?\s*(?:ขึ้น|ลง)" + AFTER + ")"), "เลื่อน"),
+    (re.compile(r"(เปิด|ปิด)\s*(?:เพลน|เพ้น|เพน)ท?์?\s*" + AFTER), r"\1 Paint "),
+    (re.compile(r"ดิน(?:ศอ|ส่อ|สอร์)|(?<=เลือก)ดินสอง" + AFTER), "ดินสอ"),
+    (re.compile(r"บ[รล]ูทู[ทธต]์?"), "บลูทูธ"),
+)
+DICTATED = re.compile(r"พิมพ์|เขียน|จด|ส่งข้อความ|บอกว่า")
+
+
+def mend_heard(text: str) -> str:
+    """A transcript with those slips put right. Words to be written down stay as they were heard."""
+    said = DICTATED.search(text)
+    order, rest = (text[: said.start()], text[said.start() :]) if said else (text, "")
+    for wrong, right in MISHEARD:
+        order = wrong.sub(right, order)
+    return (order + rest).strip() if order + rest != text else text
+
+
 def within_one(a: str, b: str) -> bool:
     """True when a becomes b with one insertion, deletion, change or neighbour swap."""
     if a == b:

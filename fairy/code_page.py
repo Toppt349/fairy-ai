@@ -17,8 +17,8 @@ import uuid
 from contextlib import suppress
 from pathlib import Path
 
-from PySide6.QtCore import QElapsedTimer, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QTextCursor
+from PySide6.QtCore import QBuffer, QElapsedTimer, QIODevice, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QTextCursor
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -83,8 +83,10 @@ COMMANDS = (
     ("/mode ", "เปลี่ยนโหมด: ask, edits, auto หรือ read"),
     ("/folder", "เลือกโฟลเดอร์โปรเจกต์"),
     ("/clear", "เริ่มเซสชันใหม่"),
+    ("/compact", "ย่อประวัติรอบก่อนหน้าให้สั้นลงเพื่อประหยัดบริบท"),
     ("/init", "สร้างไฟล์ FAIRY.md บอกเรื่องโปรเจกต์ (Fairy อ่านก่อนทำงานทุกครั้ง)"),
     ("/commit", "commit การเปลี่ยนแปลงทั้งหมด (ถามก่อน) เช่น /commit แก้บั๊ก add"),
+    ("/preview", "เปิดดูตัวอย่างไฟล์ HTML/SVG ใน Live Canvas เช่น /preview index.html"),
     ("/collect", "เก็บตัวอย่างงานไว้ฝึกโมเดลในเครื่อง: /collect on, off, export"),
     ("/mark ", "ติดป้ายงานล่าสุด: /mark good หรือ /mark bad"),
 )
@@ -281,6 +283,12 @@ class CodeInput(ChatInput):
     def focusOutEvent(self, event):
         super().focusOutEvent(event)
         self.page.ring(False)
+
+    def insertFromMimeData(self, source):
+        if source is not None and source.hasImage():
+            self.page.paste_image(source.imageData())
+            return
+        super().insertFromMimeData(source)
 
     def keyPressEvent(self, event):
         menu = self.page.suggest
@@ -842,12 +850,16 @@ class CodePage(QWidget):
             self.show_diff()
         elif name == "/clear":
             self.start_over()
+        elif name == "/compact":
+            self.compact_session()
         elif name == "/folder":
             self.choose_folder()
         elif name == "/init":
             self.init_notes()
         elif name == "/commit":
             self.commit(rest)
+        elif name == "/preview":
+            self.preview_canvas(rest)
         elif name[1:] in (custom := self.custom()):
             self.run_task(code_memory.expand(custom[name[1:]][1], rest))
         elif name == "/mode":
@@ -870,6 +882,37 @@ class CodePage(QWidget):
 
     def root(self) -> Path | None:
         return Path(self.folder()) if self.folder() else None
+
+    def preview_canvas(self, relative: str = "") -> None:
+        """Open a workspace HTML/SVG file in Fairy's sandboxed Live Canvas."""
+        from . import canvas
+
+        root = self.root()
+        if root is None:
+            self.note(self.main.t("code_no_folder"))
+            return
+        target = None
+        if relative:
+            candidate = (root / relative).resolve()
+            if candidate.is_file() and root.resolve() in candidate.parents:
+                target = candidate
+        else:
+            for ext in ("*.html", "*.htm", "*.svg"):
+                matches = sorted(root.glob(ext), key=lambda p: p.stat().st_mtime, reverse=True)
+                if matches:
+                    target = matches[0]
+                    break
+        if target is None or target.suffix.lower() not in {".html", ".htm", ".svg"}:
+            self.note("ไม่พบไฟล์ .html หรือ .svg ในโฟลเดอร์นี้ครับ (ใช้ /preview ชื่อไฟล์.html)")
+            return
+        try:
+            code = target.read_text(encoding="utf-8", errors="replace")
+        except OSError as exc:
+            self.note(f"อ่านไฟล์ไม่สำเร็จ: {exc}")
+            return
+        kind = "svg" if target.suffix.lower() == ".svg" else "html"
+        dialog = canvas.CanvasDialog(self, canvas.Artifact(kind, target.name, code))
+        dialog.exec()
 
     def custom(self) -> dict[str, tuple[str, str]]:
         return code_memory.custom_commands(self.root()) if self.root() else {}
@@ -970,6 +1013,50 @@ class CodePage(QWidget):
             self.note("ยังไม่มีงานที่เก็บไว้ให้ติดป้าย (เปิดด้วย /collect on แล้วสั่งงานก่อน)")
         else:
             self.note("ติดป้ายงานล่าสุดว่า “" + ("ดี" if rest == "good" else "ไม่ดี") + "” แล้ว")
+
+    def paste_image(self, image) -> bool:
+        """Attach a pasted clipboard QImage as a bounded JPEG for the next coding turn."""
+        if not isinstance(image, QImage) or image.isNull():
+            return False
+        pasted = getattr(self, "pasted_images", None)
+        if pasted is None:
+            pasted = self.pasted_images = []
+        if len(pasted) >= 3:
+            self.note("แนบภาพได้สูงสุด 3 ภาพต่อคำสั่งค่ะ")
+            return False
+        if image.width() > 1280 or image.height() > 1280:
+            image = image.scaled(
+                1280, 1280, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
+            )
+        buf = QBuffer()
+        buf.open(QIODevice.OpenModeFlag.WriteOnly)
+        ok = image.save(buf, "JPEG", 85)
+        buf.close()
+        if not ok:
+            return False
+        pasted.append(bytes(buf.data()))
+        self.note(f"แนบภาพจากคลิปบอร์ดแล้ว ({len(pasted)} ภาพ) — จะส่งไปกับคำสั่งถัดไป")
+        return True
+
+    def compact_session(self) -> None:
+        """Fold earlier turns in the current session into one compact recap entry."""
+        turns = self.session.get("turns", [])
+        if len(turns) <= 1:
+            self.note("ยังมีประวัติไม่มาก ยังไม่ต้องย่อบริบทค่ะ")
+            return
+        count = len(turns)
+        summary = self.recap()
+        self.session["turns"] = [
+            {
+                "task": "[สรุปบริบทก่อนหน้า]",
+                "events": [],
+                "answer": summary,
+                "state": "complete",
+                "mode": self.session.get("mode", "ask"),
+            }
+        ]
+        save_session(self.main, self.session)
+        self.note(f"ย่อประวัติ {count} รอบก่อนหน้าเป็นสรุปสั้นแล้วค่ะ (ช่วยประหยัดบริบทและตอบไวขึ้น)")
 
     def note(self, text: str) -> None:
         self.add(Note(text))
@@ -1101,6 +1188,26 @@ class CodePage(QWidget):
         api.kind = "code"
         self.api = api
 
+        images = tuple(getattr(self, "pasted_images", ()))
+        if hasattr(self, "pasted_images"):
+            self.pasted_images.clear()
+        web_ok = (
+            main.store.preference("web_mode", "auto") != "offline"
+            and main.store.preference("web_consent", "0") == "1"
+        )
+
+        async def coder_web_search(query: str) -> str:
+            from .research import Research
+
+            result = await Research(main.web_providers()).run(query)
+            if not result.sources:
+                return "No results found."
+            lines = [
+                f"- {s.title} ({s.url}): {s.excerpt[:260]}"
+                for s in result.sources[:4]
+            ]
+            return "\n".join(lines)
+
         async def work(announce, approve):
             def emit(event):
                 self.turn["events"].append(event)
@@ -1110,6 +1217,8 @@ class CodePage(QWidget):
                 task, api, workspace, approve, lambda *_: None,
                 background="\n\n".join(x for x in (recap, background) if x),
                 emit=emit, mode=mode, max_steps=40, undo_hint="พิมพ์ /undo เพื่อย้อนกลับการแก้ล่าสุด",
+                images=images,
+                web_search=coder_web_search if web_ok else None,
             )  # fmt: skip
             try:
                 return await agent.run()
@@ -1188,6 +1297,8 @@ class CodePage(QWidget):
             return f"กำลังแก้ {event.get('path', '')}"
         if tool == "run":
             return "กำลังรันคำสั่ง"
+        if tool == "web":
+            return f"กำลังค้นเว็บ “{event.get('query', '')}”"
         return "กำลังดูโครงสร้างโปรเจกต์"
 
     def tool_card(self, event: dict, live: bool) -> None:
@@ -1210,6 +1321,7 @@ class CodePage(QWidget):
                 "read": f"อ่าน {event.get('path', '')}"
                 + (f" (บรรทัด {event.get('start', 1)}–{event['end']})" if event.get("end") else ""),
                 "search": f"ค้น “{event.get('text', '')}”",
+                "web": f"ค้นเว็บ “{event.get('query', '')}”",
             }.get(tool, tool)
             card = ToolCard(step, tool, title)
         card.answered.connect(

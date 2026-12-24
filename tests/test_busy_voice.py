@@ -33,7 +33,8 @@ class BusyCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        cls.app.setStyle("Fusion")
+        if cls.app.style().name() != "fusion":  # Again would restyle every closed window: 2 s for each
+            cls.app.setStyle("Fusion")
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

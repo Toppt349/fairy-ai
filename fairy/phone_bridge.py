@@ -13,13 +13,14 @@ import secrets
 import shutil
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime
 from functools import partial
 
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from . import auto_chart, errorlog, screen_ask, sysfast
+from . import auto_chart, errorlog, home_iot, routing, screen_ask, sysfast, window_tools
 from . import memory as remembered
 from .attachments import MAX_FILES, AttachError
 from .attachments import load as load_attachment
@@ -362,11 +363,12 @@ class PhoneBridge(QObject):
                     return self.say_now(text, main.t("phone_not_allowed"), pieces)
             topic = remembered.recall_request(text)
             asked = remembered.command(text)
-            if topic is not None or asked:
+            recalled = main.recall_reply(topic) if allowed and topic is not None else None
+            if recalled is not None or asked or topic is not None and not allowed:
                 if not allowed:
                     reply = main.t("phone_not_allowed")
-                elif topic is not None:
-                    reply = main.recall_reply(topic)
+                elif recalled is not None:
+                    reply = recalled
                 else:
                     reply = main.memory_reply(*asked)
                 status = remembered.LOCAL_RECALL if topic is not None else "complete"
@@ -397,6 +399,24 @@ class PhoneBridge(QObject):
         # Sending may open a question on the PC, so it must not hold up the waiting request.
         QTimer.singleShot(0, self.send_on_pc)
 
+    def wants_control(self, remote: dict, mine: dict) -> bool:
+        """The phone has no mode buttons, so a clear order for the PC, or the answer to one, picks control mode."""
+        main, text = self.main, remote["text"]
+        if mine.get("ask_goal") or mine.get("guessed"):
+            return True
+        if remote["files"] or home_iot.request(text) or main.project_request(text):
+            return False  # Chat mode's own tools
+        setting = main.store.preference
+        context = replace(
+            main.routing_context(text),
+            screen_control_on=True,
+            attachments=False,  # Those are the PC's
+            browser_on=setting("browser_on", "0") == "1",
+            image_on=bool(setting("imagegen_backend", "")),
+        )
+        route = routing.route(text, context)
+        return route.kind == "desktop" and route.detail not in {"maybe", "missing"}
+
     def send_on_pc(self) -> None:
         remote, main = self.remote, self.main
         if remote is None:
@@ -404,14 +424,20 @@ class PhoneBridge(QObject):
         # The PC's open chat, unanswered questions and attached files are set aside meanwhile.
         remote["pc"] = {name: getattr(main, name) for name in PC_STATE}
         remote["page"] = main.stack.currentIndex()
+        self.watch.start(200)
         mine = self.phone_state if self.phone_state.get("chat") == remote["chat"] else {}
+        control = self.wants_control(remote, mine)
+        if control != main.control_only and not (
+            window_tools.live_session_active(main) or main.gemini_live_worker
+        ):
+            remote["mode"] = main.control_only  # The PC's own choice, put back afterwards
+            main.select_input_mode(control)
         for name in PC_STATE:
             setattr(main, name, mine.get(name, [] if name == "attachments" else None))
         main.attachments = list(remote["files"])
         for name in ("ask_goal", "ask_context", "code_goal", "deck_goal"):
             setattr(main, name, getattr(main, name) or "")
         main.conversation = remote["chat"]
-        self.watch.start(200)
         self.sending = True
         try:
             main.render_chat()
@@ -474,6 +500,8 @@ class PhoneBridge(QObject):
         self.phone_state = {name: getattr(main, name) for name in PC_STATE}
         self.phone_state["attachments"] = []
         self.phone_state["chat"] = remote["chat"]
+        if "mode" in remote:
+            main.select_input_mode(remote["mode"])
         for name, value in remote["pc"].items():
             setattr(main, name, value)
         main.island.clear_question()
@@ -550,7 +578,7 @@ class PhoneBridge(QObject):
         api = ChatProvider(
             profile,
             main.credentials.read(profile),
-            persona=main.persona,
+            persona=main.talking_to(profile) if allowed else main.persona,
             desktop_context=clock_note(),
             memory_context=main.memory_context(text, profile) if allowed else "",
         )
@@ -568,6 +596,7 @@ class PhoneBridge(QObject):
             api, chat_context(earlier, prompt), self, research=research, files=attached
         )
         worker.question = text
+        worker.spare = main.spare_model(profile)
         worker.limit = limit_for(text, main.persona.detail)
         worker.chart = partial(auto_chart.build, text)
         self.turn = (chat, response, said, pieces, api, text)

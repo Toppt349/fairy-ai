@@ -69,7 +69,8 @@ class WindowCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        cls.app.setStyle("Fusion")
+        if cls.app.style().name() != "fusion":  # Again would restyle every closed window: 2 s for each
+            cls.app.setStyle("Fusion")
 
     def setUp(self):
         patcher = patch.multiple(camera_module, RECONNECT_WAITS=(0.01,), MAX_READ_FAILURES=3)

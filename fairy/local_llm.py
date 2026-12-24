@@ -1,6 +1,7 @@
 """Run the downloaded llama-server for local chat: loopback only, a new key each start."""
 
 import atexit
+import logging
 import os
 import re
 import secrets
@@ -17,7 +18,9 @@ from .local_asr import ProcessJob
 from .local_settings import EngineSettings, load_settings
 from .model_files import Catalog, Installed, Library, load_catalog
 
+LOG = logging.getLogger("fairy.desktop_control")  # Same file as the Freefall log
 LOAD_SECONDS = 120
+LOADING = threading.Lock()  # One model at a time: two at once fight for the disk and the memory
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -34,6 +37,7 @@ class Running:
     url: str
     key: str = field(repr=False)
     device: str
+    context: int = 0  # Tokens a question and its answer may take together
 
 
 @dataclass(frozen=True)
@@ -56,14 +60,64 @@ def pick_device(listing: str) -> str | None:
     return next((code for code, name in devices(listing) if "NVIDIA" in name), None)
 
 
+def card_memory_from_listing(listing: str) -> int | None:
+    """Bytes of VRAM on the NVIDIA card from `llama-server --list-devices` output."""
+    found = re.search(r"NVIDIA.*\((\d+) MiB", listing or "")
+    return int(found[1]) << 20 if found else None
+
+
+def _file_bytes(path: Path | None) -> int | None:
+    if path is None:
+        return 0
+    try:
+        return path.stat().st_size
+    except OSError:
+        return None
+
+
+def mmproj_fits_vram(model: Installed, vram_bytes: int | None, settings=EngineSettings()) -> bool:
+    """Keep a big mmproj on CPU/RAM when model + mmproj exceeds 80% of VRAM (prevents 4 GB Vulkan OOM).
+
+    One of at most 512 MiB (half the margin of a mode that sets one) still goes on the card: reading a
+    screenshot with Holo 3.1 4B took 16 s on the CPU and 1.7 s on an RTX 3050 with as many model layers.
+    """
+    if not model.mmproj or not vram_bytes or vram_bytes <= 0:
+        return True
+    model_size = _file_bytes(model.path)
+    mmproj_size = _file_bytes(model.mmproj)
+    if model_size is None or mmproj_size is None:
+        return True
+    if settings.gpu_layers is None and mmproj_size <= ((settings.fit_margin or 1024) << 20) // 2:
+        return True
+    return (model_size + mmproj_size) <= int(vram_bytes * 0.80)
+
+
+def context_cap_for_vram(model: Installed, settings: EngineSettings, vram_bytes: int | None) -> int:
+    """Cap default context to 4096 when a tight model fills >70% of VRAM (honors explicit user context)."""
+    if settings.context is not None or not vram_bytes or vram_bytes <= 0:
+        return settings.context_size
+    model_size = _file_bytes(model.path)
+    if model_size is not None and model_size > int(vram_bytes * 0.70):
+        return min(settings.context_size, 4096)
+    return settings.context_size
+
+
 def server_args(
-    exe: Path, model: Installed, port: int, device: str | None, cpu: bool, settings=EngineSettings()
+    exe: Path,
+    model: Installed,
+    port: int,
+    device: str | None,
+    cpu: bool,
+    settings=EngineSettings(),
+    *,
+    offload_mmproj: bool = True,
+    context_size: int | None = None,
 ) -> list[str]:
     args = [str(exe), "-m", str(model.path)]
     if model.mmproj:
         args += ["--mmproj", str(model.mmproj)]
     args += ["-a", model.name, "--host", "127.0.0.1", "--port", str(port)]
-    args += ["-np", "1", "-c", str(settings.context_size), "--jinja", "--reasoning", "off"]
+    args += ["-np", "1", "-c", str(context_size or settings.context_size), "--jinja", "--reasoning", "off"]
     args += ["--no-ui", "--offline", "--sleep-idle-seconds", str(settings.idle_seconds)]
     args += [
         "--cache-ram",
@@ -82,8 +136,17 @@ def server_args(
         return args + ["--device", "none", "-ngl", "0", "--no-mmproj-offload"]
     if device:
         args += ["--device", device]
-    if settings.fit_margin is not None:
-        args += ["--fit-target", str(settings.fit_margin)]
+    if model.mmproj and not offload_mmproj:
+        args += ["--no-mmproj-offload"]
+    margin = settings.fit_margin
+    if margin is None:
+        pictures = _file_bytes(model.mmproj) if model.mmproj and offload_mmproj else 0
+        if pictures == 0:
+            margin = 256
+        elif pictures and pictures <= 512 << 20:
+            margin = 512  # Holo's 350 MiB took 130 more at work. A bigger part gets the engine's own 1024
+    if margin is not None:
+        args += ["--fit-target", str(margin)]
     if settings.gpu_layers is not None:
         args += ["-ngl", str(settings.gpu_layers)]
     return args
@@ -98,9 +161,11 @@ class LocalEngine:
         run=subprocess.run,
         transport: httpx.BaseTransport | None = None,
         job=ProcessJob,
+        words=False,
     ):
         self.library, self.catalog = library, catalog
         self.spawn, self.run, self.transport, self.make_job = spawn, run, transport, job
+        self.words = words  # A second, small model beside the main one: text only, off the graphics card
         self.lock = threading.Lock()
         self.stopping = threading.Event()
         self.process = self.job = self.current = None
@@ -115,8 +180,7 @@ class LocalEngine:
         exe = self.library.engine_exe(self.catalog.engine)
         if exe is None:
             return None
-        found = re.search(r"NVIDIA.*\((\d+) MiB", self._list(exe))
-        return int(found[1]) << 20 if found else None
+        return card_memory_from_listing(self._list(exe))
 
     def status(self) -> Running | None:
         process, current = self.process, self.current
@@ -144,7 +208,7 @@ class LocalEngine:
 
     def ensure(self, name: str, cancel: threading.Event | None = None) -> Running:
         """Start the engine with this model, or return the one already running it."""
-        cancel = cancel or threading.Event()
+        cancel, loading = cancel or threading.Event(), False
         while not self.lock.acquire(timeout=0.1):
             if cancel.is_set():
                 raise EngineError("cancelled")
@@ -153,6 +217,9 @@ class LocalEngine:
             model = self.library.find(name)
             # Preloading changes when a model loads, not how it runs: no restart for it.
             settings = replace(load_settings(self.library), preload=False)
+            if self.words:
+                settings = replace(settings, mode="saving", device="cpu", context=4096, keep=1800)
+                model = model and replace(model, mmproj=None)
             exe = self.library.engine_exe(self.catalog.engine)
             same = model is not None and model == self.model and settings == self.settings
             same = same and exe == self.exe  # Another engine build means a fresh start
@@ -164,6 +231,8 @@ class LocalEngine:
             if model is None:
                 raise EngineError("model")
             listing = self._list(exe)
+            vram_bytes = card_memory_from_listing(listing)
+            offload_mmproj = mmproj_fits_vram(model, vram_bytes, settings)
             found = devices(listing)
             card = pick_device(listing)
             attempts = [(None, True, "CPU")]
@@ -176,15 +245,33 @@ class LocalEngine:
             plain = replace(settings, flash_attn=False)
             if settings.flash_attn:
                 attempts = [x for a in attempts for x in (a, (*a, plain))]
+            while not LOADING.acquire(timeout=0.1):
+                if cancel.is_set() or self.stopping.is_set():
+                    raise EngineError("cancelled")
+            loading = True
             for device, cpu, label, *other in attempts:
                 began = monotonic()
-                running = self._start(exe, model, device, cpu, label, cancel, *other or [settings])
+                active_settings = other[0] if other else settings
+                ctx_cap = context_cap_for_vram(model, active_settings, vram_bytes) if not cpu else None
+                running = self._start(
+                    exe,
+                    model,
+                    device,
+                    cpu,
+                    label,
+                    cancel,
+                    active_settings,
+                    offload_mmproj=offload_mmproj,
+                    context_size=ctx_cap,
+                )
                 if running:
                     self.settings, self.load_seconds = settings, monotonic() - began
                     self.exe = exe
                     return running
             raise EngineError("start")
         finally:
+            if loading:
+                LOADING.release()
             self.lock.release()
 
     def _list(self, exe: Path) -> str:
@@ -204,7 +291,19 @@ class LocalEngine:
         except (OSError, subprocess.SubprocessError):
             return ""
 
-    def _start(self, exe, model, device, cpu, label, cancel, settings) -> Running | None:
+    def _start(
+        self,
+        exe,
+        model,
+        device,
+        cpu,
+        label,
+        cancel,
+        settings,
+        *,
+        offload_mmproj: bool = True,
+        context_size: int | None = None,
+    ) -> Running | None:
         """One attempt. None means it failed and another way may be tried."""
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
@@ -212,12 +311,21 @@ class LocalEngine:
         key = secrets.token_urlsafe(24)
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("LLAMA_")}
         env["LLAMA_API_KEY"] = key
-        ready = False
+        ready, began = False, monotonic()
         self.layers = self.read_speed = self.write_speed = None
         try:
             self.job = self.make_job()
             self.process = self.spawn(
-                server_args(exe, model, port, device, cpu, settings),
+                server_args(
+                    exe,
+                    model,
+                    port,
+                    device,
+                    cpu,
+                    settings,
+                    offload_mmproj=offload_mmproj,
+                    context_size=context_size,
+                ),
                 cwd=exe.parent,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -255,12 +363,13 @@ class LocalEngine:
         except OSError:
             pass
         finally:
+            LOG.info("Local engine %s %s after %.1fs", model.name, "ready" if ready else "not started", monotonic() - began)
             if not ready:
                 self._stop()
         if not ready:
             return None
         self.model = model
-        self.current = Running(f"http://127.0.0.1:{port}/v1", key, label)
+        self.current = Running(f"http://127.0.0.1:{port}/v1", key, label, context_size or settings.context_size)
         return self.current
 
     def _watch(self, output) -> None:
@@ -275,6 +384,8 @@ class LocalEngine:
 
     def _stop(self) -> None:
         job, process = self.job, self.process
+        if self.model:
+            LOG.info("Local engine %s closed", self.model.name)
         self.job = self.process = self.current = self.model = self.settings = None
         if job:
             job.close()

@@ -17,10 +17,10 @@ REPLY = 'data: {"choices":[{"delta":{"content":"ได้"},"finish_reason":"sto
 
 
 class Engine:
-    def __init__(self, mmproj=None, fail=None, wait=False):
+    def __init__(self, mmproj=None, fail=None, wait=False, context=0):
         self.model = Installed("local-one", Path("one.gguf"), mmproj, False)
         self.library = SimpleNamespace(models=lambda: [self.model], find=self.find)
-        self.fail, self.wait = fail, wait
+        self.fail, self.wait, self.context = fail, wait, context
         self.asked = []
         self.cancel = None
 
@@ -35,7 +35,7 @@ class Engine:
             raise EngineError("cancelled")
         if self.fail:
             raise EngineError(self.fail)
-        return Running("http://127.0.0.1:5151/v1", "run-key", "CPU")
+        return Running("http://127.0.0.1:5151/v1", "run-key", "CPU", self.context)
 
 
 class FairyProviderTests(unittest.IsolatedAsyncioTestCase):
@@ -64,6 +64,47 @@ class FairyProviderTests(unittest.IsolatedAsyncioTestCase):
         api.effort = "high"
         self.assertEqual(await self.reply(api), "ได้")
         self.assertEqual(engine.asked, ["local-one"])
+
+    async def test_the_thinking_level_becomes_a_budget_that_leaves_room_for_the_answer(self):
+        async def budget(effort, kind="chat", context=8192, words="hi"):
+            sent = []
+
+            def route(request):
+                sent.append(json.loads(request.content))
+                return httpx.Response(200, text=REPLY)
+
+            api = self.api(Engine(context=context), route)
+            api.effort, api.kind = effort, kind
+            await self.reply(api, Message("user", words))
+            thinks = sent[0].get("chat_template_kwargs", {}).get("enable_thinking", False)
+            self.assertEqual(thinks, "thinking_budget_tokens" in sent[0])  # Without a budget it could think for ever
+            return sent[0].get("thinking_budget_tokens", 0)
+
+        for level, tokens in (("low", 256), ("medium", 768), ("high", 1536), ("xhigh", 3072)):
+            self.assertEqual(await budget(level), tokens)
+        self.assertEqual(await budget("medium", kind="search"), 768)
+        for off in ("none", "", None):
+            self.assertEqual(await budget(off), 0)
+        for kind in ("other", "memory", "code", "control"):
+            self.assertEqual(await budget("high", kind=kind), 0)
+        self.assertTrue(256 <= await budget("xhigh", context=4096, words="ก" * 3000) < 2100)
+        self.assertEqual(await budget("xhigh", context=4096, words="ก" * 9000), 0)  # The answer needs what is left
+
+    async def test_a_screen_action_tells_how_likely_each_word_was(self):
+        asked = []
+
+        def route(request):
+            asked.append(json.loads(request.content).get("logprobs"))
+            word = {"token": "7", "logprob": -1.5}
+            choice = {"delta": {"content": "7"}, "finish_reason": "stop", "logprobs": {"content": [word]}}
+            return httpx.Response(200, text="data: " + json.dumps({"choices": [choice]}) + "\n\ndata: [DONE]\n\n")
+
+        api = self.api(Engine(), route)
+        [_ async for _ in api.stream([Message("user", "hi")], system="s", action_json=True)]
+        self.assertEqual((asked, api.tokens), ([True], [("7", -1.5)]))
+        api = self.api(Engine())
+        api.tokens = [("7", -1.5)]
+        self.assertEqual((await self.reply(api), api.tokens), ("ได้", []))  # Not those of an earlier action
 
     async def test_act_uses_the_engine_too(self):
         def route(request):

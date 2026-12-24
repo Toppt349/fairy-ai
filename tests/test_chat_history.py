@@ -66,10 +66,13 @@ class ChatHistoryTests(BusyCase):
                     self.assertIn("รับทราบ", history[1][1])
                     self.assertIn("มาถึงแล้ว", history[1][1])
 
-    def test_home_readings_stay_out(self):
-        window = self.chat()
-        self.turn(window, "อุณหภูมิห้องเท่าไร", "31 องศา", home_iot.LOCAL_STATUS)
-        self.assertEqual(self.sent(window), [])
+    def test_home_readings_stay_on_this_pc(self):
+        asked = ("user", "อุณหภูมิห้องเท่าไร")
+        for online, answer in ((False, "[ไฟบ้าน] 31 องศา"), (True, HELD_RESULT)):
+            with self.subTest(online=online):
+                window = self.chat(online)
+                self.turn(window, asked[1], "31 องศา", home_iot.LOCAL_STATUS)
+                self.assertEqual(self.sent(window), [asked, ("assistant", answer)])
 
 
 if __name__ == "__main__":

@@ -31,7 +31,7 @@ class WhatTheModelIsToldTests(unittest.TestCase):
         ):
             self.assertIn(needle, text)
         self.assertIn("never say you have no tools", text)
-        self.assertIn("Windows-MCP", text)
+        self.assertIn("Freefall", text)
         self.assertIn("«สถานะควบคุมหน้าจอ»", text)
 
     def test_the_marker_is_offered_only_when_control_may_start_from_the_chat(self):

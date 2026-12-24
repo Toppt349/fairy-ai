@@ -1,7 +1,7 @@
 """The question Fairy asks before it changes a file or runs a command in the coding mode."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from .material import style_titlebar
@@ -69,16 +69,15 @@ class Approval(QDialog):
         view = QPlainTextEdit()
         view.setReadOnly(True)
         view.setAccessibleName(heading)
-        if kind == "project":
-            view.setStyleSheet(
-                f"QPlainTextEdit {{ background: {self.colors.surface}; color: {self.colors.text}; "
-                f"border: 1px solid {self.colors.line}; border-radius: 11px; padding: 8px; }}"
-            )
-        else:
+        code = (
+            "" if kind == "project" else 'font: 14px "Cascadia Mono", "Consolas", "Leelawadee UI";'
+        )
+        view.setStyleSheet(
+            f"QPlainTextEdit {{ background: {self.colors.surface}; color: {self.colors.text}; {code} "
+            f"border: 1px solid {self.colors.line}; border-radius: 11px; padding: 8px; }}"
+        )
+        if code:
             view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-            font = QFont("Consolas")
-            font.setPixelSize(13)
-            view.setFont(font)
         view.setPlainText(detail)
         view.setMinimumHeight(240 if kind == "edit" else 70)
         self.colorizer = DiffColors(view.document()) if kind == "edit" else None

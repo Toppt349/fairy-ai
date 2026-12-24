@@ -1,6 +1,11 @@
-"""Top-level desktop companion. All animations run for a bounded duration."""
+"""Top-level desktop companion: a black floating capsule that opens into one card for each situation.
+
+`scene` picks the card, `face` what the closed capsule shows, `place` gives both their size and shape on every frame.
+The look (colours, the soft corner, the painted parts) is in `island_view.py`.
+"""
 
 import ctypes
+import re
 from ctypes import wintypes
 from math import acos, atan2, ceil, cos, hypot, pi, sin, tanh, tau
 from time import monotonic
@@ -21,6 +26,8 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QColor,
     QCursor,
+    QFont,
+    QFontMetrics,
     QIcon,
     QImage,
     QKeySequence,
@@ -34,13 +41,16 @@ from PySide6.QtGui import (
     QTextBlockFormat,
     QTextCursor,
     QTextDocument,
+    QTextLayout,
     QTextOption,
 )
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsOpacityEffect,
     QHBoxLayout,
+    QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QTextBrowser,
     QVBoxLayout,
@@ -48,56 +58,70 @@ from PySide6.QtWidgets import (
 )
 
 from . import desktop_control as control
-from . import effects, island_pixels, loader25d, previews
-from .appearance import stylesheet
-from .attachments import chip_text
+from . import effects, island_pixels, loader25d, previews, thinking3d
+from .companion import idle_seconds
 from .core import FairyError
 from .eye_motion import AnimatedEye
 from .fullscreen import full_screen_app
 from .icons import icon
 from .island_music import MusicState
-from .liquid import paint_drop_glass
+from .island_view import (
+    EDGE,
+    INK,
+    OK,
+    WARN,
+    Answer,
+    Switch,
+    Wave,
+    blend,
+    island_style,
+    press,
+    rim_brush,
+    soft_rect,
+)
 from .rich_text import show_markdown
 from .spring import Spring
 from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links
+from .window_tools import live_control, live_muted, live_session_active
 
-COLLAPSED_WIDTH = 208
-EXPANDED_WIDTH = 384
+CLOSED_HEIGHT = 38
+IDLE_WIDTH = 84  # Closed with nothing to tell: only the eye
+WORDS_MAX = 300  # The most room words get on the closed capsule
+EXPANDED_WIDTH = 360
+PAD = 14  # Between the card and the edge of the Island
+OPEN_RADIUS = 32
+EYE_CLOSED, EYE_OPEN = 26, 42
+FACE_GONE = 0.35  # How far open the Island is when the closed face gives way to the card
+BUTTON_HEIGHT = 38
+FIELD_HEIGHT = EYE_OPEN  # They stand side by side
 FOCUS_GRACE = (
     6.0  # Seconds an empty, focused prompt keeps the island open once the pointer has left
 )
-ENTRY_HEIGHT = 38
-QUICK_HEIGHT = 28
-QUICK_ROW = QUICK_HEIGHT + 7  # Height of the quick-action chips plus the gap above them
-LIVE_EXTRA = 64  # Extra pill width while Fairy shows what it is doing
-DROP_WIDTH = 132  # How much wider and taller the pill stretches to take a dropped file
-DROP_HEIGHT = 30
+DROP_WIDTH, DROP_HEIGHT = 310, 84  # The size the capsule stretches to for a dropped file
 MAGNET_RANGE = 140  # Pixels around the island where a dragged file makes it open early
 NOTICE_SECONDS = 2600
+MARKS = re.compile(r"[*`]+|^#+ ", re.MULTILINE)  # Markdown in an answer that is still being written
+REPLY_STAY = 7500  # Milliseconds a finished answer stays open
+REPLY_FRESH = 120  # Seconds an answer (or why it failed) is what the island opens with
 TOP_GAP = 8  # Default space between the screen's top edge and the island; 0 is flush with the edge
 TOP_GAP_MAX = 48
-HEADER_HEIGHT = 44
-CORNER_RADIUS = 21
 HOVER_MARGIN = 8
-HOVER_DELAY = 55
-REPLY_MAX_HEIGHT = 100
-# The rim takes the colour of what matters right now; nothing pulses while Fairy is idle.
+HOVER_DELAY = 240  # Long enough that passing over it on the way to a browser tab does not open it
+REPLY_MAX_HEIGHT = 150
+PEEK_ROWS = 2  # Lines of an answer on the card that opens by itself
+# The rim takes the colour of what matters right now; nothing glows while Fairy is idle.
 AURA = {
-    "listening": "#5EE6B0",  # The microphone takes requests without the name
-    "camera": "#FFC457",  # The camera is live (a privacy signal, with the small camera beside the island)
-    "complete": "#7CE38B",  # A reply just finished (fades back after a few seconds)
-    "hand": "#3DE0FF",  # Hand control is on and following the hand
+    "listening": OK,  # The microphone takes requests without the name
+    "camera": WARN,  # The camera is live (a privacy signal, with the small camera beside the island)
+    "control": WARN,  # Fairy uses the mouse and the keyboard
+    "working": INK.accent,
+    "complete": OK,  # A reply just finished (fades back after a few seconds)
+    "hand": INK.accent,  # Hand control is on and following the hand
     "hand_paused": "#8FA3B8",  # Hand control is on but paused
 }
-# Deeper tones for the light theme, where the bright ones would barely show on a pale pill.
-AURA_LIGHT = {
-    "listening": "#0E9C74",
-    "camera": "#C27F00",
-    "complete": "#2B9A4C",
-    "hand": "#0A8FB0",
-    "hand_paused": "#5E7186",
-}
+# The colour at the other side of the rim
+PARTNER = {OK: INK.accent, INK.accent: INK.violet, WARN: "#FF8F5C"}
 
 
 class NoHands:
@@ -111,18 +135,12 @@ NO_HANDS = NoHands()
 SHINE_MS = 950
 DROWSY_AFTER = 180  # Seconds without the user touching the PC before the island gets sleepy
 STRETCH_SPEED = 1800  # Pointer speed (pixels a second) at which the island is stretched the most
-ANSWER_HEIGHT = 28  # One answer button of a question
-QUICK_ICON = 28
-TOOL_GAP = 4
-TOOL_PADDING = 4
-HEADER_LEFT = 54
-HEADER_RIGHT = 12
-# Press compression in logical pixels, and the companion bubble that buds off the capsule.
+# Press compression in logical pixels, and the stop button that buds off the capsule as a drop of its own.
 SQUISH_WIDTH = 14
 SQUISH_HEIGHT = 5
-BUD_RADIUS = 15
-BUD_GAP = 13
-BRIDGE_REACH = 1.55
+BUD_RADIUS = 19
+BUD_GAP = 8
+BRIDGE_REACH = 1.3
 
 
 def metaball(c1, r1, c2, r2, *, spread=0.5, handle=2.4):
@@ -159,19 +177,20 @@ def metaball(c1, r1, c2, r2, *, spread=0.5, handle=2.4):
     return path
 
 
-def microphone_icon(color, dpr):
-    pix = QPixmap(round(20 * dpr), round(20 * dpr))
-    pix.setDevicePixelRatio(dpr)
-    pix.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pix)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setPen(QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-    p.drawRoundedRect(QRectF(7, 2, 6, 10), 3, 3)
-    p.drawArc(QRectF(4, 3, 12, 12), 180 * 16, 180 * 16)
-    p.drawLine(10, 15, 10, 18)
-    p.drawLine(7, 18, 13, 18)
-    p.end()
-    return QIcon(pix)
+def first_rows(text, font, width, rows=PEEK_ROWS):
+    """As much of `text` as fits in `rows` lines, with "…" when there is more."""
+    text = word_breaks(text)
+    layout = QTextLayout(text, font)
+    layout.beginLayout()
+    start = 0
+    for _ in range(rows):
+        line = layout.createLine()
+        if not line.isValid():
+            return text
+        line.setLineWidth(width)
+        start = line.textStart()
+    layout.endLayout()
+    return text[:start] + QFontMetrics(font).elidedText(text[start:], Qt.TextElideMode.ElideRight, width)
 
 
 def stop_icon(color, dpr):
@@ -201,47 +220,6 @@ def mix(base, other, amount):
     )
 
 
-class ReplyCard(QWidget):
-    def __init__(self, main):
-        super().__init__()
-        self.main = main
-        self.highlight = 0.0
-        self.corner = None  # A small button kept in the top right corner
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        if self.corner is not None:
-            self.corner.move(self.width() - self.corner.width() - 6, 6)
-
-    def paintEvent(self, event):
-        colors = self.main.colors
-        rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, 15, 15)
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        surface = QColor(colors.hover)
-        surface.setAlpha(225)
-        fill.setColorAt(0, surface)
-        fill.setColorAt(1, QColor(colors.surface))
-        painter.fillPath(shape, fill)
-        painter.setPen(QColor(colors.line))
-        painter.drawPath(shape)
-        painter.setClipPath(shape)
-        edge = QLinearGradient(rect.left(), 0, rect.right(), 0)
-        for stop, color, alpha in (
-            (0, colors.accent, 0),
-            (0.26, colors.accent, 160),
-            (0.70, colors.violet, 130),
-            (1, colors.violet, 0),
-        ):
-            ink = QColor(color)
-            ink.setAlpha(min(255, round(alpha * (1 + 0.55 * self.highlight))))
-            edge.setColorAt(stop, ink)
-        painter.fillRect(QRectF(0, 0, rect.width() + 1, 2), edge)
-
-
 class ReplyBrowser(QTextBrowser):
     veil = 0.0
 
@@ -256,7 +234,7 @@ class ReplyBrowser(QTextBrowser):
     def paintEvent(self, event):
         super().paintEvent(event)
         if self.veil:
-            tint = QColor(self.window().main.colors.surface)
+            tint = QColor(INK.accent)
             tint.setAlpha(round(55 * self.veil))
             QPainter(self.viewport()).fillRect(event.rect(), tint)
 
@@ -286,9 +264,10 @@ class ReplyBrowser(QTextBrowser):
 
 
 class ActivityDots(QWidget):
-    """The header's small moving picture: Fairy thinking, Fairy working, music playing, or the mic level.
+    """The small picture at the right of the capsule: Fairy thinking or working, the steps done, music, the voice level…
 
-    Thinking and working are 2.5D blocks, music is sound bars in the cover's colours (`loader25d`); the microphone shows level bars.
+    Thinking is the 3D picture the user chose (`thinking3d`), working is 2.5D blocks and music is sound bars in the
+    cover's colours (`loader25d`). While Fairy thinks and the card is open, a click shows the next 3D picture.
     """
 
     WIDTH, HEIGHT = 44, 30
@@ -300,7 +279,8 @@ class ActivityDots(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.step = 0
         self.level = 0.0
-        self.mode = None  # "thinking", "working", "music" or None
+        self.mode = None  # One of PICTURES, or None
+        self.shape = thinking3d.DEFAULT
         self.cover_data = b""
         self.cover = None  # The song's picture, for "music"
         self.clock = QElapsedTimer()
@@ -324,13 +304,43 @@ class ActivityDots(QWidget):
             self.step = 0
             self.clock.start()
         self.setVisible(active)
-        if self.isVisible() and self.island.main.motion_enabled:
+        if mode == "thinking":
+            self.shape = thinking3d.known(self.island.pref("thinking_shape", thinking3d.DEFAULT))
+        # Closed, a press on it opens or drags the island like the rest of the capsule
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not (mode == "thinking" and self.island.expanded)
+        )
+        self.name_shape()
+        still = mode in ("check", "camera", "steps")
+        if self.isVisible() and self.island.main.motion_enabled and not still:
             if not self.timer.isActive():
                 self.clock.start()
                 self.timer.start()
         else:
             self.timer.stop()
             self.step = 0
+        self.update()
+
+    def name_shape(self):
+        t = self.island.main.t
+        self.setToolTip(t("shape_next", name=t("shape_" + self.shape)) if self.mode == "thinking" else "")
+
+    def mousePressEvent(self, event):
+        event.accept()  # Not the start of a drag of the island
+
+    def mouseReleaseEvent(self, event):
+        if event.button() != Qt.MouseButton.LeftButton or not self.rect().contains(event.position().toPoint()):
+            return
+        self.shape = thinking3d.after(self.shape)
+        main = self.island.main
+        try:
+            main.store.set_preference("thinking_shape", self.shape)
+        except FairyError:
+            pass  # Shown now all the same; only not remembered
+        page = getattr(main, "settings_page", None)
+        if page is not None:
+            page.shapes.choose(self.shape)
+        self.name_shape()
         self.update()
 
     def set_cover(self, data: bytes) -> None:
@@ -355,44 +365,55 @@ class ActivityDots(QWidget):
         """Animation time; a calm fixed moment while motion is off."""
         if self.timer.isActive():
             return self.clock.elapsed() / 1000
-        return {"thinking": 0.4, "working": 0.3, "music": 0.8}.get(self.mode, 0.0)
+        return {"thinking": thinking3d.STILL, "working": 0.3, "music": 0.8}.get(self.mode, 0.0)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
-        voice = getattr(self.island.main, "voice", None)
-        if (
-            voice is not None
-            and voice.state in ("listening", "speaking")
-            and not self.island.main.worker
-        ):
-            self.paint_level(
-                painter, self.level if voice.state == "listening" else self.speech_level()
-            )
-            return
         rect = QRectF(0, 0, self.WIDTH, self.HEIGHT)
-        colors = self.island.main.colors
-        if self.mode == "music":
-            loader25d.paint_music(painter, rect, self.seconds(), colors, self.cover, self.music_bands())
+        if self.mode in ("listening", "speaking"):
+            hearing = self.mode == "listening"
+            level = max(0.22 if self.island.mic_hearing else 0.0, self.level)
+            self.paint_level(painter, level if hearing else self.speech_level(), listening=hearing)
+        elif self.mode == "music":
+            loader25d.paint_music(painter, rect, self.seconds(), INK, self.cover, self.music_bands())
+        elif self.mode == "steps":
+            self.paint_steps(painter, rect.center())
+        elif self.mode in ("check", "camera"):
+            tone = OK if self.mode == "check" else WARN
+            picture = icon(self.mode, tone, 20, self.devicePixelRatioF())
+            picture.paint(painter, 12, 5, 20, 20)
         elif self.mode == "thinking":
-            loader25d.paint_thinking(painter, rect, self.seconds(), colors)
+            thinking3d.paint(painter, rect, self.seconds(), INK, self.shape)
         else:
-            loader25d.paint_working(painter, rect, self.seconds(), colors)
+            loader25d.paint_working(painter, rect, self.seconds(), INK)
+
+    def paint_steps(self, painter, centre):
+        """A ring that fills with the steps done."""
+        done, total = self.island.step
+        ring = QRectF(centre.x() - 9, centre.y() - 9, 18, 18)
+        track = QColor(WARN)
+        track.setAlpha(70)
+        painter.setPen(QPen(track, 3.4))
+        painter.drawEllipse(ring)
+        painter.setPen(QPen(QColor(WARN), 3.4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.drawArc(ring, 90 * 16, -round(360 * 16 * min(1.0, done / max(1, total))))
 
     def speech_level(self):
         """While Fairy reads aloud: a calm moving level. The speech engine reports no level, so this is drawn, not measured."""
         t = self.step / 12 * tau
         return 0.38 + 0.2 * sin(t) * sin(t * 0.37 + 1.0) + 0.1 * sin(t * 2.3)
 
-    def paint_level(self, painter, level):
-        """Four bars that follow the microphone level (listening) or a calm wave (speaking)."""
+    def paint_level(self, painter, level, *, listening: bool = False):
+        """Four bars that follow the microphone level (green) or Fairy's speech (accent)."""
         shape = (0.55, 1.0, 0.8, 0.45)
+        base = QColor(OK if listening else INK.accent)
         for index, weight in enumerate(shape):
             wobble = 0.82 + 0.18 * sin((self.step + index * 3) / 12 * tau)
-            height = 3 + 17 * min(1.0, level * weight * wobble * 1.6)
-            ink = QColor(self.island.main.colors.accent)
-            ink.setAlpha(150 + round(90 * min(1.0, level * 2)))
+            height = 4 + 16 * min(1.0, level * weight * wobble * 1.65)
+            ink = QColor(base)
+            ink.setAlpha(175 + round(80 * min(1.0, level * 2)))
             painter.setBrush(ink)
             painter.drawRoundedRect(QRectF(10 + index * 7, 15 - height / 2, 4, height), 2, 2)
 
@@ -412,8 +433,14 @@ class FairyIsland(QWidget):
         self.setWindowTitle("Fairy Island")
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
-        self.applied_colors = None
+        self.colors = INK  # The Island's own; the theme of the main window does not change it
+        self.setStyleSheet(island_style())
+        self.scale = 1.0
         self.state = "idle"
+        self.heard_live = ""
+        self.mic_hearing = False
+        self.heard_timer = QTimer(self, singleShot=True, interval=2400)
+        self.heard_timer.timeout.connect(self.clear_live_voice)
         self.turn_notes = set()  # What this turn has already put in the diary
         self.expanded = False
         self.phase = 0.0
@@ -421,18 +448,20 @@ class FairyIsland(QWidget):
         self.idle_since = 0.0
         self.hover_timer = QTimer(self, singleShot=True)
         self.hover_timer.timeout.connect(self.open_on_hover)
-        self.collapse_timer = QTimer(self, singleShot=True, interval=380)
+        self.collapse_timer = QTimer(self, singleShot=True, interval=420)
         self.collapse_timer.timeout.connect(self.collapse_if_outside)
-        self.opening = Spring(490, 33)
+        self.opening = Spring(230, 22)
+        self.wide = Spring(300, 25, tolerance=0.09)  # Width of the closed capsule
+        self.tall = Spring(210, 21, tolerance=0.09)  # Height of the open card
+        self.side = Spring(240, 24, tolerance=0.004)  # The closed eye: 0 in the middle, 1 at the left end
+        self.swap = Spring(160, 25, tolerance=0.004, value=1.0, target=1.0)  # A new card fades in
         self.offset_x = Spring(420, 31, tolerance=0.09)
         self.offset_y = Spring(380, 29, tolerance=0.09)
         # Press compression overshoots a little on release, like a soft bubble.
         self.squish = Spring(720, 18, tolerance=0.002)  # Wobbles like water
         self.glow = Spring(260, 27, tolerance=0.004)
-        self.wide = Spring(380, 30, tolerance=0.09)
         self.drop = Spring(420, 24, tolerance=0.003)
-        self.files_open = Spring(380, 30, tolerance=0.003)
-        self.bud = Spring(330, 19, tolerance=0.003)
+        self.bud = Spring(120, 15, tolerance=0.003)
         self.stretch = Spring(330, 13, tolerance=0.004)  # Pulled along the drag, then wobbles back
         self.drowsy = Spring(120, 22, tolerance=0.004)  # 0 awake, 1 sleepy
         self.stretch_dir = (1.0, 0.0)
@@ -440,7 +469,7 @@ class FairyIsland(QWidget):
         self.stretch_from = None
         self.stretch_rest = QTimer(self, singleShot=True, interval=70)
         self.stretch_rest.timeout.connect(self.relax_stretch)
-        self.sleep_timer = QTimer(self, interval=2000)
+        self.sleep_timer = QTimer(self, interval=4000)
         self.sleep_timer.timeout.connect(self.check_drowsy)
         self.tint = Spring(
             240, 26, tolerance=0.004
@@ -448,20 +477,23 @@ class FairyIsland(QWidget):
         self.aura_color = None
         self.springs = (
             self.opening,
+            self.wide,
+            self.tall,
+            self.side,
+            self.swap,
             self.offset_x,
             self.offset_y,
             self.squish,
             self.glow,
-            self.bud,
-            self.wide,
             self.drop,
-            self.files_open,
-            self.tint,
+            self.bud,
             self.stretch,
             self.drowsy,
+            self.tint,
         )
         self.align = 1
-        self.pill = QRectF(0, 0, COLLAPSED_WIDTH, HEADER_HEIGHT)
+        self.pill = QRectF(0, 0, IDLE_WIDTH, CLOSED_HEIGHT)
+        self.wide.snap(IDLE_WIDTH)
         self.bud_center = QPointF()
         self.bud_radius = 0.0
         self.bud_anchor = (QPointF(), 0.0)
@@ -477,6 +509,14 @@ class FairyIsland(QWidget):
         self.step = (0, 0)
         self.attention = ""
         self.question = None  # The question Fairy is waiting on, shown with answer buttons
+        self.shown = "ask"  # The card in view, see `scene`
+        self.asked = ""  # What the user asked, over the answer
+        self.why = ""  # Why the last answer failed
+        self.reply_on = False  # An answer has words to show
+        self.reply_at = -1000.0  # When it was finished
+        self.asking = False  # The user went on to a new question although an answer is there
+        self._confirm_callback = None
+        self._confirm_risk = "medium"
         self.mic_tick = QTimer(self, interval=500)
         self.mic_tick.timeout.connect(self.sync)
         # Dropping files: the pill stretches into a drop zone while a file is dragged over it.
@@ -515,146 +555,103 @@ class FairyIsland(QWidget):
         self.dragging = False
         self.setMouseTracking(True)
         self.eye = AnimatedEye(self, main, interactive=True)
-        self.eye.setGeometry(12, 4, 36, 36)
+        self.eye.setGeometry(29, 6, EYE_CLOSED, EYE_CLOSED)
         self.badge = None  # The special day's mark (`celebrate.py`)
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
         self.typed_here = False  # The question being answered was typed here
         self.reply_peek = False
+        self.brief = False  # Open by itself, with the first lines of the answer only
         self.copy_flash = QTimer(self, singleShot=True, interval=1300)
         self.copy_flash.timeout.connect(self.sync)
-        self.reply_timer = QTimer(self, singleShot=True, interval=7500)
+        self.reply_timer = QTimer(self, singleShot=True)
         self.reply_timer.timeout.connect(self.end_reply_peek)
-        self.reply_motion = QVariantAnimation(self, duration=200)
-        self.reply_motion.setStartValue(0.0)
-        self.reply_motion.setEndValue(0.0)
-        self.reply_motion.setEasingCurve(QEasingCurve.Type.InOutSine)
-        self.reply_motion.valueChanged.connect(lambda _: self.place(self.phase))
         self.reply_finish = QVariantAnimation(self, duration=280)
         self.reply_finish.setStartValue(1.0)
         self.reply_finish.setEndValue(0.0)
         self.reply_finish.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.reply_finish.valueChanged.connect(self.paint_reply_finish)
 
-        self.summary = button("", flat=True)
+        self.summary = press("")
         self.summary.setObjectName("islandHeader")
         self.summary.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.summary.clicked.connect(self.toggle)
         self.summary.setParent(self)
         self.summary.setMouseTracking(True)
         self.summary.installEventFilter(self)
-        self.mic = button("")
+        self.mic = press("", round=True, tone="accent")
         self.mic.setObjectName("islandMic")
-        self.mic.setParent(self)
         self.mic.pressed.connect(lambda: self.main.voice.press(island=True))
-        self.mic.released.connect(lambda: self.main.voice.release())
-        self.mic_style = None
-        self.talk_icon = QIcon()
-        self.activity_in_mic = None
-        self.bud_button = button("", flat=True)
+        self.mic.released.connect(self.release_mic)
+        self.bud_button = press("")
         self.bud_button.setObjectName("islandBud")
+        self.bud_button.setIcon(stop_icon(INK.danger, 2))
+        self.bud_button.setIconSize(QSize(20, 20))
         self.bud_button.setParent(self)
         self.bud_button.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.bud_button.clicked.connect(self.main.stop_response)
         self.bud_button.hide()
-        self.bud_style = None
         self.activity_dots = ActivityDots(self)
+        self._build_card()
+        # Drops reach the island itself, not the text fields inside it.
+        for inner in (self.entry, self.reply, self.reply.viewport()):
+            inner.setAcceptDrops(False)
+        for tracked in (*self.findChildren(QPushButton), self.entry, self.tool_strip, self.reply.viewport()):
+            if tracked is not self.summary:
+                tracked.setMouseTracking(True)
+                tracked.installEventFilter(self)
+        self.esc_shortcut = QShortcut(QKeySequence("Esc"), self, activated=self._on_escape)
+        self.watch = QTimer(self, interval=2000)
+        self.watch.timeout.connect(self.check_fullscreen)
+        self.tab_only()
+        self.configure()
+        self.sync()
+        self.activity_dots.raise_()  # Over the open card, so a click reaches it
+        self.eye.raise_()
+        self.place(0.0)
+
+    def _build_card(self):
+        """Everything an open Island can show, one under the other; `arrange` shows what the moment needs."""
         self.details = QWidget(self)
         self.reveal = QGraphicsOpacityEffect(self.details)
         self.details.setGraphicsEffect(self.reveal)
-        details = QVBoxLayout(self.details)
-        details.setContentsMargins(0, 0, 0, 0)
-        details.setSpacing(7)
-        row = QHBoxLayout()
-        self.entry = QLineEdit()
-        self.entry.setObjectName("islandPrompt")
-        self.entry.setFixedHeight(ENTRY_HEIGHT)
-        self.entry.returnPressed.connect(self.submit)
-        row.addWidget(self.entry, 1)
-        self.files_button = button("", qbtn=True)
-        self.files_button.setCheckable(True)
-        self.files_button.setFixedSize(ENTRY_HEIGHT, ENTRY_HEIGHT)
-        self.files_button.setIconSize(QSize(18, 18))
-        self.files_button.clicked.connect(self.toggle_files)
-        self.files_button.hide()
-        row.addWidget(self.files_button)
-        self.files_shown = False  # Whether the list of attached files is open under the entry
-        self.pause = button("")
-        self.pause.setFixedHeight(ENTRY_HEIGHT)
-        self.pause.clicked.connect(self.main.pause_desktop)
-        self.pause.hide()
-        row.addWidget(self.pause)
-        self.action = button("", primary=True)
-        self.action.setFixedHeight(ENTRY_HEIGHT)
-        self.action.clicked.connect(self.submit)
-        row.addWidget(self.action)
-        self.open_main = button("↗")
-        self.open_main.setFixedSize(ENTRY_HEIGHT, ENTRY_HEIGHT)
-        self.open_main.clicked.connect(self.open_chat)
-        row.addWidget(self.open_main)
-        details.addLayout(row)
-        self.quick_buttons = []
-        self.tool_strip = QWidget(self)
-        self.tool_strip.setObjectName("islandToolStrip")
-        self.tool_strip.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
-        strip = QHBoxLayout(self.tool_strip)
-        strip.setContentsMargins(TOOL_PADDING, 3, TOOL_PADDING, 3)
-        strip.setSpacing(TOOL_GAP)
-        for name, glyph, action in (
-            ("q_hand_pause", "pause", lambda: self.hand_control().toggle_pause()),
-            ("q_hand", "hand", lambda: self.main.toggle_hand_control()),
-            ("q_mic", "listen", lambda: self.main.toggle_mic()),
-            ("q_control", "desktop", lambda: self.main.toggle_desktop_control()),
-            ("q_web", "web", lambda: self.main.toggle_web()),
-            ("q_music", "music", lambda: self.toggle_music_box()),
+        card = QVBoxLayout(self.details)
+        card.setContentsMargins(0, 0, 0, 0)
+        card.setSpacing(10)
+
+        self.head = QWidget()
+        self.head.setMinimumHeight(EYE_OPEN)
+        head = QHBoxLayout(self.head)
+        head.setContentsMargins(EYE_OPEN + 12, 0, 0, 0)
+        head.setSpacing(8)
+        text = QVBoxLayout()
+        text.setSpacing(1)
+        self.kind, self.title, self.model_line, self.words = QLabel(), QLabel(), QLabel(), QLabel()
+        for item, name in (
+            (self.kind, "Kind"), (self.title, "Title"), (self.model_line, "Kind"), (self.words, "Words")
         ):
-            chip = button("", qbtn=True)
-            chip.setCheckable(True)
-            chip.setFixedSize(QUICK_ICON, QUICK_ICON)
-            chip.setIconSize(QSize(16, 16))
-            chip.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-            chip.glyph = glyph
-            strip.addWidget(chip)
-            chip.clicked.connect(lambda _=False, run=action: run())
-            setattr(self, name, chip)
-            self.quick_buttons.append(chip)
-        # The model's name under "Fairy" is the way to the models page.
-        self.q_models = button("", flat=True)
-        self.q_models.setObjectName("islandModelLink")
-        self.q_models.setParent(self)
-        self.q_models.setFocusPolicy(Qt.FocusPolicy.TabFocus)
-        self.q_models.clicked.connect(lambda: self.open_models())
-        self.q_models.hide()
-        self.quick_buttons.append(self.q_models)
-        self.tool_buttons = (
-            self.q_hand_pause,
-            self.q_hand,
-            self.q_mic,
-            self.q_control,
-            self.q_web,
-            self.q_music,
-        )
-        self.music = MusicState(
-            self
-        )  # What is playing and its lyrics; the box beside the island shows them
-        self.music.line_changed.connect(self.sync)
-        self.file_bar = QWidget()
-        self.file_bar.setObjectName("islandFileBar")
-        QHBoxLayout(self.file_bar).setContentsMargins(0, 0, 0, 0)
-        self.file_bar.layout().setSpacing(6)
-        self.file_bar.setFixedHeight(QUICK_HEIGHT)
-        self.file_bar.hide()
-        details.addWidget(self.file_bar)
-        self.reply_card = ReplyCard(main)
-        reply_layout = QVBoxLayout(self.reply_card)
-        reply_layout.setContentsMargins(13, 8, 32, 9)
-        reply_layout.setSpacing(5)
-        self.reply_copy = button("", qbtn=True)
-        self.reply_copy.setFixedSize(24, 24)
-        self.reply_copy.setIconSize(QSize(14, 14))
-        self.reply_copy.setParent(self.reply_card)
-        self.reply_copy.clicked.connect(self.copy_reply)
-        self.reply_card.corner = self.reply_copy
+            item.setObjectName("island" + name)
+            item.setTextFormat(Qt.TextFormat.PlainText)
+            item.setWordWrap(True)
+        text.addStretch()
+        text.addWidget(self.kind)
+        text.addWidget(self.title)
+        text.addWidget(self.model_line)
+        text.addWidget(self.words)
+        text.addStretch()
+        head.addLayout(text, 1)
+        self.dots_room = QWidget()  # The moving picture floats over it
+        self.dots_room.setFixedWidth(ActivityDots.WIDTH)
+        head.addWidget(self.dots_room)
+        self.open_main = press("", small=True)
+        self.open_main.setFixedHeight(30)
+        self.open_main.clicked.connect(self.open_chat)
+        head.addWidget(self.open_main, 0, Qt.AlignmentFlag.AlignTop)
+        card.addWidget(self.head)
+
+        self.reply_card = QWidget()
+        inside = QVBoxLayout(self.reply_card)
+        inside.setContentsMargins(0, 0, 0, 0)
         self.reply = ReplyBrowser()
         self.reply.setObjectName("islandReplyBody")
         self.reply.setOpenLinks(False)
@@ -664,54 +661,183 @@ class FairyIsland(QWidget):
         self.reply.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
         self.reply.setTabChangesFocus(True)
         self.reply.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        reply_layout.addWidget(self.reply)
-        self.ask_bar = QWidget()  # The answers to a question, inside the reply card
-        QVBoxLayout(self.ask_bar).setContentsMargins(0, 2, 0, 0)
-        self.ask_bar.layout().setSpacing(4)
-        self.ask_bar.hide()
-        reply_layout.addWidget(self.ask_bar)
-        self.reply_card.hide()
-        details.addWidget(self.reply_card)
-        self.details.hide()
-        # Drops reach the island itself, not the text fields inside it.
-        for inner in (self.entry, self.reply, self.reply.viewport()):
-            inner.setAcceptDrops(False)
-        for tracked in (
-            self.mic,
-            self.entry,
-            self.pause,
-            self.action,
-            self.open_main,
-            self.reply_copy,
-            self.files_button,
-            self.tool_strip,
-            self.bud_button,
-            *self.quick_buttons,
-            self.reply.viewport(),
-        ):
-            tracked.setMouseTracking(True)
-            tracked.installEventFilter(self)
-        QShortcut(QKeySequence("Esc"), self, activated=lambda: self.expand(False))
-        self.watch = QTimer(self, interval=1200)
-        self.watch.timeout.connect(self.check_fullscreen)
-        self.tab_only()
-        order = (
-            self.summary,
-            self.q_models,
-            *self.tool_buttons,
-            self.mic,
-            self.entry,
-            self.files_button,
-            self.pause,
-            self.action,
-            self.open_main,
+        inside.addWidget(self.reply)
+        card.addWidget(self.reply_card)
+
+        self.ask_bar = QWidget()  # The answers to a question
+        QVBoxLayout(self.ask_bar).setContentsMargins(0, 0, 0, 0)
+        self.ask_bar.layout().setSpacing(8)
+        card.addWidget(self.ask_bar)
+
+        self.confirm_bar = QWidget()
+        confirm = QVBoxLayout(self.confirm_bar)
+        confirm.setContentsMargins(0, 0, 0, 0)
+        confirm.setSpacing(10)
+        self.confirm_label = QLabel("")
+        self.confirm_label.setObjectName("islandConfirmSummary")
+        self.confirm_label.setTextFormat(Qt.TextFormat.PlainText)
+        self.confirm_label.setWordWrap(True)
+        confirm.addWidget(self.confirm_label)
+        self.deny_btn = self.big_button("close", lambda: self._resolve_confirmation(False))
+        self.approve_btn = self.big_button(
+            "check", lambda: self._resolve_confirmation(True), tone="accent"
         )
-        for before, after in zip(order, order[1:]):
-            QWidget.setTabOrder(before, after)
-        self.configure()
-        self.sync()
-        self.eye.raise_()
-        self.place(0.0)
+        confirm.addLayout(self.row(self.deny_btn, self.approve_btn))
+        self.confirm_bar.hide()
+        card.addWidget(self.confirm_bar)
+
+        self.wave = Wave(self.activity_dots)
+        card.addWidget(self.wave)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        card.addWidget(self.progress)
+
+        self.field = QWidget()
+        self.field.setObjectName("islandField")
+        self.field.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        self.field.setFixedHeight(FIELD_HEIGHT)
+        field = QHBoxLayout(self.field)
+        field.setContentsMargins(4, 0, 4, 0)
+        field.setSpacing(2)
+        self.attach_button = press("", round=True)
+        self.attach_button.setIcon(icon("plus", INK.text, 20, 2))
+        self.attach_button.clicked.connect(lambda: self.main.attach_text())
+        self.entry = QLineEdit()
+        self.entry.setObjectName("islandPrompt")
+        self.entry.returnPressed.connect(self.submit)
+        self.entry.textChanged.connect(self.typed)
+        self.files_button = press("", round=True)
+        self.files_button.setCheckable(True)
+        self.files_button.setIcon(icon("attach", INK.accent, 18, 2))
+        self.files_button.clicked.connect(self.toggle_files)
+        self.files_button.hide()
+        self.files_shown = False  # Whether the list of attached files is open under the entry
+        self.mic.setIcon(icon("voice", INK.ink, 20, 2))
+        self.send = press("", round=True, tone="accent")
+        self.send.setIcon(icon("send", INK.ink, 20, 2))
+        self.send.clicked.connect(self.submit)
+        self.send.hide()
+        for item in (self.attach_button, self.entry, self.files_button, self.mic, self.send):
+            if item is not self.entry:
+                item.setFixedSize(34, 34)
+                item.setIconSize(QSize(18, 18))
+            field.addWidget(item, int(item is self.entry))
+        self.field_row = QWidget()  # With nothing to tell, the eye stands before the field and there is no heading
+        beside = QHBoxLayout(self.field_row)
+        beside.setContentsMargins(0, 0, 0, 0)
+        beside.setSpacing(6)
+        beside.addWidget(self.field, 1)
+        self.chat_button = press("", round=True)
+        self.chat_button.setFixedSize(34, 34)
+        self.chat_button.setIcon(icon("chat", INK.text, 20, 2))
+        self.chat_button.setIconSize(QSize(20, 20))
+        self.chat_button.clicked.connect(self.open_chat)
+        beside.addWidget(self.chat_button)
+        card.addWidget(self.field_row)
+        self.file_bar = QWidget()
+        QHBoxLayout(self.file_bar).setContentsMargins(0, 0, 0, 0)
+        self.file_bar.layout().setSpacing(6)
+        self.file_bar.setFixedHeight(30)
+        self.file_bar.hide()
+        card.addWidget(self.file_bar)
+
+        self.actions = QWidget()
+        self.pause = self.big_button("", self.main.pause_desktop)
+        self.action = self.big_button("", self.press_action)
+        self.actions.setLayout(self.row(self.pause, self.action))
+        card.addWidget(self.actions)
+        self.foot = QWidget()
+        foot = QHBoxLayout(self.foot)
+        foot.setContentsMargins(4, 0, 0, 0)
+        self.stop_hint = QLabel()
+        self.stop_hint.setObjectName("islandKind")
+        foot.addWidget(self.stop_hint, 1)
+        self.speed_btn = press("", small=True)
+        self.speed_btn.setFixedHeight(30)
+        self.speed_btn.clicked.connect(self._cycle_speed)
+        foot.addWidget(self.speed_btn)
+        card.addWidget(self.foot)
+
+        self.reply_row = QWidget()
+        self.reply_copy = self.big_button("copy", self.copy_reply)
+        self.again = self.big_button("edit", self.ask_again)
+        self.reply_row.setLayout(self.row(self.reply_copy, self.again))
+        card.addWidget(self.reply_row)
+        self.trouble = QWidget()
+        self.fix = self.big_button("settings", self.open_provider)
+        self.retry = self.big_button("refresh", self.try_again, tone="accent")
+        self.trouble.setLayout(self.row(self.fix, self.retry))
+        card.addWidget(self.trouble)
+        self.last_answer = press("", small=True)
+        self.last_answer.setFixedHeight(30)
+        self.last_answer.clicked.connect(self.show_last_answer)
+        card.addWidget(self.last_answer)
+
+        self.tool_strip = QWidget()
+        strip = QHBoxLayout(self.tool_strip)
+        strip.setContentsMargins(0, 0, 0, 0)
+        strip.setSpacing(0)
+        self.tool_buttons = []
+        for name, glyph, tone, action in (
+            ("q_mic", "listen", OK, lambda: self.main.toggle_mic()),
+            ("q_control", "desktop", WARN, lambda: self.main.toggle_desktop_control()),
+            ("q_web", "web", INK.accent, lambda: self.main.toggle_web()),
+            ("q_hand", "hand", INK.accent, lambda: self.main.toggle_hand_control()),
+            ("q_hand_pause", "pause", INK.accent, lambda: self.hand_control().toggle_pause()),
+            ("q_music", "music", INK.violet, lambda: self.toggle_music_box()),
+        ):
+            chip = Switch(glyph, tone)
+            strip.addWidget(chip)
+            chip.clicked.connect(lambda _=False, run=action: run())
+            setattr(self, name, chip)
+            self.tool_buttons.append(chip)
+        card.addWidget(self.tool_strip)
+        # Tab goes through the card as the eye does, from the top down.
+        stops = (
+            self.open_main, self.reply, self.deny_btn, self.approve_btn,
+            self.attach_button, self.entry, self.files_button, self.mic, self.send, self.chat_button,
+            self.pause, self.action,
+            self.speed_btn, self.reply_copy, self.again, self.fix, self.retry, self.last_answer, *self.tool_buttons,
+        )
+        for one, following in zip(stops, stops[1:], strict=False):
+            QWidget.setTabOrder(one, following)
+        self.music = MusicState(
+            self
+        )  # What is playing and its lyrics; the box beside the island shows them
+        self.music.line_changed.connect(self.sync)
+        self.details.hide()
+
+    @staticmethod
+    def row(*items):
+        layout = QHBoxLayout()
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(10)
+        for item in items:
+            layout.addWidget(item, 1)
+        return layout
+
+    @staticmethod
+    def big_button(glyph, action, **properties):
+        item = press("", big=True, **properties)
+        item.setFixedHeight(BUTTON_HEIGHT)
+        if glyph:
+            item.setIcon(icon(glyph, INK.ink if properties.get("tone") == "accent" else INK.text, 18, 2))
+            item.setIconSize(QSize(18, 18))
+        item.clicked.connect(lambda: action())
+        return item
+
+    @staticmethod
+    def set_ink(item, colour):
+        style = f"color: {colour};"
+        if item.styleSheet() != style:
+            item.setStyleSheet(style)
+
+    @staticmethod
+    def set_tone(item, tone):
+        if item.property("tone") != tone:
+            item.setProperty("tone", tone)
+            item.style().unpolish(item)
+            item.style().polish(item)
 
     def tab_only(self, root=None):
         """Buttons in the island take the keyboard focus from Tab only, never from a click, so
@@ -722,6 +848,7 @@ class FairyIsland(QWidget):
     def configure(self):
         self.align = int(self.main.store.preference("align", "1"))
         self.scale = int(self.main.store.preference("island_scale", "100")) / 100
+        self.reply.setFixedWidth(self.card_width())
         try:
             self.gap = max(
                 0, min(TOP_GAP_MAX, int(self.main.store.preference("island_gap", str(TOP_GAP))))
@@ -738,7 +865,12 @@ class FairyIsland(QWidget):
             self.watch.start()
         else:
             self.watch.stop()
+        self.fit_card()
+        self.fit_face()
         self.place(self.phase)
+
+    def card_width(self):
+        return round(EXPANDED_WIDTH * self.scale) - 2 * PAD
 
     def check_fullscreen(self):
         if not self.main.island_toggle.isChecked():
@@ -749,9 +881,6 @@ class FairyIsland(QWidget):
 
     def sync(self):
         t = self.main.t
-        if self.applied_colors != self.main.colors:
-            self.applied_colors = self.main.colors
-            self.setStyleSheet(stylesheet(self.main.colors))
         self.motion_enabled = self.main.motion_enabled
         if not self.motion_enabled and self.motion.isActive():
             self.settle_motion()
@@ -789,10 +918,28 @@ class FairyIsland(QWidget):
             and status in (t("idle"), t("island_camera_live"))
         ):
             status = t("island_hand_on", gesture=hands.controller.label or "…")
+        desktop_busy = bool(
+            (self.main.worker and getattr(self.main.worker, "desktop", None))
+            or self.state.startswith("desktop_")
+        )
+        mic_listening = bool(voice is not None and voice.state == "listening")
         if self.main.worker and self.live:
             done, total = self.step
             # The count comes first so a long step name is the part that gets shortened.
-            status = (f"{done}/{total} · " if total else "") + self.live
+            prefix = ("Control · " if t.language == "en" else "คุมจอ · ") if desktop_busy else ""
+            status = prefix + (f"{done}/{total} · " if total else "") + self.live
+            if desktop_busy and mic_listening:
+                status += " · Listening" if t.language == "en" else " · ฟังอยู่"
+        elif desktop_busy:
+            base_ctl = "Controlling screen" if t.language == "en" else "กำลังคุมหน้าจอ"
+            if mic_listening:
+                status = f"{base_ctl} · Listening" if t.language == "en" else f"{base_ctl} · ฟังอยู่"
+            elif status in (t("idle"), t("waiting"), t("island_thinking")):
+                status = base_ctl
+        if self.heard_live:
+            status = self.heard_live
+        elif self.mic_hearing:
+            status = "Hearing you…" if t.language == "en" else "กำลังฟังคุณพูด…"
         if self.notice:
             status = self.notice
         if self.attention:
@@ -804,20 +951,20 @@ class FairyIsland(QWidget):
             self.mic_tick.stop()
         self.set_aura(self.aura_for(voice))
         self.eye_follows_state()
-        shows_more = (self.main.worker and self.live) or self.attention or self.notice
-        self.set_wide(LIVE_EXTRA if shows_more else 0)
-        self.activity_dots.set_cover(track.cover if music else b"")
-        self.activity_dots.sync(
-            busy or music,
-            mode="music" if music else ("thinking" if self.state == "waiting" else "working"),
-        )
         self.status_text = status
         self.summary.setAccessibleName("Fairy Island · " + status)
         self.summary.setToolTip(
             self.notice or (music and track.line()) or self.main.profile.model or t("unconfigured")
         )  # A long notice is read in full here; while music plays, the song's name
+        words, tone, picture = self.face(track if music else None)
+        self.face_words, self.face_picture = words, picture
+        self.set_ink(self.summary, tone)
+        self.activity_dots.set_cover(track.cover if music else b"")
+        # Open, the picture stays only where something is going on that the card does not draw itself.
+        moving = not self.expanded or (self.main.worker is not None and self.question is None and self.confirm_bar.isHidden())
+        self.activity_dots.sync(bool(picture) and moving, mode=picture)
         self.model_title = (
-            "Windows-MCP"
+            "Freefall"
             if self.main.worker and self.main.worker.desktop
             else self.main.profile.model or t("unconfigured")
         )
@@ -832,14 +979,6 @@ class FairyIsland(QWidget):
             self.task_tick.stop()
         self.show_model_line()
         mic_on = bool(voice and not voice.read_only and voice.state not in ("off", "paused"))
-        mic_style = (self.main.colors, mic_on, self.devicePixelRatioF())
-        if mic_style != self.mic_style:
-            self.mic_style = mic_style
-            self.talk_icon = microphone_icon(
-                self.main.colors.accent if mic_on else self.main.colors.text,
-                self.devicePixelRatioF(),
-            )
-            self.activity_in_mic = None
         mic_state = t(
             "voice_output_only"
             if voice and voice.read_only
@@ -851,14 +990,15 @@ class FairyIsland(QWidget):
         idle = self.main.worker is None
         hands = self.hand_control()
         hand_can_resume = hands.enabled and hands.island_can_resume()
-        colors, dpr = self.main.colors, self.devicePixelRatioF()
-        for chip, text, checked in (
-            (self.q_mic, "island_q_mic", mic_on),
-            (self.q_control, "island_q_control", self.pref("desktop_control") == "1"),
-            (self.q_web, "island_q_web", self.pref("web_mode", "auto") != "offline"),
-            (self.q_music, "island_q_music", self.pref("music_card", "1") == "1"),
+        dpr = self.devicePixelRatioF()
+        for chip, name, text, checked in (
+            (self.q_mic, "island_n_mic", "island_q_mic", mic_on),
+            (self.q_control, "island_q_control", "island_q_control", self.pref("desktop_control") == "1"),
+            (self.q_web, "island_q_web", "island_q_web", self.pref("web_mode", "auto") != "offline"),
+            (self.q_music, "island_n_music", "island_q_music", self.pref("music_card", "1") == "1"),
             (
                 self.q_hand,
+                "island_n_hand",
                 "island_q_hand_resume"
                 if hand_can_resume
                 else "island_q_hand_stop"
@@ -868,41 +1008,65 @@ class FairyIsland(QWidget):
             ),
             (
                 self.q_hand_pause,
+                "island_n_hand_resume" if hands.controller.paused else "island_n_hand_pause",
                 "island_q_hand_resume" if hands.controller.paused else "island_q_hand_pause",
                 hands.enabled and hands.controller.paused,
             ),
         ):
+            chip.setText(t(name))
             chip.setToolTip(t(text))
             chip.setAccessibleName(t(text))
             chip.setChecked(checked)
-            glyph, color = chip.glyph, colors.accent if checked else colors.text
-            if chip is self.q_hand_pause and hands.controller.paused:
-                glyph = "play"
-            chip.setIcon(icon(glyph, color, 16, dpr))
+            glyph = "play" if chip is self.q_hand_pause and hands.controller.paused else chip.glyph
+            chip.setIcon(icon(glyph, chip.ink(), chip.iconSize().width(), dpr))
             chip.setEnabled(
                 idle or chip in (self.q_hand, self.q_hand_pause, self.q_music)
             )  # Stopping is never blocked; the music box can be switched any time
+        self.q_hand_pause.setVisible(hands.enabled)
+        self.q_music.setVisible(bool(getattr(self.main, "music_on", False)))
         self.tool_strip.setAccessibleName(t("island_tools"))
-        self.q_models.setEnabled(idle)
         if not self.copy_flash.isActive():
-            self.reply_copy.setToolTip(t("island_copy"))
-            self.reply_copy.setAccessibleName(t("island_copy"))
-            self.reply_copy.setIcon(icon("copy", colors.muted, 14, dpr))
+            self.show_copied(False)
+        for item, name in (
+            (self.attach_button, "attach"),
+            (self.send, "island_send"),
+            (self.open_main, "island_open_chat"),
+            (self.chat_button, "island_open_chat"),
+            (self.again, "island_again"),
+            (self.fix, "open_settings_short"),
+            (self.retry, "island_retry"),
+            (self.last_answer, "island_last_answer"),
+        ):
+            item.setAccessibleName(t(name))
+            if item in (self.attach_button, self.send, self.chat_button):
+                item.setToolTip(t(name))
+            else:
+                item.setText(t(name))
         self.entry.setPlaceholderText(
-            voice.greeting() if voice and voice.state == "listening" else t("prompt")
+            t("island_own_answer")
+            if self.question is not None
+            else t("island_prompt")
         )
         self.entry.setAccessibleName(t("prompt"))
         busy = self.main.worker is not None
         self.entry.setEnabled(not busy)
         desktop = busy and self.main.worker.desktop is not None
-        self.pause.setVisible(desktop)
         self.pause.setText(
             t("desktop_resume" if desktop and self.main.worker.desktop_paused else "desktop_pause")
         )
-        bud_style = (self.main.colors, self.devicePixelRatioF())
-        if bud_style != self.bud_style:
-            self.bud_style = bud_style
-            self.bud_button.setIcon(stop_icon(self.main.colors.danger, self.devicePixelRatioF()))
+        if desktop:
+            spd = getattr(self.main, "copilot_speed", "normal")
+            en = t.language == "en"
+            spd_label = (
+                ("Fast" if en else "เร็วสุด")
+                if spd == "fast"
+                else ("Slow" if en else "ช้า")
+                if spd == "slow"
+                else ("Normal" if en else "ปกติ")
+            )
+            self.speed_btn.setText(t("island_speed", speed=spd_label))
+            self.speed_btn.setToolTip(t("tool_copilot_speed"))
+            self.speed_btn.setAccessibleName(f"{t('tool_copilot_speed')} · {spd_label}")
         action = "island_send" if self.main.profile.model else "connect"
         if self.main.voice_window_worker is not None:
             action = "stop"
@@ -914,25 +1078,271 @@ class FairyIsland(QWidget):
                 if self.main.research_state
                 else "stop"
             )
-        self.action.setText(t(action))
         self.bud_button.setToolTip(t(action))
         self.bud_button.setAccessibleName(t(action))
-        self.set_bud(busy and not self.expanded)
-        self.open_main.setToolTip(t("chat"))
-        self.open_main.setAccessibleName(t("chat"))
         self.reply.setAccessibleName(t("island_latest_reply"))
-        self.place_header(round(self.pill.left()), round(self.pill.width()), self.phase)
+        self.arrange()
+        self.action.setText(t("island_listen_stop" if self.shown == "listen" else action))
+        self.set_tone(
+            self.action, "stop" if desktop else "accent" if action == "connect" and self.shown == "ask" else ""
+        )
+        self.fit_face()
+        self.set_bud(busy and not self.expanded)
         self.update()
+
+    # -- what the closed capsule shows -----------------------------------------------------------------
+
+    def face(self, track):
+        """(words, their colour, the small picture) for the closed capsule: words only for what must be read."""
+        t = self.main.t
+        voice = getattr(self.main, "voice", None)
+        said = voice.state if voice is not None else "off"
+        worker = self.main.worker
+        if not self.confirm_bar.isHidden():
+            return t("island_needs_permission"), WARN, ""
+        if self.attention:
+            return (
+                t("island_attention_" + self.attention),
+                INK.accent if self.attention == "ask" else WARN,
+                "",
+            )
+        if self.notice:
+            return self.notice, INK.text, ""
+        if (worker is not None and worker.desktop) or self.state.startswith("desktop_"):
+            # That Fairy is at work, and no sentence over the screen it works on; a green rim says that it hears.
+            if worker is not None and worker.desktop_paused:
+                return t("island_paused"), WARN, "steps" if self.step[1] else ""
+            done, total = self.step
+            return (f"{done}/{total}", WARN, "steps") if total else ("", WARN, "working")
+        if self.heard_live or self.mic_hearing:
+            return "" if live_control(self.main) else self.heard_live, INK.text, "listening"
+        if worker is not None or self.state in ("waiting", "streaming") or self.state.startswith("web_"):
+            return "", INK.text, "thinking" if self.state == "waiting" else "working"
+        if said in ("listening", "speaking"):
+            return "", INK.text, said
+        if said == "transcribing":
+            return "", INK.text, "working"
+        if self.state == "error":
+            return t("error"), INK.danger, ""
+        if self.state == "complete":
+            return "", INK.text, "check"
+        hands = self.hand_control()
+        if hands.enabled:
+            words = t("island_hand_on", gesture=hands.controller.label or "…")
+            return words, AURA["hand_paused" if hands.controller.paused else "hand"], ""
+        if track is not None:
+            # The box beside the Island shows the words of the song; without it they are here.
+            card = getattr(self.main, "music_card", None)
+            beside = card is not None and card.isVisible()
+            return "" if beside else self.music.current, INK.text, "music"
+        if self.camera_live():
+            return "", INK.text, "camera"
+        return "", INK.text, ""
+
+    def fit_face(self):
+        """The closed capsule is as wide as what it shows."""
+        self.summary.ensurePolished()
+        metrics = self.summary.fontMetrics()
+        words = metrics.elidedText(
+            getattr(self, "face_words", ""), Qt.TextElideMode.ElideRight, round(WORDS_MAX * self.scale)
+        )
+        self.summary.setText("" if self.expanded else words.replace("&", "&&"))
+        picture = getattr(self, "face_picture", "")
+        if words or picture:
+            width = 41 + metrics.horizontalAdvance(words) + (ActivityDots.WIDTH + 10 if picture else 15)
+        else:
+            width = IDLE_WIDTH * self.scale
+        self.spring_to(self.side, float(bool(words or picture)))
+        self.spring_to(self.wide, round(width))
+
+    # -- what the open Island shows ----------------------------------------------------------------------
+
+    def scene(self):
+        """Which card this moment needs."""
+        voice = getattr(self.main, "voice", None)
+        worker = self.main.worker
+        if not self.confirm_bar.isHidden():
+            return "confirm"
+        if self.question is not None:
+            return "question"
+        if self.brief and self.reply_on:
+            return "reply"
+        if worker is not None and worker.desktop:
+            return "control"
+        if worker is not None or self.main.voice_window_worker is not None:
+            return "reply" if self.reply_on else "think"
+        if (
+            voice is not None
+            and voice.island_draft  # The words go to this box
+            and voice.state in ("starting", "listening", "transcribing")
+            and not getattr(self.main, "_live_session_active", False)
+            and not self.mic.isDown()  # Held to talk: the button must stay under the finger
+        ):
+            return "listen"
+        fresh = (
+            self.reply_peek
+            or monotonic() - self.reply_at < REPLY_FRESH
+            or (self.expanded and self.shown in ("reply", "error"))  # Never taken away while being read
+        )
+        if self.asking or self.entry.text().strip() or not fresh:
+            return "ask"
+        return "error" if self.why else "reply" if self.reply_on else "ask"
+
+    def heading(self, scene):
+        """(small line, its colour, large line, dim line) at the top of the card."""
+        t = self.main.t
+        voice = getattr(self.main, "voice", None)
+        kind, tone, words = "", INK.accent, self.notice
+        if scene == "ask":
+            title = ""  # The field says it; a heading only when there is news
+            if voice is not None and voice.state in ("listening", "transcribing", "speaking"):
+                kind, tone = self.status_text, OK
+        elif scene == "listen":
+            kind, tone = self.status_text, OK
+            title = self.entry.text().strip()
+            words = "" if title else t("island_listen_hint")
+        elif scene == "think":
+            kind = t("island_thinking" if self.state in ("waiting", "idle") else self.state)
+            title = self.asked or kind
+            words = words or self.live
+        elif scene == "reply":
+            kind = t("island_answering" if self.main.worker is not None else "island_answer")
+            tone = INK.accent if self.main.worker is not None else OK
+            title = "" if self.brief else self.asked or t("island_latest_reply")
+        elif scene == "control":
+            kind, tone = t("island_controlling"), WARN
+            done, total = self.step
+            if self.main.worker.desktop_paused:
+                kind = t("desktop_paused")
+            elif total:
+                kind += " · " + t("island_step", n=done, total=total)
+            title = self.live or t(self.state if self.state.startswith("desktop_") else "status_working")
+            words = words or self.heard_live
+            if self.mic_hearing and not words:
+                words = self.status_text
+        elif scene == "question":
+            kind, title = t("island_attention_ask"), self.question.text
+            words = self.question.note
+        elif scene == "confirm":
+            tone, title = INK.danger, t("island_confirm_title")
+            kind = t("island_risk_high") if self._confirm_risk == "high" else ""
+        else:
+            kind, tone, title = t("error"), INK.danger, self.why
+        if self.attention and self.attention != "ask":
+            kind, tone = t("island_attention_" + self.attention), WARN
+        most = 90 if scene in ("think", "reply") else 400
+        title = title if len(title) <= most else title[:most].rstrip() + "…"
+        return kind, tone, title, words
+
+    def arrange(self):
+        """Put the card this moment needs in the open Island, and nothing else."""
+        scene = self.scene()
+        if scene != self.shown and self.expanded and self.main.motion_enabled and self.isVisible():
+            self.swap.value, self.swap.target = 0.0, 1.0
+            self.drive_motion()
+        self.shown = scene
+        kind, tone, title, words = self.heading(scene)
+        room = self.card_width() - EYE_OPEN - 12
+        beside = 0 if self.activity_dots.isHidden() else ActivityDots.WIDTH + 8
+        if scene == "reply" and self.brief:
+            self.words.ensurePolished()
+            said = " ".join(MARKS.sub("", plain(self.reply.toPlainText())).split())
+            words = first_rows(words or said, self.words.font(), room - beside)
+        elif scene in ("reply", "control"):  # One line, the answer or the screen needs the room
+            self.title.ensurePolished()
+            self.open_main.ensurePolished()
+            room -= self.open_main.sizeHint().width() + 8 if scene == "reply" else beside
+            title = self.title.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, room)
+        self.set_ink(self.kind, tone)
+        self.set_ink(self.words, INK.text if scene == "reply" and self.brief else INK.muted)
+        for item, text in ((self.kind, kind), (self.title, title), (self.words, words)):
+            item.setText(word_breaks(text))
+            item.setAccessibleName(text)
+            item.setVisible(bool(text))
+        self.title.setToolTip(self.asked if scene in ("think", "reply") else self.live if scene == "control" else "")
+        busy = self.main.worker is not None or self.main.voice_window_worker is not None
+        control_on = scene == "control"
+        ask = scene == "ask"
+        whole = scene == "reply" and not self.brief
+        headed = not ask or bool(kind or words)
+        done, total = self.step
+        self.progress.setRange(0, max(1, total))
+        self.progress.setValue(min(done, max(1, total)))
+        typing = self.entry.hasFocus()
+        for item, shown in (
+            (self.head, headed),
+            (self.open_main, (whole or scene == "error") and not busy),
+            (self.dots_room, not self.activity_dots.isHidden()),
+            (self.model_line, scene == "think"),
+            (self.reply_card, whole),
+            (self.reply_row, whole and not busy),
+            (self.ask_bar, scene == "question"),
+            (self.wave, scene == "listen"),
+            (self.progress, control_on and total > 0),
+            (self.field_row, ask or scene == "question"),
+            (self.field, ask or scene == "question"),
+            (self.chat_button, ask),
+            (self.file_bar, ask and self.files_shown and bool(self.main.attachments)),
+            (
+                self.actions,
+                scene in ("control", "think", "listen")
+                or (whole and busy)
+                or (ask and not self.main.profile.model),
+            ),
+            (self.pause, control_on),
+            (self.foot, control_on),
+            (self.trouble, scene == "error"),
+            (self.retry, bool(self.asked)),
+            (self.last_answer, ask and self.reply_on),
+            (self.tool_strip, ask),
+        ):
+            item.setVisible(shown)
+        self.field_row.layout().setContentsMargins(0 if headed else EYE_OPEN + 8, 0, 0, 0)
+        if typing and self.field.isHidden():
+            self.setFocus()  # Not the next button: a focused button would hold the Island open
+        self.fit_card()
+
+    def fit_card(self):
+        """The open Island is as high as its card."""
+        for item in (self.kind, self.title, self.words, self.confirm_label):
+            item.ensurePolished()
+        layout = self.details.layout()
+        layout.invalidate()
+        width = self.card_width()
+        height = layout.heightForWidth(width) if layout.hasHeightForWidth() else layout.sizeHint().height()
+        self.card_height = max(EYE_OPEN, height)
+        self.spring_to(self.tall, self.card_height + 2 * PAD)
+
+    def spring_to(self, spring, target):
+        """Move a spring, or put it in place at once while motion is off or nobody sees the Island."""
+        spring.target = float(target)
+        if spring.settled:
+            return
+        if self.main.motion_enabled and self.isVisible():
+            self.drive_motion()
+        else:
+            spring.snap(spring.target)
+            self.place(self.phase)
+
+    def typed(self, text):
+        self.send.setVisible(bool(text.strip()))
+        self.mic.setVisible(not text.strip())
+        if self.shown == "listen":
+            self.arrange()
+
+    def release_mic(self):
+        self.main.voice.release()
+        self.sync()
 
     def paint_drop(self, p, shape):
         """A glowing dashed zone with a bobbing file arrow and "Drop files here"."""
-        colors = self.main.colors
+        colors = INK
         strength = max(0.0, min(1.0, self.drop.value))
         time = self.drop_clock.elapsed() / 1000
         p.save()
         p.setClipPath(shape)
-        if self.phase > 0.2:
-            cover = QColor(colors.sidebar)
+        if self.phase > FACE_GONE:
+            cover = QColor(INK.shell)
             cover.setAlpha(round(215 * strength))
             p.fillPath(shape, cover)
         glow = QColor(colors.accent)
@@ -948,16 +1358,12 @@ class FairyIsland(QWidget):
         p.setPen(pen)
         p.setBrush(Qt.BrushStyle.NoBrush)
         zone = self.pill.adjusted(6, 6, -6, -6)
-        p.drawRoundedRect(zone, CORNER_RADIUS - 6, CORNER_RADIUS - 6)
+        p.drawPath(soft_rect(zone, self.radius - 6))
         p.restore()
         # A page with an arrow that bobs down, so the target reads as "put it here".
         bob = 2.2 * sin(time * 6) * strength
-        centre = QPointF(
-            self.pill.center().x() - (46 if self.phase < 0.2 else 62), self.pill.center().y()
-        )
-        if self.phase > 0.2:
-            centre.setY(self.pill.top() + 46)
-        ink = QColor(colors.text)
+        centre = QPointF(self.pill.center().x() - 52, self.pill.center().y())
+        ink = QColor(INK.text)
         ink.setAlpha(round(235 * strength))
         p.setPen(
             QPen(
@@ -982,7 +1388,7 @@ class FairyIsland(QWidget):
             QPointF(centre.x() + 3, centre.y() + 2 + bob), QPointF(centre.x(), centre.y() + 5 + bob)
         )
         font = p.font()
-        font.setPixelSize(13)
+        font.setPixelSize(15)
         font.setBold(True)
         p.setFont(font)
         message = self.main.t("drop_release" if self.drop_over else "drop_hint")
@@ -1013,8 +1419,8 @@ class FairyIsland(QWidget):
         p.setClipPath(shape)
         p.setBrush(Qt.BrushStyle.NoBrush)
         for lag, tone, width in (
-            (0.0, self.main.colors.accent, 2.6),
-            (0.18, self.main.colors.violet, 1.8),
+            (0.0, INK.accent, 2.6),
+            (0.18, INK.violet, 1.8),
         ):
             step = max(0.0, min(1.0, (t - lag) / (1 - lag)))
             if step <= 0:
@@ -1034,11 +1440,7 @@ class FairyIsland(QWidget):
             self.drop_tick.start()
         else:
             self.drop_tick.stop()
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.drop.snap(float(target))
-            self.place(self.phase)
+        self.spring_to(self.drop, target)
         if target == 0:
             QTimer.singleShot(420, self.finish_drop)
 
@@ -1180,8 +1582,16 @@ class FairyIsland(QWidget):
             item = layout.takeAt(0)
             if item.widget() is not None:
                 item.widget().deleteLater()
+        count = max(1, len(self.main.attachments))
+        room = (self.card_width() - 6 * (count - 1)) // count - 40
+        letters = QFont(self.font())  # The chips' own size, see quick="true" in the style
+        letters.setPixelSize(12)
         for index, item in enumerate(self.main.attachments):
-            chip = button(f"{chip_text(item, 18)}  ×", quick=True)
+            picture = 24 if item.kind == "image" else 0
+            name = QFontMetrics(letters).elidedText(
+                item.name, Qt.TextElideMode.ElideMiddle, max(20, room - picture)
+            )
+            chip = button(f"{name}  ×".replace("&", "&&"), quick=True)
             chip.setProperty("warn", item.secret)
             chip.setToolTip(self.main.t("attach_remove", name=item.name))
             chip.setAccessibleName(self.main.t("attach_remove", name=item.name))
@@ -1196,20 +1606,17 @@ class FairyIsland(QWidget):
         count = len(self.main.attachments)
         self.files_button.setVisible(has_files)
         self.files_button.setChecked(self.files_shown)
-        self.files_button.setIcon(
-            icon("attach", self.main.colors.accent, 18, self.devicePixelRatioF())
-        )
         self.files_button.setText(str(count) if count > 1 else "")
         names = ", ".join(item.name for item in self.main.attachments)
         self.files_button.setToolTip(self.main.t("island_files", n=count, names=names))
         self.files_button.setAccessibleName(self.main.t("island_files", n=count, names=names))
-        self.file_bar.setVisible(has_files and self.files_shown)
-        self.files_open.target = 1.0 if has_files and self.files_shown else 0.0
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.files_open.snap(self.files_open.target)
-            self.place(self.phase)
+        self.arrange()
+
+    def _cycle_speed(self):
+        from . import window_tools
+
+        window_tools.cycle_copilot_speed(self.main)
+        self.sync()
 
     def set_progress(self, text, number, total):
         """What Fairy is about to do on the PC, with the step number out of the allowed steps."""
@@ -1239,125 +1646,115 @@ class FairyIsland(QWidget):
         self.sync()
         if self.isVisible():
             self.reply_timer.stop()
-            self.reply_peek = True
-            self.expand(True)
-            self.reply_peek = True
+            self.peek()
 
     def show_question(self, question):
-        """Pop open with the question and up to three answer buttons; it stays until answered."""
+        """Open with the question and its answers, each on its own line; it stays until answered."""
         self.question = question
         layout = self.ask_bar.layout()
-        for old in self.ask_bar.findChildren(QPushButton):
+        while layout.count():
+            old = layout.takeAt(0).widget()
             old.hide()
             old.setParent(None)
             old.deleteLater()
-        while layout.count():
-            layout.takeAt(0)
-        shown = question.options[:4]
-        chip_metrics = self.fontMetrics()
-        short = all(len(option) <= 12 for option in shown) and len(shown) <= 3
-        row = QHBoxLayout()
-        row.setSpacing(6)
-        buttons = []
-        for option in shown:
-            room = max(
-                120, self.width() - 70
-            )  # A long answer is shortened with "…", the full text is the tooltip
-            chip = button(
-                chip_metrics.elidedText(option, Qt.TextElideMode.ElideRight, room).replace(
-                    "&", "&&"
-                ),
-                quick=True,
-                ask=True,
-                answer=not short,
-            )
-            chip.setToolTip(option)
-            chip.setAccessibleName(option)
-            chip.setFixedHeight(ANSWER_HEIGHT)
+        for number, option in enumerate(question.options, 1):
+            chip = Answer(number, option, self.card_width())
             chip.clicked.connect(lambda _=False, answer=option: self.main.answer_question(answer))
-            buttons.append(chip)
-        if len(question.options) != len(shown) or not question.options:
-            other = button(self.main.t("ask_other"), quick=True, ask=True, answer=not short)
-            other.setFixedHeight(ANSWER_HEIGHT)
-            other.clicked.connect(lambda: (self.expand(True), self.entry.setFocus()))
-            buttons.append(other)
-        if short:
-            for chip in buttons:
-                row.addWidget(chip)
-            row.addStretch()
-            layout.addLayout(row)
-        else:
-            for chip in buttons:
-                layout.addWidget(chip)
-        self.ask_bar.setFixedHeight(
-            (
-                ANSWER_HEIGHT * (1 if short else len(buttons))
-                + 4 * (0 if short else len(buttons) - 1)
-            )
-            + 2
-        )
+            layout.addWidget(chip)
         self.tab_only(self.ask_bar)
-        self.ask_bar.setVisible(True)
         self.attention = "ask"
         self.sync()
         if self.isVisible():
             self.reply_timer.stop()
-            self.reply_peek = True
             self.expand(True)
             self.reply_peek = True
-            self.attention = "ask"
-            self.sync()
-        self.fit_reply()
 
     def clear_question(self):
         if self.question is None:
             return
         self.question = None
-        self.ask_bar.setVisible(False)
         if self.attention == "ask":
             self.attention = ""
-        if not self.reply_card.isHidden():
-            self.fit_reply()
+        self.sync()
+
+    def ask_confirmation(
+        self,
+        summary: str,
+        *,
+        approve_label: str = "",
+        deny_label: str = "",
+        risk_level: str = "medium",
+        callback=None,
+    ) -> None:
+        """Open with what Fairy wants to do and two buttons; it stays until one is pressed."""
+        if self._confirm_callback is not None:
+            prev = self._confirm_callback
+            self._confirm_callback = None
+            prev(False)
+        self._confirm_callback = callback
+        self._confirm_risk = risk_level
+        self.confirm_label.setText(word_breaks(summary))
+        self.confirm_label.setAccessibleName(summary)
+        for item, text in (
+            (self.approve_btn, approve_label or self.main.t("island_approve")),
+            (self.deny_btn, deny_label or self.main.t("island_deny")),
+        ):
+            item.setText(text.replace("&", "&&"))
+            item.setAccessibleName(text)
+        self.confirm_bar.show()
+        self.reply_timer.stop()
+        self.collapse_timer.stop()
+        self.expand(True)
+
+    def _resolve_confirmation(self, approved: bool) -> None:
+        cb = self._confirm_callback
+        self._confirm_callback = None
+        self.confirm_bar.hide()
+        self.confirm_label.clear()
+        self.sync()
+        if cb is not None:
+            cb(approved)
+
+    def clear_confirmation(self) -> None:
+        """Dismiss the inline confirmation bar and deny any unresolved callback."""
+        if self._confirm_callback is None and self.confirm_bar.isHidden():
+            return
+        self._resolve_confirmation(False)
+
+    def _on_escape(self) -> None:
+        if not self.confirm_bar.isHidden() or self._confirm_callback is not None:
+            self._resolve_confirmation(False)
+        self.expand(False)
+
+    def keyPressEvent(self, event) -> None:
+        if event.key() == Qt.Key.Key_Escape:
+            self._on_escape()
+            event.accept()
+            return
+        if self.question is not None and self.expanded and event.text().isdigit():
+            number = int(event.text())
+            if 1 <= number <= len(self.question.options):
+                self.main.answer_question(self.question.options[number - 1])
+                event.accept()
+                return
+        super().keyPressEvent(event)
+
+    def show_copied(self, done):
+        text = self.main.t("island_copied" if done else "island_copy")
+        self.reply_copy.setText(text)
+        self.reply_copy.setToolTip(text)
+        self.reply_copy.setAccessibleName(text)
+        self.reply_copy.setIcon(icon("check" if done else "copy", OK if done else INK.text, 18, 2))
 
     def copy_reply(self):
         QApplication.clipboard().setText(plain(self.reply.toPlainText()))
-        colors, dpr = self.main.colors, self.devicePixelRatioF()
-        self.reply_copy.setToolTip(self.main.t("island_copied"))
-        self.reply_copy.setAccessibleName(self.main.t("island_copied"))
-        self.reply_copy.setIcon(icon("check", colors.accent, 14, dpr))
+        self.show_copied(True)
         self.copy_flash.start()
-
-    def open_models(self):
-        self.open_chat()
-        self.main.navigate("models")
-
-    def fit_summary(self):
-        """Shorten the status line to the room the pill has now (it changes when the pill opens or closes)."""
-        centered = self.summary.property("centered")
-        reserve = 100 if centered else 4
-        growth = int((self.wide.target - self.wide.value) * (1 - self.phase)) if centered else 0
-        self.summary.setText(
-            self.summary.fontMetrics()
-            .elidedText(
-                getattr(self, "status_text", ""),
-                Qt.TextElideMode.ElideRight,
-                max(0, self.summary.width() + growth - reserve),
-            )
-            .replace("&", "&&")
-        )
 
     # -- drowsy after a long quiet while --------------------------------------------------------------
 
     def idle_seconds(self):
-        """Seconds since the user last touched the keyboard or mouse."""
-
-        class LastInput(ctypes.Structure):
-            _fields_ = [("size", wintypes.UINT), ("time", wintypes.DWORD)]
-
-        info = LastInput(ctypes.sizeof(LastInput), 0)
-        if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
-            return 0.0
-        return max(0.0, (ctypes.windll.kernel32.GetTickCount() - info.time) / 1000)
+        return idle_seconds()
 
     def check_drowsy(self):
         quiet = (
@@ -1387,11 +1784,7 @@ class FairyIsland(QWidget):
             self.eye.pop.velocity += 2.4
             self.eye.dilate.velocity += 1.6
             self.eye.drive_reactions()
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.drowsy.snap(target)
-            self.place(self.phase)
+        self.spring_to(self.drowsy, target)
 
     # -- the eye follows what happens ---------------------------------------------------------------
 
@@ -1402,20 +1795,59 @@ class FairyIsland(QWidget):
         thinking = self.state == "waiting" and self.main.worker is not None
         self.eye.set_lid(0.22 if thinking else 0.0)
 
+    def set_live_voice(
+        self,
+        mic_state: str | None = None,
+        *,
+        heard: str | None = None,
+        level: float | None = None,
+    ) -> None:
+        """Show live mid-task voice/hearing cues directly inside Fairy Island (zero overlap)."""
+        if mic_state == "hearing":
+            self.mic_hearing = True
+            self.heard_timer.stop()
+        elif mic_state == "heard":
+            self.mic_hearing = False
+            self.heard_timer.start()
+        elif mic_state in ("", "listening"):
+            self.mic_hearing = False
+            if mic_state == "":
+                self.heard_live = ""
+        if heard is not None:
+            self.heard_live = " ".join(heard.split())[:52]
+            if self.heard_live and mic_state != "hearing":
+                self.heard_timer.start()
+        if level is not None:
+            self.set_level(level)
+        self.sync()
+
+    def clear_live_voice(self) -> None:
+        self.heard_timer.stop()
+        self.mic_hearing = False
+        self.heard_live = ""
+        self.sync()
+
     def aura_for(self, voice):
         """The colour the rim should take now, or None for the normal accent rim."""
-        tones = AURA_LIGHT if QColor(self.main.colors.shell).lightness() > 128 else AURA
         if self.state == "error":
-            return QColor(self.main.colors.danger)
-        if voice is not None and voice.state in ("listening", "transcribing"):
-            return QColor(tones["listening"])
+            return QColor(INK.danger)
+        if not self.confirm_bar.isHidden():
+            return QColor(AURA["control"])
+        if self.mic_hearing or (voice is not None and voice.state in ("listening", "transcribing")):
+            return QColor(AURA["listening"])
+        if (self.main.worker and getattr(self.main.worker, "desktop", None)) or self.state.startswith(
+            "desktop_"
+        ):
+            return QColor(AURA["control"])
+        if self.main.worker is not None or self.question is not None:
+            return QColor(AURA["working"])
         if self.hand_control().enabled:
             hands = self.hand_control()
-            return QColor(tones["hand_paused" if hands.controller.paused else "hand"])
+            return QColor(AURA["hand_paused" if hands.controller.paused else "hand"])
         if self.camera_live():
-            return QColor(tones["camera"])
+            return QColor(AURA["camera"])
         if self.state == "complete":
-            return QColor(tones["complete"])
+            return QColor(AURA["complete"])
         return None
 
     def hand_control(self):
@@ -1452,62 +1884,32 @@ class FairyIsland(QWidget):
     def set_aura(self, color):
         if color is not None:
             self.aura_color = color
-        target = 1.0 if color is not None else 0.0
-        if self.tint.target == target and (color is None or color == self.aura_color):
-            return
-        self.tint.target = target
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.tint.snap(target)
-            self.update()
+        self.spring_to(self.tint, 1.0 if color is not None else 0.0)
 
-    def set_wide(self, extra):
-        if self.wide.target == float(extra):
-            return
-        self.wide.target = float(extra)
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        else:
-            self.wide.snap(float(extra))
-            self.place(self.phase)
-
-    def begin_reply(self):
+    def begin_reply(self, asked=""):
+        """A new request: `asked` is what the user wrote, shown over the answer."""
         self.clear_question()
-        self.attention = ""
+        self.attention = self.why = ""
+        self.asked = " ".join(asked.split())
+        self.asking = self.reply_on = self.brief = False
         self.reply.source_urls.clear()
         self.stop_reply_finish()
-        self.expand(False)
         self.reply.clear()
-        self.reply_card.hide()
-        self.resize_reply_extent(0)
+        self.expand(False)
 
     def fit_reply(self):
+        """The whole answer when it fits, with a scroll bar only when it really is longer than the card may be."""
         text_height = self.reply.document().size().height()
-        self.reply.setFixedHeight(max(26, min(REPLY_MAX_HEIGHT, round(text_height) + 4)))
-        # A scroll bar only when the text really is longer than the card can show.
+        screen = (self.main.screen() or QApplication.primaryScreen()).availableGeometry().height()
+        most = max(100, min(REPLY_MAX_HEIGHT, screen - 260))
+        self.reply.setFixedHeight(max(26, min(most, round(text_height) + 4)))
         self.reply.setVerticalScrollBarPolicy(
             Qt.ScrollBarPolicy.ScrollBarAsNeeded
-            if text_height + 4 > REPLY_MAX_HEIGHT
+            if text_height + 4 > most
             else Qt.ScrollBarPolicy.ScrollBarAlwaysOff
         )
-        card_height = self.reply_card.layout().sizeHint().height()
-        self.reply_card.setFixedHeight(card_height)
-        self.resize_reply_extent(card_height + self.details.layout().spacing())
-
-    def resize_reply_extent(self, height):
-        target = float(height)
-        if self.reply_motion.endValue() == target:
-            return
-        current = self.reply_motion.currentValue()
-        self.reply_motion.stop()
-        self.reply_motion.setStartValue(current)
-        self.reply_motion.setEndValue(target)
-        if (self.expanded or self.phase > 0) and self.isVisible() and self.main.motion_enabled:
-            self.reply_motion.start()
-        else:
-            self.reply_motion.setCurrentTime(self.reply_motion.duration())
-            self.place(self.phase)
+        self.reply_card.updateGeometry()  # Or the card is measured with the height the answer had before
+        self.fit_card()
 
     def append_reply(self, text):
         if not text:
@@ -1517,45 +1919,84 @@ class FairyIsland(QWidget):
         cursor = QTextCursor(self.reply.document())
         cursor.movePosition(QTextCursor.MoveOperation.End)
         cursor.insertText(word_breaks(text))
-        if self.reply_card.isHidden() and self.reply.toPlainText().strip():
-            self.reply_card.show()
-            self.fit_reply()
-            # With the big chat in view the answer is read there; the pill stays small.
-            if self.isVisible() and (self.typed_here or not self.main.chat_on_screen()):
-                self.reply_peek = True
-                self.expand(True)
-        elif not self.reply_card.isHidden():
-            self.fit_reply()
+        first = not self.reply_on and bool(self.reply.toPlainText().strip())
+        if first:
+            self.reply_on = True
+            self.arrange()
+        self.fit_reply()
+        if first and not (self.main.worker is not None and self.main.worker.desktop):
+            self.offer_reply()
+        elif self.brief:
+            self.arrange()
         if follow:
             scroll.setValue(scroll.maximum())
 
-    def finish_reply(self, state, *, tail, sources=(), question=None):
+    def offer_reply(self):
+        """With the big chat in view the answer is read there; the capsule stays small."""
+        if self.reply_on and self.isVisible() and (self.typed_here or not self.main.chat_on_screen()):
+            self.peek()
+
+    def peek(self):
+        """Open by itself, small: pointing at it or a press on it shows the whole answer."""
+        reading = self.expanded and not self.brief  # The user has it open already
+        self.reply_peek = True
+        self.expand(True, brief=not reading)
+
+    def read_on(self):
+        """From the small card to the whole answer. From now on it closes when the pointer leaves."""
+        self.reply_peek = False
+        self.attention = "" if self.question is None else self.attention
+        self.expand(True)
+
+    def finish_reply(self, state, *, tail, sources=(), question=None, stay=0):
         self.append_reply(tail)
+        self.reply_at = monotonic()
         if state == "complete":
-            self.reply.finish_markdown(self.main.colors)
+            self.reply.finish_markdown(INK)
             append_sources(self.reply, sources, self.main.t)
             self.fit_reply()
+            self.reply.moveCursor(QTextCursor.MoveOperation.Start)  # Qt scrolls to the cursor when first shown
             self.reply.verticalScrollBar().setValue(0)
             if self.reply_card.isVisible() and self.expanded and self.main.motion_enabled:
                 self.paint_reply_finish(1.0)
                 self.reply_finish.start()
         self.reply.setPlaceholderText(self.main.t(state))
         if question is not None:
-            # Show the question itself, not the ASK: lines it was written in, with buttons below.
+            # What is copied is the question itself, not the ASK: lines it was written in.
             self.reply.setPlainText(word_breaks(self.main.question_text(question)))
-            self.fit_reply()
             self.show_question(question)
-        elif self.reply_peek:
-            self.reply_timer.start()
+            return
+        worker = self.main.worker
+        if state == "complete" and worker is not None and worker.desktop:
+            aloud = live_session_active(self.main) or getattr(worker, "live_task", False)
+            if live_muted(self.main) or not aloud:
+                self.offer_reply()
+        if self.brief:
+            self.arrange()
+        if self.reply_peek:
+            self.reply_timer.start(max(REPLY_STAY, stay))
 
     def paint_reply_finish(self, strength):
-        self.reply_card.highlight = self.reply.veil = strength
-        self.reply_card.update()
+        self.reply.veil = strength
         self.reply.viewport().update()
 
     def stop_reply_finish(self):
         self.reply_finish.stop()
         self.paint_reply_finish(0.0)
+
+    def ask_again(self):
+        """On to a new question: the field instead of the answer, ready to type."""
+        self.asking = True
+        self.reply_peek = False
+        self.reply_timer.stop()
+        self.expand(True)
+        self.activateWindow()
+        self.entry.setFocus()
+
+    def show_last_answer(self):
+        self.asking = False
+        self.reply_at = monotonic()
+        self.sync()
 
     def end_reply_peek(self):
         self.reply_peek = False
@@ -1578,6 +2019,10 @@ class FairyIsland(QWidget):
 
     def set_state(self, state):
         self.reset.stop()
+        if state == "error" and state != self.state:
+            self.why = self.main.status.text() or self.main.t("error")
+            self.reply_at = monotonic()
+            self.asking = False
         if state != self.state:
             self.note_turn(state)
         if state != self.state and state in ("complete", "error"):
@@ -1592,14 +2037,20 @@ class FairyIsland(QWidget):
             ):
                 self.shine.stop()
                 self.shine.start()
+        failed = state == "error" and state != self.state
         self.state = state
         self.sync()
+        if failed and self.isVisible() and (self.typed_here or not self.main.chat_on_screen()):
+            self.reply_peek = True  # Say why where the user asked
+            self.expand(True)
+            self.reply_timer.start(REPLY_STAY)
         if self.isVisible() and self.main.motion_enabled:
             self.eye.start_motion()
         if state in {"complete", "error", "cancelled"}:
             self.reset.start()
 
     def open_chat(self):
+        self.main.close_settings()
         if self.main.isMinimized():
             self.main.showNormal()
         self.main.show()
@@ -1612,17 +2063,40 @@ class FairyIsland(QWidget):
         if self.main.worker is not None or self.main.voice_window_worker is not None:
             self.main.stop_response()
         elif not self.main.profile.model and not self.main.model_free_prompt(self.entry.text()):
-            self.open_chat()
-            self.main.open_settings()
+            self.open_provider()
         elif self.entry.text().strip():
-            if self.main.send(quick_prompt=self.entry.text().strip()):
-                if self.main.voice_window_worker is None:
-                    self.entry.clear()
-            elif self.main.status.text():
-                self.open_chat()
+            if self.ask(self.entry.text().strip()) and self.main.voice_window_worker is None:
+                self.entry.clear()
+
+    def ask(self, text):
+        """Send a request; when it cannot go out the chat opens, where it says why."""
+        sent = self.main.send(quick_prompt=text)
+        if not sent and self.main.status.text():
+            self.open_chat()
+        return sent
+
+    def try_again(self):
+        if self.asked and self.main.worker is None:
+            self.ask(self.asked)
+
+    def open_provider(self):
+        self.open_chat()
+        self.main.open_settings(section="provider")
+
+    def press_action(self):
+        if self.shown != "listen":
+            self.submit()
+            return
+        voice = self.main.voice
+        voice.end_talk() if voice.armed else voice.stop()
+        self.sync()
 
     def toggle(self):
-        self.expand(not self.expanded)
+        """A press on the closed capsule: open, ready to type."""
+        self.expand(True)
+        if not self.field.isHidden():
+            self.activateWindow()
+            self.entry.setFocus()
 
     def toggle_music_box(self) -> None:
         """The ♪ chip: show or hide the music box beside the island (it still only appears while something plays)."""
@@ -1634,36 +2108,25 @@ class FairyIsland(QWidget):
         self.sync()
 
     def show_model_line(self):
-        text = self.model_title
+        text = shown = self.model_title
         if self.main.worker is not None and self.task_clock.isValid():
             seconds = self.task_clock.elapsed() // 1000
-            text = f"{text} · {self.main.t('island_elapsed', seconds=seconds)}"
+            text = shown = f"{text} · {self.main.t('island_elapsed', seconds=seconds)}"
             if self.main.worker.desktop and control.STOP_KEYS:
-                text += " · " + self.main.t("island_stop_key", keys=control.STOP_KEYS)
-        self.model_text = text
-        name = f"{self.main.t('island_q_models')} · {self.model_text}"
-        self.q_models.setToolTip(name)
-        self.q_models.setAccessibleName(name)
-        self.fit_model()
-
-    def fit_model(self):
-        self.q_models.setText(
-            self.q_models.fontMetrics()
-            .elidedText(
-                self.model_text,
-                Qt.TextElideMode.ElideMiddle,
-                max(0, self.q_models.width() - 4),
-            )
-            .replace("&", "&&")
+                shown = self.main.t("island_stop_key", keys=control.STOP_KEYS)  # Whole, never cut
+                text += " · " + shown
+        self.model_text = shown
+        self.stop_hint.setText(shown)
+        self.model_line.setToolTip(text)
+        self.model_line.setAccessibleName(f"{self.main.t('island_q_models')} · {text}")
+        room = self.card_width() - EYE_OPEN - 12 - 8 - ActivityDots.WIDTH
+        self.model_line.ensurePolished()
+        self.model_line.setText(
+            self.model_line.fontMetrics().elidedText(shown, Qt.TextElideMode.ElideMiddle, room)
         )
 
     def set_bud(self, shown):
-        self.bud.target = 1.0 if shown else 0.0
-        if self.main.motion_enabled and self.isVisible():
-            self.drive_motion()
-        elif not self.bud.settled:
-            self.bud.snap(self.bud.target)
-            self.place(self.phase)
+        self.spring_to(self.bud, 1.0 if shown else 0.0)
 
     def press_feedback(self, pressed):
         self.squish.target = 1.0 if pressed else 0.0
@@ -1685,14 +2148,10 @@ class FairyIsland(QWidget):
     def settle_motion(self):
         self.motion.stop()
         self.opening.snap(float(self.expanded))
-        self.offset_x.snap(0)
-        self.offset_y.snap(0)
-        self.squish.snap(0)
-        self.glow.snap(0)
-        self.bud.snap(self.bud.target)
-        self.tint.snap(self.tint.target)
-        self.stretch.snap(0)
-        self.drowsy.snap(self.drowsy.target)
+        for spring in (self.offset_x, self.offset_y, self.squish, self.glow, self.stretch):
+            spring.snap(0)
+        for spring in (self.wide, self.tall, self.side, self.swap, self.bud, self.tint, self.drowsy):
+            spring.snap(spring.target)
         self.shine.stop()
         self.place(self.opening.value)
 
@@ -1723,18 +2182,26 @@ class FairyIsland(QWidget):
         if all(s.settled for s in self.springs):
             self.motion.stop()
 
-    def expand(self, expanded):
+    def expand(self, expanded, brief=False):
         self.hover_timer.stop()
         self.collapse_timer.stop()
-        if expanded != self.expanded and self.isVisible():
+        changed = expanded != self.expanded
+        if changed and self.isVisible():
             effects.play("open" if expanded else "close")
         self.expanded = expanded
+        unfolded = expanded and self.brief and not brief
         if expanded:
+            self.brief = brief  # Closing, it keeps the card that it closes with
+            if changed and not self.reply_peek and monotonic() - self.reply_at >= REPLY_FRESH:
+                self.shown = "ask"  # An old answer is one press away; the island opens for a new question
+            self.details.show()  # Before the first frame, so the field can take the typing
             self.idle_since = monotonic()
             if self.isVisible() and self.hit(QCursor.pos()):
                 self.collapse_timer.start()  # Opened under the pointer: a missed leave event must not leave it open
             self.dismissed_cursor = None
         else:
+            if changed and self.shown == "error":
+                self.why = ""  # Read
             self.attention = ""
             cursor = QCursor.pos()
             self.dismissed_cursor = cursor if self.isVisible() and self.hit(cursor) else None
@@ -1742,9 +2209,14 @@ class FairyIsland(QWidget):
             self.reply_peek = False
             self.entry.clearFocus()
         self.details.setEnabled(expanded)
-        self.bud.target = float(self.main.worker is not None and not expanded)
         self.opening.target = float(expanded)
-        self.opening.damping = (31 if self.main.quality == "Premium" else 33) if expanded else 43
+        # Opening springs a little too far and back, closing does not.
+        self.opening.stiffness, self.opening.damping = (230, 22) if expanded else (300, 32)
+        self.sync()
+        if unfolded:  # The answer was written while its box was hidden and had no width
+            self.details.layout().activate()
+            self.reply_card.layout().activate()
+            self.fit_reply()
         if self.main.motion_enabled and self.isVisible():
             self.drive_motion()
         else:
@@ -1752,45 +2224,41 @@ class FairyIsland(QWidget):
 
     def place(self, phase):
         self.phase = phase
+        opened = max(0.0, min(1.0, phase))
         screen = self.main.screen() or QApplication.primaryScreen()
         area = screen.availableGeometry()
         pull = abs(self.offset_y.value)
         stretch = abs(self.offset_x.value) * 0.17 - pull * 0.16
+        drop = self.drop.value * (1 - opened)
+        swell = max(0.0, self.glow.value) * (1 - opened)  # It grows a little under the pointer
+        closed_height = blend(drop, CLOSED_HEIGHT, DROP_HEIGHT)
         base_height = (
-            HEADER_HEIGHT
-            + phase
-            * (
-                ENTRY_HEIGHT
-                + 30
-                + self.reply_motion.currentValue()
-                + self.files_open.value * QUICK_ROW
-            )
-            + self.drop.value * DROP_HEIGHT * (1 - phase)
+            blend(phase, closed_height, min(self.tall.value, area.height() - self.gap - 16))
             + pull * 0.20
+            + 4 * swell
         )
         press = self.squish.value
         pull_x = abs(self.stretch_dir[0]) * self.stretch.value
         pull_y = abs(self.stretch_dir[1]) * self.stretch.value
         # Along the drag it lengthens, across it it thins (the volume stays about the same);
-        # a little; sleepiness makes it a little smaller.
+        # sleepiness makes it a little smaller.
+        closed_width = blend(drop, self.wide.value, max(DROP_WIDTH, self.wide.value))
+        final_width = round(EXPANDED_WIDTH * self.scale)
         width = round(
-            (
-                COLLAPSED_WIDTH
-                + (self.wide.value + self.drop.value * DROP_WIDTH) * (1 - phase)
-                + phase * (EXPANDED_WIDTH - COLLAPSED_WIDTH)
-            )
-            * self.scale
+            blend(phase, closed_width, final_width)
             + stretch
+            + 12 * swell
             - SQUISH_WIDTH * press
             + 40 * pull_x
             - 14 * pull_y
-            - 12 * self.drowsy.value * (1 - phase)
+            - 8 * self.drowsy.value * (1 - opened)
         )
         height = round(base_height - SQUISH_HEIGHT * press - 7 * pull_x + 14 * pull_y)
-        # The stop bubble buds from the capsule end that faces the open screen side.
+        self.radius = blend(opened, height / 2 if drop < 0.01 else 24, OPEN_RADIUS)
+        # The stop button buds from the end that faces the open screen side.
         side = -1 if self.align == 2 else 1
-        r1 = min(CORNER_RADIUS, height / 2)
-        center_y = min(height, HEADER_HEIGHT) / 2
+        r1 = min(CLOSED_HEIGHT, height) / 2
+        center_y = r1
         grown = self.bud.value
         r2 = BUD_RADIUS * (0.6 + 0.4 * max(0.0, min(1.0, grown))) if grown > 0.001 else 0.0
         travel = max(0.0, grown) * (r1 + BUD_GAP + BUD_RADIUS)
@@ -1818,122 +2286,68 @@ class FairyIsland(QWidget):
         resized = self.width() != total or self.height() != height
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, total, height)
-        self.place_header(left, width, phase)
-        self.eye.move(left + 12, 4 + round(5 * phase))
+        # The eye is at its place in the card before the words beside it appear.
+        eye = round(blend(opened, EYE_CLOSED, EYE_OPEN))
+        at_left = max(self.side.value, min(1.0, self.drop.value * 3))
+        self.eye.setGeometry(
+            left + round(blend(min(1.0, opened * 2.4), blend(at_left, (width - eye) / 2, 6 + 12 * drop), PAD)),
+            round(blend(opened, (min(height, closed_height + 6) - eye) / 2, PAD)),
+            eye,
+            eye,
+        )
         if self.badge is not None:
-            self.badge.move(self.eye.x() + 24, self.eye.y() - 2)
+            self.badge.move(self.eye.x() + eye - 10, max(0, self.eye.y() - 4))
         size = round(2 * r2)
         self.bud_button.setGeometry(
             round(self.bud_center.x() - r2), round(center_y - r2), size, size
         )
         self.bud_button.setVisible(grown > 0.55 and self.main.worker is not None)
-        # Keep inputs at their final size while the native bounds reveal them.
-        final_width = round(EXPANDED_WIDTH * self.scale)
-        self.details.setGeometry(
-            left + (width - final_width) // 2 + 16,
-            57 + round(5 * (1 - phase)),
-            final_width - 32,
-            ENTRY_HEIGHT
-            + round(self.files_open.value * QUICK_ROW)
-            + (
-                0
-                if self.reply_card.isHidden()
-                else self.reply_card.height() + self.details.layout().spacing()
-            ),
+        closed = phase < FACE_GONE
+        # Hidden while held, the pressed button would lose the drag that opens the Island.
+        self.summary.setGeometry(left, 0, width, min(height, CLOSED_HEIGHT + 6))
+        self.summary.setVisible((closed and self.drop.value < FACE_GONE) or self.press_at is not None)
+        self.activity_dots.move(
+            left + width - (8 if closed else PAD) - ActivityDots.WIDTH,
+            round((height - ActivityDots.HEIGHT) / 2) if closed else PAD + 7,
         )
-        self.reveal.setOpacity(max(0.0, min(1.0, (phase - 0.12) / 0.8)))
+        # The card keeps its final size while the outline reveals it.
+        self.details.setGeometry(
+            left + PAD,
+            PAD + round(6 * (1 - opened)),
+            final_width - 2 * PAD,
+            getattr(self, "card_height", EYE_OPEN),
+        )
+        seen = max(0.0, min(1.0, (phase - 0.4) / 0.5)) * min(1.0, self.swap.value)
+        self.reveal.setOpacity(seen * (1 - max(0.0, min(1.0, self.drop.value))))
         self.reveal.setEnabled(self.reveal.opacity() < 1.0)
         self.details.setVisible(phase > 0 or self.expanded)
-        key = (total, height, left, round(self.bud_center.x(), 1), round(r2, 1), self.flush)
+        key = (total, height, left, round(self.radius, 1), round(self.bud_center.x(), 1), round(r2, 1), self.flush)
         if key == self.mask_key and not self.mask().isEmpty():
             return
         self.mask_key = key
         region = QRegion()
-        for polygon in self.outline().toFillPolygons():
+        # One pixel larger than the painted shape: a mask has hard steps, the painted edge is smooth.
+        for polygon in self.outline(-1.0).toFillPolygons():
             region = region.united(QRegion(polygon.toPolygon()))
         self.setMask(region)
         if not resized:
             self.update()
 
-    def place_header(self, left, width, phase):
-        header_open = phase >= 0.78
-        hands_on = self.hand_control().enabled
-        music_on = bool(getattr(self.main, "music_on", False))
-        mic_left = left + width - HEADER_RIGHT - ActivityDots.WIDTH
-        text_left = left + HEADER_LEFT
-
-        def strip_for(count):
-            wide = count * QUICK_ICON + (count - 1) * TOOL_GAP + 2 * TOOL_PADDING
-            return wide, mic_left - 7 - wide
-
-        count = len(self.tool_buttons) - int(not hands_on) - int(not music_on)
-        strip_width, strip_left = strip_for(count)
-        if music_on and strip_left - text_left < 50:
-            # Narrow island: the ♪ chip gives way so the model name and the other tools keep their room.
-            music_on = False
-            strip_width, strip_left = strip_for(count - 1)
-        self.q_music.setVisible(music_on)
-        tools_open = header_open and self.expanded and strip_left - text_left >= 50
-
-        self.q_hand_pause.setVisible(hands_on)
-        self.tool_strip.setGeometry(strip_left, 11, strip_width, QUICK_ICON + 6)
-        self.tool_strip.setVisible(tools_open)
-        self.mic.setGeometry(mic_left, 10, ActivityDots.WIDTH, 36)
-        self.mic.setVisible(tools_open)
-
-        centered = not header_open
-        if self.summary.property("centered") != centered:
-            self.summary.setProperty("centered", centered)
-            self.summary.style().unpolish(self.summary)
-            self.summary.style().polish(self.summary)
-        if header_open:
-            edge = strip_left - 6 if tools_open else mic_left - 6
-            text_width = max(0, edge - text_left)
-            self.summary.setGeometry(text_left, 7, text_width, 22)
-            self.q_models.setGeometry(text_left, 30, text_width, 19)
-            self.fit_model()
-        else:
-            self.summary.setGeometry(left + 7, 3, width - 14, 32)
-        self.q_models.setVisible(header_open and self.expanded)
-        self.fit_summary()
-
-        stretching = self.drop.value > 0.35 and not header_open
-        self.summary.setVisible(not stretching)
-        if stretching:
-            self.activity_dots.hide()
-        use_mic_slot = tools_open and not self.activity_dots.isHidden()
-        if self.activity_in_mic != use_mic_slot:
-            self.activity_in_mic = use_mic_slot
-            self.mic.setIcon(QIcon() if use_mic_slot else self.talk_icon)
-        self.activity_dots.move(
-            mic_left if header_open else left + width - 52, 13 if header_open else 8
-        )
-
     def outline(self, inset=0.0):
-        """The glass silhouette: capsule, stop bubble and the gooey neck between them."""
-        shape = QPainterPath()
-        shape.addRoundedRect(
+        """The silhouette: the capsule, the stop drop and the neck between them."""
+        shape = soft_rect(
             self.pill.adjusted(inset, inset, -inset, -inset),
-            CORNER_RADIUS - inset,
-            CORNER_RADIUS - inset,
+            max(1.0, self.radius - inset),
+            square_top=self.flush,  # Attached to the screen edge
         )
-        if self.flush:  # Square top corners: the capsule is attached to the screen edge
-            top = QRectF(
-                self.pill.left() + inset,
-                self.pill.top() + inset,
-                self.pill.width() - 2 * inset,
-                CORNER_RADIUS,
-            )
-            flat = QPainterPath()
-            flat.addRect(top.intersected(self.pill.adjusted(inset, inset, -inset, -inset)))
-            shape = shape.united(flat)
         if self.bud_radius:
             radius = self.bud_radius - inset
             bubble = QPainterPath()
             bubble.addEllipse(self.bud_center, radius, radius)
             shape = shape.united(bubble)
             anchor, r1 = self.bud_anchor
-            neck = metaball(anchor, r1 - inset, self.bud_center, radius)
+            around = max(0.0, inset)  # The mask's extra pixel must not close the gap between them
+            neck = metaball(anchor, r1 - around, self.bud_center, self.bud_radius - around)
             if neck is not None:
                 shape = shape.united(neck)
         return shape
@@ -1953,6 +2367,8 @@ class FairyIsland(QWidget):
         self.pull_on_drag(pos)
         if delta.y() >= 36 and not self.expanded:
             self.expand(True)
+        if delta.y() <= -40 and self.expanded:
+            self.expand(False)
         if self.main.motion_enabled:
             self.offset_x.target = 60 * tanh(delta.x() / 92)
             self.offset_y.target = 46 * tanh(delta.y() / 76)
@@ -2007,17 +2423,17 @@ class FairyIsland(QWidget):
         self.drive_motion()
         if dragged:
             self.summary.setDown(False)
+            self.place(self.phase)  # The header steps aside for the card it was pulled open to
             self.collapse_timer.start()
         return dragged
 
     def eventFilter(self, obj, event):
         if obj is self.summary:
             return self.handle_pointer(event)
-        if obj is self.tool_strip and event.type() in (
-            QEvent.Type.MouseButtonPress,
-            QEvent.Type.MouseButtonRelease,
-        ):
-            return True  # Padding inside the toolbar is inert, like the disabled tools.
+        if obj is self.entry and event.type() in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
+            self.field.setProperty("focused", event.type() == QEvent.Type.FocusIn)
+            self.field.style().unpolish(self.field)
+            self.field.style().polish(self.field)
         if obj is self.bud_button and event.type() in (
             QEvent.Type.Enter,
             QEvent.Type.MouseMove,
@@ -2033,13 +2449,11 @@ class FairyIsland(QWidget):
             msg = wintypes.MSG.from_address(int(message))
             if msg.message == 0x0021:  # WM_MOUSEACTIVATE
                 child = self.childAt(self.mapFromGlobal(QCursor.pos()))
-                if child in (
-                    None,
-                    self.summary,
-                    self.tool_strip,
-                    self.activity_dots,
-                    self.eye,
-                    self.bud_button,
+                if (
+                    child is None
+                    or isinstance(child, QLabel)
+                    or type(child) is QWidget
+                    or child in (self.summary, self.activity_dots, self.eye, self.bud_button)
                 ):
                     return True, 3  # MA_NOACTIVATE, still deliver the mouse event
         return super().nativeEvent(event_type, message)
@@ -2054,7 +2468,10 @@ class FairyIsland(QWidget):
 
     def mouseReleaseEvent(self, event):
         if not self.handle_pointer(event) and event.button() == Qt.MouseButton.LeftButton:
-            self.toggle()
+            if not self.expanded:
+                self.toggle()
+            elif self.brief:
+                self.read_on()
         super().mouseReleaseEvent(event)
 
     def hit(self, cursor):
@@ -2077,7 +2494,7 @@ class FairyIsland(QWidget):
             self.eye.look_at(event.globalPosition().toPoint())
             # Geometry and mask changes can deliver an enter event during a frame.
             # Recheck after that frame and reverse immediately if already closing.
-            if self.phase > 0:
+            if self.phase > 0 and not (self.expanded and self.brief):
                 self.open_on_hover()
             else:
                 self.hover_timer.start(HOVER_DELAY)
@@ -2103,13 +2520,15 @@ class FairyIsland(QWidget):
             return
         if self.expanded:
             self.collapse_timer.stop()
+            if self.brief:
+                self.read_on()
         elif self.state != "waiting" and cursor != self.dismissed_cursor:
             self.expand(True)
 
     def collapse_if_outside(self):
         if not self.expanded or self.reply_peek or self.press_at is not None:
             return
-        if self.attention or not self.ask_bar.isHidden():
+        if self.attention or self.question is not None or not self.confirm_bar.isHidden():
             return  # Waiting for an answer: it stays until the user deals with it
         voice = getattr(self.main, "voice", None)
         if (
@@ -2143,8 +2562,8 @@ class FairyIsland(QWidget):
         outline = QPainterPath()
         outline.addRoundedRect(
             QRectF(self.rect()).adjusted(-margin, -margin, margin, margin),
-            CORNER_RADIUS + margin,
-            CORNER_RADIUS + margin,
+            self.radius + margin,
+            self.radius + margin,
         )
         if outline.contains(self.mapFromGlobal(cursor)):
             # The pointer can leave the margin without another native leave event.
@@ -2161,7 +2580,7 @@ class FairyIsland(QWidget):
         ):
             return 0.0
         calm = (
-            0.35 if self.phase >= 0.78 else 1.0
+            0.35 if self.phase >= FACE_GONE else 1.0
         )  # An open island is for reading: the shimmer steps back
         if self.main.worker is not None:
             return calm
@@ -2172,22 +2591,29 @@ class FairyIsland(QWidget):
         self.holo_level += (goal - before) * 0.12  # About a third of a second to rise or fade
         if abs(goal - self.holo_level) < 0.01:
             self.holo_level = goal
-        if self.holo_level > 0 or before > 0:
+        if self.holo_level > 0 or before > 0 or self.turning():
             self.update()
 
+    def turning(self):
+        """The light runs around the rim while Fairy works."""
+        return self.main.worker is not None and self.main.motion_enabled and self.main.quality != "Eco"
+
     def paint_holo(self, p, shape, rect) -> None:
-        header = QRectF(rect.left(), rect.top(), rect.width(), min(rect.height(), HEADER_HEIGHT))
+        header = QRectF(
+            rect.left(), rect.top(), rect.width(), min(rect.height(), EYE_OPEN + 2 * PAD)
+        )
         island_pixels.paint(
             p,
             shape,
             header,
-            QColor(self.main.colors.accent),
+            QColor(INK.accent),
             monotonic(),
             self.holo_level,
             self.main.island_holo,
         )
 
     def hideEvent(self, event):
+        self.expand(False)
         self.holo_tick.stop()
         self.holo_level = 0.0
         self.sleep_timer.stop()
@@ -2203,10 +2629,6 @@ class FairyIsland(QWidget):
         self.motion.stop()
         self.squish.snap(0)
         self.glow.snap(0)
-        if self.reply_motion.state() == self.reply_motion.State.Running:
-            self.reply_motion.stop()
-            self.reply_motion.setCurrentTime(self.reply_motion.duration())
-        self.expand(False)
         super().hideEvent(event)
 
     def showEvent(self, event):
@@ -2220,94 +2642,39 @@ class FairyIsland(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        colors = self.main.colors
-        base = QColor(colors.sidebar)
-        base.setAlpha(self.main.glass_alpha if self.main.quality != "Eco" else 255)
         rect = self.pill.adjusted(0.75, 0.75, -0.75, -0.75)
         shape = self.outline(0.75)
-        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        for stop, tone in ((0, colors.hover), (0.48, colors.sidebar), (1, colors.hero_end)):
-            shade = QColor(tone)
-            # Glass: a little of the desktop shows through (never in Eco, which stays solid).
-            see = {"clear": 0.80, "frosted": 0.97}.get(colors.finish, 1.0)
-            see = 1.0 if self.main.quality == "Eco" else see
-            shade.setAlpha(round(base.alpha() * see))
-            fill.setColorAt(stop, shade)
-        glow = max(0.0, min(1.0, self.glow.value))
-        line = QColor(colors.line).toRgb()
-        lit = QColor(colors.accent).toRgb()
-        tint = max(0.0, min(1.0, self.tint.value)) if self.aura_color is not None else 0.0
-        edge.setColorAt(0, mix(QColor(colors.accent), self.aura_color, tint))
-        edge.setColorAt(
-            0.38,
-            QColor(
-                round(line.red() + (lit.red() - line.red()) * 0.45 * glow),
-                round(line.green() + (lit.green() - line.green()) * 0.45 * glow),
-                round(line.blue() + (lit.blue() - line.blue()) * 0.45 * glow),
-            ),
-        )
-        edge.setColorAt(1, mix(QColor(colors.violet), self.aura_color, tint * 0.8))
-        p.fillPath(shape, fill)
-        if self.main.quality != "Eco":
-            paint_drop_glass(p, shape, rect, colors, glow)
-            sheen = QLinearGradient(0, 0, 18, HEADER_HEIGHT)
-            sheen.setColorAt(0, QColor(196, 241, 255, round(23 + 22 * glow)))
-            sheen.setColorAt(1, QColor(196, 241, 255, 0))
-            p.fillPath(shape, sheen)
-            if glow > 0.01:
-                # A soft inner rim lights up under the pointer; the mask clips the outside.
-                rim = QColor(colors.accent)
-                rim.setAlphaF(0.22 * glow)
-                p.save()
-                p.setClipPath(shape)
-                p.setPen(QPen(rim, 4))
-                p.drawPath(shape)
-                p.restore()
-        if tint > 0.01 and self.main.quality != "Eco":
-            # The state's colour also lights a soft inner rim, so it reads at a glance.
-            rim = QColor(self.aura_color)
-            rim.setAlphaF(0.30 * tint)
-            p.save()
-            p.setClipPath(shape)
-            p.setPen(QPen(rim, 3.5))
-            p.drawPath(shape)
-            p.restore()
+        body = QColor(INK.shell)
+        body.setAlpha(self.main.glass_alpha if self.main.quality != "Eco" else 255)
+        p.fillPath(shape, body)
         if self.holo_level > 0.01:
             self.paint_holo(p, shape, rect)
-        p.setPen(QPen(edge, 1.0 + 0.4 * tint))
+        p.setPen(QPen(EDGE, 1.2))
         p.drawPath(shape)
+        lit = max(0.0, min(1.0, self.tint.value)) if self.aura_color is not None else 0.0
+        if lit > 0.01:
+            # The state's colour runs around the rim and lights the inside a little, so it reads at a glance.
+            partner = QColor(PARTNER.get(self.aura_color.name().upper(), self.aura_color))
+            degrees = monotonic() * -140 % 360 if self.turning() else 200
+            p.save()
+            p.setClipPath(shape)
+            if self.main.quality != "Eco":
+                p.setPen(QPen(rim_brush(rect, self.aura_color, partner, 0.28 * lit, degrees), 7))
+                p.drawPath(shape)
+            p.restore()
+            p.setPen(QPen(rim_brush(rect, self.aura_color, partner, lit, degrees), 1.6))
+            p.drawPath(shape)
         if self.shine.state() == QVariantAnimation.State.Running:
             self.paint_shine(p, shape)
         if self.drop.value > 0.02:
             self.paint_drop(p, shape)
         if self.ripple.state() == QVariantAnimation.State.Running:
             self.paint_ripple(p, shape)
-        done, total = self.step
-        if total and self.main.worker is not None and self.phase < 0.78:
-            y = self.pill.top() + min(self.pill.height(), HEADER_HEIGHT) - 4
-            start, end = self.pill.left() + 24, self.pill.right() - 24
-            track = QColor(colors.line)
-            track.setAlpha(120)
-            p.setPen(QPen(track, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(QPointF(start, y), QPointF(end, y))
-            fill_color = QColor(colors.accent)
-            fill_color.setAlpha(215)
-            p.setPen(QPen(fill_color, 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-            p.drawLine(
-                QPointF(start, y), QPointF(start + (end - start) * min(1.0, done / total), y)
-            )
-        if self.phase < 0.78 and self.activity_dots.isHidden():
-            # A small presence dot: muted when idle, the state's colour (with a soft halo) otherwise.
-            centre = QPointF(self.pill.right() - 24, 22)
+        voice = getattr(self.main, "voice", None)
+        if self.phase < FACE_GONE and voice is not None and voice.state == "armed" and not self.side.target:
+            # The microphone is open and waits for the name: said by a small green light.
+            dot = QColor(OK)
+            dot.setAlphaF(1 - 0.55 * self.drowsy.value)
             p.setPen(Qt.PenStyle.NoPen)
-            if tint > 0.01:
-                halo = QColor(self.aura_color)
-                halo.setAlphaF(0.22 * tint)
-                p.setBrush(halo)
-                p.drawEllipse(centre, 7.5, 7.5)
-            dot = mix(QColor(colors.muted), self.aura_color, tint)
-            dot.setAlpha(round((170 + 85 * tint) * (1 - 0.55 * self.drowsy.value)))
             p.setBrush(dot)
-            p.drawEllipse(centre, 3.4, 3.4)
-            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.drawEllipse(QPointF(self.pill.right() - 14, self.pill.center().y()), 3.5, 3.5)

@@ -43,6 +43,8 @@ class LauncherTests(unittest.TestCase):
         site_packages = self.project / ".venv/Lib/site-packages"
         (site_packages / "httpx.py").touch()
         (site_packages / "numpy.py").touch()
+        (site_packages / "PIL.py").touch()
+        (site_packages / "uiautomation.py").touch()
         (site_packages / "PySide6").mkdir()
         (site_packages / "PySide6/QtWidgets.py").touch()
 

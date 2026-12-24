@@ -27,7 +27,9 @@ from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
 from fairy.island import REPLY_MAX_HEIGHT
+from fairy.local_llm import LocalEngine
 from fairy.memory_page import MemoryRow
+from fairy.model_files import Library, load_catalog
 from fairy.persona import Persona
 from fairy.providers import ChatProvider
 from fairy.research import Source
@@ -93,6 +95,7 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(self.folder.cleanup)
         self.db = Path(self.folder.name) / "fairy.sqlite3"
         self.store = Storage(self.db)
+        self.store.set_preference("control_model", "same")  # Not the models installed on this PC
         self.store.set_preference("reply_sound", "0")
         self.store.set_preference("wake_sound", "0")  # Tests must stay silent
         # Fairy's own random lines would change expected answers; test_character covers them.
@@ -103,6 +106,10 @@ class DesktopTests(unittest.TestCase):
         )  # A title request would count as another model call
         self.addCleanup(self.store.close)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
+        engine = LocalEngine(Library(Path(self.folder.name) / "Fairy AI"), load_catalog())
+        models = patch("fairy.local_llm._shared", engine)  # Not the models and settings of this PC
+        models.start()
+        self.addCleanup(models.stop)
         # At night Fairy is sleepy and speaks slower; a test must not depend on the hour it runs.
         pace = patch.dict("fairy.mind_style.PACE", clear=True)
         pace.start()
@@ -132,7 +139,6 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(
             set(window.nav),
             {
-                "home",
                 "chat",
                 "memory",
                 "teach",
@@ -157,21 +163,20 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual([c.kwargs["section"] for c in settings.call_args_list], ["web", "desktop"])
         window.toggle_sidebar()
         until(lambda: window.sidebar.width() == SIDEBAR_NARROW)
-        self.assertEqual(window.nav["home"].text(), "")
-        self.assertEqual(window.nav["home"].toolTip(), window.t("home"))
+        self.assertEqual(window.nav["memory"].text(), "")
+        self.assertEqual(window.nav["memory"].toolTip(), window.t("nav_memory"))
         self.assertFalse(window.conversations.isVisible())
         self.assertEqual(self.store.preference("sidebar"), "0")
         window.toggle_sidebar()
         until(lambda: window.sidebar.width() == SIDEBAR_WIDE)
         self.assertTrue(window.conversations.isVisible())
-        self.assertTrue(window.nav["home"].isChecked())
-        self.assertFalse(window.recent_card.isEnabled())
-        self.assertIn("RAM", window.hardware_card.text())
+        self.assertTrue(window.nav["chat"].isChecked())
+        self.assertIn("%", window.ram.text())
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         dialog.quality.setCurrentText("Eco")
         dialog.glass.setValue(215)
         dialog.align.setCurrentIndex(0)
-        dialog.save_profile()
+        dialog.save_now()
         window.load_preferences()
         window.island.configure()
         self.assertFalse(window.motion_enabled)
@@ -189,7 +194,7 @@ class DesktopTests(unittest.TestCase):
         dialog.humor.setCurrentIndex(dialog.humor.findData("off"))
         dialog.detail.setCurrentIndex(dialog.detail.findData("short"))
         dialog.model.setEditText("local-model")
-        dialog.save_profile()
+        dialog.save_now()
         window.load_preferences()
         self.assertEqual(window.persona, Persona("boss", "off", "short"))
         self.store.set_preference("voice_tts", "1")
@@ -207,7 +212,7 @@ class DesktopTests(unittest.TestCase):
             window.send(quick_prompt="ช่วยดู API ของ Python")
             self.assertEqual(api.call_args.kwargs["persona"], window.persona)
             context = api.call_args.kwargs["desktop_context"]
-            self.assertIn("Windows-MCP", context)
+            self.assertIn("Freefall", context)
             self.assertIn("disabled in Fairy settings", context)
 
     def test_reversing_island_preserves_progress_and_draft(self):
@@ -245,16 +250,16 @@ class DesktopTests(unittest.TestCase):
         QTest.mouseMove(island, island.rect().center())
         inside = island.rect().center()
         QApplication.sendEvent(island, QEnterEvent(inside, inside, island.mapToGlobal(inside)))
-        until(lambda: island.width() == 384)
+        until(lambda: island.width() == 360)
         self.assertFalse(island.mask().contains(island.rect().topLeft()))
         self.assertTrue(window.input.hasFocus())
         QTest.mouseMove(window.input, window.input.rect().center())
         QApplication.sendEvent(island, QEvent(QEvent.Type.Leave))
-        until(lambda: island.width() == 208)
+        until(lambda: island.width() == 84)
         window.focus_island()
         until(lambda: island.entry.hasFocus())
         QTest.keyClick(island.entry, Qt.Key.Key_Escape)
-        until(lambda: island.width() == 208)
+        until(lambda: island.width() == 84)
         window.island_toggle.click()
         self.assertFalse(island.isVisible())
         self.assertEqual(self.store.preference("island"), "0")
@@ -266,7 +271,7 @@ class DesktopTests(unittest.TestCase):
         _, response = self.store.begin_turn(None, "สวัสดี")
         self.store.finish_turn(response, "สวัสดีค่ะ", "complete")
         window = self.window()
-        window.open_recent()
+        window.conversations.setCurrentRow(0)
         window.resize(1920, 1080)
         until(lambda: window.feed.contentsMargins().left() > 100)
         QApplication.processEvents()
@@ -275,10 +280,13 @@ class DesktopTests(unittest.TestCase):
         feed_width = window.scroll.viewport().width() - margins.left() - margins.right()
         self.assertLessEqual(feed_width, column + 20)
         self.assertLessEqual(abs(window.composer.width() - column), 40)
-        # The home page's cards use the full width, and so does the message box there.
+        # On the home page it sits under the greeting, as wide as the suggestions there.
         window.switch_page(0)
         QApplication.processEvents()
-        self.assertGreater(window.composer.width(), column + 100)
+        self.assertLessEqual(
+            window.composer.width(), window_module.HOME_WIDTH * max(1.0, window.text_scale)
+        )
+        self.assertGreater(window.composer.width(), window_module.HOME_WIDTH * 0.9)
         # A narrow window uses all of its width.
         window.switch_page(1)
         window.resize(1000, 700)
@@ -319,7 +327,7 @@ class DesktopTests(unittest.TestCase):
         window.render_chat()
         self.assertTrue(all(widget.isHidden() for widget in old))
 
-    def test_home_suggests_fairys_tools_wraps_them_and_shows_the_camera(self):
+    def test_home_suggests_fairys_tools_and_keeps_them_inside_a_narrow_window(self):
         window = self.window()
         window.switch_page(0)
         for key in ("try_search", "try_youtube", "try_screen", "try_fingers"):
@@ -329,7 +337,7 @@ class DesktopTests(unittest.TestCase):
         window.suggestions["try_fingers"].click()
         self.assertEqual(window.input.toPlainText(), window.t("try_fingers_prompt"))
         self.assertIsNone(window.worker)
-        # The chips wrap onto a second line in a narrow window instead of running off the edge.
+        # In a narrow window they stay in their columns instead of running off the edge.
         window.resize(900, 900)
         QApplication.processEvents()
         self.assertTrue(window.suggestions["try_fingers"].isHidden())  # Only the first few show
@@ -338,25 +346,6 @@ class DesktopTests(unittest.TestCase):
         until(lambda: len({chip.y() for chip in chips}) > 1)
         right = max(chip.geometry().right() for chip in chips)
         self.assertLessEqual(right, chips[0].parentWidget().width())
-        # The camera card follows the camera's real state.
-        self.assertEqual(window.camera_card.value, window.t("camera_card_off"))
-        window.camera.state = "live"  # Only the card is checked; no camera is opened
-        window.camera.state_changed.emit("live", "")
-        self.assertEqual(window.camera_card.value, window.t("camera_card_on"))
-        window.camera.state = "closed"
-        window.camera.state_changed.emit("closed", "")
-        self.assertEqual(window.camera_card.value, window.t("camera_card_off"))
-
-    def test_a_very_short_window_shows_every_menu_entry_because_group_titles_are_hidden(self):
-        self.store.set_preference("nav_folded", "nav_system")
-        window = self.window()
-        system = dict(window.nav_groups())["nav_system"]
-        window.resize(1100, 560)  # Under 620 px the group titles are hidden
-        until(lambda: window.sections_hidden)
-        self.assertFalse(any(window.nav[route].isHidden() for route in system))
-        window.resize(1100, 900)
-        until(lambda: not window.sections_hidden)
-        self.assertTrue(all(window.nav[route].isHidden() for route in system))
 
     def test_settings_open_where_the_user_left_with_focus_in_the_section_not_the_index(self):
         from PySide6.QtWidgets import QComboBox, QLabel
@@ -369,20 +358,21 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(dialog.close)
         until(lambda: dialog.focusWidget() is not None)
         # The keyboard starts in the section's first control; the index is reached with Tab only.
-        self.assertNotIn(dialog.focusWidget(), dialog.index_buttons.values())
-        self.assertTrue(dialog.cards["provider"].isAncestorOf(dialog.focusWidget()))
+        self.assertIs(dialog.focusWidget(), dialog.tabs)
         self.assertEqual(
-            dialog.index_buttons["web"].focusPolicy(), Qt.FocusPolicy.TabFocus
+            dialog.index_buttons["tools"].focusPolicy(), Qt.FocusPolicy.TabFocus
         )  # A click leaves no ring
-        self.assertEqual(dialog.save.text(), window.t("settings_save"))
         # Drop-downs follow their column, not their longest choice.
         for select in dialog.findChildren(Select):
+            if select is dialog.models.order:
+                continue  # It has no label, so it shows its words in full
             self.assertEqual(
                 select.sizeAdjustPolicy(),
                 QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon,
             )
         # The search keys say they are optional.
-        dialog.index_buttons["web"].click()
+        dialog.index_buttons["tools"].click()
+        self.assertTrue(dialog.cards["web"].isAncestorOf(dialog.focusWidget()))
         notes = [w.text() for w in dialog.cards["web"].findChildren(QLabel)]
         self.assertTrue(any("ไม่บังคับ" in text for text in notes))
         dialog.close()
@@ -390,60 +380,42 @@ class DesktopTests(unittest.TestCase):
         again = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         again.show()
         self.addCleanup(again.close)
-        self.assertTrue(again.index_buttons["web"].isChecked())
+        self.assertTrue(again.index_buttons["tools"].isChecked())
         self.assertFalse(again.cards["web"].isHidden())
         self.assertTrue(again.cards["provider"].isHidden())
 
-    def test_sidebar_folds_groups_so_the_conversation_list_has_room(self):
+    def test_the_conversation_list_has_room_and_the_narrow_bar_keeps_the_short_menu(self):
         from fairy import window as window_module
 
         for number in range(6):
             _, response = self.store.begin_turn(None, f"บทสนทนาที่ {number}")
             self.store.finish_turn(response, "ตอบ", "complete")
         window = self.window()
-        window.switch_page(1)
-        system = dict(window.nav_groups())["nav_system"]
-        # A short window starts with the system group folded (until the user chooses).
-        window.resize(1366, 768)
-        until(lambda: window.folded_sections() == {"nav_system"})
-        QApplication.processEvents()
-        self.assertTrue(all(window.nav[route].isHidden() for route in system))
-        self.assertGreaterEqual(window.conversations.height(), window_module.CONVERSATION_ROWS * 34)
-        section = window.nav_sections["nav_system"]
-        self.assertTrue(section.text().endswith("+"))
-        # A tall window shows everything.
-        window.resize(1600, 1000)
-        until(lambda: not window.folded_sections())
-        self.assertFalse(any(window.nav[route].isHidden() for route in system))
-        # Clicking a group title folds it and the choice is remembered, whatever the height.
-        center = section.rect().center()
-        QTest.mouseClick(section, Qt.MouseButton.LeftButton, pos=center)
-        self.assertEqual(self.store.preference("nav_folded"), "nav_system")
-        self.assertTrue(all(window.nav[route].isHidden() for route in system))
-        self.assertTrue(section.text().endswith("+"))
-        QTest.keyClick(section, Qt.Key.Key_Return)  # Keyboard too
-        self.assertEqual(self.store.preference("nav_folded"), "")
-        self.assertTrue(section.text().endswith("−"))
+        window.conversations.setCurrentRow(0)
+        more = dict(window.nav_groups())["nav_more"]
         window.resize(1366, 768)
         QApplication.processEvents()
-        self.assertFalse(
-            any(window.nav[route].isHidden() for route in system)
-        )  # The user's choice wins
-        # The open page's entry stays visible inside a folded group.
-        window.fold_section("nav_system")
-        window.switch_page(5)  # The model tests page
-        self.assertFalse(window.nav["bench"].isHidden())
-        # The narrow icon bar shows every entry.
-        window.switch_page(1)
+        rows = window_module.CONVERSATION_ROWS * 34
+        self.assertGreaterEqual(window.conversations.height(), rows)
+        # With every tool in the menu the menu scrolls and the conversations keep their room.
+        QTest.keyClick(window.nav_more, Qt.Key.Key_Space)  # Keyboard too
+        QApplication.processEvents()
+        self.assertFalse(any(window.nav[route].isHidden() for route in more))
+        self.assertGreaterEqual(window.conversations.height(), rows)
+        # The choice is remembered.
+        again = self.window()
+        self.assertFalse(any(again.nav[route].isHidden() for route in more))
+        QTest.keyClick(window.nav_more, Qt.Key.Key_Space)
         window.toggle_sidebar()
         until(lambda: window.sidebar_narrow)
-        self.assertFalse(any(window.nav[route].isHidden() for route in system))
+        self.assertTrue(all(window.nav[route].isHidden() for route in more))
+        self.assertEqual(window.nav_more.text(), "")
+        self.assertIn(window.t("nav_more"), window.nav_more.toolTip())
 
     def test_sidebar_fades_say_there_is_more_to_scroll(self):
         window = self.window()
         window.resize(1000, 560)
-        window.store.set_preference("nav_folded", "")  # Everything open: the menu must scroll
-        window.arrange_nav()
+        window.show_more_tools(True)  # Everything open: the menu must scroll
         QApplication.processEvents()
         bar = window.nav_scroll.verticalScrollBar()
         until(lambda: bar.maximum() > 0)
@@ -467,7 +439,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(island.aura_color.name().upper(), island_module.AURA["complete"].upper())
         self.assertAlmostEqual(island.tint.value, 1.0)  # Reduced motion: no fade, straight to it
         island.set_state("error")
-        self.assertEqual(island.aura_color.name(), window.colors.danger.lower())
+        self.assertEqual(island.aura_color.name(), island.colors.danger.lower())
         island.set_state("idle")
         self.assertAlmostEqual(island.tint.value, 0.0)
         window.voice.state = "listening"
@@ -486,13 +458,11 @@ class DesktopTests(unittest.TestCase):
         window.camera.state = "closed"
         island.sync()
         self.assertEqual(island.status_text, window.t("idle"))
-        # The light theme uses deeper tones so the rim still shows on a pale pill.
+        # The Island stays black with the same colours in the light theme.
         self.store.set_preference("theme", "light")
         window.load_preferences()
         island.set_state("complete")
-        self.assertEqual(
-            island.aura_color.name().upper(), island_module.AURA_LIGHT["complete"].upper()
-        )
+        self.assertEqual(island.aura_color.name().upper(), island_module.AURA["complete"].upper())
 
     def test_island_shines_once_when_a_reply_completes_and_never_with_reduced_motion(self):
         window = self.window()
@@ -516,11 +486,12 @@ class DesktopTests(unittest.TestCase):
         island = window.island
         window.motion_enabled = False
         island.expand(True)
-        island.set_state("complete")
         island.expand(False)
+        island.say_notice("บันทึกขั้นตอนนี้ไว้แล้วค่ะ สั่งซ้ำได้ทุกเมื่อ " * 4)
         text = island.summary.text()
+        self.assertTrue(text.endswith("…"))
         metrics = island.summary.fontMetrics()
-        self.assertLessEqual(metrics.horizontalAdvance(text), island.summary.width() - 90)
+        self.assertLessEqual(metrics.horizontalAdvance(text), island.summary.width() - 41)
 
     @patch("fairy.island.QCursor")
     def test_island_hover_edge_and_live_reversal(self, pointer):
@@ -577,7 +548,9 @@ class DesktopTests(unittest.TestCase):
         dots = island.activity_dots
         window.voice.set_state("armed")
         # While the microphone only waits for the name, the pill says so instead of "ready".
-        self.assertEqual(island.summary.text(), window.t("mic_armed"))
+        self.assertEqual(island.status_text, window.t("mic_armed"))
+        self.assertEqual(island.summary.text(), "")  # Said by the green light, and by name to a screen reader
+        self.assertIn(window.t("mic_armed"), island.summary.accessibleName())
         self.assertEqual(window.mic_status.text(), window.t("mic_armed"))
         self.assertFalse(dots.isVisible())
 
@@ -586,7 +559,7 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(dots.timer.isActive())
         window.voice.set_state("armed")
         island.set_state("waiting")
-        self.assertEqual(island.summary.text(), window.t("island_thinking"))
+        self.assertEqual(island.status_text, window.t("island_thinking"))
         self.assertTrue(dots.thinking)
         self.assertEqual(dots.timer.interval(), 34)
         first = dots.grab().toImage()
@@ -604,6 +577,9 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(dots.isVisible())
         self.assertFalse(dots.timer.isActive())
         island.set_state("complete")
+        self.assertEqual(dots.mode, "check")
+        self.assertFalse(dots.timer.isActive())
+        island.set_state("idle")
         self.assertFalse(dots.isVisible())
 
     def test_the_wake_blip_plays_when_the_name_is_heard_and_can_be_turned_off(self):
@@ -624,7 +600,7 @@ class DesktopTests(unittest.TestCase):
             self.assertIn("Fairy", window.t(key, done=1, total=4))
             self.assertNotIn("แฟรี่", window.t(key, done=1, total=4))
         window.voice.set_state("armed")
-        self.assertEqual(window.island.summary.text(), "Fairy")
+        self.assertEqual(window.island.status_text, "Fairy")
 
     def test_reply_sound_runs_once_only_for_completed_chat_and_can_be_muted(self):
         self.store.save_settings(
@@ -744,7 +720,6 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(eye.gaze_timer.isActive())
 
     def test_settings_sections_toggles_and_dialogs_use_real_state(self):
-        from fairy.model_browser import ModelBrowser
         from fairy.widgets import Toggle
 
         window = self.window()
@@ -754,43 +729,26 @@ class DesktopTests(unittest.TestCase):
         QTest.qWait(30)
         self.assertEqual(
             list(dialog.index_buttons),
-            [
-                "provider",
-                "web",
-                "imagegen",
-                "decks",
-                "code",
-                "desktop",
-                "home",
-                "phone",
-                "persona",
-                "companion",
-                "appearance",
-                "island",
-                "sounds",
-                "updates",
-            ],
+            ["models", "talk", "control", "look", "tools", "devices", "general"],
         )
         for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
             self.assertIsInstance(toggle, Toggle)
         dialog.show_section("desktop")
         until(lambda: dialog.desktop_launch.hasFocus())
-        until(lambda: dialog.index_buttons["desktop"].isChecked())
-        self.assertFalse(dialog.index_buttons["provider"].isChecked())
-        window.motion_enabled = dialog.motion_enabled = False
+        self.assertTrue(dialog.index_buttons["control"].isChecked())
+        self.assertFalse(dialog.index_buttons["models"].isChecked())
+        window.motion_enabled = False
         dialog.desktop_launch.setChecked(True)
         self.assertEqual(dialog.desktop_launch.position, 1.0)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("desktop_launch"), "1")
         self.assertNotEqual(self.store.preference("desktop_control"), "1")
 
-        window.profile = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:9/v1", "beta")
-        browser = ModelBrowser(window)
-        self.addCleanup(browser.close)
-        browser.result("complete", ["alpha", "beta"])
-        self.assertTrue(browser.list.item(0).icon().isNull())
-        self.assertFalse(browser.list.item(1).icon().isNull())
-        until(lambda: browser.worker is None)
+        # The list of a provider's models opens on the one in use.
+        dialog.model.setEditText("beta")
+        dialog.model_result("complete", ["alpha", "beta"])
+        self.assertEqual(dialog.model.currentIndex(), 1)
+        self.assertEqual(dialog.model.currentText(), "beta")
 
         window.events.extend([("10:00:01", "waiting"), ("10:00:03", "error")])
         activity = window.activity_dialog()
@@ -830,8 +788,8 @@ class DesktopTests(unittest.TestCase):
                     self.assertTrue(name.strip())
                     self.assertNotIn(ZWSP, name)
         role = lambda widget: QAccessible.queryAccessibleInterface(widget).role()  # noqa: E731
-        self.assertEqual(role(window.nav["home"]), QAccessible.Role.PushButton)
-        self.assertEqual(role(dialog.index_buttons["web"]), QAccessible.Role.PushButton)
+        self.assertEqual(role(window.nav["memory"]), QAccessible.Role.PushButton)
+        self.assertEqual(role(dialog.index_buttons["tools"]), QAccessible.Role.PushButton)
         self.assertEqual(role(window.island_toggle), QAccessible.Role.CheckBox)
         self.assertTrue(window.nav["chat"].isChecked())
         self.assertEqual(window.nav["chat"].accessibleDescription(), window.t("current_place"))
@@ -842,7 +800,7 @@ class DesktopTests(unittest.TestCase):
             widget = widget.nextInFocusChain()
             if widget is window.new:
                 break
-        order = [window.new, window.nav["home"], window.model, window.input, window.chrome[-1][0]]
+        order = [window.new, window.nav["chat"], window.input, window.model, window.chrome[-1][0]]
         positions = [chain.index(item) for item in order]
         self.assertEqual(positions, sorted(positions))
 
@@ -854,8 +812,8 @@ class DesktopTests(unittest.TestCase):
         window.toggle_sidebar()
         window.navigate("home")
         with patch.object(window, "navigate") as route:
-            window.hardware_card.setFocus()
-            QTest.keyClick(window.hardware_card, Qt.Key.Key_Space)
+            window.ram.setFocus()
+            QTest.keyClick(window.ram, Qt.Key.Key_Space)
             route.assert_called_once_with("hardware")
 
     def test_island_opens_on_the_main_window_screen(self):
@@ -894,7 +852,9 @@ class DesktopTests(unittest.TestCase):
         self.assertLessEqual(abs(island.geometry().center().x() - anchor), 1)
         self.assertEqual(island.y(), window.screen().availableGeometry().top() + 8)
         self.assertIsNone(window.worker)
-        QTest.mouseClick(header, Qt.MouseButton.LeftButton)
+        # Over the open card the header must not lie; closed again, it is back.
+        self.assertEqual(header.isVisible(), island.phase < 0.35)
+        QTest.keyClick(island, Qt.Key.Key_Escape)
         until(lambda: island.phase == 0)
         island.expand(True)
         island.hide()
@@ -927,11 +887,12 @@ class DesktopTests(unittest.TestCase):
         island.typed_here = True  # Asked in the Island, so it opens beside the big chat
         island.begin_reply()
         island.append_reply("**ได้เลยค่ะ**")
+        island.read_on()  # From the small card to the whole answer
         until(lambda: island.phase == 1)
         island.finish_reply("complete", tail="")
         self.assertEqual(plain(island.reply.toPlainText()), "ได้เลยค่ะ")
-        self.assertGreater(island.reply_card.highlight, 0)
-        until(lambda: island.reply_card.highlight == 0)
+        self.assertGreater(island.reply.veil, 0)
+        until(lambda: island.reply.veil == 0)
         short_height = island.reply.height()
         self.assertEqual(island.reply.verticalScrollBar().maximum(), 0)
 
@@ -948,7 +909,7 @@ class DesktopTests(unittest.TestCase):
         self.assertGreater(island.reply.verticalScrollBar().maximum(), 0)
         self.assertEqual(island.reply.verticalScrollBar().value(), 0)
         self.assertEqual(island.reply.horizontalScrollBar().maximum(), 0)
-        self.assertEqual(island.reply_card.highlight, 0)
+        self.assertEqual(island.reply.veil, 0)
         self.assertTrue(island.reply_timer.isActive())
 
     def test_desktop_setup_chat_switch_cancel_and_history(self):
@@ -976,11 +937,10 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.heading.text(), "หน้าแรก")
         self.assertLessEqual(window.minimumHeight(), 720)
 
-        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
-        dialog.show()
-        self.addCleanup(dialog.close)
+        window.open_settings(section="provider")
+        dialog = window.settings_page
+        QTest.qWait(30)
         if capture:
-            QTest.qWait(30)
             setup_capture = Path(capture).with_name("fairy-setup.png")
             self.assertTrue(dialog.grab().save(str(setup_capture)))
         QTest.mouseClick(dialog.discover, Qt.MouseButton.LeftButton)
@@ -989,10 +949,9 @@ class DesktopTests(unittest.TestCase):
             [dialog.model.itemText(i) for i in range(dialog.model.count())], ["first", "second"]
         )
         dialog.model.setCurrentIndex(0)
-        QTest.mouseClick(dialog.save, Qt.MouseButton.LeftButton)
-        self.assertEqual(dialog.result(), Settings.DialogCode.Accepted)
-        window.load_preferences()
-        window.refresh_language()
+        dialog.model.activated.emit(0)  # Picked from the list: used at once, no button
+        self.assertEqual(window.profile.model, "first")
+        dialog.back.click()
         window.island.expand(False)
         until(lambda: window.island.phase == 0)
         window.input.setFocus()
@@ -1003,7 +962,7 @@ class DesktopTests(unittest.TestCase):
         QTest.keyClick(window.input, Qt.Key.Key_Return)
         self.assertFalse(window.island.expanded)
         self.assertTrue(window.island.reply_card.isHidden())
-        self.assertEqual(window.island.summary.text(), "กำลังคิด…")
+        self.assertEqual(window.island.status_text, "กำลังคิด…")
         until(lambda: window.worker is None)
         convo = window.conversation
         messages = self.store.messages(convo)
@@ -1314,27 +1273,26 @@ class DesktopTests(unittest.TestCase):
         dialog.desktop_cursor.setChecked(False)
         dialog.desktop_hotkey.setCurrentIndex(dialog.desktop_hotkey.findData("Ctrl+Shift+X"))
         dialog.model.setEditText("local-model")
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("desktop_displays"), keep)
         self.assertEqual(self.store.preference("desktop_cursor"), "0")
         self.assertEqual(self.store.preference("desktop_hotkey"), "Ctrl+Shift+X")
         dialog.display_all.setChecked(True)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("desktop_displays"), "all")
 
-    def test_unclear_wording_is_decided_by_the_model_not_by_a_keyword(self):
+    def test_unclear_wording_is_talk_in_chat_mode_and_refused_in_control_mode(self):
         from fairy.providers import ChatProvider
         from fairy.worker import INTENT_SYSTEM
 
         self.store.save_settings(
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
         )
-        verdict = {"text": "CONTROL"}
         asked = []
 
         async def fake_stream(self, messages, *, system=None):
             asked.append(system is INTENT_SYSTEM)
-            yield verdict["text"] if system is INTENT_SYSTEM else "คำตอบแชต"
+            yield "คำตอบแชต"
 
         prompt = "อยากฟังเพลงเศร้า ๆ หน่อย"
         window = self.window()
@@ -1345,28 +1303,24 @@ class DesktopTests(unittest.TestCase):
                 new=AsyncMock(return_value=("desktop_agent_done", "เล่นแล้ว")),
             ) as run,
         ):
-            # Screen control off: plain chat, and nobody is asked to decide.
-            self.assertTrue(window.send(quick_prompt=prompt))
-            until(lambda: window.worker is None)
-            self.assertEqual(asked, [False])
-            run.assert_not_called()
-            # Screen control on and the model hears a request: the agent runs.
-            self.store.set_preference("desktop_control", "1")
+            # The user chooses the mode, so no model is asked to guess it: chat mode only talks.
+            for allowed in ("0", "1"):
+                with self.subTest(control_allowed=allowed):
+                    self.store.set_preference("desktop_control", allowed)
+                    asked.clear()
+                    self.assertTrue(window.send(quick_prompt=prompt))
+                    until(lambda: window.worker is None)
+                    self.assertEqual(asked, [False])
+                    self.assertEqual(
+                        self.store.messages(window.conversation)[-1].content, "คำตอบแชต"
+                    )
+            # Control mode takes orders only, and says so.
+            window.select_input_mode(True)
             asked.clear()
-            self.assertTrue(window.send(quick_prompt=prompt))
-            until(lambda: window.worker is None)
-            self.assertEqual(asked, [True])
-            self.assertEqual(run.await_args.args[0], prompt)
-            self.assertEqual(self.store.messages(window.conversation)[-1].content, "เล่นแล้ว")
-            # The same wording, heard as chat: the model answers normally.
-            verdict["text"] = "CHAT"
-            run.reset_mock()
-            asked.clear()
-            self.assertTrue(window.send(quick_prompt=prompt))
-            until(lambda: window.worker is None)
-            self.assertEqual(asked, [True, False])
+            self.assertFalse(window.send(quick_prompt=prompt))
+            self.assertEqual(window.status.text(), window.t("mode_control_refused"))
+            self.assertEqual(asked, [])
             run.assert_not_called()
-            self.assertEqual(self.store.messages(window.conversation)[-1].content, "คำตอบแชต")
 
     def test_an_online_model_must_confirm_before_a_guessed_request_reads_the_screen(self):
         from fairy.providers import ChatProvider
@@ -1390,9 +1344,14 @@ class DesktopTests(unittest.TestCase):
         ):
             self.assertTrue(window.send(quick_prompt="อยากฟังเพลงเศร้า ๆ หน่อย"))
             until(lambda: window.worker is None)
+            window.select_input_mode(True)
+            self.assertFalse(window.send(quick_prompt="อยากฟังเพลงเศร้า ๆ หน่อย"))
             run.assert_not_called()
-        answer = self.store.messages(window.conversation)[-1].content
-        self.assertIn("คุมจอ: อยากฟังเพลงเศร้า ๆ หน่อย", answer)
+            # A typed order asks once more, about the screen: the yes to chatting online does not cover it.
+            with patch.object(window, "confirm", return_value=False) as confirm:
+                self.assertFalse(window.send(quick_prompt="คุมจอ: อยากฟังเพลงเศร้า ๆ หน่อย"))
+            self.assertEqual(confirm.call_args.args[0], window.t("agent_cloud_title"))
+            run.assert_not_called()
 
     def test_saying_that_is_all_ends_the_conversation_without_sending_or_typing_anything(self):
         window = self.window()
@@ -1504,19 +1463,20 @@ class DesktopTests(unittest.TestCase):
             island.set_progress("คลิก “Search”", 3, 14)
             self.assertIn("3/14", island.summary.text())
             self.assertEqual(island.step, (3, 14))
-            self.assertEqual(island.wide.target, 64.0)
+            self.assertGreater(island.wide.target, 84)
             island.show_model_line()
             self.assertIn("Ctrl + Alt + X", island.model_text)
             island.update()
             window.worker = None
             island.clear_live()
-            self.assertEqual((island.live, island.step, island.wide.target), ("", (0, 0), 0.0))
+            self.assertEqual((island.live, island.step, island.wide.target), ("", (0, 0), 84.0))
 
     def test_island_keeps_a_step_that_needs_the_user_open_until_they_look(self):
         window = self.window()
         island = window.island
         island.set_attention("risky")
-        self.assertEqual(island.summary.text(), window.t("island_attention_risky"))
+        self.assertEqual(island.status_text, window.t("island_attention_risky"))
+        self.assertEqual(plain(island.kind.text()), window.t("island_attention_risky"))
         self.assertTrue(island.reply_peek and island.expanded)
         self.assertFalse(island.reply_timer.isActive())
         island.expand(False)
@@ -1540,9 +1500,6 @@ class DesktopTests(unittest.TestCase):
         with patch.object(window.voice, "start") as start:
             island.q_mic.click()
             start.assert_called_once_with(True)
-        with patch.object(window, "navigate") as navigate, patch.object(island, "open_chat"):
-            island.q_models.click()
-            navigate.assert_called_once_with("models")
         window.worker = SimpleNamespace(desktop=None, desktop_paused=False, cancel=Mock())
         self.addCleanup(setattr, window, "worker", None)
         island.sync()
@@ -1552,7 +1509,7 @@ class DesktopTests(unittest.TestCase):
             island.q_music,
         )  # Stopping is never blocked; the music box can be switched
         self.assertFalse(
-            any(chip.isEnabled() for chip in island.quick_buttons if chip not in stoppable)
+            any(chip.isEnabled() for chip in island.tool_buttons if chip not in stoppable)
         )
 
     def test_a_new_chat_gets_a_short_name_from_the_model_once_it_has_a_reply(self):
@@ -1850,20 +1807,18 @@ class DesktopTests(unittest.TestCase):
         self,
     ):
         from fairy.asking import Question
+        from fairy.island import EXPANDED_WIDTH
 
         window = self.window()
         island = window.island
         long = "เปิดโฟลเดอร์ดาวน์โหลดแล้วเรียงไฟล์ตามวันที่แก้ไขล่าสุดของทุกไฟล์ในเครื่อง"
         island.show_question(Question("เอาแบบไหนคะ", (long, "ยกเลิก"), ""))
         chips = island.ask_bar.findChildren(QPushButton)
-        self.assertEqual(len(chips), 2)
+        self.assertEqual([chip.toolTip() for chip in chips], [long, "ยกเลิก"])
         for chip in chips:
-            self.assertTrue(
-                chip.property("ask")
-            )  # The question's buttons are drawn as answers, not as dim chips
-            self.assertLessEqual(chip.sizeHint().width(), island.width())
-        self.assertTrue(chips[0].text().endswith("…"))
-        self.assertEqual(chips[0].toolTip(), long)  # The full answer is never lost
+            self.assertLessEqual(chip.sizeHint().width(), EXPANDED_WIDTH * island.scale - 32)
+            self.assertGreaterEqual(chip.sizeHint().height(), 44)  # Easy to press
+        self.assertGreater(chips[0].sizeHint().height(), chips[1].sizeHint().height())  # Wrapped, not cut
         island.clear_question()
         island.say_notice("บันทึกขั้นตอนแล้วค่ะ สั่งซ้ำได้ด้วยคำว่า ทำขั้นตอน ชื่อ")
         self.assertIn("สั่งซ้ำได้", island.summary.toolTip())
@@ -1915,10 +1870,10 @@ class DesktopTests(unittest.TestCase):
         voice = window.voice
         voice.armed = True
         voice.set_state("listening")
-        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=60))
+        self.assertEqual(island.status_text, window.t("mic_countdown", seconds=60))
         voice.listening_since -= 5
         island.sync()
-        self.assertEqual(island.summary.text(), window.t("mic_countdown", seconds=55))
+        self.assertEqual(island.status_text, window.t("mic_countdown", seconds=55))
         voice.handle_event("level", "0.8")
         self.assertAlmostEqual(island.activity_dots.level, 0.8)
         island.activity_dots.grab()  # Paints the level bars without error
@@ -1947,6 +1902,7 @@ class DesktopTests(unittest.TestCase):
         )
         self.store.set_preference("desktop_control", "1")
         window = self.window()
+        window.select_input_mode(True)
         seen = []
 
         async def risky(goal, provider, notify, **options):
@@ -2054,6 +2010,7 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         window.add_attachments(self.files(notes__txt="ข้อมูล"))
         self.assertTrue(window.submit.isEnabled())  # No typed text needed
+        window.select_input_mode(True)
         with (
             patch(
                 "fairy.worker.execute",
@@ -2065,6 +2022,7 @@ class DesktopTests(unittest.TestCase):
             self.assertTrue(window.send(quick_prompt="เปิด Notepad"))
             until(lambda: window.worker is None)
         self.assertEqual(len(window.attachments), 1)  # A screen command is not a chat message
+        window.select_input_mode(False)
         sent = []
 
         async def fake_stream(self, messages, *, system=None):
@@ -2245,6 +2203,7 @@ class DesktopTests(unittest.TestCase):
         self.store.set_preference("desktop_control", "1")
         self.store.add_memory("งานค้นหาใช้แอปตัวอย่าง")
         window = self.window()
+        window.select_input_mode(True)
         seen = []
 
         async def fake_agent(goal, provider, notify, **kwargs):
@@ -2434,6 +2393,7 @@ class DesktopTests(unittest.TestCase):
         )
         self.assertEqual([a[1:3] for a in self.store.aliases()], [("หนังออนไลน์", "เปิดยูทูป")])
         self.store.set_preference("desktop_control", "1")  # Without it Fairy asks before opening
+        window.select_input_mode(True)
         window.input.setPlainText("หนังออนไลน์")
         with patch("fairy.window.ChatWorker") as worker:
             worker.return_value.pointer, worker.return_value.web = False, None
@@ -2505,11 +2465,8 @@ class DesktopTests(unittest.TestCase):
                 [b.toolTip() for b in island.ask_bar.findChildren(QPushButton) if b.toolTip()],
                 ["รายงาน2025.docx", "รายงานร่าง.docx"],
             )
-            self.assertEqual(island.summary.text(), window.t("island_attention_ask"))
-            self.assertTrue(
-                island.reply_card.isVisibleTo(island)
-            )  # The answers sit inside the card
-            self.assertIs(island.ask_bar.parentWidget(), island.reply_card)
+            self.assertEqual(island.status_text, window.t("island_attention_ask"))
+            self.assertEqual(plain(island.title.text()), "คุณหมายถึงไฟล์ไหน?")
             # Pressing a button sends that text as the answer; the buttons go away.
             bars[0].findChildren(QPushButton)[0].click()
             until(lambda: window.worker is None)
@@ -2541,6 +2498,7 @@ class DesktopTests(unittest.TestCase):
         self.chat_model()
         self.store.set_preference("desktop_control", "1")
         window = self.window()
+        window.select_input_mode(True)
         goals = []
 
         async def fake_run(self):
@@ -2571,70 +2529,14 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.ask_goal, "")
         self.assertEqual(self.store.messages(window.conversation)[-1].content, "เปิดแล้ว")
 
-    def test_the_expanded_island_is_compact_with_switches_in_its_header(self):
-        from PySide6.QtCore import QRect
-
-        from fairy import asking
-
-        window = self.window()
-        window.motion_enabled = False
-        island = window.island
-        island.expand(True)
-        until(lambda: island.phase == 1)
-        QTest.qWait(80)
-        self.assertLessEqual(island.height(), 120)  # It was 147 before the switches moved up
-        switches = [island.q_mic, island.q_control, island.q_web]
-        boxes = [QRect(b.mapTo(island, QPoint()), b.size()) for b in (*switches, island.mic)]
-        for box in boxes:
-            self.assertTrue(island.rect().contains(box), box)
-        for first in range(len(boxes)):
-            for second in range(first + 1, len(boxes)):
-                self.assertFalse(boxes[first].intersects(boxes[second]), (first, second))
-        # The header button (its focus frame and hover) must not run under the switches.
-        header = QRect(island.summary.pos(), island.summary.size())
-        for box in boxes:
-            self.assertFalse(header.intersects(box), (header, box))
-        for switch in switches:
-            self.assertTrue(switch.isVisibleTo(island))
-            self.assertFalse(switch.icon().isNull())
-            self.assertTrue(switch.toolTip())  # Icons alone need a name
-            self.assertEqual(switch.accessibleName(), switch.toolTip())
-        self.assertFalse(hasattr(island, "reply_title"))  # The card has no title row any more
-        # A question's answers sit inside the reply card: short ones in a row, long ones in a list.
-        island.begin_reply()
-        island.append_reply("x")
-        island.finish_reply(
-            "complete", tail="", question=asking.parse("ASK: Which?\n- Chrome\n- Edge")
-        )
-        QTest.qWait(80)
-        first, second = island.ask_bar.findChildren(QPushButton)
-        self.assertEqual(first.y(), second.y())
-        self.assertIs(island.ask_bar.parentWidget(), island.reply_card)
-        island.begin_reply()
-        island.append_reply("x")
-        island.finish_reply(
-            "complete",
-            tail="",
-            question=asking.parse(
-                "ASK: Which?\n- A much longer first answer\n- Another long answer"
-            ),
-        )
-        QTest.qWait(80)
-        first, second = island.ask_bar.findChildren(QPushButton)
-        self.assertLess(first.y(), second.y())
-        self.assertEqual(first.width(), second.width())
-        self.assertLessEqual(island.reply_card.height(), island.height())
-
-    def test_island_tools_do_not_cover_the_model_or_hand_controls_at_any_scale(self):
+    def test_every_control_of_the_open_island_is_in_view_named_and_apart_at_any_scale(self):
         from itertools import combinations
 
         from PySide6.QtCore import QRect
 
         window = self.window()
         window.motion_enabled = False
-        window.music_on = (
-            True  # The ♪ chip may give way on a narrow island; the rest must never be covered
-        )
+        window.music_on = True
         island = window.island
         island.expand(True)
         hands = SimpleNamespace(
@@ -2643,48 +2545,59 @@ class DesktopTests(unittest.TestCase):
             island_can_resume=lambda: False,
         )
         with patch.object(island, "hand_control", return_value=hands):
-            island.sync()
-            for scale in (0.90, 1.0, 1.25):
-                island.scale = scale
-                for phase in (0.78, 0.87, 1.0):
-                    with self.subTest(scale=scale, phase=phase):
-                        island.place(phase)
-                        QApplication.processEvents()
-                        targets = (
-                            island.summary,
-                            island.q_models,
-                            *(b for b in island.tool_buttons if b is not island.q_music),
-                            island.mic,
-                        )
-                        visible = [
-                            button
-                            for button in (*targets, island.q_music)
-                            if button.isVisibleTo(island)
-                            and (button is not island.q_music or phase == 1.0)
-                        ]
-                        if phase == 1.0:
-                            self.assertEqual(
-                                [b for b in visible if b is not island.q_music], list(targets)
-                            )
-                        bounds = [QRect(b.mapTo(island, QPoint()), b.size()) for b in visible]
-                        for a, b in combinations(bounds, 2):
-                            self.assertFalse(a.intersects(b), (a, b))
-                        for button, bounds in zip(visible, bounds, strict=True):
-                            self.assertTrue(island.rect().contains(bounds), bounds)
-                            self.assertIs(island.childAt(bounds.center()), button)
-            self.assertEqual(island.height(), 112)
+            for scale in (90, 100, 125):
+                with self.subTest(scale=scale):
+                    self.store.set_preference("island_scale", str(scale))
+                    island.configure()
+                    island.sync()
+                    QApplication.processEvents()
+                    controls = (
+                        island.chat_button,
+                        island.attach_button,
+                        island.mic,
+                        *island.tool_buttons,
+                    )
+                    bounds = [QRect(b.mapTo(island, QPoint()), b.size()) for b in controls]
+                    for control, box in zip(controls, bounds, strict=True):
+                        self.assertTrue(control.isVisibleTo(island))
+                        self.assertTrue(control.accessibleName())
+                        self.assertTrue(island.rect().contains(box), box)
+                        self.assertIs(island.childAt(box.center()), control)
+                    for one, other in combinations(bounds, 2):
+                        self.assertFalse(one.intersects(other), (one, other))
+            for chip in island.tool_buttons:
+                self.assertFalse(chip.icon().isNull())
+                self.assertEqual(chip.accessibleName(), chip.toolTip())
             QTest.mouseClick(island.tool_strip, Qt.MouseButton.LeftButton, pos=QPoint(1, 1))
             self.assertTrue(island.expanded)
 
-    def test_island_mic_still_receives_press_and_release_under_the_listening_animation(self):
+    def test_the_answers_to_a_question_are_a_list_to_press(self):
+        from fairy import asking
+
+        window = self.window()
+        window.motion_enabled = False
+        island = window.island
+        island.expand(True)
+        island.begin_reply()
+        island.append_reply("x")
+        island.finish_reply(
+            "complete", tail="", question=asking.parse("ASK: Which?\n- Chrome\n- Edge")
+        )
+        QTest.qWait(80)
+        first, second = island.ask_bar.findChildren(QPushButton)
+        self.assertLessEqual(first.geometry().bottom(), second.y())
+        self.assertEqual(first.width(), second.width())
+        with patch.object(window, "answer_question") as answer:
+            QTest.keyClick(island, Qt.Key.Key_2)
+        answer.assert_called_once_with("Edge")
+
+    def test_island_mic_receives_press_and_release(self):
         window = self.window()
         window.motion_enabled = False
         island = window.island
         island.expand(True)
         window.voice.set_state("listening")
-        self.assertTrue(island.activity_dots.isVisibleTo(island))
-        self.assertTrue(island.mic.icon().isNull())
-        hit = island.childAt(island.mic.geometry().center())
+        hit = island.childAt(island.mic.mapTo(island, island.mic.rect().center()))
         self.assertIs(hit, island.mic)
         with (
             patch.object(window.voice, "press") as press,
@@ -2693,32 +2606,32 @@ class DesktopTests(unittest.TestCase):
             QTest.mouseClick(hit, Qt.MouseButton.LeftButton)
             press.assert_called_once_with(island=True)
             release.assert_called_once()
-        window.voice.set_state("off")
-        self.assertFalse(island.activity_dots.isVisibleTo(island))
-        self.assertFalse(island.mic.icon().isNull())
 
-    def test_island_tab_traverses_the_tool_strip_and_keeps_it_open(self):
+    def test_island_tab_traverses_the_card_and_keeps_it_open(self):
+        self.chat_model()
         window = self.window()
         window.motion_enabled = False
         window.focus_island()
         island = window.island
         until(island.entry.hasFocus)
-        QTest.keyClick(island.entry, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
+        QTest.keyClick(island.entry, Qt.Key.Key_Tab)
         self.assertTrue(island.mic.hasFocus())
-        QTest.keyClick(island.mic, Qt.Key.Key_Tab, Qt.KeyboardModifier.ShiftModifier)
-        self.assertTrue(island.q_web.hasFocus())
+        QTest.keyClick(island.mic, Qt.Key.Key_Tab)
+        self.assertTrue(island.chat_button.hasFocus())
+        QTest.keyClick(island.chat_button, Qt.Key.Key_Tab)
+        self.assertTrue(island.q_mic.hasFocus())
         outside = island.mapToGlobal(QPoint(island.width() + 40, island.height() + 40))
         with patch("fairy.island.QCursor") as pointer:
             pointer.pos.return_value = outside
             island.collapse_if_outside()
         self.assertTrue(island.expanded)
-        QTest.keyClick(island.q_web, Qt.Key.Key_Escape)
+        QTest.keyClick(island.q_mic, Qt.Key.Key_Escape)
         self.assertFalse(island.expanded)
 
     def test_clicking_in_the_island_leaves_no_blue_frame_inside_it(self):
         from fairy import asking
-        from fairy.appearance import DARK, LIGHT, stylesheet
         from fairy.attachments import Attachment
+        from fairy.island_view import island_style
 
         window = self.window()
         window.motion_enabled = False
@@ -2740,11 +2653,9 @@ class DesktopTests(unittest.TestCase):
                 item.focusPolicy(), Qt.FocusPolicy.TabFocus, item.objectName() or item.text()
             )
         # The header text ("พร้อมสนทนา") must never get a frame over it, however it got the focus.
-        for palette in (DARK, LIGHT):
-            rules = stylesheet(palette)
-            for state in ("focus", "hover", "pressed"):
-                start = rules.index(f"QPushButton#islandHeader:{state}")
-                self.assertIn("border-color: transparent", rules[start : rules.index("}", start)])
+        rules = island_style()
+        start = rules.rindex("QPushButton#islandHeader")
+        self.assertIn("border: none", rules[start : rules.index("}", start)])
 
     def grab_stub(self, seen=None):
         """A stand-in for the real screen grab that notes whether Fairy's windows were hidden."""
@@ -2883,7 +2794,7 @@ class DesktopTests(unittest.TestCase):
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         self.assertTrue(dialog.screen_auto.isChecked())  # On by default
         dialog.screen_auto.setChecked(False)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("screen_auto"), "0")
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         self.assertFalse(dialog.screen_auto.isChecked())
@@ -3058,7 +2969,7 @@ class DesktopTests(unittest.TestCase):
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         self.assertTrue(dialog.screen_translate.isChecked())
         dialog.screen_translate.setChecked(False)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("screen_translate"), "0")
 
     def code_project(self):
@@ -3211,7 +3122,7 @@ class DesktopTests(unittest.TestCase):
         folder = Path(self.folder.name)
         with patch("fairy.settings.QFileDialog.getExistingDirectory", return_value=str(folder)):
             dialog.pick_code_folder()
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("code_root"), str(folder))
         self.assertIn(str(folder), dialog.code_folder.text())
 
@@ -3336,23 +3247,23 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         island = window.island
         dots = island.activity_dots
-        ready = island.summary.text()
+        ready = island.status_text
         window.music_on = True
         window.track_changed(Track("Spotify", "Blinding Lights", "The Weeknd", True))
         self.assertEqual(dots.mode, "music")
         self.assertTrue(dots.isVisible())
         self.assertTrue(dots.timer.isActive())
-        self.assertEqual(island.summary.text(), "Fairy")
+        self.assertEqual(island.status_text, "Fairy")
         self.assertIn("Blinding Lights", island.summary.toolTip())
         first = dots.grab().toImage()
         until(lambda: dots.grab().toImage() != first)  # The bars move
         window.track_changed(Track("Spotify", "Blinding Lights", "The Weeknd", False))
         self.assertFalse(dots.isVisible())  # Paused: nothing moves
-        self.assertEqual(island.summary.text(), ready)
+        self.assertEqual(island.status_text, ready)
         window.track_changed(Track("Chrome", "วิดีโอ", "", True))
         island.set_state("waiting")  # Fairy's own work takes the place of the music
         self.assertEqual(dots.mode, "thinking")
-        self.assertEqual(island.summary.text(), window.t("island_thinking"))
+        self.assertEqual(island.status_text, window.t("island_thinking"))
         island.set_state("streaming")
         self.assertEqual(dots.mode, "working")
         island.set_state("idle")
@@ -3367,9 +3278,9 @@ class DesktopTests(unittest.TestCase):
         island.sync()
         self.assertIsNone(window.playing_track())
         self.assertFalse(dots.isVisible())
-        self.assertEqual(island.summary.text(), ready)
+        self.assertEqual(island.status_text, ready)
 
-    def test_switches_and_sliders_apply_at_once_and_typed_fields_wait_for_save(self):
+    def test_switches_and_sliders_apply_at_once_and_typed_fields_when_left(self):
         self.chat_model()
         window = self.window()
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
@@ -3382,10 +3293,14 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(seen, ["70"])
         self.assertEqual(self.store.preference("web_searx"), "")
         self.assertIn(window.t("beat_strength"), dialog.status.text())
+        dialog.searx.editingFinished.emit()
+        self.assertEqual(self.store.preference("web_searx"), "http://127.0.0.1:8080/search")
+        self.assertIn(window.t("web_settings"), dialog.status.text())
         dialog.eye_acts.setChecked(False)
-        dialog.reject()  # Closing right away keeps the change
+        dialog.image_model.setText("half.safetensors")
+        self.assertEqual(dialog.finish(), "")  # Leaving right away keeps both
         self.assertEqual(self.store.preference("eye_acts"), "0")
-        self.assertEqual(self.store.preference("web_searx"), "")
+        self.assertEqual(self.store.preference("imagegen_model"), "half.safetensors")
 
     def test_the_music_switch_is_in_settings_and_starts_and_stops_the_reading(self):
         self.chat_model()
@@ -3395,7 +3310,7 @@ class DesktopTests(unittest.TestCase):
         dialog.music_island.setChecked(True)
         self.assertEqual(dialog.beat_strength.value(), 100)
         dialog.beat_strength.setValue(70)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("music_island"), "1")
         self.assertEqual(self.store.preference("beat_strength"), "70")
         with (
@@ -3617,7 +3532,7 @@ class DesktopTests(unittest.TestCase):
         dialog.companion_on.setChecked(True)
         dialog.companion_screen.setChecked(False)
         dialog.companion_online.setChecked(False)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(self.store.preference("companion"), "1")
         self.assertEqual(self.store.preference("companion_seconds"), "45")
         self.assertEqual(self.store.preference("companion_screen"), "0")
@@ -3629,7 +3544,7 @@ class DesktopTests(unittest.TestCase):
         again.companion_unit.setCurrentIndex(again.companion_unit.findData("minutes"))
         self.assertEqual(again.companion_number.value(), 1)  # 45 seconds is nearest to a minute
         again.companion_number.setValue(2)
-        again.save_profile()
+        again.save_now()
         self.assertEqual(self.store.preference("companion_seconds"), "120")
         with patch.object(window.companion, "tick", return_value="busy") as tick:
             again.try_companion()
@@ -3663,6 +3578,9 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(window.send())
         until(lambda: window.worker is None)
         if learn:
+            window.learn_after = 0.0  # As after a pause in the chat
+            with patch("fairy.companion.full_screen_app", return_value=False):
+                window.learn_waiting()
             until(lambda: window.learning is None)
 
     def test_fairy_learns_from_the_chat_tells_the_user_and_the_user_can_take_it_back(self):
@@ -4056,7 +3974,7 @@ class DesktopTests(unittest.TestCase):
         dialog.deck_theme.setCurrentIndex(dialog.deck_theme.findData("sunset"))
         dialog.deck_slides.setValue(12)
         dialog.deck_pictures.setChecked(False)
-        dialog.save_profile()
+        dialog.save_now()
         self.assertEqual(
             (
                 self.store.preference("deck_theme"),
@@ -4228,7 +4146,7 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(island.summary.isVisible())
         island.dragLeaveEvent(None)
         self.assertEqual(island.drop.target, 0.0)
-        until(lambda: island.width() <= 215)
+        until(lambda: island.width() <= 90)
         self.drag("enter", island, paths)
         self.drag("drop", island, paths)
         self.assertEqual(island.drop.target, 0.0)
@@ -4266,9 +4184,9 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(island.files_button.text(), "2")
         self.assertIn("a.txt", island.files_button.toolTip())
         self.assertFalse(island.file_bar.isVisibleTo(island))
+        until(lambda: not island.motion.isActive())
         self.assertAlmostEqual(island.height(), before, delta=2)
         island.files_button.click()
-        until(lambda: island.files_open.value > 0.99)
         until(lambda: island.height() > before + 20)
         chips = [
             island.file_bar.layout().itemAt(i).widget()
@@ -4280,7 +4198,7 @@ class DesktopTests(unittest.TestCase):
         chips[0].click()
         self.assertEqual([item.name for item in window.attachments], ["secrets.txt"])
         window.remove_attachment(0)
-        until(lambda: island.files_open.value < 0.01)
+        until(lambda: island.height() <= before + 2)
         self.assertFalse(island.file_bar.isVisible())
         self.assertFalse(island.files_button.isVisibleTo(island))
         self.assertFalse(island.files_shown)
@@ -4334,6 +4252,8 @@ class DesktopTests(unittest.TestCase):
             Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
         )
         window = self.window()
+        window.select_input_mode(True)
+        window.status.clear()
         prompt = "กดเปิดช่อง Mister Beat ใน YouTube"
         with (
             patch(
@@ -4359,6 +4279,7 @@ class DesktopTests(unittest.TestCase):
             "dark",
         )
         window = self.window()
+        window.select_input_mode(True)
         with (
             patch.object(window, "confirm", return_value=False) as confirm,
             patch("fairy.worker.run_agent", new=AsyncMock()) as run,
@@ -4370,6 +4291,8 @@ class DesktopTests(unittest.TestCase):
 
     def test_windows_command_requires_opt_in_and_runs_without_provider(self):
         window = self.window()
+        window.select_input_mode(True)
+        window.status.clear()
         with (
             patch("fairy.window.ChatProvider") as provider,
             patch.object(window, "confirm", side_effect=[False, True]) as confirm,
@@ -4399,6 +4322,7 @@ class DesktopTests(unittest.TestCase):
         self.store.set_preference("voice_auto", "1")
         self.store.set_preference("desktop_launch", "1")
         window = self.window()
+        window.select_input_mode(True)
         self.assertFalse(window.profile.model)
         with (
             patch("fairy.desktop_control.os.startfile") as launch,
@@ -4467,13 +4391,13 @@ class DesktopTests(unittest.TestCase):
         model = os.environ["FAIRY_LM_MODEL"]
         self.store.save_settings(Profile.checked(Provider.LM_STUDIO, endpoint, model), "th", "dark")
         window = self.window()
-        dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
-        dialog.show()
-        self.addCleanup(dialog.close)
+        window.open_settings(section="provider")
+        dialog = window.settings_page
+        QTest.qWait(30)
         QTest.mouseClick(dialog.discover, Qt.MouseButton.LeftButton)
         until(lambda: dialog.worker is None)
         self.assertGreaterEqual(dialog.model.findText(model), 0)
-        dialog.close()
+        dialog.back.click()
         window.input.setPlainText("กรุณาตอบด้วยคำภาษาไทยว่า สวัสดี เพียงคำเดียว")
         QTest.mouseClick(window.submit, Qt.MouseButton.LeftButton)
         until(lambda: window.worker is None, timeout=120)

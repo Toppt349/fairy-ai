@@ -17,11 +17,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import online_voice, routing, voice_fx
+from . import copilot_guide, copilot_overlay, displays, online_voice, routing, screen_ask, voice_fx
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
+from .duplex import SentenceStream
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .widgets import Select, Toggle, button, center_labels, dialog_header, scroll_body
+from .window_tools import live_control, live_muted
 
 # While Fairy works, the name opens a short wait for one command; screen control is held meanwhile.
 MIC_RETRIES, MIC_RETRY_MS = 12, 10_000  # A pulled-out microphone is tried again for two minutes
@@ -60,13 +62,22 @@ class Voice(QObject):
         self.target = None  # Another box that takes the words (the Code page), instead of the chat or the island
         self.pending = self.voice_turn = False
         self.turn_result = None
+        self.sentence_stream = SentenceStream()
+        self.streamed_speech = False
         self.window_target = None
+        self.pointed_frame = None
+        self.live_submission = False
+        self.frame_timer = QTimer(self)
+        self.frame_timer.setSingleShot(True)
+        self.frame_timer.timeout.connect(self.clear_pointed_frame)
         self.window_endpoint = None
         self.window_turns = []
         self.interrupt = None
         self.commanding = False  # The name was said during work: the next phrase is a command
         self.finish_due = False  # The job ended while that command was being heard
         self.stopped = False  # After "stop", the ending job must not talk over the answer
+        self.live_spoken_goal = ""
+        self.queue = []  # Requests said in a live session while a job runs
         self.command_timer = QTimer(self)
         self.command_timer.setSingleShot(True)
         self.command_timer.timeout.connect(self.expire_command)
@@ -90,8 +101,10 @@ class Voice(QObject):
         self.main.mic_status.setChecked(self.state != "off" and not self.read_only)
         self.main.mic_status.setToolTip(t("voice_options"))
         self.main.mic_status.setAccessibleName(t("voice_options") + " · " + state_label)
-        self.main.talk.setText(t("voice_talk"))
-        self.main.talk.setToolTip(t("voice_hold"))
+        # Saying the name works only while the microphone is on.
+        self.main.intro.setText(t("intro_voice" if self.state == "armed" else "intro"))
+        self.main.talk.setAccessibleName(t("voice_talk"))
+        self.main.talk.setToolTip(f"{t('voice_talk')} · {t('voice_hold')}")
         self.main.island.sync()
         code_page = getattr(self.main, "code_page", None)
         if code_page is not None:
@@ -104,7 +117,7 @@ class Voice(QObject):
 
     def seconds_left(self):
         """Seconds of the short window left for the request after the name, or None."""
-        if self.state != "listening" or not self.armed:
+        if self.state != "listening" or not self.armed or getattr(self.main, "_live_session_active", False):
             return None
         return max(0, self.window() - int(monotonic() - self.listening_since))
 
@@ -158,7 +171,40 @@ class Voice(QObject):
             else:
                 self.process.write(data)
 
+    def duplex_enabled(self) -> bool:
+        return self.main.store.preference("voice_duplex", "0") == "1"
+
+    def should_speak_reply(self) -> bool:
+        if live_muted(self.main):
+            return False
+        store = self.main.store
+        return (self.voice_turn and store.preference("voice_tts") == "1") or (
+            store.preference("voice_read_all") == "1"
+        )
+
+    def stream_delta(self, text: str) -> None:
+        """Feed streaming LLM text into SentenceStream so TTS starts speaking sentence 1 immediately."""
+        if not text or not self.duplex_enabled() or not self.should_speak_reply():
+            return
+        if not (self.process and self.armed):
+            return
+        for chunk in self.sentence_stream.feed(text):
+            spoken = self.speech(chunk)
+            if self.follow_up():
+                spoken["then"] = "listen"
+            self.write("speak_chunk", spoken)
+            self.streamed_speech = True
+
+    def stop_speaking(self) -> None:
+        """Immediately halt any active or queued TTS playback."""
+        self.sentence_stream.reset()
+        self.streamed_speech = False
+        if self.process and self.armed:
+            self.write("stop_speaking")
+
     def start(self, armed, reply=None):
+        if getattr(self.main, "_live_session_cloud", False):
+            return
         self.stop()
         self.armed = armed
         self.read_only = reply is not None
@@ -170,6 +216,9 @@ class Voice(QObject):
             "device": self.main.store.preference("voice_device", ""),
             "sensitivity": self.main.store.preference("voice_sensitivity", "normal"),
             "window": self.window(),
+            "duplex": self.duplex_enabled(),
+            "live_session": bool(getattr(self.main, "_live_session_active", False)),
+            "fast_endpoint": self.main.store.preference("voice_fast_endpoint", "1") == "1",
         }
 
         def opened():
@@ -196,6 +245,8 @@ class Voice(QObject):
     def failed(self, proc):
         if proc is self.process:
             self.say(self.main.t("voice_device_error"))
+            if getattr(self.main, "_live_session_active", False):
+                self.mic_lost = self.armed
             self.ended(proc)
 
     def ended(self, proc):
@@ -209,10 +260,14 @@ class Voice(QObject):
                 self.set_state("off")
                 if self.mic_lost and self.mic_tries < MIC_RETRIES:
                     self.mic_timer.start()
+                elif getattr(self.main, "_live_session_active", False):
+                    self.main._toggle_live_session()
+                    self.tell("voice_device_error")
                 self.mic_lost = False
         proc.deleteLater()
 
     def stop(self):
+        self.pointed_frame = None
         self.mic_timer.stop()
         self.mic_lost, self.mic_tries = False, 0
         proc, self.process = self.process, None
@@ -221,9 +276,12 @@ class Voice(QObject):
             proc.waitForFinished(1500)
         self.end_command()
         self.finish_due = self.stopped = False
+        self.queue.clear()
         self.cancel_draft()
         self.pending = self.voice_turn = False
         self.turn_result = None
+        self.sentence_stream.reset()
+        self.streamed_speech = False
         self.interrupt = None
         self.clear_window()
         self.set_state("off")
@@ -309,13 +367,17 @@ class Voice(QObject):
 
     def end_talk(self):
         """Something like "พอแล้ว": the conversation ends, nothing is typed or sent, Fairy waits for its name."""
+        self.clear_pointed_frame()
         self.cancel_draft()
         self.original = self.preview = None
         self.pending = False
         self.clear_window()
         self.restart_count = False
         self.say(self.main.t("voice_end"))
-        self.write("arm")
+        if getattr(self.main, "_live_session_active", False):
+            self.main._toggle_live_session()
+        else:
+            self.write("arm")
 
     def begin_command(self):
         """The name during work. Nothing opens, nothing takes focus: the screen may be in use."""
@@ -328,6 +390,7 @@ class Voice(QObject):
         self.command_timer.start(COMMAND_WAIT)
 
     def end_command(self):
+        self.live_spoken_goal = ""
         self.command_timer.stop()
         if self.commanding:
             self.commanding = False
@@ -352,6 +415,8 @@ class Voice(QObject):
         main, t = self.main, self.main.t
         kind = routing.busy_command(text)
         answer = ""
+        if kind == "stop":
+            self.queue.clear()  # Also when the job just ended
         if kind in ("stop", "pause", "resume") and not main.busy():
             answer = t("voice_busy_nothing")
         elif kind == "stop":
@@ -365,6 +430,40 @@ class Voice(QObject):
             done = main.set_desktop_paused(kind == "pause")
             key = f"voice_busy_{kind}d" if done else "voice_busy_no_pause"
             answer = t(key)
+        elif not kind and text.strip() and self.live_spoken_goal and main.worker is None:
+            old = self.live_spoken_goal
+            self.end_command()
+            self.finish_due = False
+            steer = copilot_overlay.is_steer_request(text)
+            correction = copilot_overlay.strip_steer_prefix(text)
+            if correction and not steer:  # The job ended while the next request was being said
+                self.queue.append(text)
+                self.run_next()
+            elif correction:
+                main.send(quick_prompt="Freefall: " + t("live_correct_goal", old=old, new=correction))
+            else:
+                self.after_phrase(True)
+            return
+        elif (
+            not kind and text.strip() and getattr(main, "_live_session_active", False)
+            and main.worker and main.worker.desktop
+            and not (copilot_overlay.is_steer_request(text) or copilot_guide.speed_command(text))
+        ):
+            self.queue.append(text)
+            answer = t("live_queued", text=text[:80])
+        elif (
+            not kind and text.strip() and getattr(main, "_live_session_active", False)
+            and main.worker and main.worker.desktop
+        ):
+            # Keep the old job held until cancellation. The replacement is submitted
+            # by the UI only after the old worker releases the Windows session.
+            if not main.send(quick_prompt=text):
+                self.end_command()
+                return
+            if main.worker and main.worker.cancelled:
+                main.desktop_held = False
+            self.end_command()
+            return
         elif not kind:
             answer = t("voice_busy_only")
         self.end_command()
@@ -380,12 +479,64 @@ class Voice(QObject):
     def reply(self, text):
         self.say(text)
         self.main.island.say_notice(text)
-        if self.main.store.preference("voice_tts") == "1":
+        if self.main.store.preference("voice_tts") == "1" and not live_muted(self.main):
             self.write("speak_reply", self.speech(text))
         else:
             self.write("arm")
 
+    def run_next(self):
+        """Start the next request that was said while a job ran."""
+        if not getattr(self.main, "_live_session_active", False):
+            self.queue.clear()
+        elif self.state == "speaking":  # Starting a job would cut off the last result
+            QTimer.singleShot(300, self.run_next)
+        elif self.queue and not (self.main.worker or self.main.pending_steer or self.commanding):
+            self.submit_live(self.queue.pop(0))
+
+    def submit_live(self, value):
+        """Send what was said in a live session. False when it was not taken."""
+        self.pending = self.live_submission = True
+        try:
+            sent = self.main.send(quick_prompt=value)
+        finally:
+            self.live_submission = False
+        if sent and self.main.worker is not None and self.main.worker.desktop:
+            self.reply(self.main.t("live_accepted"))
+        return sent
+
+    def clear_pointed_frame(self):
+        self.pointed_frame = None
+        self.frame_timer.stop()
+
     def handle_event(self, event, value):
+        if event in ("begin", "wake", "error", "standby", "barge_in"):
+            self.clear_pointed_frame()
+        try:
+            return self._handle_event(event, value)
+        finally:
+            if event == "final":
+                self.clear_pointed_frame()
+
+    def _handle_event(self, event, value):
+        if (event == "final" and value and getattr(self.main, "_live_session_active", False)
+            and (live_command := routing.voice_command(value))):
+            if live_command == "end":
+                self.end_talk()
+            else:
+                self.stop_speaking()
+                self.end_command()
+                self.write("listen")
+            return
+        if (
+            event == "begin" and not self.commanding
+            and getattr(self.main, "_live_session_active", False)
+            and self.main.worker and self.main.worker.desktop
+        ):
+            self.commanding = True
+            self.live_spoken_goal = str(self.main.worker.desktop[0].target)[:2000]
+            self.main.hold_desktop()  # Never cancelled for a sound alone: it may be noise, or the next request
+            self.command_timer.start(COMMAND_LIMIT)
+            return
         if self.commanding:
             if event == "wake":  # Said again: wait afresh
                 self.command_timer.start(COMMAND_WAIT)
@@ -396,6 +547,8 @@ class Voice(QObject):
             if event == "final":
                 self.run_command(value)
                 return
+            if event == "partial" and value:
+                self.main.update_copilot_mic("hearing", heard=value)
             if event in ("partial", "standby"):
                 return
             if value == "voice_quiet":
@@ -411,6 +564,40 @@ class Voice(QObject):
             "partial",
             "final",
         ):
+            if event == "begin":
+                self.main.update_copilot_mic("hearing", heard="")
+            elif event == "partial" and value:
+                self.main.update_copilot_mic("hearing", heard=f"ได้ยินว่า: {value}")
+            elif event == "final":
+                job = self.main.worker is not None and self.main.worker.desktop
+                live = getattr(self.main, "_live_session_active", False)
+                open_talk = self.duplex_enabled() or self.main.store.preference("copilot_mode", "0") == "1"
+                if value and job and (live or open_talk and routing.busy_command(value) == "stop"):
+                    self.run_command(value)  # It began before the job did: a stop, a correction or the next order all the same
+                    return
+                if (
+                    value
+                    and self.main.worker is not None
+                    and (
+                        copilot_overlay.is_steer_request(value)
+                        # The open microphone also hears the room: that may cut in on an answer, not on a job
+                        or open_talk and (not job or copilot_guide.speed_command(value))
+                    )
+                ):
+                    self.main.update_copilot_mic("heard", heard=f"✓ {value}")
+                    self.stop_speaking()
+                    self.main.send(quick_prompt=value)
+                if getattr(self.main, "_live_session_active", False):
+                    self.write("listen")
+            return
+        if event == "barge_in":
+            self.sentence_stream.reset()
+            self.streamed_speech = False
+            self.main.island.eye.react("wake")
+            self.main.hero.eye.react("wake")
+            self.cancel_draft()
+            self.say(self.main.t("voice_barge_in"))
+            self.main.update_copilot_mic("hearing", heard="กำลังฟังคุณแทรก…")
             return
         if event == "final" and value and self.armed and routing.voice_command(value):
             self.end_talk()
@@ -425,7 +612,10 @@ class Voice(QObject):
             self.start(True)
             self.pending = pending
         elif event == "level":
-            self.main.island.set_level(float(value))
+            lvl = float(value)
+            self.main.island.set_level(lvl)
+            if self.main.worker is not None:
+                self.main.update_copilot_mic(None, level=lvl)
         elif event == "wake":
             if self.main.store.preference("wake_sound", "1") == "1":
                 play_wake_sound()
@@ -446,7 +636,8 @@ class Voice(QObject):
             self.say(greeting)
             page = getattr(self.main, "minecraft_page", None)
             playing = page is not None and page.playing()  # the pill alone shows it is listening
-            if self.main.island.isVisible() and not chat_in_view and not playing:
+            quiet = live_control(self.main)
+            if self.main.island.isVisible() and not chat_in_view and not playing and not quiet:
                 self.main.island.expand(True)
             # Speaking the greeting keeps the microphone shut for seconds (the voice loads, then it talks),
             # so it is only done when the user chose it. By default Fairy listens at once, after the chime.
@@ -456,9 +647,41 @@ class Voice(QObject):
             ):
                 self.write("speak", self.speech(greeting))
         elif event == "begin":
+            if (
+                getattr(self.main, "_live_session_active", False)
+                and not getattr(self.main, "control_only", False)  # Control mode takes orders, not questions
+                and self.main.profile.local
+                and self.window_target is None
+                and self.target is None
+                and not self.main.attachments
+                and self.main.store.preference("screen_auto", "1") == "1"
+            ):
+                allowed = displays.choice(self.main.store.preference("desktop_displays", "all"))
+                frame = screen_ask.grab_pointed(allowed)
+                if frame:
+                    self.pointed_frame = (self.main.conversation, self.main.profile, *frame)
+                    self.frame_timer.start(COMMAND_LIMIT)
             self.original = self.preview = self.draft_text()
             self.split = self.caret_split()  # The next words go where the cursor is, not always at the end
             self.pending = False
+        elif (
+            event == "final" and value and self.target is None
+            and getattr(self.main, "_live_session_active", False)
+            and not QApplication.activeModalWidget()
+        ):
+            # Live speech is a request even when the composer already has a draft,
+            # focus changed, or the recognizer did not send a begin event.
+            self.cancel_draft()
+            if not self.submit_live(value):
+                if getattr(self.main, "control_only", False):
+                    self.pending = False
+                    self.after_phrase(True)
+                    return
+                draft = self.draft_text()
+                self.write_draft(draft + (" " if draft else "") + value)
+                self.pending = True
+                self.say(self.main.t("voice_review"))
+                self.after_phrase(True)
         elif event in ("partial", "final"):
             if self.original is not None and self.draft_text() == self.preview:
                 self.preview, caret = self.join_speech(self.split[0], value, self.split[1])
@@ -557,21 +780,32 @@ class Voice(QObject):
             self.pending = pending
 
     def submitted(self, from_input):
-        self.voice_turn = self.pending and from_input != self.island_draft
+        self.voice_turn = self.pending and (
+            from_input != self.island_draft or getattr(self, "live_submission", False)
+        )
         self.pending = False
         self.original = self.preview = None
+        self.sentence_stream.reset()
+        self.streamed_speech = False
         if self.process and not self.armed:
             is_voice = self.voice_turn
             self.stop()
             self.voice_turn = is_voice
         elif self.process and not (self.commanding or self.stopped):
-            self.write("arm")  # Still listening for the name while the answer is made
+            if self.duplex_enabled() and self.main.store.preference("copilot_mode", "0") == "1":
+                self.write("listen")  # Stay open for hands-free mid-task Co-Pilot steering
+            else:
+                self.write("arm")  # Still listening for the name while the answer is made
 
     def follow_up(self):
         """After a spoken request and its answer, keep listening for a short while without the name."""
-        return self.voice_turn and self.main.store.preference("voice_follow", "1") == "1"
+        return bool(getattr(self.main, "_live_session_active", False)) or (
+            self.voice_turn and self.main.store.preference("voice_follow", "1") == "1"
+        )
 
     def finished(self):
+        if self.queue:
+            QTimer.singleShot(300, self.run_next)  # By then the voice process has said that it speaks
         if self.interrupt is not None:
             self.end_command()
             self.finish_due = False
@@ -586,12 +820,24 @@ class Voice(QObject):
         if self.stopped:
             self.stopped = self.voice_turn = False
             self.turn_result = None
+            if getattr(self.main, "_live_session_active", False) and self.process and self.armed:
+                self.write("listen")
             return
-        store = self.main.store
-        if self.turn_result and (  # Speak mode reads the answers to typed questions too
-            (self.voice_turn and store.preference("voice_tts") == "1")
-            or store.preference("voice_read_all") == "1"
-        ):
+        if self.streamed_speech:
+            if self.process and self.armed and self.turn_result:
+                for tail in self.sentence_stream.flush():
+                    spoken = self.speech(tail)
+                    if self.follow_up():
+                        self.restart_count = True
+                        spoken["then"] = "listen"
+                    self.write("speak_chunk", spoken)
+            self.sentence_stream.reset()
+            self.streamed_speech = False
+            self.turn_result = None
+            self.voice_turn = False
+            return
+        self.sentence_stream.reset()
+        if self.turn_result and self.should_speak_reply():
             if self.process and self.armed:
                 spoken = self.speech(self.turn_result)
                 if self.follow_up():
@@ -647,7 +893,7 @@ class VoiceOptions(QDialog):
             )
         )
         on = Toggle(t("voice_arm"))
-        on.setChecked(bool(voice.process and voice.armed))
+        on.setChecked(bool(voice.process and voice.armed) or getattr(main, "_live_session_cloud", False))
         layout.addWidget(on)
         form = QFormLayout()
         device, sensitivity = Select(), Select()
@@ -730,15 +976,24 @@ class VoiceOptions(QDialog):
         speak_all.setChecked(store.preference("voice_read_all") == "1")
         greet = Toggle(t("voice_greet"))
         follow = Toggle(t("voice_follow"))
+        duplex = Toggle(t("voice_duplex"))
+        fast_endpoint = Toggle(t("voice_fast_endpoint"))
+        fast_endpoint.setChecked(store.preference("voice_fast_endpoint", "1") == "1")
+        duck = Toggle(t("voice_duck"))
         auto.setChecked(store.preference("voice_auto") == "1")
         speak.setChecked(store.preference("voice_tts") == "1")
         greet.setChecked(store.preference("voice_greet") == "1")
         follow.setChecked(store.preference("voice_follow", "1") == "1")
+        duplex.setChecked(store.preference("voice_duplex", "0") == "1")
+        duck.setChecked(store.preference("voice_duck", "1") == "1")
         layout.addWidget(auto)
         layout.addWidget(speak)
         layout.addWidget(speak_all)
         layout.addWidget(greet)
         layout.addWidget(follow)
+        layout.addWidget(duplex)
+        layout.addWidget(fast_endpoint)
+        layout.addWidget(duck)
         layout.addLayout(style_form)
         online = Toggle(t("voice_online"))
         online.setChecked(store.preference("voice_online") == "1")
@@ -856,6 +1111,9 @@ class VoiceOptions(QDialog):
                 ("read_all", str(int(speak_all.isChecked()))),
                 ("greet", str(int(greet.isChecked()))),
                 ("follow", str(int(follow.isChecked()))),
+                ("duplex", str(int(duplex.isChecked()))),
+                ("fast_endpoint", str(int(fast_endpoint.isChecked()))),
+                ("duck", str(int(duck.isChecked()))),
                 ("style", style.currentData()),
                 ("speed", str(pace.currentData())),
             ):
@@ -863,6 +1121,8 @@ class VoiceOptions(QDialog):
             if on.isChecked():
                 voice.start(True)
             else:
+                if getattr(main, "_live_session_active", False):
+                    main._toggle_live_session()
                 voice.stop()
             self.accept()
 

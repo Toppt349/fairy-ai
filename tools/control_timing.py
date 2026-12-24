@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 PARTS = {
+    "freefall": re.compile(r"Freefall \w+ finished in ([\d.]+)s"),
     "model": re.compile(r"Agent model answered in ([\d.]+)s"),
     "screen": re.compile(r"Agent read the screen in ([\d.]+)s"),
     "windows-mcp": re.compile(r"Windows-MCP (?!ControlStatus|session)\w+ returned in ([\d.]+)s"),

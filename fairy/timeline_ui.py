@@ -2,12 +2,12 @@
 
 from datetime import datetime
 
-from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QListWidget, QVBoxLayout
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QListWidget, QVBoxLayout
 
 from .core import FairyError
 from .material import style_titlebar
 from .timeline import Timeline
-from .widgets import button, dialog_header, label
+from .widgets import Toggle, button, dialog_header, label
 
 
 class TimelineDialog(QDialog):
@@ -39,7 +39,7 @@ class TimelineDialog(QDialog):
         self.status = label("", muted=True)
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
-        self.keep = QCheckBox(self.t("timeline_keep"))
+        self.keep = Toggle(self.t("timeline_keep"))
         self.keep.setChecked(timeline.on)
         layout.addWidget(self.keep)
         row = QHBoxLayout()

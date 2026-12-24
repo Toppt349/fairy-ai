@@ -81,6 +81,29 @@ class Control(app.Base):
         (chat,) = self.store.conversations()
         self.assertEqual(chat.title, "มือถือ")
 
+    def test_the_phone_has_no_mode_buttons_and_leaves_the_mode_of_the_pc_alone(self):
+        goals = self.screen_agent("ทำแล้ว")
+        window, web, _ = self.prepared()
+        asked = []
+
+        async def reply(provider, messages, **options):
+            asked.append((messages[-1].content, window.control_only))
+            yield "สวัสดีค่ะ"
+
+        with patch("fairy.providers.ChatProvider.stream", reply):
+            for control in (False, True):
+                with self.subTest(pc_controls=control):
+                    window.select_input_mode(control)
+                    goals.clear()
+                    asked.clear()
+                    self.assertIn("ทำแล้ว", self.final(web, "คุมจอ: เปิดเพลง"))
+                    self.assertEqual(len(goals), 1)
+                    self.assertEqual(window.control_only, control)
+                    self.assertIn("สวัสดีค่ะ", self.final(web, "สวัสดี"))
+                    self.assertEqual([seen for _, seen in asked], [False])
+                    self.assertEqual(len(goals), 1)
+                    self.assertEqual(window.control_only, control)
+
     def test_the_pc_keeps_its_own_chat_draft_files_and_questions(self):
         self.screen_agent("ทำแล้ว")
         window, web, _ = self.prepared()

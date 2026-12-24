@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import math
+import re
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -44,8 +45,19 @@ SAMPLING = {
 }
 CHAT_SAMPLING = (0.65, 0.95)
 
-QUICK_KINDS = ("chat", "other", "search", "memory")  # Requests whose thinking can be chosen
+QUICK_KINDS = ("chat", "other", "search", "memory", "control", "desktop")  # Requests whose thinking can be chosen
 EFFORTS = ("none", "low", "medium", "high", "xhigh")
+# Tokens Fairy's own models may think before they answer. Three sums that gemma-4-E4B got wrong at once took it 470 to
+# 690: at 256 it got one right, at 768 all three.
+THINKING = {"low": 256, "medium": 768, "high": 1536, "xhigh": 3072}
+ANSWER_ROOM = 1024  # Tokens kept free for the answer itself
+RESTING: dict[tuple, float] = {}  # (endpoint, model, key) out of requests, and when to ask it again
+
+
+def rest_seconds(header: str, body: bytes) -> int:
+    """How long a "too many requests" reply says to wait. Google writes it in the body."""
+    found = re.search(rb'"retryDelay":\s*"(\d+)', body) or re.match(rb"(\d+)", header.encode())
+    return int(found[1]) if found else 0
 
 
 class ChatProvider:
@@ -71,11 +83,13 @@ class ChatProvider:
         self.tools_ok: bool | None = None
         # What each request cost, newest last, and what the next requests are for.
         self.calls: list[Call] = []
+        self.tokens: list[tuple[str, float]] = []  # The last screen action in pieces, with the log chance of each
         self.kind = "chat"
         self.ask_usage = True  # Ask a streaming server to report its token counts
         # How hard to think before answering: None sends nothing (tools keep the model's own way), "" is automatic,
         # or one of EFFORTS as the user chose.
         self.effort: str | None = None
+        self._effort_unsupported: bool = False
         if self.profile.provider in CLOUD_PROVIDERS and not secret:
             raise FairyError(Failure.KEY)
         self._engine = engine
@@ -201,10 +215,13 @@ class ChatProvider:
             params["after_id"] = cursor
 
     async def stream(
-        self, messages: list[Message], *, system: str | None = None
+        self, messages: list[Message], *, system: str | None = None, action_json: bool = False
     ) -> AsyncIterator[str]:
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
+        quota = (self.profile.endpoint, self.profile.model, self.secret)
+        if RESTING.get(quota, 0) > time.monotonic():
+            raise FairyError(Failure.RATE_LIMIT)
         await self._ready(messages)
         if system is None:
             system = self.persona.instructions()
@@ -212,8 +229,11 @@ class ChatProvider:
                 system += "\n\n" + self.desktop_context
             if self.memory_context:
                 system += "\n\n" + self.memory_context
+            if self.profile.local:
+                messages = self.persona.in_the_chat(messages)
         turns = self._turns(messages)
         payload = {"model": self.profile.model, "stream": True, "messages": turns}
+        self.tokens = []
         claude = self.profile.provider is Provider.CLAUDE
         if claude:
             payload.update(system=system, max_tokens=4096)
@@ -235,6 +255,20 @@ class ChatProvider:
         if self.profile.provider is Provider.FAIRY:
             payload["temperature"], payload["top_p"] = SAMPLING.get(self.kind, CHAT_SAMPLING)
             payload["cache_prompt"] = True  # Keep the persona prompt's cache between turns
+            if self.kind in ("control", "desktop"):
+                # Keep desktop action steps fast: skip long hidden <think> chains on reasoning models
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
+            elif budget := self._thinking(turns):
+                payload["chat_template_kwargs"] = {"enable_thinking": True}
+                payload["thinking_budget_tokens"] = budget
+        if self.profile.local and action_json:
+            if self.ollama:
+                payload.update(format="json", options={"temperature": 0, "num_predict": 256})
+            else:
+                payload.update(temperature=0, max_tokens=256, response_format={"type": "json_object"})
+                if self.profile.provider is Provider.FAIRY:
+                    payload.update(logprobs=True, top_logprobs=1)
+            payload.pop("reasoning_effort", None)
         try:
             with safe_errors():
                 async with self.client(120) as client:
@@ -245,10 +279,16 @@ class ChatProvider:
                                 # A server that does not know an option: ask again without it.
                                 if payload.pop("reasoning_effort", None):
                                     self.effort = None
+                                    self._effort_unsupported = True
                                     continue
                                 if payload.pop("stream_options", None):
                                     self.ask_usage = False
                                     continue
+                            if response.status_code == 429:
+                                wait = rest_seconds(response.headers.get("retry-after", ""), await response.aread())
+                                if wait >= 120:  # Shorter is a limit per minute, which callers may wait out
+                                    # Tried again each hour, as the user may have raised the limit
+                                    RESTING[quota] = time.monotonic() + min(wait, 3600)
                             response.raise_for_status()
                             events = (
                                 self._claude_events(response, seen)
@@ -270,18 +310,36 @@ class ChatProvider:
     def _effort(self) -> str:
         """The thinking level to ask for with this request, or "" to send none.
 
-        Code and screen control are not asked: their work is hard. Claude and Ollama use other settings. Automatic
-        means no thinking on LM Studio (a thinking model shows nothing for many seconds) and the model's own way
-        elsewhere. Routing questions on LM Studio never think: their answer is one word.
+        Code and screen control are not asked: their work is hard. Claude and Ollama use other settings, and Fairy's
+        own engine a budget (_thinking). Automatic means no thinking on LM Studio (a thinking model shows nothing for
+        many seconds) and the model's own way elsewhere. Routing questions on LM Studio never think: their answer is
+        one word.
         """
         provider = self.profile.provider
-        if self.effort is None or self.kind not in QUICK_KINDS:
+        if self._effort_unsupported or self.kind not in QUICK_KINDS:
+            return ""
+        if provider is Provider.GEMINI and self.kind in ("control", "desktop") and not self.effort:
+            model = self.profile.model.casefold().removeprefix("models/")
+            if model == "gemini-helium":
+                return "minimal"
+            if model.startswith(("gemini-3", "gemini-4")):
+                return "low"
+            return "none"
+        if self.effort is None:
             return ""
         if provider in (Provider.CLAUDE, Provider.OLLAMA, Provider.FAIRY):
             return ""
         if provider is Provider.LM_STUDIO:
-            return "none" if self.kind in ("other", "memory") else self.effort or "none"
+            return "none" if self.kind in ("other", "memory", "control", "desktop") else self.effort or "none"
         return self.effort
+
+    def _thinking(self, turns: list[dict]) -> int:
+        """Tokens Fairy's own model may think about these turns: the chosen level, or less in a long chat. 0 is none."""
+        wanted = THINKING.get(self.effort)
+        if wanted is None or self.kind not in ("chat", "search"):
+            return 0
+        budget = min(wanted, self._running.context - estimate_turns(turns) - ANSWER_ROOM)
+        return budget if budget >= THINKING["low"] else 0  # Cut any shorter it is only a wait
 
     def _turns(self, messages: list[Message]) -> list[dict]:
         """Chat turns in this provider's wire format, with any screenshots attached."""
@@ -374,14 +432,27 @@ class ChatProvider:
             if self.profile.provider is Provider.FAIRY:
                 payload["temperature"], payload["top_p"] = SAMPLING.get(self.kind, CHAT_SAMPLING)
                 payload["cache_prompt"] = True
+                if self.kind in ("control", "desktop"):
+                    payload["chat_template_kwargs"] = {"enable_thinking": False}
+            if level := self._effort():
+                payload["reasoning_effort"] = level
             path = "api/chat" if self.ollama else "chat/completions"
             if self.profile.provider is Provider.GEMINI:
                 path = "openai/chat/completions"
         started = time.monotonic()
         with safe_errors():
             async with self.client(120) as client:
-                response = await client.post(path, json=payload)
-                await self._check_length(response)
+                for _attempt in range(3):
+                    response = await client.post(path, json=payload)
+                    await self._check_length(response)
+                    if response.status_code in {400, 422}:
+                        if payload.pop("reasoning_effort", None):
+                            self.effort = None
+                            self._effort_unsupported = True
+                            continue
+                        if payload.pop("chat_template_kwargs", None):
+                            continue
+                    break
                 if response.status_code in {400, 404, 405, 422, 501}:
                     self.tools_ok = False
                     return None, ""
@@ -521,6 +592,8 @@ class ChatProvider:
                 choices = event.get("choices", [])
                 if choices:
                     choice = choices[0]
+                    words = (choice.get("logprobs") or {}).get("content") or ()
+                    self.tokens += [(word["token"], word["logprob"]) for word in words]
                     yield choice.get("delta", {}).get("content") or ""
                     reason = choice.get("finish_reason")
                     if reason in {"length", "content_filter"}:

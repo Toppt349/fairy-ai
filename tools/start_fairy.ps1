@@ -127,7 +127,7 @@ try {
             'สร้าง .venv ไม่สำเร็จ ตรวจสิทธิ์การเขียนโฟลเดอร์โปรเจกต์แล้วลองใหม่'
     }
 
-    $needsInstall = $created -or -not (Test-Python $consolePython @('-I', '-c', 'import httpx, numpy; import PySide6.QtWidgets'))
+    $needsInstall = $created -or -not (Test-Python $consolePython @('-I', '-c', 'import httpx, numpy, PIL, uiautomation; import PySide6.QtWidgets'))
     if ($needsInstall) {
         Write-Host 'กำลังติดตั้งส่วนประกอบของ Fairy AI ครั้งแรก…'
         if (-not (Test-Python $consolePython @('-I', '-X', 'utf8', '-m', 'pip', '--version'))) {

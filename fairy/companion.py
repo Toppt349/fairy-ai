@@ -15,6 +15,7 @@ import random
 from collections import deque
 from ctypes import wintypes
 from datetime import datetime
+from time import monotonic
 
 from PySide6.QtCore import QBuffer, QIODevice, QObject, Qt, QTimer
 from PySide6.QtGui import QImage
@@ -30,6 +31,8 @@ MIN_SECONDS = 20
 MAX_SECONDS = 7200
 DEFAULT_SECONDS = 300
 AWAY_SECONDS = 600  # No keyboard or mouse for this long: the user is not at the PC
+PAUSE_SECONDS = 2.0  # A person stops touching the PC for this long at least once in TRUST_SECONDS
+TRUST_SECONDS = 60.0
 PICTURE_SHARE = 0.65  # How often a remark is about the screen rather than a chat on another subject
 MAX_REMARK = 260
 REMEMBER = 6  # Earlier remarks shown to the model so it does not repeat itself
@@ -66,13 +69,49 @@ class _LastInput(ctypes.Structure):
     _fields_ = [("size", wintypes.UINT), ("time", wintypes.DWORD)]
 
 
+class Presence:
+    """When the user last touched the PC. Windows' own answer counts every device: the volume knob of a USB microphone
+    sent a signal 18 times a second, so the user was never away. While that answer never pauses, the pointer and the
+    keys decide."""
+
+    # shortcut: the wheel alone is not noticed then, listen to it by Raw Input if someone reads like that for minutes
+
+    def __init__(self):
+        self.place = self.touched = None
+        self.paused = self.asked = float("-inf")
+
+    def idle(self, now: float, windows: float, place, key_down) -> float:
+        """windows: Windows' own idle time. key_down(): whether a key went down since it was last asked."""
+        if windows >= PAUSE_SECONDS:
+            self.paused = now
+        elif now - self.asked >= 0.25:  # Often enough: the eye asks at every frame
+            self.asked = now
+            if key_down():
+                self.touched = now
+        if self.touched is None or place != self.place:
+            self.place, self.touched = place, now
+        return windows if now - self.paused < TRUST_SECONDS else now - self.touched
+
+
+def _key_down() -> bool:
+    """Whether any key or mouse button went down since the last look. Which one is not kept."""
+    ask = ctypes.windll.user32.GetAsyncKeyState
+    return any([ask(key) & 0x8001 for key in range(1, 255)])  # A list: asking a key also clears its mark
+
+
+_presence = Presence()
+
+
 def idle_seconds() -> float:
-    """Seconds since the last keyboard or mouse input anywhere in Windows (0 when unknown)."""
+    """Seconds since the user last touched the keyboard or mouse (0 when unknown)."""
     try:
         info = _LastInput(ctypes.sizeof(_LastInput), 0)
         if not ctypes.windll.user32.GetLastInputInfo(ctypes.byref(info)):
             return 0.0
-        return max(0, (ctypes.windll.kernel32.GetTickCount() - info.time) & 0xFFFFFFFF) / 1000
+        windows = max(0, (ctypes.windll.kernel32.GetTickCount() - info.time) & 0xFFFFFFFF) / 1000
+        spot = wintypes.POINT()
+        ctypes.windll.user32.GetCursorPos(ctypes.byref(spot))
+        return _presence.idle(monotonic(), windows, (spot.x, spot.y), _key_down)
     except (AttributeError, OSError):
         return 0.0
 
@@ -364,10 +403,16 @@ class Companion(QObject):
             return "".join(parts)
 
         worker = RequestWorker(work(), self)
-        worker.outcome.connect(lambda state, result: self.finish(state, result, api))
+        worker._api = api
+        worker.outcome.connect(self._on_outcome)
         worker.finished.connect(worker.deleteLater)
         self.worker = worker
         worker.start()
+
+    def _on_outcome(self, state, result) -> None:
+        api = getattr(self.sender(), "_api", None)
+        if api is not None:
+            self.finish(state, result, api)
 
     def finish(self, state, result, api) -> None:
         self.worker = None

@@ -8,7 +8,7 @@ from pathlib import Path
 from . import routines
 from .core import DEFAULT_ENDPOINTS, Conversation, Failure, FairyError, Message, Profile, Provider
 from .desktop_learning import HINTS, TASK_HINTS
-from .memory import MAX_COUNT, MAX_LENGTH, Memory, clean_category
+from .memory import MAX_COUNT, MAX_LENGTH, Memory, clean_category, outdated, with_date
 from .persona import Persona
 from .tolerant import MAX_ALIASES, MAX_HEARD, MAX_MEANT
 
@@ -53,6 +53,10 @@ class Storage:
                     id INTEGER PRIMARY KEY, text TEXT NOT NULL, at INTEGER NOT NULL,
                     source TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS unlearned (  -- Replies whose turn memories are still to be picked from
+                    response INTEGER PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+                    endpoint TEXT NOT NULL, day TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS activity (
                     id INTEGER PRIMARY KEY, at INTEGER NOT NULL, kind TEXT NOT NULL,
                     detail TEXT NOT NULL DEFAULT ''
@@ -86,6 +90,19 @@ class Storage:
                     sources TEXT NOT NULL DEFAULT '[]', checked TEXT NOT NULL DEFAULT '',
                     note TEXT NOT NULL DEFAULT ''
                 );
+                CREATE TABLE IF NOT EXISTS desktop_playbooks (
+                    id INTEGER PRIMARY KEY,
+                    family TEXT NOT NULL,
+                    app_hint TEXT NOT NULL DEFAULT '',
+                    goal TEXT NOT NULL,
+                    steps TEXT NOT NULL,
+                    steps_count INTEGER NOT NULL DEFAULT 1,
+                    seconds REAL NOT NULL DEFAULT 0,
+                    uses INTEGER NOT NULL DEFAULT 1,
+                    verified INTEGER NOT NULL DEFAULT 0,
+                    created INTEGER NOT NULL,
+                    last_used INTEGER NOT NULL
+                );
                 """)
             with self.db:
                 have = {row[1] for row in self.db.execute("PRAGMA table_info(memories)")}
@@ -94,6 +111,7 @@ class Storage:
                     ("importance", "INTEGER NOT NULL DEFAULT 3"),
                     ("uses", "INTEGER NOT NULL DEFAULT 0"),
                     ("last_used", "INTEGER NOT NULL DEFAULT 0"),
+                    ("replaced_by", "INTEGER NOT NULL DEFAULT 0"),  # The newer fact, while it can be undone
                 ):
                     if name not in have:
                         self.db.execute(f"ALTER TABLE memories ADD COLUMN {name} {definition}")
@@ -294,17 +312,28 @@ class Storage:
                 (first, last),
             ).fetchall()
 
+    def local_chat_models(self) -> list[str]:
+        """The models on this PC that answered chats, the most used first."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT model FROM usage WHERE local = 1 AND kind = 'chat' GROUP BY model ORDER BY COUNT(*) DESC"
+            ).fetchall()
+        return [name for (name,) in rows]
+
     def memories(self) -> list[tuple[int, str, int, str]]:
         """(id, text, saved at, source) of everything Fairy was asked to remember, oldest first."""
         with self.transaction() as db:
-            return db.execute("SELECT id, text, at, source FROM memories ORDER BY id").fetchall()
+            return db.execute(
+                "SELECT id, text, at, source FROM memories WHERE replaced_by = 0 ORDER BY id"
+            ).fetchall()
 
     def memory_items(self) -> list[Memory]:
         """Everything Fairy remembers with its category, importance and use, oldest first."""
         with self.transaction() as db:
             rows = db.execute(
-                "SELECT id, text, at, source, category, importance, uses, last_used "
-                "FROM memories ORDER BY id"
+                "SELECT m.id, m.text, m.at, m.source, m.category, m.importance, m.uses, m.last_used, "
+                "COALESCE(o.text, '') FROM memories m LEFT JOIN memories o ON o.replaced_by = m.id "
+                "WHERE m.replaced_by = 0 ORDER BY m.id"
             ).fetchall()
         return [Memory(*row[:4], clean_category(row[4], row[1]), *row[5:]) for row in rows]
 
@@ -361,6 +390,154 @@ class Storage:
                 (self.KEEP_ROUTES,),
             )
 
+    def save_desktop_playbook(self, playbook: dict, *, keep: int = 1000) -> int | None:
+        """Upsert a sanitized desktop playbook and prune rows beyond `keep`."""
+        if not isinstance(playbook, dict):
+            return None
+        raw_goal = playbook.get("goal", "")
+        if not isinstance(raw_goal, str):
+            return None
+        goal = raw_goal.strip()[:300]
+        raw_steps = playbook.get("steps")
+        if (
+            not goal
+            or not isinstance(raw_steps, (list, tuple))
+            or not raw_steps
+            or not all(isinstance(step, dict) for step in raw_steps)
+        ):
+            return None
+        steps_list = list(raw_steps)
+        steps_json = json.dumps(steps_list, ensure_ascii=False)
+        family = str(playbook.get("family") or "general").strip()[:40] or "general"
+        app_hint = str(playbook.get("app_hint") or "").strip()[:60]
+        steps_count = max(1, int(playbook.get("steps_count") or len(steps_list)))
+        seconds = round(max(0.0, float(playbook.get("seconds") or 0.0)), 2)
+        verified = 1 if bool(playbook.get("verified")) else 0
+        stamp = int(time.time())
+        keep_limit = max(1, int(keep))
+        goal_key = goal.casefold()
+        with self.transaction() as db:
+            existing = None
+            for row in db.execute(
+                "SELECT id, goal, steps_count FROM desktop_playbooks"
+            ).fetchall():
+                if str(row[1]).strip().casefold() == goal_key:
+                    existing = (int(row[0]), int(row[2]))
+                    break
+            if existing is not None:
+                row_id, old_steps_count = existing
+                if verified or steps_count <= old_steps_count:
+                    db.execute(
+                        "UPDATE desktop_playbooks SET family = ?, app_hint = ?, goal = ?, "
+                        "steps = ?, steps_count = ?, seconds = ?, uses = uses + 1, "
+                        "verified = MAX(verified, ?), last_used = ? WHERE id = ?",
+                        (
+                            family,
+                            app_hint,
+                            goal,
+                            steps_json,
+                            steps_count,
+                            seconds,
+                            verified,
+                            stamp,
+                            row_id,
+                        ),
+                    )
+                else:
+                    db.execute(
+                        "UPDATE desktop_playbooks SET uses = uses + 1, "
+                        "verified = MAX(verified, ?), last_used = ? WHERE id = ?",
+                        (verified, stamp, row_id),
+                    )
+            else:
+                uses = max(1, int(playbook.get("uses") or 1))
+                created = int(playbook.get("created") or stamp)
+                last_used = int(playbook.get("last_used") or stamp)
+                inserted = db.execute(
+                    "INSERT INTO desktop_playbooks("
+                    "family, app_hint, goal, steps, steps_count, seconds, "
+                    "uses, verified, created, last_used"
+                    ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        family,
+                        app_hint,
+                        goal,
+                        steps_json,
+                        steps_count,
+                        seconds,
+                        uses,
+                        verified,
+                        created,
+                        last_used,
+                    ),
+                ).lastrowid
+                assert inserted is not None
+                row_id = int(inserted)
+            db.execute(
+                "DELETE FROM desktop_playbooks WHERE id NOT IN ("
+                "SELECT id FROM desktop_playbooks "
+                "ORDER BY verified DESC, last_used DESC, uses DESC LIMIT ?"
+                ")",
+                (keep_limit,),
+            )
+        return row_id
+
+    def desktop_playbooks(self, limit: int = 100) -> list[dict]:
+        """Saved desktop playbooks ordered by verification, reuse count, and recency."""
+        if limit <= 0:
+            return []
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT id, family, app_hint, goal, steps, steps_count, seconds, "
+                "uses, verified, created, last_used FROM desktop_playbooks "
+                "ORDER BY verified DESC, uses DESC, last_used DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        found: list[dict] = []
+        for (
+            row_id,
+            family,
+            app_hint,
+            goal,
+            raw_steps,
+            steps_count,
+            seconds,
+            uses,
+            verified,
+            created,
+            last_used,
+        ) in rows:
+            try:
+                parsed = json.loads(raw_steps)
+            except (TypeError, ValueError):
+                continue
+            if (
+                not isinstance(parsed, list)
+                or not parsed
+                or not all(isinstance(step, dict) for step in parsed)
+            ):
+                continue
+            found.append(
+                {
+                    "id": int(row_id),
+                    "family": str(family),
+                    "app_hint": str(app_hint),
+                    "goal": str(goal),
+                    "steps": parsed,
+                    "steps_count": int(steps_count),
+                    "seconds": float(seconds),
+                    "uses": int(uses),
+                    "verified": bool(verified),
+                    "created": int(created),
+                    "last_used": int(last_used),
+                }
+            )
+        return found
+
+    def delete_desktop_playbooks(self) -> None:
+        with self.transaction() as db:
+            db.execute("DELETE FROM desktop_playbooks")
+
     def set_memory_category(self, row_id: int, category: str) -> None:
         with self.transaction() as db:
             row = db.execute("SELECT text FROM memories WHERE id = ?", (row_id,)).fetchone()
@@ -371,26 +548,35 @@ class Storage:
                 )
 
     def add_memory(
-        self, text: str, source: str = "user", category: str = "", importance: int = 3
+        self, text: str, source: str = "user", category: str = "", importance: int = 3, replaces: str = ""
     ) -> tuple[str, int | None]:
-        """Keep one memory: ("added" | "exists" | "full", its id)."""
-        text = " ".join(text.split())[:MAX_LENGTH]
+        """Keep one memory: ("added" | "exists" | "full", its id).
+
+        A fact that it makes untrue (`replaces`, else what the words say) steps aside and can be brought back.
+        """
+        text = with_date(text)[:MAX_LENGTH]
         category = clean_category(category, text)
         importance = max(1, min(5, int(importance)))
         with self.transaction() as db:
-            for row_id, other in db.execute("SELECT id, text FROM memories"):
+            rows = db.execute("SELECT id, text FROM memories WHERE replaced_by = 0 ORDER BY id").fetchall()
+            for row_id, other in rows:
                 if other.casefold() == text.casefold():
                     return "exists", row_id
-            if db.execute("SELECT COUNT(*) FROM memories").fetchone()[0] >= MAX_COUNT:
+            replaces = replaces or outdated(text, [other for _, other in rows])
+            old = next((row_id for row_id, other in rows if other == replaces), 0)
+            if len(rows) >= MAX_COUNT and not old:
                 return "full", None
             row_id = db.execute(
                 "INSERT INTO memories(text, at, source, category, importance) VALUES (?, ?, ?, ?, ?)",
                 (text, int(time.time()), source, category, importance),
             ).lastrowid
+            if old:
+                db.execute("DELETE FROM memories WHERE replaced_by = ?", (old,))  # One step back is enough
+                db.execute("UPDATE memories SET replaced_by = ? WHERE id = ?", (row_id, old))
         return "added", row_id
 
     def update_memory(self, row_id: int, text: str) -> bool:
-        text = " ".join(text.split())[:MAX_LENGTH]
+        text = with_date(text)[:MAX_LENGTH]
         if not text:
             return False
         with self.transaction() as db:
@@ -399,8 +585,46 @@ class Storage:
             )
 
     def delete_memory(self, row_id: int) -> None:
+        """Forget it, with the older fact it took the place of."""
+        with self.transaction() as db:
+            db.execute("DELETE FROM memories WHERE ? IN (id, replaced_by)", (row_id,))
+
+    def undo_memory(self, row_id: int) -> None:
+        """Forget it and bring back the fact it took the place of."""
         with self.transaction() as db:
             db.execute("DELETE FROM memories WHERE id = ?", (row_id,))
+            db.execute("UPDATE memories SET replaced_by = 0 WHERE replaced_by = ?", (row_id,))
+
+    KEEP_UNLEARNED = 30
+
+    def wait_to_learn(self, response: int, endpoint: str, day: date | None = None) -> None:
+        """Note that memories are still to be picked from this turn, and which model it was told to."""
+        with self.transaction() as db:
+            db.execute(
+                "INSERT OR REPLACE INTO unlearned VALUES (?, ?, ?)",
+                (response, endpoint, (day or date.today()).isoformat()),
+            )
+            db.execute(
+                "DELETE FROM unlearned WHERE response NOT IN "
+                "(SELECT response FROM unlearned ORDER BY response DESC LIMIT ?)",
+                (self.KEEP_UNLEARNED,),
+            )
+
+    def turns_to_learn(self, endpoint: str | None = None) -> list[tuple[int, date, str, str]]:
+        """(reply's id, day, what the user said, the reply), oldest first; only what `endpoint` was told, if given."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT w.response, w.day, (SELECT content FROM messages WHERE conversation = m.conversation "
+                "AND id < m.id AND role = 'user' ORDER BY id DESC LIMIT 1), m.content "
+                "FROM unlearned w JOIN messages m ON m.id = w.response "
+                "WHERE ? IS NULL OR w.endpoint = ? ORDER BY w.response",
+                (endpoint, endpoint),
+            ).fetchall()
+        return [(row, date.fromisoformat(day), said, reply) for row, day, said, reply in rows if said]
+
+    def learned(self, responses) -> None:
+        with self.transaction() as db:
+            db.executemany("DELETE FROM unlearned WHERE response = ?", [(row,) for row in responses])
 
     # -- the workroom: what Fairy did, the diary written from it, the stickers earned ----------------
 
@@ -476,6 +700,7 @@ class Storage:
             db.execute("DELETE FROM diary")
             db.execute("DELETE FROM stickers")
             db.execute("DELETE FROM desktop_routes")
+            db.execute("DELETE FROM desktop_playbooks")
 
     def aliases(self) -> list[tuple[int, str, str, int]]:
         """(id, heard, meant, saved at): words the user taught Fairy, oldest first."""
@@ -508,6 +733,7 @@ class Storage:
     def clear_memories(self) -> None:
         with self.transaction() as db:
             db.execute("DELETE FROM memories")
+            db.execute("DELETE FROM unlearned")  # Or what was said before would come back
 
     def clear_usage(self) -> None:
         with self.transaction() as db:
@@ -673,6 +899,15 @@ class Storage:
                         datetime.now().isoformat(timespec="minutes"),
                     ),
                 )
+
+    def all_project_notes(self, limit: int = 5) -> list[tuple[str, str]]:
+        """(folder, note) for workspaces with a saved work note."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT folder, note FROM project_tasks WHERE TRIM(note) != '' LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [(str(folder), str(note)) for folder, note in rows]
 
     def project_task(self, folder: str):
         with self.transaction() as db:

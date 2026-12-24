@@ -4,6 +4,47 @@ Read this before changing how the main window or Fairy Island looks or moves. It
 see the result, and the problems already found. Keep it current: a redesign step that changes one of these rules updates
 this file in the same commit.
 
+## The calm look: design A (2026-12-23, the user's choice)
+
+The audit of every window with pictures and the three directions it offered is `docs/ui-audit/fairy-ui-audit.html`. The user chose A,
+"calm and clear". It is built in stages; 1 to 5 are done, 6 is in `ROADMAP.md`.
+
+- Flat: one quiet ground (`shell`), cards one step lighter (`surface`), one accent. No gradients, light spots or ripples. Glass is
+  still a choice in Settings (`card_style`: off, clear, frosted). The older preference `glass_style` is ignored, because the old
+  Settings saved it together with everything else, chosen or not.
+- One filled accent button in a view: the thing to do next. The rest are plain. Words on every ground are at least 4.5:1 in both
+  themes (`tests/test_look.py`). Notes are 13 px or more.
+- `appearance.qt_palette` gives Qt the theme's colours too, so a control without a style of its own is never black on black
+  because Windows is in the other theme.
+- An on/off choice is `widgets.Toggle` everywhere, never a tick box.
+- The menu has four daily entries and "เครื่องมืออื่น", which opens the other eleven (remembered in `nav_more`). The open page's
+  entry always shows. There is no "หน้าแรก" entry: "แชตกับ Fairy" without an open conversation is the greeting.
+- The home page is the eye, the greeting, the message box and six things to try. The status cards are gone: what they said is in the
+  strip along the foot of the window on every page (model and where it runs, memory, microphone, camera, live helper, Island).
+  The microphone and the camera must stay in that strip at every window size.
+- One message box (`MainWindow.place_composer` moves it between the greeting and the chat). Its words and the keyboard stay in it.
+
+- Settings is a page, not a dialog: it takes the place of the sidebar and the open page (`MainWindow.area`), the title bar and the
+  strip at the foot stay. Seven sections (`Settings.PAGES`), each a few cards; words at the left edge of a row, what one sets at the
+  right edge, a hairline between rows (`widgets.FormRows`). What is seldom needed is folded (`Settings.FOLDED`).
+- Nothing in Settings needs a Save button. A switch, list or slider is saved when it is changed, a typed field when it is left, all of
+  it when the page is left (`save_now`). What cannot be saved is said in red under the title, and in the strip after leaving. A model is
+  used only once it is complete; a home connection is on only when nothing it needs is missing.
+- Everything about models is one page, Settings > โมเดล AI, with four tabs (`Settings.TABS`): what is on this PC, finding a new one,
+  online services and other apps, speed. No other window chooses, installs or tunes a model: the model's name in the strip, the menu,
+  the Island and the "ใช้โมเดลในเครื่อง" button all lead here (`choose_model`). The page scrolls as a whole, with no list that scrolls
+  inside it. The keyboard starts on the tabs.
+- A row says in words how a model would run on this PC ("น่าจะลงการ์ดจอ"), with a coloured dot as a second sign, and has one
+  button. What seldom matters is behind "…". Choosing a file opens under its own row (`Models.open`), and there the one filled button
+  says how much will be downloaded.
+- A download is never tied to a page. Its line stands above the cards on every tab, and its percentage in the strip on every page.
+- Rows that come and go inside a card are `models_page.Rows` and `Row`: Qt's form layout measures wrapped words at the wrong width
+  when its rows change, and these say their true height.
+- The Tab key goes down every section, one row after the other. Make a row where it stands; rows that are made later go through
+  `models_page.tab_through`. `test_settings_page` walks all sections.
+- "กลับ" and Escape lead back to the page before. Everything that shows a page or a chat (`navigate`, `new_chat`, the Island's
+  `open_chat`) closes Settings first.
+
 ## What must not be lost
 
 **Fairy Island behaviour** (each item has tests in `tests/test_desktop.py`; a redesign keeps them passing or changes them
@@ -67,32 +108,33 @@ speakers and headset, and whether it looks good.
   of the vision model was what pushed the column wider than its room; its explanation is now a wrapped note.
   `test_the_page_fits_any_window_stacking_the_settings_under_the_picture_when_narrow` keeps it so.
 - Fixed: sidebar at 1366x768 squeezed the conversation list to a sliver. The list now always has room for four
-  conversations (the menu scrolls instead), a window under 820 px tall starts with the “ระบบ” group folded until the
-  user folds or unfolds a group themselves (click or Enter on a group title, remembered), the open page's entry stays
-  visible inside a folded group, the narrow icon bar shows every entry, and soft fades at the top and bottom of the
-  menu say when there is more to scroll to (at 150 % the last entry fades out instead of looking cut).
+  conversations (the menu scrolls instead), and soft fades at the top and bottom of the menu say when there is more to
+  scroll to (at 150 % the last entry fades out instead of looking cut). Since design A the menu is short by itself; under
+  620 px the list keeps three rows and its search box hides (Ctrl+K searches the chats).
 - (Not a problem after all: the island's reply card looked scrolled in the first pictures only because the tool had not
   finished the reply; a finished reply starts at its first line. The tool now finishes it.)
 - Fixed: the status line kept the length that fitted the open pill after the pill closed, so long words were cut at the
   left edge (“ได้รับคำตอบแล้ว”). It is shortened again whenever the pill opens or closes.
 
-## Island design language (first pass, 2026-11-24)
+## Island design language (2026-12-24)
 
-- The rim tells the state by colour, fading in and out with a spring: green when a reply has just finished, red after
-  an error, mint while the microphone takes requests without the name, amber while the camera is live; otherwise the
-  usual cyan-to-violet rim. The light theme uses deeper tones of the same colours. Priority: error, listening, camera,
-  complete.
-- The collapsed pill ends in a small presence dot (muted when idle, the state's colour with a soft halo otherwise),
-  in place of the old dash; while Fairy works the activity dots take its place as before.
+- Black in both themes (`island_view.INK`), with the soft corner of phones (`soft_rect`), over any wallpaper or browser tab.
+- Closed it says as little as it can: a picture first, words only for what must be read. Everything is still said in words to a
+  screen reader (`status_text`).
+- Open it shows one card for the situation, never all controls at once: a small coloured line (what is going on), a large line
+  (the sentence), then buttons of 36 px or more with names.
+- The rim takes a colour only when something matters, and the light runs around it while Fairy works: red after an error, amber
+  while it controls the screen, needs a permission or the camera is live, green while it listens and when a reply is done, cyan
+  while it works. Priority: error, permission, listening, control, work, hand, camera, complete.
 - A reply that completes sends one soft band of light across the pill (950 ms), never with reduced motion or Eco.
-- The camera being on is also said in words on the idle pill (“กล้องเปิดอยู่”), not only by colour.
-- Nothing new runs while idle: the colour fade is a spring that stops when settled, the shine is one animation.
+- While it opens the eye reaches its place before the words beside it appear.
+- Nothing runs while idle: every movement is a spring that stops when settled.
 
 ## Chat page (2026-11-24)
 
 - On a wide window the messages and the message box share one centred reading column (`READING_WIDTH`, 920 logical
-  pixels, growing with the text scale); a narrow window uses its whole width; the home page keeps the message box at
-  full width under its cards.
+  pixels, growing with the text scale); a narrow window uses its whole width; on the home page the greeting, the message
+  box and the suggestions share a column of `HOME_WIDTH` (760).
 - Fairy's reply shows three bouncing dots until its first words (no blank line under them; still dots with reduced
   motion), removed when the words arrive or the turn ends.
 - Re-drawing the chat hides the old messages at once (they could show under the new ones for a frame).
@@ -100,21 +142,20 @@ speakers and headset, and whether it looks good.
 ## Home page (2026-11-24)
 
 - Things to try include Fairy's own tools (today's news, music on YouTube, explaining the screen, counting fingers with
-  the camera) next to the writing help; a click only fills in the message box. The chips wrap onto new lines
-  (`widgets.FlowLayout`) instead of running off a narrow page.
-- A camera card joins the status cards and follows the camera's real state (on/off; pictures stay on the PC).
+  the camera) next to the writing help; a click only fills in the message box. They stand in two columns.
+- The strip at the foot follows the camera's real state (on/off; pictures stay on the PC).
 
-## Settings (2026-11-24)
+## Settings (2026-11-24, as a page 2026-12-23)
 
-- The section index is 236 px so the longest Thai name fits; its entries take focus by Tab only, and the dialog opens
-  with the keyboard in the section's first control (before, the index entry kept a focus ring that looked like a
-  second chosen section). The dialog opens on the section chosen last time (`settings_section`).
-- The footer says “บันทึกการตั้งค่า” (it saves every section, not only the model).
-- Drop-downs follow their column instead of their longest choice and long form rows put the field under the label.
+- The page opens on the section chosen last time (`settings_section`; names saved by older versions still work), with the keyboard
+  in the section's first control. Entries of the index take focus by Tab only: with a focus ring one looked like a second chosen
+  section.
+- The search shows only the cards with the words looked for, opens a folded one, and shows all of a section found by its own name.
+- Long form rows put the field under the label.
 - The web section says the search-service keys are optional and what works without them.
-- Tried and undone: letting switches shrink so their words wrap; Qt's form layout then gave them too little height
-  and the words overlapped. Switches keep their one-line width.
-- The snapshot tool draws Settings at the size it has on a 1366x768 screen (the offscreen screen is only 800x600).
+- A long caption of a switch takes a second line. This was tried and undone in November because the lines overlapped. The
+  cause: Qt's form layout never makes a field taller than its size hint unless the field may grow (`Settings.lay_out_rows`).
+- A new language or theme builds the open page again (`reopen_settings`) and keeps the section, the place and the focus.
 
 ## Code page (2026-11-24)
 

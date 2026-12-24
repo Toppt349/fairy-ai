@@ -448,8 +448,6 @@ class AnimatedEye(QWidget):
 
     def paintEvent(self, event):
         p = QPainter(self)
-        if self.testAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent):
-            p.drawPixmap(0, 0, self.parentWidget().eye_background())
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         source = eye_image()
         if source.isNull():
@@ -534,7 +532,7 @@ class AnimatedEye(QWidget):
             p.setOpacity(1)
         if task == "error" and not (voice and voice.state in ("listening", "speaking")):
             # Draw over the outer ring so the warning stays visible at Island size.
-            ink = QColor(self.main.colors.danger)
+            ink = QColor(getattr(self.window(), "colors", self.main.colors).danger)
             ink.setAlphaF(0.75 * max(envelope, min(1.0, abs(self.shake.value) * 12)))
             p.setPen(QPen(ink, w * 0.02))
             p.setBrush(Qt.BrushStyle.NoBrush)
@@ -550,7 +548,7 @@ class AnimatedEye(QWidget):
         p.restore()
         if working and self.main.worker is not None:
             # A short scanning arc on the iris marks real tool or retrieval work.
-            scan = QColor(self.main.colors.accent)
+            scan = QColor(getattr(self.window(), "colors", self.main.colors).accent)
             scan.setAlphaF(0.35 + 0.4 * envelope)
             p.setPen(QPen(scan, w * 0.022, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
             radius = IRIS_RADIUS * w * 1.06

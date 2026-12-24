@@ -1,4 +1,5 @@
 import json
+import shutil
 import subprocess
 import tempfile
 import time
@@ -50,7 +51,8 @@ class PageCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        cls.app.setStyle("Fusion")
+        if cls.app.style().name() != "fusion":  # Again would restyle every closed window: 2 s for each
+            cls.app.setStyle("Fusion")
 
     def setUp(self):
         self.base = tempfile.TemporaryDirectory()
@@ -795,6 +797,7 @@ class ChromeTests(PageCase):
         self.window.nav["chat"].click()
         self.assertNotEqual(self.window.stack.currentIndex(), 4)
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_the_header_shows_the_folder_the_branch_and_the_file_tree_opens_folders_on_demand(self):
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)
         self.page.refresh_header()
@@ -818,6 +821,7 @@ class ChromeTests(PageCase):
         self.page.tree_clicked(self.page.tree.topLevelItem(1))
         self.assertEqual(self.page.input.toPlainText(), "@calc.py ")
 
+    @unittest.skipUnless(shutil.which("git"), "git is not installed")
     def test_the_helpers_for_git_and_the_tree_follow_the_same_rules_as_the_sandbox(self):
         self.assertIsNone(code_tools.git_summary(self.project))  # Not a repository yet
         subprocess.run(["git", "init", "-q", str(self.project)], check=True)

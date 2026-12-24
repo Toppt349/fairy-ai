@@ -83,22 +83,31 @@ class InTheApp(unittest.TestCase):
 
     def test_opening_an_app_is_counted_and_kind_words_are_felt(self):
         window = self.ready()
+        window.select_input_mode(True)
         self.say(window, "เปิด Chrome")
         self.assertEqual([row[0] for row in window.habits.rows()], ["Google Chrome"])
+        window.select_input_mode(False)
         before = window.mind.feel(datetime.now()).cheer
         self.say(window, "ขอบคุณนะ")
         self.assertGreater(window.mind.feel(datetime.now()).cheer, before)
 
     def test_a_failed_opening_is_not_a_habit(self):
         window = self.ready(fail=True)
+        window.select_input_mode(True)
         self.say(window, "เปิด Chrome")
+        self.assertEqual(
+            self.store.messages(window.conversation)[-1].content,
+            window.t("desktop_missing", value="Google Chrome"),
+        )
         self.assertEqual(window.habits.rows(), [])
 
     def test_with_the_switches_off_nothing_is_noted(self):
         self.store.set_preference("habits_on", "0")
         self.store.set_preference("mind_on", "0")
         window = self.ready()
+        window.select_input_mode(True)
         self.say(window, "เปิด Chrome")
+        window.select_input_mode(False)
         self.say(window, "ขอบคุณนะ")
         self.assertEqual(window.habits.rows(), [])
         self.assertEqual(window.mind.reasons, [])

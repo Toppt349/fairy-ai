@@ -177,6 +177,15 @@ def describe(repo: str) -> tuple[str, str, str, str, list[str]]:
     return re.sub(r"[-_]+", " ", name).strip(), author, family, size.group(1).upper() if size else "", tags
 
 
+def likely_bytes(size: str) -> int:
+    """About how big the usual (Q4) file of a model is, from a size such as "8B"; 0 when there is none."""
+    found = re.fullmatch(r"(E?)(\d+(?:\.\d+)?)([BM])", size)
+    if not found:
+        return 0
+    share = 0.85 if found[1] else 0.62  # Bytes for each weight; an "effective" size counts only some of them
+    return round(float(found[2]) * (1e9 if found[3] == "B" else 1e6) * share)
+
+
 def recommended(choices: list, fits: list[str]) -> int:
     """The file to suggest: the biggest that fits the card, else a Q4 that runs, else the smallest that runs."""
     rows = range(len(choices))

@@ -132,13 +132,14 @@ class Lyrics(QObject):
         super().__init__(parent)
         self.fetch = fetch
         self.key = None
+        self.busy = False  # Asking for the lyrics now
         self.lines: list[tuple[float, str]] = []
 
     def want(self, track, allowed: bool) -> None:
         key = (track.title, track.artist) if track is not None and track.title and allowed else None
         if key == self.key:
             return
-        self.key, self.lines = key, []
+        self.key, self.lines, self.busy = key, [], key is not None
         if key is None:
             return
         threading.Thread(
@@ -148,7 +149,7 @@ class Lyrics(QObject):
     def run(self, key, duration) -> None:
         lines = self.fetch(key[0], key[1], duration)
         if key == self.key:  # The song may have changed meanwhile
-            self.lines = lines
+            self.lines, self.busy = lines, False
             self.ready.emit()
 
 
@@ -199,7 +200,9 @@ class MusicState(QObject):
             self.read_at = monotonic()
             self.read_volume()
         allowed = playing and self.allowed
-        self.lyrics.want(track if playing else None, allowed)
+        paused = track is not None and (track.title, track.artist) == self.lyrics.key
+        if not (paused and self.allowed):  # A pause keeps the lyrics of the song
+            self.lyrics.want(track if playing else None, allowed)
         line = (
             lyric_at(self.lyrics.lines, track.now() + self.offset)
             if playing and track and self.lyrics.lines

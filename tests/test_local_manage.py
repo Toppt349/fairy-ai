@@ -9,7 +9,6 @@ from PySide6.QtWidgets import QApplication
 
 from fairy.core import Provider
 from fairy.local_llm import preload, server_args
-from fairy.local_models_ui import ModelsDialog
 from fairy.local_settings import EngineSettings, load_settings, save_settings
 from fairy.model_files import Installed, Library, load_catalog
 from tests import test_local_llm_ui as setup_ui
@@ -115,67 +114,73 @@ class LibraryManageTests(unittest.TestCase):
             self.library.set_vision(added.name, bad)
 
 
-class ModelsDialogTests(unittest.TestCase):
+class MyModelsTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
     setUp = setup_ui.LocalSetupTests.setUp
+    engine_ready = setup_ui.LocalSetupTests.engine_ready
 
-    def dialog(self):
-        self.closed = []
-        engine = SimpleNamespace(close=lambda: self.closed.append(True))
-        dialog = ModelsDialog(self.main, self.library, engine)
-        self.addCleanup(dialog.close)
-        return dialog
+    def page(self):
+        self.engine_ready()
+        return setup_ui.Page(self.main, self.library)
 
     def add(self, name):
         path = self.folder / name
         path.write_bytes(b"GGUF")
         return self.library.add_existing(path)
 
-    def test_empty_list_disables_actions(self):
-        dialog = self.dialog()
-        for item in (dialog.use, dialog.remove, dialog.eyes):
-            self.assertFalse(item.isEnabled())
+    def choose(self, page, name, action):
+        """Press a line of the menu behind the three dots."""
+        menu = page.models.model_menu(self.library.find(name))
+        self.addCleanup(menu.deleteLater)
+        next(item for item in menu.actions() if item.text() == page.t(action)).trigger()
 
-    def test_use_selects_the_fairy_provider(self):
+    def test_using_another_model_moves_it_to_the_top(self):
         self.add("a.gguf")
         self.add("b.gguf")
-        dialog = self.dialog()
-        dialog.list.setCurrentRow(1)
-        dialog.use.click()
+        page = self.page()
+        row = setup_ui.rows(page.models.mine)[1]
+        setup_ui.buttons(row)[page.t("models_use")].click()
         self.assertEqual(self.store.profile(Provider.FAIRY).model, "b")
-        self.assertEqual(dialog.result(), 1)
+        first = setup_ui.words(setup_ui.rows(page.models.mine)[0])
+        self.assertTrue(first.startswith("b "), first)
+        self.assertIn(page.t("models_using"), first)
 
     def test_remove_asks_first_and_unloads(self):
         self.add("a.gguf")
-        dialog = self.dialog()
-        dialog.list.setCurrentRow(0)
+        page = self.page()
         self.main.answer = False
-        dialog.remove.click()
+        self.choose(page, "a", "models_forget")
         self.assertEqual(len(self.library.models()), 1)
         self.main.answer = True
-        dialog.remove.click()
+        self.choose(page, "a", "models_forget")
         self.assertEqual(self.library.models(), [])
-        self.assertTrue(self.closed)
+        self.assertTrue(page.engine.closed)
         self.assertTrue((self.folder / "a.gguf").exists())
+        self.assertFalse(page.models.empty.isHidden())
 
-    def test_vision_button_detaches(self):
+    def test_nothing_is_removed_under_an_answer(self):
+        self.add("a.gguf")
+        page = self.page()
+        self.main.worker = object()
+        self.choose(page, "a", "models_forget")
+        self.assertEqual(len(self.library.models()), 1)
+        self.assertEqual((page.engine.closed, page.told), (0, page.t("models_busy")))
+
+    def test_the_vision_file_is_detached_and_added(self):
         eyes = self.folder / "eyes.gguf"
         eyes.write_bytes(b"GGUF")
         path = self.folder / "a.gguf"
         path.write_bytes(b"GGUF")
         self.library.add_existing(path, eyes)
-        dialog = self.dialog()
-        dialog.list.setCurrentRow(0)
-        self.assertEqual(dialog.eyes.text(), dialog.t("models_eyes_off"))
-        dialog.eyes.click()
+        page = self.page()
+        self.assertIn(page.t("models_sees"), setup_ui.words(setup_ui.rows(page.models.mine)[0]))
+        self.choose(page, "a", "models_eyes_off")
         self.assertIsNone(self.library.find("a").mmproj)
-        picker = "fairy.local_models_ui.QFileDialog.getOpenFileName"
-        with patch(picker, return_value=(str(eyes), "")):
-            dialog.list.setCurrentRow(0)
-            dialog.eyes.click()
+        with patch(setup_ui.FILE, return_value=(str(eyes), "")):
+            self.choose(page, "a", "models_eyes_on")
         self.assertEqual(self.library.find("a").mmproj, eyes.resolve())
 
 

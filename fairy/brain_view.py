@@ -36,6 +36,7 @@ CATEGORY_COLORS = {
     "events": "#FFD166",
     "feelings": "#E58AF0",
     "health": "#7FD4C1",
+    "style": "#F2F0A1",
     "other": "#93A0BD",
 }
 SPIN_SPEED = 0.22  # Radians per second while nobody is touching it

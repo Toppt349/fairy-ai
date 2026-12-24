@@ -9,15 +9,20 @@ from .core import Failure, FairyError
 from .credentials import Credentials
 from .storage import Storage
 from .strings import Strings
+from .widgets import translate_boxes
 from .window import MainWindow
 
 
 def main() -> int:
+    from .freefall._win32 import ensure_dpi_aware
+
+    ensure_dpi_aware()
     app = QApplication(sys.argv)
     app.setApplicationName("Fairy AI")
     app.setStyle("Fusion")
     app.setQuitOnLastWindowClosed(False)  # The cross only hides the chat; MainWindow ends the app
     t = Strings()
+    translate_boxes(t.language)  # The start errors below come before the settings are read
     data = paths.data_dir() if paths.portable_root() else Path(
         QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)
     )

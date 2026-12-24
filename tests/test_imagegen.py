@@ -44,11 +44,19 @@ class RequestTests(unittest.TestCase):
                 ig.check_picture(bad)
 
     def test_endpoints_must_be_plain_http_addresses(self):
-        for bad in ("", "ftp://x", "http://u:p@host", "javascript:1"):
+        for bad in ("", "ftp://x", "http://u:p@host", "javascript:1", "http://api.openai.com/v1"):
             with self.assertRaises(ig.ImageError):
                 ig.base(bad)
+        self.assertEqual(ig.base("http://127.0.0.1:8188/"), "http://127.0.0.1:8188")
+        self.assertEqual(ig.base("https://api.openai.com/v1/"), "https://api.openai.com/v1")
         self.assertTrue(ig.is_local("http://127.0.0.1:8188"))
         self.assertFalse(ig.is_local("https://api.openai.com/v1"))
+
+    def test_client_ignores_environment_proxies(self):
+        b = ig.OpenAIImages("https://api.openai.com/v1", model="gpt-image-1", key="sk-test")
+        client = b.client()
+        self.assertFalse(client._trust_env)
+        run(client.aclose())
 
 
 class OpenAITests(unittest.TestCase):
@@ -165,6 +173,26 @@ class ComfyTests(unittest.TestCase):
         with patch.object(ig, "POLL", 0.02):
             run(job())
         self.assertEqual(calls["interrupt"], 1)
+
+    def test_stopping_still_cancels_even_if_interrupt_fails(self):
+        def handler(request):
+            if request.url.path == "/prompt":
+                return httpx.Response(200, json={"prompt_id": "p1"})
+            if request.url.path == "/interrupt":
+                raise httpx.ConnectError("down")
+            return httpx.Response(200, json={})
+
+        b = backend(ig.ComfyUI, handler, model="m")
+
+        async def job():
+            task = asyncio.create_task(b.generate(ig.ImageRequest("x")))
+            await asyncio.sleep(0.1)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        with patch.object(ig, "POLL", 0.02):
+            run(job())
 
     def test_a_job_that_takes_too_long_gives_up(self):
         b, _ = self.comfy(ready_after=10**6, model="m")

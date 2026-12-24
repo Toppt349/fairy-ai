@@ -135,7 +135,7 @@ class Timeline:
                 return "gone"
             if now.text != text:
                 return "changed"
-            self.store.delete_memory(row)
+            self.store.undo_memory(row)
             return "done"
         if entry.kind != "code":
             return "gone"

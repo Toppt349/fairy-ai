@@ -32,7 +32,7 @@ FRAME = 16  # ms, about 60 fps while something is moving
 
 
 def physical_to_logical(x, y, screens=None, displays=None):
-    """Convert a Windows-MCP screen point (physical pixels) into Qt's logical coordinates.
+    """Convert a Freefall screen point (physical pixels) into Qt's logical coordinates.
 
     Qt reports monitors in device-independent pixels, so on a scaled monitor the same point has
     smaller numbers. Monitors are matched by size and left-to-right order.

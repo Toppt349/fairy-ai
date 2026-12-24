@@ -218,7 +218,7 @@ class SettingsTests(unittest.TestCase):
         dialog.image_backend.setCurrentIndex(dialog.image_backend.findData("comfyui"))
         dialog.image_model.setText("sd_xl_base_1.0.safetensors")
         dialog.image_size.setCurrentIndex(dialog.image_size.findData(768))
-        dialog.save.click()
+        dialog.save_now()
         self.assertEqual(self.store.preference("imagegen_backend"), "comfyui")
         self.assertEqual(self.store.preference("imagegen_model"), "sd_xl_base_1.0.safetensors")
         self.assertEqual(self.store.preference("imagegen_size"), "768")

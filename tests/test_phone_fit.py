@@ -1,5 +1,7 @@
 """The PC's phone window shows everything at once on a laptop screen, with nothing cut off at the side."""
 
+import importlib.util
+import unittest
 from datetime import datetime
 
 from PySide6.QtTest import QTest
@@ -7,6 +9,8 @@ from PySide6.QtWidgets import QScrollArea
 
 from fairy.phone_ui import PhoneDialog
 from tests import test_phone_app as app
+
+HAS_OPENCV = importlib.util.find_spec("cv2") is not None
 
 
 class Fit(app.Base):
@@ -35,6 +39,7 @@ class Fit(app.Base):
         _, area = self.opened(width=640, height=600)
         self.assertEqual(area.horizontalScrollBar().maximum(), 0)
 
+    @unittest.skipUnless(HAS_OPENCV, "OpenCV draws the QR code")
     def test_the_code_sits_beside_the_picture(self):
         dialog, _ = self.opened()
         qr = dialog.qr.mapTo(dialog, dialog.qr.rect().topLeft())

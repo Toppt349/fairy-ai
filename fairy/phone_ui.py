@@ -4,11 +4,11 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QImage, QPainter, QPixmap
-from PySide6.QtWidgets import QCheckBox, QDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .material import style_titlebar
 from .phone_qr import qr_matrix
-from .widgets import button, dialog_header, label, scroll_body
+from .widgets import Toggle, button, dialog_header, label, scroll_body
 
 QR_SIDE = 190
 
@@ -17,6 +17,7 @@ class PhoneDialog(QDialog):
     def __init__(self, main):
         super().__init__(main)
         self.main, self.t, self.bridge = main, main.t, main.phone
+        self.colors = main.colors
         t = self.t
         self.setWindowTitle(t("phone_title"))
         outer = QVBoxLayout(self)
@@ -207,15 +208,16 @@ class PhoneDialog(QDialog):
             line = QWidget()
             row = QHBoxLayout(line)
             row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(16)
             name = label(t("phone_device", name=device.name, added=device.added))
             name.setWordWrap(True)
             row.addWidget(name, 1)
-            allow = QCheckBox(t("phone_allow"))
+            allow = Toggle(t("phone_allow"))
             allow.setChecked(self.bridge.pairing.may_open(device.id))
             allow.clicked.connect(lambda on, key=device.id, box=allow: self.allow(key, on, box))
             row.addWidget(allow)
             self.allows.append(allow)
-            control = QCheckBox(t("phone_control"))
+            control = Toggle(t("phone_control"))
             control.setChecked(self.bridge.pairing.may_control(device.id))
             control.setEnabled(bool(self.bridge.server and self.bridge.server.secure))
             control.clicked.connect(

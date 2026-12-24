@@ -36,12 +36,12 @@ class PortableTests(unittest.TestCase):
             self.assertEqual(paths.data_dir(), self.root / "Fairy AI")
             self.assertTrue(updates.installed())
 
-    def test_the_bundled_windows_mcp_python_is_used_when_there_is_one(self):
+    def test_obsolete_bundled_mcp_python_is_ignored(self):
         root, running = self.program()
         (root / "mcp").mkdir()
         (root / "mcp" / "python.exe").write_bytes(b"x")
         with running:
-            self.assertEqual(desktop_control.launcher(), str(root / "mcp" / "python.exe"))
+            self.assertEqual(type(desktop_control.shared).__module__, "fairy.freefall.session")
 
     def test_saved_paths_follow_the_folder_after_it_is_moved(self):
         data = self.root / "new" / "data"

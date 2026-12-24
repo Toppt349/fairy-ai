@@ -52,7 +52,10 @@ class Remote(app.Base):
 
         self.assertEqual(send(b"\x01\x00" * 100).json(), {"text": "สวัสดี"})
         self.assertEqual(heard, [b"\x01\x00" * 100])
-        self.assertEqual(send(b"\x01").status_code, 413)  # Not whole samples
+        self.assertEqual(send(b"\x01").status_code, 400)  # Not whole samples
+        with patch("fairy.phone_server.MAX_VOICE", 100):
+            self.assertEqual(send(b"\x01\x00" * 100).status_code, 413)  # Too long
+        self.assertEqual(len(heard), 1)
 
     def test_a_pc_without_a_speech_engine_says_so(self):
         window = self.ready()

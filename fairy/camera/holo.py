@@ -382,8 +382,15 @@ class HoloView(QWidget):
             return  # The last picture of this window is still being taken (a hung program only stalls its own card)
         worker = ShotWorker(card.target)
         card.worker = worker
-        worker.done.connect(lambda image, where: self.on_shot(card, worker, image, where))
+        worker._card = card
+        worker.done.connect(self._on_shot_done)
         run_worker(worker)
+
+    def _on_shot_done(self, image, where) -> None:
+        worker = self.sender()
+        card = getattr(worker, "_card", None)
+        if card is not None:
+            self.on_shot(card, worker, image, where)
 
     def on_shot(self, card: WindowCard, worker, image, where) -> None:
         if card.worker is worker:
@@ -427,7 +434,7 @@ class HoloView(QWidget):
         if point is None:
             return
         worker = InvokeWorker(card.target.handle, *point)
-        worker.done.connect(lambda result: self.on_pressed(result))
+        worker.done.connect(self.on_pressed)
         run_worker(worker)
 
     def on_pressed(self, result: str) -> None:

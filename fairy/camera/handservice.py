@@ -1,6 +1,6 @@
 """Hand control as a service of the camera: switched on by the user, it follows the hands that Fairy Vision already sees
 and turns them into mouse actions through the input coordinator. It starts paused, never starts by itself, and lets go
-of everything whenever the camera, the hand, Windows-MCP or the user's stop key says so."""
+of everything whenever the camera, the hand, Freefall or the user's stop key says so."""
 
 import json
 import math
@@ -471,7 +471,7 @@ class HandControl(QObject):
         else:
             self.pause()
 
-    # -- Windows-MCP ------------------------------------------------------------------------------
+    # -- Freefall ------------------------------------------------------------------------------
 
     def mcp_begin(self) -> None:
         """Fairy's own screen control starts: hand control lets go and pauses until the user asks for it back."""

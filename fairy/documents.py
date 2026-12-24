@@ -310,6 +310,15 @@ def read_pieces(item, *, local_model=True):
         return read_office(item.path, chunk, count, item.name)
     if item.kind == "pdf":
         return read_pdf(item.path, chunk, count, item.name)
+    if item.kind == "audio":
+        from . import audio_summary
+
+        try:
+            text, _ = audio_summary.read_audio_for_document(item.path, item.name)
+        except Exception as exc:  # noqa: BLE001
+            raise DocumentError("failed", item.name) from exc
+        pieces = split_text(text, chunk)
+        return Reading(spread(pieces, count), 1.0 if len(pieces) <= count else count / len(pieces))
     raise DocumentError("failed", item.name)
 
 

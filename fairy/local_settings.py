@@ -5,11 +5,11 @@ from dataclasses import asdict, dataclass
 
 from .model_files import Library
 
-# fit: free video memory (MiB) left unused; None keeps the engine's own 1024.
+# fit: free video memory (MiB) left unused; None: as little as the model allows (server_args).
 MODES = {
     "saving": {"context": 6144, "fit": 1536, "idle": 120, "low_priority": True, "cache": 256},
     "balanced": {"context": 8192, "fit": None, "idle": 600, "low_priority": True, "cache": 1024},
-    "fast": {"context": 12288, "fit": 256, "idle": 1800, "low_priority": False, "cache": 2048},
+    "fast": {"context": 12288, "fit": None, "idle": 1800, "low_priority": False, "cache": 2048},
 }
 DEVICES = ("auto", "gpu", "cpu")
 CONTEXTS = (4096, 8192, 12288, 16384, 32768)

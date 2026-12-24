@@ -246,7 +246,7 @@ class ShareRow(QWidget):
 
 
 class Hero(QWidget):
-    """The big card: the number of the day on a quiet gradient."""
+    """The big card: the number of the day on a plain card, or on a quiet gradient when glass is chosen."""
 
     def __init__(self, main):
         super().__init__()
@@ -259,6 +259,12 @@ class Hero(QWidget):
         colors = self.main.colors
         bounds = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         clip = QPainterPath()
+        if colors.finish == "off":
+            clip.addRoundedRect(bounds, 16, 16)
+            p.fillPath(clip, QColor(colors.surface))
+            p.setPen(QPen(QColor(colors.line), 1))
+            p.drawPath(clip)
+            return
         clip.addRoundedRect(bounds, 22, 22)
         p.setClipPath(clip)
         base = QLinearGradient(0, bounds.bottom(), bounds.right(), 0)
@@ -567,9 +573,13 @@ class UsagePage(QScrollArea):
             self.rows.append(row)
         for kind, tokens_in, tokens_out, calls in store.usage_kinds(first, last):
             tokens = tokens_in + tokens_out
+            try:
+                kind_label = t("usage_kind_" + kind)
+            except KeyError:
+                kind_label = t("usage_kind_other")
             row = ShareRow(
                 self.main,
-                t("usage_kind_" + kind),
+                kind_label,
                 "",
                 tokens,
                 tokens / total if total else 0,

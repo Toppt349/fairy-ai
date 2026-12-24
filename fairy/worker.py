@@ -1,5 +1,7 @@
 import asyncio
 import re
+import time
+import traceback
 from collections.abc import Callable, Coroutine
 from contextlib import aclosing
 from dataclasses import dataclass, replace
@@ -8,17 +10,27 @@ from typing import Any
 
 from PySide6.QtCore import QThread, Signal
 
-from . import errorlog, home_iot, imagegen, project_tasks, routines, sources_inline, tolerant
+from . import (
+    errorlog,
+    home_iot,
+    imagegen,
+    mcp_bridge,
+    project_tasks,
+    routines,
+    sources_inline,
+    tolerant,
+)
 from .agent import run_agent
 from .attachments import AttachError
 from .brevity import Brake
 from .code_tools import WorkspaceError
 from .coder import CodeAgent, CodeError
-from .core import Failure, FairyError, Message
-from .desktop_control import CONTROL_MARK, Command, DesktopError, execute
+from .context_anchor import history_budget
+from .core import Failure, FairyError, Message, chat_context
+from .desktop_control import CONTROL_MARK, LOG, Command, DesktopError, execute
 from .documents import DocumentError, image_jpeg
 from .providers import ChatProvider
-from .research import CitationStripper, clean_web_answer, evidence_prompt
+from .research import CitationStripper, clean_web_answer, evidence_prompt, worth_checking
 from .summarize import final_prompt, summarize_files
 from .web_agent import run_web
 
@@ -61,6 +73,7 @@ class RequestWorker(QThread):
         except asyncio.CancelledError:
             self.state, result = "cancelled", None
         except FairyError as exc:
+            errorlog.note(exc)  # The chat shows no text for it, so leave a trace
             self.state, result = "error", exc.code
         except Exception as exc:
             errorlog.note(exc)
@@ -96,6 +109,11 @@ ALERTS = {
     "desktop_agent_limit": "stuck",
     "desktop_agent_bad_reply": "stuck",
 }
+
+
+FIRST_WORD_SECONDS = 45  # An online model that writes at once took 11 to 29 s; some questions got nothing in 120 s
+SWITCH_ON = (Failure.RATE_LIMIT, Failure.TIMEOUT, Failure.UNAVAILABLE)  # What a model on this PC can make up for
+UNCONFIRMED = "\n\n[ค้นเว็บแล้วไม่พบแหล่งข้อมูลยืนยัน ถ้าไม่แน่ใจคำตอบให้บอกตรง ๆ]"
 
 
 @dataclass(frozen=True)
@@ -155,10 +173,18 @@ class ChatWorker(RequestWorker):
         project_sources=(),
         local_project=False,
         scoped_window=False,
+        mcp_registry=None,
+        mcp_approve=None,
+        playbook_hint: str = "",
     ) -> None:
         # control_marker: the app's translator, when the model may start screen control with [[CONTROL: goal]]
         self.control_marker = control_marker
         self.marker_goal = ""
+        self.playbook_hint = playbook_hint
+        self.desktop_elapsed: float = 0.0
+        self.mcp_registry = mcp_registry
+        self.mcp_approve = mcp_approve
+        self.pace = None
         self.can_ask = can_ask
         self.plan_preview = False  # Set by the window from the plan_preview switch
         self.inline_sources = False  # Set by the window: keep [n] marks and link them at the end
@@ -254,9 +280,10 @@ class ChatWorker(RequestWorker):
             if self.sources:
                 label(provider, "search")  # The answer is built from what the web returned
         try:
-            await self.stream_answer(provider, context)
-        except FairyError:
-            if self.parts or not any(message.images for message in context):
+            provider = await self.answer_or_switch(provider, context)
+        except FairyError as exc:
+            blind = exc.code not in (Failure.RATE_LIMIT, Failure.FULL_SCREEN)
+            if self.parts or not blind or not any(message.images for message in context):
                 raise
             if self.files.screen:
                 # A question about the screen is no use without seeing it; do not guess.
@@ -307,32 +334,44 @@ class ChatWorker(RequestWorker):
                     [routines.describe(step) for step in self.replay_steps]
                 ):
                     raise DesktopError("desktop_agent_stuck", "ยกเลิกแล้วค่ะ ยังไม่ได้แตะอะไรบนหน้าจอ")
-                key, value = await run_agent(
-                    plan.target,
-                    provider,
-                    self.research_step.emit,
-                    pause=self.pause_desktop_step,
-                    offline=self.offline,
-                    displays=self.displays,
-                    cursor=self.cursor_event.emit if self.pointer else None,
-                    progress=self.progress.emit,
-                    background="\n".join(filter(None, (self.recap, self.screen_context))),
-                    can_ask=self.can_ask,
-                    preview=self.preview_plan if self.plan_preview else None,
-                    replay=self.replay_steps,
-                    steps_out=self.routine_steps,
-                    previous_lessons=self.previous_desktop_lessons or (),
-                    known_routes=self.known_routes,
-                    route=lambda *event: self.route_events.append(event)
-                    if self.previous_desktop_lessons is not None
-                    else None,
-                    outcome=self.desktop_outcomes.add
-                    if self.previous_desktop_lessons is not None
-                    else None,
-                )
+                began = time.perf_counter()
+                try:
+                    key, value = await run_agent(
+                        plan.target,
+                        provider,
+                        self.research_step.emit,
+                        pause=self.pause_desktop_step,
+                        offline=self.offline,
+                        displays=self.displays,
+                        cursor=self.cursor_event.emit if self.pointer else None,
+                        progress=self.progress.emit,
+                        background="\n".join(filter(None, (self.recap, self.screen_context))),
+                        can_ask=self.can_ask,
+                        preview=self.preview_plan if self.plan_preview else None,
+                        replay=self.replay_steps,
+                        steps_out=self.routine_steps,
+                        previous_lessons=self.previous_desktop_lessons or (),
+                        known_routes=self.known_routes,
+                        route=lambda *event: self.route_events.append(event)
+                        if self.previous_desktop_lessons is not None
+                        else None,
+                        outcome=self.desktop_outcomes.add
+                        if self.previous_desktop_lessons is not None
+                        else None,
+                        pace=self.pace,
+                        playbook_hint=self.playbook_hint,
+                        language=getattr(strings, "language", "th"),
+                        drive_options=getattr(self, "drive_options", None),
+                        full_access=getattr(self, "full_access", False),
+                        confirm_action=lambda action: self.ask_user(
+                            "project", strings("freefall_approval"), action, True
+                        ),
+                    )
+                finally:
+                    self.desktop_elapsed = time.perf_counter() - began
             else:
                 key, value = await execute(
-                    plan, self.research_step.emit, pause=self.pause_desktop_step
+                    plan, self.research_step.emit, pause=self.pause_desktop_step, displays=self.displays
                 )
             if isinstance(value, bytes):
                 self.desktop_image = value
@@ -449,34 +488,72 @@ class ChatWorker(RequestWorker):
                     lambda: future.done() or future.set_result(bool(allowed))
                 )
 
-    async def stream_answer(self, provider, context):
+    async def answer_or_switch(self, provider, context):
+        """Answer, with the model on this PC when an online one cannot. Returns the model that answered."""
+        quick = self.spare is not None and provider.effort in ("none", "low")  # Hard thinking may stay silent longer
+        try:
+            try:
+                await self.stream_answer(provider, context, first_word=FIRST_WORD_SECONDS if quick else None)
+                return provider
+            except TimeoutError:
+                raise FairyError(Failure.TIMEOUT) from None
+        except FairyError as exc:
+            pictures = any(message.images for message in context)
+            if self.spare is None or self.parts or exc.code not in SWITCH_ON:
+                raise
+            if pictures and exc.code is Failure.UNAVAILABLE:  # It may only have refused the picture
+                raise
+            other = await asyncio.to_thread(self.spare, provider)
+            if other is None or (pictures and not other.sees()):
+                raise
+            self.switched = other.profile
+            self.research_step.emit("chat_spare")
+            last = context[-1]
+            room = history_budget(other.profile.model, True)
+            earlier = chat_context(context[:-1], last.content, max_chars=room)[:-1]
+            await self.stream_answer(other, [*earlier, last])
+            return other
+
+    async def stream_answer(self, provider, context, *, allow_markers=True, first_word=None):
         size = 0
         # Web answers carry no citation numbers: the sources are kept apart from the words.
         strip = CitationStripper() if self.sources and not self.inline_sources else None
-        # Until it is clear whether the answer is a [[CONTROL: ...]] request, the first words are held back.
-        head, undecided, marked = "", bool(self.control_marker), ""
+        # Until it is clear whether the answer is a [[CONTROL: ...]] or [[MCP: ...]] request, hold back the first words.
+        want_control = bool(self.control_marker) and allow_markers
+        want_mcp = self.mcp_registry is not None and allow_markers
+        prefixes = tuple(
+            prefix
+            for prefix, enabled in ((CONTROL_MARK, want_control), (mcp_bridge.MCP_PREFIX, want_mcp))
+            if enabled
+        )
+        head, undecided, marked, marked_kind = "", bool(prefixes), "", ""
         brake = Brake(0 if self.sources or self.files else self.limit)
-        async with aclosing(provider.stream(context)) as stream:
+        async with asyncio.timeout(first_word) as clock, aclosing(provider.stream(context)) as stream:
             async for text in stream:
                 if not isinstance(text, str):
                     raise FairyError(Failure.PROTOCOL)
+                if not size:
+                    clock.reschedule(None)
                 size += len(text)
                 if size > 100_000:
                     raise FairyError(Failure.INCOMPLETE)
                 if undecided:
                     head += text
                     seen = head.lstrip()
-                    if CONTROL_MARK.startswith(seen):
-                        continue  # Might still become the marker
+                    if any(prefix.startswith(seen) for prefix in prefixes):
+                        continue  # Might still become one of the enabled markers
                     undecided = False
-                    if seen.startswith(CONTROL_MARK):
-                        marked = seen
+                    if want_control and seen.startswith(CONTROL_MARK):
+                        marked, marked_kind = seen, "control"
+                        continue
+                    if want_mcp and seen.startswith(mcp_bridge.MCP_PREFIX):
+                        marked, marked_kind = seen, "mcp"
                         continue
                     text, head = head, ""
                 elif marked:
                     marked += text
                     if len(marked) > 1500:
-                        marked = ""  # Not a short request: show it as it is
+                        marked, marked_kind = "", ""  # Not a short request: show it as it is
                         text = ""
                     else:
                         continue
@@ -491,7 +568,7 @@ class ChatWorker(RequestWorker):
         if undecided and head:  # The answer ended inside the held-back words
             self.parts.append(head)
             self.delta.emit(head)
-        if marked:
+        if marked and marked_kind == "control":
             found = re.match(r"\[\[\s*CONTROL\s*:\s*(.+?)\s*\]\]", marked.strip(), re.S)
             goal = " ".join(found[1].split())[:900] if found else ""
             if goal:
@@ -499,6 +576,27 @@ class ChatWorker(RequestWorker):
             else:  # Not a usable request: show what the model wrote
                 self.parts.append(marked)
                 self.delta.emit(marked)
+        elif marked and marked_kind == "mcp":
+            call = mcp_bridge.parse_mcp_call(marked)
+            if call is None:
+                self.parts.append(marked)
+                self.delta.emit(marked)
+            else:
+                server, tool, _ = call
+                result = await mcp_bridge.execute_mcp_call(
+                    self.mcp_registry, call, self.mcp_approve
+                )
+                if result.ok:
+                    followup = [
+                        *context,
+                        Message("assistant", marked.strip()),
+                        Message("user", mcp_bridge.followup_prompt(server, tool, result.text)),
+                    ]
+                    await self.stream_answer(provider, followup, allow_markers=False)
+                else:
+                    notice = mcp_bridge.format_failure(server, tool, result.error)
+                    self.parts.append(notice)
+                    self.delta.emit(notice)
         if strip is not None and (rest := strip.flush()):
             self.parts.append(rest)
             self.delta.emit(rest)
@@ -552,7 +650,12 @@ class ChatWorker(RequestWorker):
         engine, mode, decision, budget, _ = self.research
         # The message sent to the model may carry notes (memories, hints): search only what the user asked.
         prompt = self.question or context[-1].content
-        if decision == "classify":
+        online = not getattr(getattr(provider, "profile", None), "local", True)
+        guessed = decision == "classify" and online
+        if guessed:
+            if not worth_checking(prompt):
+                return context
+        elif decision == "classify":
             self.research_step.emit("web_classify")
             label(provider, "other")
             if not await self.needs_evidence(provider, prompt):
@@ -565,8 +668,10 @@ class ChatWorker(RequestWorker):
             self.research_step.emit("web_compare" if len(sources) > 1 else "web_ready")
             instruction = evidence_prompt(prompt, sources)
         else:
-            self.research_failed = True
             self.research_step.emit("web_unavailable")
+            if guessed:  # Nobody asked for a search, so the question still gets its answer
+                return [*context[:-1], replace(context[-1], content=context[-1].content + UNCONFIRMED)]
+            self.research_failed = True
             return context
         return [*context[:-1], Message("user", instruction)]
 
@@ -607,9 +712,19 @@ class ChatWorker(RequestWorker):
     question = ""  # The user's own words, without anything added for the model
     screen_context = ""  # Earlier questions and steps of a resumed screen task
     desktop_failed = False  # The screen job stopped with an error or a question
+    live_task = False  # Handed over by Gemini Live, which is told how it ended
     limit = 0  # Characters after which an answer to small talk is wound up
+    spare = None  # Given an online model that cannot answer, returns the one on this PC, or None
+    switched = None  # The profile of that model, once it was needed
     chart = None  # Given an answer, returns the chart block it should have had, or ""
     character = None  # Given an answer, returns a line of Fairy's to add after it, or ""
+
+    def cancel(self) -> None:
+        if self.desktop and not self.cancelled:
+            # The chat only says that it stopped. By the functions' names the log tells a button from a key or a spoken word
+            way = [frame.name for frame in traceback.extract_stack(limit=6)[:-1]]
+            LOG.info("Job stopped by: %s", " < ".join(reversed(way)))
+        super().cancel()
 
     def toggle_desktop_pause(self):
         self.desktop_paused = not self.desktop_paused
@@ -617,10 +732,10 @@ class ChatWorker(RequestWorker):
             if self.loop is not None and self.resume_signal is not None:
                 self.loop.call_soon_threadsafe(self.resume_signal.set)
 
-    async def pause_desktop_step(self, mcp):
+    async def pause_desktop_step(self, session):
         if not self.desktop_paused:
             return False
-        await mcp.call("ControlStatus", release=True)
+        await session.call("ControlStatus", release=True)
         self.research_step.emit("desktop_paused")
         while self.desktop_paused:
             self.resume_signal.clear()

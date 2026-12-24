@@ -36,7 +36,7 @@ def arguments():
     parser.add_argument("--scale", type=float, default=1.0, help="Screen scale, e.g. 1.0 or 1.5")
     parser.add_argument("--themes", default="dark,light", help="Comma-separated: dark, light")
     parser.add_argument("--out", default="", help="Folder for the pictures")
-    parser.add_argument("--glass", default="clear", help="Glass finish: clear, frosted or off")
+    parser.add_argument("--glass", default="off", help="Glass finish: clear, frosted or off")
     return parser.parse_args()
 
 
@@ -55,8 +55,10 @@ def main() -> int:
 
     from PySide6.QtWidgets import QApplication
 
+    from fairy import local_llm
     from fairy.core import Message, Profile, Provider
     from fairy.credentials import Credentials
+    from fairy.model_files import Library, load_catalog
     from fairy.storage import Storage
     from fairy.window import MainWindow
 
@@ -79,6 +81,10 @@ def main() -> int:
 
     for theme in [t.strip() for t in options.themes.split(",") if t.strip()]:
         with tempfile.TemporaryDirectory() as folder:
+            # The models page shows an empty library, not the models of this PC.
+            local_llm._shared = local_llm.LocalEngine(
+                Library(Path(folder) / "Fairy AI"), load_catalog()
+            )
             store = Storage(Path(folder) / "review.sqlite3")
             store.save_settings(
                 Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "review-model"),
@@ -92,7 +98,7 @@ def main() -> int:
                 "camera_permission": "never",  # A picture of the page, never of the camera
             }.items():
                 store.set_preference(name, value)
-            store.set_preference("glass_style", options.glass)
+            store.set_preference("card_style", options.glass)
             window = MainWindow(store, Credentials(f"FairyAI-Review-{stamp}"))
             window.motion_enabled = False
             window.show()
@@ -172,19 +178,13 @@ def main() -> int:
                         bar.setValue(bar.maximum())
                         save(window, f"main-vision-lower-{tag}")
                         bar.setValue(0)
-            from fairy.settings import Settings
-
-            dialog = Settings(window, store, window.credentials, window.profile.provider, window.t)
-            dialog.show()
-            # The offscreen screen is small (800x600); size the dialog as on a 1366x768 screen at this scale.
-            dialog.resize(
-                min(900, round(1366 / options.scale) - 60),
-                min(680, round(768 / options.scale) - 60),
-            )
-            for key in ("provider", "web", "desktop", "appearance", "persona"):
-                dialog.scroll_to(key)
-                save(dialog, f"settings-{key}-{theme}")
-            dialog.reject()
+            window.open_settings()
+            page = window.settings_page
+            tabs = [tab for tab, *_ in page.TABS]  # What the first section is divided into
+            for key in [*tabs, *(key for key in page.index_buttons if key != "models")]:
+                page.show_section(key)
+                save(window, f"settings-{key}-{theme}")
+            window.close_settings()
             island.expand(False)
             save(island, f"island-idle-{theme}")
             island.expand(True)

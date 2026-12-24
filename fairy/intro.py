@@ -17,7 +17,7 @@ RISE, READY, LEAP, HOP, WAVE = 1.25, 0.28, 0.40, 0.46, 0.95  # Seconds of each p
 HIT = RISE + READY + LEAP  # The first touch
 LAND = HIT + HOP  # She is home: the Island's own eye takes over
 END = LAND + WAVE
-BIG, SMALL = 148.0, 36.0  # Her size while floating, and in the Island
+BIG, SMALL = 148.0, 26.0  # Her size while floating, and in the Island
 TRAIL = 16
 
 

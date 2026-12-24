@@ -1,4 +1,4 @@
-"""The model window's drop-downs, a second launch, and camera signals after closing."""
+"""The model page's drop-downs, a second launch, and camera signals after closing."""
 
 import sys
 import unittest
@@ -27,12 +27,11 @@ class DropDowns(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     setUp = local.LocalSetupTests.setUp
-    dialog = local.LocalSetupTests.dialog
 
-    def test_every_list_in_the_model_window_opens(self):
-        dialog = self.dialog()
-        dialog.show()
-        lists = dialog.findChildren(Select)
+    def test_every_list_of_the_model_page_opens(self):
+        page = local.Page(self.main, self.library)
+        self.main.show()
+        lists = page.findChildren(Select)
         self.assertTrue(lists)
         for combo in lists:
             combo.showPopup()

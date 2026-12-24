@@ -27,13 +27,13 @@ class SettingsTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.library = Library(Path(folder.name))
 
-    def test_balanced_is_the_default_and_matches_the_old_behaviour(self):
+    def test_balanced_is_the_default(self):
         settings = load_settings(self.library)
         self.assertEqual(settings, EngineSettings())
         text = args_for(settings)
         self.assertIn("-c 8192", text)
         self.assertIn("--sleep-idle-seconds 600", text)
-        self.assertNotIn("--fit-target", text)
+        self.assertIn("--fit-target 256", text)
         self.assertNotIn("-ngl", text)
         self.assertNotIn(" -t ", text)
         self.assertTrue(settings.low_priority)

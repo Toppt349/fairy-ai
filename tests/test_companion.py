@@ -2,6 +2,7 @@ import random
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fairy import companion
 from fairy.companion import (
@@ -87,6 +88,60 @@ class QuietTests(unittest.TestCase):
     def test_the_windows_checks_return_sane_values(self):
         self.assertGreaterEqual(companion.idle_seconds(), 0.0)
         self.assertIn(companion.full_screen_app(), (True, False))
+
+
+class PresenceTests(unittest.TestCase):
+    """A USB microphone's volume knob sent a signal 18 times a second, and Windows never called the PC idle."""
+
+    def setUp(self):
+        self.who, self.now, self.keys = companion.Presence(), 1000.0, []
+
+    def after(self, seconds, windows, place=(5, 5), step=1.0):
+        """What it says after looking every `step` seconds. windows: Windows' own idle time, as a number or by the clock."""
+        for _ in range(round(seconds / step)):
+            self.now += step
+            said = windows(self.now) if callable(windows) else windows
+            idle = self.who.idle(self.now, said, place, lambda: self.keys.append(self.now) or self.key)
+        return idle
+
+    key = False
+
+    def test_a_device_that_never_rests_does_not_hide_that_the_user_left(self):
+        self.after(5, 0.03)
+        self.assertGreaterEqual(self.after(companion.AWAY_SECONDS, 0.03), companion.AWAY_SECONDS)
+        self.assertLess(self.after(1, 0.03, place=(6, 5)), 1)  # The pointer moved
+        self.assertGreater(self.after(200, 0.03, place=(6, 5)), 190)
+        self.key = True
+        self.assertLess(self.after(1, 0.03, place=(6, 5)), 1)  # A key went down
+
+    def test_without_such_a_device_windows_is_believed(self):
+        left = self.now
+        self.assertAlmostEqual(self.after(300, lambda now: now - left), 300)
+        self.assertEqual(self.after(1, 0.0), 0.0)  # The wheel or a pen: neither moves the pointer nor is a key
+        # Reading with the wheel for ten minutes, with short pauses
+        self.assertLess(self.after(600, lambda now: now % 5), 5)
+
+    def test_a_device_that_starts_while_the_user_is_away_is_seen_through_in_a_minute(self):
+        left = self.now
+        self.after(400, lambda now: now - left)
+        self.assertGreater(self.after(70, 0.03), 400)
+
+    def test_looking_only_now_and_then_is_enough(self):
+        self.after(300, 0.03, step=300)
+        self.assertGreaterEqual(self.after(600, 0.03, step=300), companion.AWAY_SECONDS)
+
+    def test_the_island_goes_by_the_same_answer(self):
+        from fairy import island
+
+        with patch.object(island, "idle_seconds", return_value=321.0):
+            self.assertEqual(island.FairyIsland.idle_seconds(None), 321.0)
+
+    def test_the_keys_are_not_asked_at_every_frame(self):
+        self.after(10, 0.03, step=0.02)
+        self.assertLessEqual(len(self.keys), 45)
+        self.keys.clear()
+        self.after(10, 30.0, step=0.02)  # Windows says that nothing at all was touched
+        self.assertFalse(self.keys)
 
 
 class AskingTests(unittest.TestCase):

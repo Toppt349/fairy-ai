@@ -16,21 +16,33 @@ VIDEO = re.compile(
 )
 
 THAI = re.compile(
-    r"^(?:กด\s*)?(?:(?:เปิด\s*)?(?:ยูทูบ|ยูทูป|youtube)\s*(?:แล้ว\s*)?)?(?:เปิด|เล่น|ฟัง)\s*"
-    r"(?:เพลง|คลิป|วิดีโอ|วีดีโอ|เอ็มวี|mv)\s*(?:ชื่อ(?:ว่า)?\s*)?(?P<name>.+)$",
+    r"^(?:(?:เปิด\s*)?(?:ยูทูบ|ยูทูป|youtube)\s*(?:แล้ว\s*)?)?(?:เปิด|เล่น|ฟัง)\s*"
+    r"(?:คลิป\s*(?:วิดีโอ|วีดีโอ)|เพลง|คลิป|วิดีโอ|วีดีโอ|เอ็มวี|mv)\s*(?:ชื่อ(?:ว่า)?\s*)?(?P<name>.+)$",
     re.I,
 )
 ENGLISH = re.compile(
     r"^(?:play|open|put on)\s+(?:me\s+)?(?:the\s+|a\s+)?(?:song|video|clip|music video|mv)\s+(?:called\s+|named\s+)?(?P<name>.+)$",
     re.I,
 )
-ON_YOUTUBE = re.compile(r"\s*(?:(?:ใน|บน|จาก)\s*(?:ยูทูบ|ยูทูป|youtube)|\s+(?:on|from)\s+youtube)$", re.I)
-# Words that point at what is already playing, or at another player: not a name to search for
-NOT_A_NAME = re.compile(r"^(?:ต่อ|ต่อไป|ถัดไป|ก่อนหน้า|เดิม|นี้|นั้น|นี่|this|that|next|previous)(?:$|\s)|spotify|สปอติฟาย", re.I)
+ON_YOUTUBE = re.compile(
+    r"\s*(?:(?:ของ|ใน|บน|จาก|ที่)\s*(?:ยูทูบ|ยูทูป|youtube)|\s+(?:on|from|of)\s+youtube)$", re.I
+)
+# Words that point at what is already playing, an ordinal/home-feed item on screen
+# ("คลิปแรก", "วิดีโอหน้าแรก", "คลิปที่ 2"), or another player: not a title to search.
+NOT_A_NAME = re.compile(
+    r"^(?:(?:เพลง|คลิป|วิดีโอ|วีดีโอ|อัน)\s*)*(?:"
+    r"หน้า\s*(?:แรก|หลัก|นี้|นั้น|โฮม|home)|ที่\s*แนะนำ|แนะนำ|อันดับ\s*แรก|บน\s*(?:หน้า\s*)?(?:จอ|เว็บ|นี้)|"
+    r"ต่อ(?:ไป)?|ถัดไป|ก่อนหน้า|เดิม|นี้|นั้น|นี่|แรก|ที่\s*\d+|ที่หนึ่ง|ที่สอง|ที่สาม|ที่สี่|ที่ห้า|สุดท้าย|ข้างบน|ข้างล่าง|"
+    r"(?:this|that|next|previous|first|second|third|fourth|fifth|last|home(?:\s*page)?|feed|recommended|\d+(?:st|nd|rd|th)|#\d+)(?:$|\s)"
+    r")|spotify|สปอติฟาย",
+    re.I,
+)
 
 
 def wanted(text: str) -> str:
     """The song or clip asked for, or "" when this is not such a request."""
+    if re.match(r"^\s*กด\s*(?:เปิด|เล่น|ดู)", text):
+        return ""
     match = THAI.match(text) or ENGLISH.match(text)
     if not match:
         return ""

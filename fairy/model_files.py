@@ -399,17 +399,21 @@ def unpack_engine(archive: Path, folder: Path) -> Path:
 
 def missing(library: Library, catalog: Catalog, vision: bool) -> list[tuple[RemoteFile, Path]]:
     """What installing the recommended model would still fetch, and where each file goes."""
+    model = catalog.models[0]
+    files = (model.file, model.mmproj if vision else None)
+    return absent(library, catalog.engine, model, [item for item in files if item])
+
+
+def absent(library: Library, engine: Engine, model: Model, files) -> list[tuple[RemoteFile, Path]]:
+    """The engine, if there is none yet, and those files of a model that are not here in full."""
     wanted = []
-    engine = catalog.engine
     if not library.engine_exe(engine):
         wanted.append((engine.file, library.folder / "engine" / engine.file.name))
-    model = catalog.models[0]
-    for item in (model.file, model.mmproj if vision else None):
-        if item:
-            target = library.target(model, item)
-            # shortcut: size only here; download() hashes every file it is asked for
-            if not (target.is_file() and target.stat().st_size == item.bytes):
-                wanted.append((item, target))
+    for item in files:
+        target = library.target(model, item)
+        # shortcut: size only here; download() hashes every file it is asked for
+        if not (target.is_file() and target.stat().st_size == item.bytes):
+            wanted.append((item, target))
     return wanted
 
 
@@ -502,13 +506,7 @@ def install_files(
 ) -> Installed:
     """Install a model chosen from a search: its parts, its vision file, and the engine if missing."""
     model = Model(repo, revision, "", files[0], mmproj)
-    wanted = []
-    if not library.engine_exe(catalog.engine):
-        wanted.append((catalog.engine.file, library.folder / "engine" / catalog.engine.file.name))
-    for item in (*files, *([mmproj] if mmproj else [])):
-        target = library.target(model, item)
-        if not (target.is_file() and target.stat().st_size == item.bytes):
-            wanted.append((item, target))
+    wanted = absent(library, catalog.engine, model, (*files, *([mmproj] if mmproj else [])))
     fetch(library, wanted, catalog.engine, progress, cancelled, transport, free)
     return library.record(model, vision=mmproj is not None)
 

@@ -4,11 +4,9 @@ import subprocess
 import unittest
 from types import SimpleNamespace
 
-from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fairy.local_llm import Stats
-from fairy.local_perf_ui import PerformanceDialog
 from fairy.strings import Strings
 from fairy.why_slow import Facts, diagnose, gather, report
 from tests import test_local_llm_ui as setup_ui
@@ -118,33 +116,24 @@ class ButtonTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     setUp = setup_ui.LocalSetupTests.setUp
+    finish = setup_ui.LocalSetupTests.finish
 
     def test_the_button_shows_the_report(self):
-        engine = SimpleNamespace(stats=lambda: None, close=lambda: None)
-        dialog = PerformanceDialog(self.main, self.library, engine)
-        self.addCleanup(dialog.close)
-        dialog.look = lambda _: diagnose(FINE)
-        dialog.why.click()
-        for _ in range(200):
-            if dialog.looking is None:
-                break
-            QTest.qWait(10)
-        self.assertFalse(dialog.findings.isHidden())
-        self.assertIn(dialog.t("slow_fine"), dialog.findings.text())
-        self.assertTrue(dialog.why.isEnabled())
+        speed = setup_ui.Page(self.main, self.library).speed
+        speed.diagnose = lambda _: diagnose(FINE)
+        speed.why.click()
+        self.assertFalse(speed.why.isEnabled())
+        self.finish(speed.looking)
+        self.assertFalse(speed.findings.isHidden())
+        self.assertIn(speed.t("slow_fine"), speed.findings.text())
+        self.assertTrue(speed.why.isEnabled())
 
     def test_the_button_reads_the_real_database_and_this_pc(self):
-        engine = SimpleNamespace(stats=lambda: None, card_memory=lambda: None, close=lambda: None)
-        dialog = PerformanceDialog(self.main, self.library, engine)
-        self.addCleanup(dialog.close)
-        dialog.why.click()
-        for _ in range(1000):
-            if dialog.looking is None:
-                break
-            QTest.qWait(10)
-        self.assertIsNone(dialog.looking)
-        self.assertNotEqual(dialog.findings.text(), dialog.t("slow_failed"))
-        self.assertIn(dialog.t("slow_web_checks"), dialog.findings.text())
+        speed = setup_ui.Page(self.main, self.library).speed
+        speed.why.click()
+        self.finish(speed.looking, 1000)  # Other programs are asked: the card, the running apps
+        self.assertNotEqual(speed.findings.text(), speed.t("slow_failed"))
+        self.assertIn(speed.t("slow_web_checks"), speed.findings.text())
 
 
 if __name__ == "__main__":

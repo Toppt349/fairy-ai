@@ -129,27 +129,90 @@ ALIAS_KEYS = {key(name): target for name, target in ALIASES.items()}
 APPS_SCRIPT = r"""
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $folder = (New-Object -ComObject Shell.Application).NameSpace('shell:AppsFolder')
-$items = $folder.Items() | ForEach-Object { [pscustomobject]@{ n = $_.Name; i = $_.Path } }
+$items = @($folder.Items() | ForEach-Object { [pscustomobject]@{ n = $_.Name; i = $_.Path } })
+$desktopLinks = @(
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($location in 'DesktopDirectory', 'CommonDesktopDirectory') {
+        $directory = [Environment]::GetFolderPath($location)
+        if (!$directory -or $directory -notmatch '^[A-Za-z]:\\') { continue }
+        foreach ($link in (Get-ChildItem -LiteralPath $directory -File -Filter '*.lnk' -ErrorAction SilentlyContinue)) {
+            try {
+                $entry = $shell.CreateShortcut($link.FullName)
+                if (!$entry.Arguments -and $entry.TargetPath -match '^[A-Za-z]:\\.+\.exe$') {
+                    [pscustomobject]@{ n = $link.BaseName; i = $entry.TargetPath; desktop = $true }
+                }
+            } catch { continue }
+        }
+    }
+)
+$items += $desktopLinks
 ConvertTo-Json -Compress -InputObject @($items)
 """
 
 
+def registered_apps():
+    """Discover executables in Windows App Paths, including apps without Start tiles."""
+    found = {}
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(
+                    hive,
+                    r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths",
+                    0,
+                    winreg.KEY_READ | view,
+                ) as root:
+                    for index in range(winreg.QueryInfoKey(root)[0]):
+                        try:
+                            name = winreg.EnumKey(root, index)
+                            with winreg.OpenKey(root, name) as entry:
+                                raw, _ = winreg.QueryValueEx(entry, "")
+                            path = Path(os.path.expandvars(raw.strip().strip('"')))
+                            if (
+                                path.is_absolute()
+                                and re.fullmatch(r"[A-Za-z]:", path.drive)
+                                and path.suffix.casefold() == ".exe"
+                                and path.is_file()
+                                and not NOT_APP_NAME.search(name)
+                            ):
+                                found.setdefault(name.casefold(), App(Path(name).stem, str(path)))
+                        except (OSError, AttributeError, TypeError, ValueError):
+                            continue
+            except OSError:
+                continue
+    return tuple(found.values())
+
+
 def read_installed():
-    """Every Start menu app with its AppUserModelID, the ID the Start menu itself launches."""
-    output = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", APPS_SCRIPT],
-        capture_output=True,
-        timeout=20,
-        stdin=subprocess.DEVNULL,
-        creationflags=subprocess.CREATE_NO_WINDOW,
-    ).stdout
-    rows = json.loads(output.decode("utf-8", "replace") or "[]")
+    """Start menu apps, plain desktop executable shortcuts and registry entries."""
+    try:
+        output = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", APPS_SCRIPT],
+            capture_output=True,
+            timeout=20,
+            stdin=subprocess.DEVNULL,
+            creationflags=subprocess.CREATE_NO_WINDOW,
+        ).stdout
+        rows = json.loads(output.decode("utf-8", "replace") or "[]")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Registry App Paths remain usable when the shell catalog is unavailable.
+        rows = []
     found = {}
     for row in rows if isinstance(rows, list) else [rows]:
         name, app_id = str(row.get("n") or "").strip(), str(row.get("i") or "").strip()
         if not name or not app_id or NOT_APP_NAME.search(name) or NOT_APP_ID.search(app_id):
             continue
+        if row.get("desktop"):
+            path = Path(app_id)
+            if (
+                not re.fullmatch(r"[A-Za-z]:\\.+\.exe", app_id, re.I)
+                or re.search(r"uninstall|unins\d*\.exe$", path.name, re.I)
+                or not path.is_file()
+            ):
+                continue
         found.setdefault(name.casefold(), App(name, app_id))
+    for app in registered_apps():
+        found.setdefault(app.name.casefold(), app)
     return tuple(found.values())
 
 
@@ -170,6 +233,7 @@ class Catalog:
             if self.loading:
                 return
             self.loading = True
+            self.ready.clear()
         threading.Thread(target=self.load, name="Fairy app catalog", daemon=True).start()
 
     def load(self):
@@ -181,7 +245,7 @@ class Catalog:
             if apps:
                 self.apps, self.stamp = tuple(apps), time.monotonic()
             self.loading = False
-        self.ready.set()
+            self.ready.set()
 
     def get(self, wait=3.0):
         if not self.ready.is_set():
@@ -190,6 +254,13 @@ class Catalog:
         elif time.monotonic() - self.stamp > self.max_age:
             self.refresh()
         return self.apps
+
+    def retry_missing(self, query):
+        """Refresh an already warm catalog once on a miss, coalescing concurrent reads."""
+        if time.monotonic() - self.stamp > 5:
+            self.refresh()
+        self.ready.wait(10)
+        return resolve(query, self.apps)
 
 
 installed = Catalog()
@@ -216,6 +287,13 @@ def resolve(query, apps):
     query = query.strip(" \t\"'“”‘’.,!?。？")
     if not query or len(query) > 60 or not apps:
         return None, []
+    if re.fullmatch(r"[^\\/:]+\.exe", query, re.I):
+        named = [a for a in apps if Path(a.app_id).name.casefold() == query.casefold()]
+        if len(named) == 1:
+            return named[0], []
+        if len(named) > 1:
+            return None, [a.name for a in named[:4]]
+        query = Path(query).stem
     wanted = key(query)
     if not wanted:
         return None, []
@@ -224,6 +302,10 @@ def resolve(query, apps):
         by_key.setdefault(key(app.name), app)
     names = [query]
     alias = ALIAS_KEYS.get(wanted)
+    if alias is None:
+        exact = [a for a in apps if a.name.casefold() == query.casefold()]
+        if len(exact) == 1:
+            return exact[0], []
     if alias is None and len(wanted) >= 4:
         close = difflib.get_close_matches(wanted, list(ALIAS_KEYS), n=1, cutoff=0.8)
         alias = ALIAS_KEYS[close[0]] if close else None
@@ -326,9 +408,47 @@ def window_pid(hwnd: int) -> int:
     return int(pid.value)
 
 
+def window_process_paths(hwnd):
+    """Return the root and child process images, including UWP hosted apps."""
+    paths = set()
+    callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    @callback_type
+    def visit(child, _):
+        path = process_path(window_pid(child))
+        if path:
+            paths.add(path)
+        return True
+
+    visit(hwnd, 0)
+    user32.EnumChildWindows(wintypes.HWND(hwnd), visit, 0)
+    return paths
+
+
+def window_pids(hwnd):
+    """The window's process and, for a Store app, whose window is a frame of another process, the app inside it."""
+    found = {window_pid(hwnd)}
+    if Path(process_path(*found)).stem.casefold() == "applicationframehost":
+        callback_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        visit = callback_type(lambda child, _: found.add(window_pid(child)) or True)
+        user32.EnumChildWindows(wintypes.HWND(hwnd), visit, 0)
+    return found - {0}
+
+
+def window_belongs(app, hwnd, title, path):
+    if belongs(app, title, path):
+        return True
+    if Path(path).stem.casefold() == "applicationframehost":
+        return any(belongs(app, title, child) for child in window_process_paths(hwnd))
+    return False
+
+
 def belongs(app, title, path):
     """Whether a window looks like the app: its title or program file shares the app's name."""
     stem = key(Path(path).stem) if path else ""
+    if app.app_id.casefold().startswith("microsoft.windowscalculator_"):
+        # A browser tab or chat title mentioning Calculator isn't Calculator.
+        return stem in {"calculator", "calculatorapp", "calc"}
     target = Path(app.app_id).stem if "\\" in app.app_id else ""
     if target and stem and key(target) == stem:
         return True
@@ -371,15 +491,87 @@ def start(app, url=None):
             creationflags=subprocess.DETACHED_PROCESS,
         )
         return
+    path = Path(app.app_id)
+    if path.is_absolute() and path.suffix.casefold() == ".exe" and path.is_file():
+        subprocess.Popen(
+            [str(path)],
+            cwd=str(path.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        return
     # The Start menu opens every entry, store app or shortcut, through its AppUserModelID.
     os.startfile("shell:AppsFolder\\" + app.app_id)
 
 
+def program_window(app):
+    """The app's nearest open window. Judged by its program, never by a title another app can carry."""
+    pinned = None
+    for hwnd, (_, path) in app_windows().items():  # Front to back
+        if window_pid(hwnd) == os.getpid():
+            continue
+        hosted = Path(path).stem.casefold() == "applicationframehost"
+        if any(belongs(app, "", p) for p in (window_process_paths(hwnd) if hosted else (path,))):
+            if not user32.GetWindowLongW(wintypes.HWND(hwnd), -20) & 0x8:
+                return hwnd
+            pinned = pinned or hwnd  # Kept above the others, such as a mini player: only if there is no main window
+    return pinned
+
+
+async def bring_front(hwnd):
+    """Show a window that is already open. False if Windows did not allow it."""
+    window = wintypes.HWND(hwnd)
+    if foreground() != hwnd:
+        if user32.IsIconic(window):
+            user32.ShowWindowAsync(window, 9)
+        # Windows lets a program change the front window only after input of its own. An empty mouse event
+        # (no movement, no button) counts; the tag tells Fairy's monitor that it is not the user.
+        from .freefall._win32 import OUR_TAG
+
+        user32.mouse_event(0, 0, 0, 0, ctypes.c_size_t(OUR_TAG))
+        user32.SetForegroundWindow(window)
+        for _ in range(65):  # Notepad needs over a second; giving up sooner opens a second window
+            if foreground() == hwnd:
+                return True
+            await asyncio.sleep(0.04)
+    return foreground() == hwnd
+
+
+def front_window():
+    """The window in use. A typed request leaves Fairy's own in front, and that is never the one meant."""
+    others = [h for h in app_windows() if window_pid(h) != os.getpid()]  # Front to back
+    front = foreground()
+    if front in others:
+        return front
+    for hwnd in others:
+        window = wintypes.HWND(hwnd)
+        if not user32.IsIconic(window) and not user32.GetWindowLongW(window, -20) & 0x8:  # Not one pinned above the rest
+            return hwnd
+    return None
+
+
+async def set_window(hwnd, state):
+    """Make a window "minimized" or "maximized". False if Windows did not, as for a program run as administrator."""
+    window = wintypes.HWND(hwnd)
+    code, reached = (6, user32.IsIconic) if state == "minimized" else (3, user32.IsZoomed)
+    if state == "maximized":
+        await bring_front(hwnd)
+    user32.ShowWindowAsync(window, code)
+    for _ in range(40):
+        if reached(window):
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
 async def launch(app, *, url=None, query=None, timeout=20.0):
-    """Open an app and return the title of the window it showed. None if no window appeared."""
+    """Show an app, reusing its open window, and return that window's title. None if no window appeared."""
     before, front = app_windows(), foreground()
+    if url is None and query is None and (hwnd := program_window(app)) and await bring_front(hwnd):
+        return window_title(hwnd) or app.name
     start(app, url)
-    if query is None and front in before and belongs(app, *before[front]):
+    if query is None and front in before and window_belongs(app, front, *before[front]):
         # Already the window in front: nothing new can appear, and the user can see it.
         return before[front][0]
     deadline = time.monotonic() + timeout
@@ -388,15 +580,14 @@ async def launch(app, *, url=None, query=None, timeout=20.0):
         await asyncio.sleep(0.25)
         now, current = app_windows(), foreground()
         for hwnd, (title, path) in now.items():
-            fresh = hwnd not in before or before[hwnd][0] != title
             if query is not None:
                 # A search is shown once a browser window title carries the query.
-                if belongs(app, title, path) and query.casefold() in title.casefold():
+                if window_belongs(app, hwnd, title, path) and query.casefold() in title.casefold():
                     return title
                 continue
-            if hwnd == current and current != front and (fresh or belongs(app, title, path)):
+            if hwnd == current and window_belongs(app, hwnd, title, path):
                 return title
-            if hwnd not in before and belongs(app, title, path):
+            if hwnd not in before and window_belongs(app, hwnd, title, path):
                 seen_new = title
         if seen_new:
             return seen_new

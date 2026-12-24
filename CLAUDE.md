@@ -4,11 +4,11 @@ Use [AGENTS.md](AGENTS.md) as the shared project instructions. Start with [PROJE
 
 ## Continue the Fairy AI project
 
-Work from the project folder containing this file. On a new Windows machine, use `Start Fairy.cmd` to prepare the local environment and launch the app. Start with `git status --short --branch` and `git log -8 --oneline`, then read AGENTS.md, PROJECT_STATE.md, ARCHITECTURE.md, ROADMAP.md, README.md and CHANGELOG.md. Preserve the existing Python 3.12 Qt desktop app, the user's local configuration and conversations, original Fairy eye artwork, Island and Thai-first interface. Windows-MCP runs separately with Python 3.14. Set `FAIRY_ASR_ROOT` to the optional Qwen3-ASR assets on that machine when needed.
+Work from the project folder containing this file. On a new Windows machine, use `Start Fairy.cmd` to prepare the local environment and launch the app. Start with `git status --short --branch` and `git log -8 --oneline`, then read AGENTS.md, PROJECT_STATE.md, ARCHITECTURE.md, ROADMAP.md, README.md and CHANGELOG.md. Preserve the existing Python 3.12 Qt desktop app, the user's local configuration and conversations, original Fairy eye artwork, Island and Thai-first interface. Freefall runs inside Fairy with Python 3.12. See PROJECT_STATE for the current checks. Set `FAIRY_ASR_ROOT` to the optional Qwen3-ASR assets on that machine when needed.
 
 ### First milestone — verified 2026-11-21
 
-Launching Chrome, Calculator and Paint, rejecting the missing Edge, switching windows, and “เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์” passed through the real chat and Island with UI Automation evidence (see PROJECT_STATE.md). One MCP process is now kept across turns for 120 idle seconds, and warm turns skip the 5–7 s start. Remaining: interrupt a typing turn with physical input to confirm Windows-MCP takeover stops Fairy, also on a kept session. Never rely on a model's or a tool's success claim.
+Launching Chrome, Calculator and Paint, rejecting the missing Edge, switching windows, and “เปิด Notepad แล้วพิมพ์สวัสดีมาสเตอร์” passed through the real chat and Island with UI Automation evidence (see PROJECT_STATE.md). Freefall superseded this controller on 2026-12-21. Never rely on a model's or a tool's success claim.
 
 ### Continue the other work in testable milestones
 

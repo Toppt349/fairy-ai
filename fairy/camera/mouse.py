@@ -2,7 +2,7 @@
 
 `WindowsMouse` uses SendInput (no extra packages). `DryRunMouse` does nothing but remember, for calibration and for
 trying the gestures without touching the desktop. `InputCoordinator` is the one gate every controller goes through: only
-the owner of the mouse may act, a held button is released whenever the owner changes or control stops, and Windows-MCP's
+the owner of the mouse may act, a held button is released whenever the owner changes or control stops, and Freefall's
 screen control and hand control can never both move the mouse.
 """
 
@@ -175,7 +175,7 @@ class DryRunMouse:
 
 
 class InputCoordinator:
-    """The owner of the mouse is none, "hand" or "mcp" (Windows-MCP's screen control). Never both at once."""
+    """The owner of the mouse is none, "hand" or "mcp" (Freefall's screen control). Never both at once."""
 
     def __init__(self, mouse, notify=None):
         self.mouse = mouse
@@ -184,7 +184,7 @@ class InputCoordinator:
         self.stopped = False
 
     def claim_hand(self) -> bool:
-        """Hand control asks to be the owner. Refused while Windows-MCP has the mouse."""
+        """Hand control asks to be the owner. Refused while Freefall has the mouse."""
         if self.owner == "mcp":
             return False
         self.owner = "hand"
@@ -196,14 +196,14 @@ class InputCoordinator:
             self.owner = "none"
 
     def mcp_begin(self) -> None:
-        """Windows-MCP is about to act: hand control lets go of everything and stays out of the way."""
+        """Freefall is about to act: hand control lets go of everything and stays out of the way."""
         if self.owner == "hand":
             self.mouse.release_all()
             self.notify("handed_to_mcp")
         self.owner = "mcp"
 
     def mcp_end(self) -> None:
-        """Windows-MCP is done. The mouse is free; hand control comes back only when the user asks (resume)."""
+        """Freefall is done. The mouse is free; hand control comes back only when the user asks (resume)."""
         if self.owner == "mcp":
             self.owner = "none"
             self.notify("mcp_done")

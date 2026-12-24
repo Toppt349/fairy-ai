@@ -38,7 +38,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def test_cloud_presets_catalog_and_stream(self):
-        for provider in (Provider.NVIDIA, Provider.GEMINI):
+        for provider in (Provider.NVIDIA, Provider.GROQ, Provider.GEMINI):
             base = DEFAULT_ENDPOINTS[provider]
             profile = Profile.checked(provider, base, "demo")
             with self.assertRaises(FairyError):
@@ -94,6 +94,36 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await api.models(), ["demo"])
             self.assertEqual([part async for part in api.stream([])], ["hello"])
 
+    async def test_groq_vision_chat_sends_image_and_bearer_key(self):
+        import base64
+
+        from fairy.core import Message
+
+        picture = b"test-image"
+
+        def route(request):
+            self.assertEqual(str(request.url), "https://api.groq.com/openai/v1/chat/completions")
+            self.assertEqual(request.headers["authorization"], "Bearer test-key")
+            content = json.loads(request.content)["messages"][-1]["content"]
+            self.assertEqual(
+                content[1]["image_url"]["url"],
+                "data:image/jpeg;base64," + base64.b64encode(picture).decode(),
+            )
+            return httpx.Response(
+                200,
+                text='data: {"choices":[{"delta":{"content":"click 10 20"}}]}\n\ndata: [DONE]\n\n',
+            )
+
+        api = ChatProvider(
+            Profile.checked(Provider.GROQ, DEFAULT_ENDPOINTS[Provider.GROQ], "vision-test"),
+            "test-key",
+            httpx.MockTransport(route),
+        )
+        self.assertEqual(
+            [s async for s in api.stream([Message("user", "click", images=(picture,))])],
+            ["click 10 20"],
+        )
+
     async def test_lm_studio_server_address_uses_versioned_routes(self):
         expected_paths = ["/v1/models", "/v1/chat/completions"]
 
@@ -114,6 +144,29 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await api.models(), ["local-model"])
         self.assertEqual([part async for part in api.stream([])], ["สวัสดี"])
         self.assertEqual(expected_paths, [])
+
+    async def test_local_action_output_format(self):
+        for provider in (Provider.OLLAMA, Provider.LM_STUDIO):
+
+            def route(request):
+                data = json.loads(request.content)
+                if provider == Provider.OLLAMA:
+                    self.assertEqual(data["format"], "json")
+                    self.assertEqual(data["options"]["temperature"], 0)
+                    return httpx.Response(200, text='{"message":{"content":"{}"},"done":true}\n')
+                self.assertEqual(data["response_format"], {"type": "json_object"})
+                self.assertEqual(data["temperature"], 0)
+                return httpx.Response(
+                    200, text='data: {"choices":[{"delta":{"content":"{}"}}]}\n\ndata: [DONE]\n\n'
+                )
+
+            api = ChatProvider(
+                Profile.checked(provider, "http://localhost:1234", "test"),
+                transport=httpx.MockTransport(route),
+            )
+            self.assertEqual(
+                [s async for s in api.stream([], system="test", action_json=True)], ["{}"]
+            )
 
     async def test_ollama_ndjson_and_model_listing(self):
         def route(request):
@@ -334,3 +387,41 @@ class VisionAndToolTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(FairyError) as err:
             await self.act(self.provider(Provider.OPENAI, broken))
         self.assertEqual(err.exception.code, Failure.AUTH)
+
+    async def test_gemini_current_models_use_supported_low_latency_effort(self):
+        for model, level in (
+            ("gemini-helium", "minimal"),
+            ("gemini-4-neon", "low"),
+            ("gemini-3.8-flash", "low"),
+            ("gemini-2.5-flash", "none"),
+        ):
+            profile = Profile.checked(
+                Provider.GEMINI, "https://generativelanguage.googleapis.com/v1beta", model
+            )
+            api = ChatProvider(profile, "test")
+            api.kind = "control"
+            self.assertEqual(api._effort(), level)
+
+    async def test_gemini_control_disables_thinking_and_retries_on_400(self):
+        payloads = []
+
+        def route(request):
+            body = json.loads(request.content)
+            payloads.append(body)
+            if "reasoning_effort" in body and len(payloads) == 1:
+                return httpx.Response(400, json={"error": "unsupported reasoning_effort"})
+            msg = {
+                "content": None,
+                "tool_calls": [{"function": {"name": "act", "arguments": '{"do":"wait"}'}}],
+            }
+            return httpx.Response(200, json={"choices": [{"message": msg}]})
+
+        profile = Profile.checked(
+            Provider.GEMINI, "https://generativelanguage.googleapis.com/v1beta", "gemini-3.5-flash"
+        )
+        api = ChatProvider(profile, "k", httpx.MockTransport(route))
+        api.kind = "control"
+        self.assertEqual(await self.act(api), ({"do": "wait"}, ""))
+        self.assertTrue(api.tools_ok)
+        self.assertEqual(payloads[0].get("reasoning_effort"), "low")
+        self.assertNotIn("reasoning_effort", payloads[1])

@@ -4,7 +4,7 @@ The project installs Python packages from upstream wheels. It does not vendor th
 
 | Component | Decision and compatibility | License or upstream notice |
 | --- | --- | --- |
-| Qt for Python and Shiboken via PySide6-Essentials | Selected for native Widgets and signals. Qt 6.11 and Python 3.12 were tested on Windows 11 x64. Essentials avoids Qt WebEngine and optional Addons. [Windows support](https://doc.qt.io/qtforpython-6.11/overviews/qtdoc-windows.html) | [Qt for Python licensing](https://doc.qt.io/qtforpython-6/licenses.html), LGPLv3/GPLv3 and commercial options. Check individual Qt modules and their bundled notices before redistribution. |
+| Qt for Python and Shiboken via PySide6-Essentials and PySide6-Addons | Selected for native Widgets, signals, QtMultimedia sound effects, and optional QtWebEngine browser. Qt 6.11 and Python 3.12 were tested on Windows 11 x64. [Windows support](https://doc.qt.io/qtforpython-6.11/overviews/qtdoc-windows.html) | [Qt for Python licensing](https://doc.qt.io/qtforpython-6/licenses.html), LGPLv3/GPLv3 and commercial options. Check individual Qt modules and their bundled notices before redistribution. |
 | HTTPX | Selected for async cancellation, HTTPS, streaming and mockable transports on Python 3.12. No inference libraries in the desktop process. [Documentation](https://www.python-httpx.org/async/) | [BSD-3-Clause, Encode OSS Ltd](https://github.com/encode/httpx/blob/master/LICENSE.md) |
 | NumPy | Used for pixel sampling in the screen translation overlay and numerical audio and vision processing. Required by the desktop startup imports. | [NumPy BSD license](https://github.com/numpy/numpy/blob/main/LICENSE.txt) |
 | SQLite via CPython | Uses the Windows Python distribution's built-in SQLite module for local transactions without a server. [Documentation](https://docs.python.org/3.12/library/sqlite3.html) | [SQLite public domain dedication](https://www.sqlite.org/copyright.html) |
@@ -14,7 +14,8 @@ The project installs Python packages from upstream wheels. It does not vendor th
 | Gemma 4 E2B IT QAT Q4_0 GGUF (Google) | Optional recommended model and vision file, downloaded from Google's Hugging Face repository at a pinned revision only after the user confirms. Not redistributed. Models a user adds from their own disk keep their own terms. | [Model repository](https://huggingface.co/google/gemma-4-E2B-it-qat-q4_0-gguf) · [Apache License 2.0 for Gemma 4](https://gemma.ai/resources/apache-2/) (read 2026-11-29) |
 | Hugging Face and GitHub APIs | Public, unauthenticated reads for model search and engine versions, only when the user asks. Searched models keep their publishers' licences, shown before download. | [Hugging Face terms](https://huggingface.co/terms-of-service) · [GitHub terms](https://docs.github.com/en/site-policy/github-terms/github-terms-of-service) |
 | pywebview and LangGraph | Evaluated for the webview shell and a later agent runtime. Neither is installed as a project dependency. | [pywebview](https://github.com/r0x0r/pywebview) · [LangGraph MIT license](https://github.com/langchain-ai/langgraph/blob/main/LICENSE) |
-| Windows-MCP | Optional independent local stdio service. Version 0.8.9 tested with its own Python 3.14 environment. The installer and the portable folder carry that environment (Python under the PSF license) in `mcp`. | [Windows-MCP MIT license](https://github.com/CursorTouch/Windows-MCP/blob/main/LICENSE.md) |
+| Freefall 0.3.0 | Adapted Windows components, MIT license reproduced below. |
+| Pillow | Screen capture and compression. HPND. |
 | Mineflayer 4.39.0 and mineflayer-pathfinder 2.4.5 | Used by the optional Minecraft trial in `plugins/minecraft`, installed from npm and locked in `package-lock.json`, not vendored. Their 92-package tree reports MIT, ISC, BSD, 0BSD, Apache-2.0 and CC0-1.0 licences. | [Mineflayer MIT](https://github.com/PrismarineJS/mineflayer/blob/master/LICENSE) · [pathfinder MIT](https://github.com/PrismarineJS/mineflayer-pathfinder) |
 
 ## Bundled font
@@ -37,7 +38,7 @@ The voice extra and downloaded models are installed separately. This checkout co
 | python-sounddevice and PortAudio | Native capture and playback. [python-sounddevice](https://github.com/spatialaudio/python-sounddevice) · [PortAudio license](https://www.portaudio.com/license.html) |
 | faster-whisper, CTranslate2 and Whisper | Offline multilingual STT. [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · [CTranslate2](https://github.com/OpenNMT/CTranslate2) · [Whisper](https://github.com/openai/whisper) · [Converted turbo weights](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo) |
 | Silero VAD and ONNX Runtime | Local speech filtering and optional speech synthesis. [Silero VAD](https://github.com/snakers4/silero-vad) · [ONNX Runtime](https://github.com/microsoft/onnxruntime) |
-| uiautomation, pycaw, pywin32, comtypes, psutil | With the optional `control` extra: UI Automation patterns to click and fill controls without the mouse, per-app volume, and the File Explorer selection. MIT or PSF/BSD-style licenses. |
+| uiautomation, pycaw, pywin32, comtypes, psutil | UI Automation reads controls on Windows. The optional `control` extra supports per-app volume and File Explorer selection. MIT or PSF/BSD-style licenses. |
 | PyWinRT | Access to installed Windows speech voices and, with the optional `translate` extra, to Windows' own text recognition (OCR) for screen translation, and with the optional `music` extra to the title of the music playing. MIT. [PyWinRT](https://github.com/pywinrt/pywinrt) |
 | python-pptx | Writes the .pptx presentations (optional `deck` extra). MIT. [python-pptx](https://github.com/scanny/python-pptx); it brings lxml (BSD), Pillow (HPND) and XlsxWriter (BSD). |
 | Wikipedia, Wikimedia Commons, World Bank Open Data, OpenAlex | Read through their public APIs for presentations: Wikipedia text CC BY-SA 4.0, only freely licensed Commons pictures (CC BY, CC BY-SA, CC0, public domain) with credits, World Bank data CC BY 4.0, OpenAlex data CC0. Each deck lists what it used and the licence on its sources slide. |
@@ -48,3 +49,86 @@ The voice extra and downloaded models are installed separately. This checkout co
 ## cryptography (optional, `phone` extra)
 
 Used to make the PC's certificate for the phone connection. Apache License 2.0 or BSD 3-Clause. https://github.com/pyca/cryptography
+
+## Freefall 0.3.0
+
+Windows input and interrupt hooks are adapted in fairy/freefall/. The bundled fairy/freefall/core/ subset includes the original Brain, streaming parser, capture pipeline, coordinate mapping, action executor, local decisions, safety checks and acting lock. Windows event imports and Unicode pacing are adapted for Fairy. See fairy/freefall/LICENSE.
+
+MIT License
+
+Copyright (c) 2026 Freefall contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
+## Open Skydive (source folder 0.1.4, project metadata 0.1.3)
+
+The Windows alias matching and WM_CLOSE approach from act/windows.py informed fairy/freefall/normal_close.py. The UI Automation background approach informs exact invocation in fairy/uia.py. No additional dependency or Rust binary is bundled.
+
+MIT License
+
+Copyright (c) 2026 Freefall contributors (original work, https://github.com/walidboulanouar/freefall)
+Copyright (c) 2026 Open Skydive contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+## Opensky 0.9.9
+
+Adapted click and zoom comparisons from app/controls/review.js and app/controls/map.js,
+region conversion from app/zoom.js and app/screen-sample.js, DOM visibility checks
+from app/browser/control.js and early local transcription from app/speech.js.
+
+MIT License
+
+Copyright (c) 2026 Saad Kamal and Opensky contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+

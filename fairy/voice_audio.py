@@ -512,12 +512,16 @@ def faint_speech(pcm):
     if count < 50:
         return False
     loudness = np.sqrt((samples[: count * frame].reshape(count, frame) ** 2).mean(1))
-    return float(loudness.max()) >= 300
+    return float(loudness.max()) >= 260
 
 
 def plausible_speech(pcm, ambient=0.0):
     """False for sounds that are too short, too quiet or too close to the room's own noise to be a request:
-    a click, a cough, a chair, a fan, something said in another room."""
+    a click, a cough, a chair, a fan, something said in another room.
+
+    When a quiet room has been measured (`0 < ambient < 120`, typical for desk-distance USB microphones),
+    adapt the floor downward so normal speaking distance works without holding the mic to the mouth.
+    """
     import numpy as np
 
     samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
@@ -526,8 +530,41 @@ def plausible_speech(pcm, ambient=0.0):
     if count < 10:
         return False
     loudness = np.sqrt((samples[: count * frame].reshape(count, frame) ** 2).mean(1))
-    bar = max(LOUD_FLOOR, OVER_ROOM * ambient)
+    if 0.0 < ambient < 120.0:
+        bar = max(210.0, 3.2 * ambient)
+        peak_bar = max(310.0, 4.0 * ambient)
+    else:
+        bar = max(LOUD_FLOOR, OVER_ROOM * ambient)
+        peak_bar = max(LOUD_PEAK, 1.2 * OVER_ROOM * ambient)
     voiced = int((loudness >= bar).sum())
-    return voiced * 0.02 >= MIN_SPEECH and float(loudness.max()) >= max(
-        LOUD_PEAK, 1.2 * OVER_ROOM * ambient
-    )
+    return voiced * 0.02 >= MIN_SPEECH and float(loudness.max()) >= peak_bar
+
+
+def prepare_speech_pcm(pcm: bytes, ambient: float = 0.0, pad_ms: int = 140) -> bytes:
+    """Trim excess leading/trailing silence and gently normalize quiet speech for faster, clearer ASR.
+
+    Short clips (< 0.45 s) are never trimmed so one-word commands like 'หยุด' or 'ใช่' stay intact.
+    """
+    import numpy as np
+
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    frame = RATE // 50  # 20 ms = 320 samples
+    count = len(samples) // frame
+    if count >= 23:  # >= 460 ms
+        loudness = np.sqrt((samples[: count * frame].reshape(count, frame) ** 2).mean(1))
+        threshold = max(100.0, 1.4 * ambient)
+        active = np.flatnonzero(loudness >= threshold)
+        if active.size:
+            pad_frames = max(1, pad_ms // 20)
+            start_f = max(0, int(active[0]) - pad_frames)
+            end_f = min(count, int(active[-1]) + 1 + pad_frames)
+            trimmed = samples[start_f * frame : end_f * frame]
+            if len(trimmed) >= RATE // 4:  # Keep at least 250 ms
+                samples = trimmed
+
+    # Gentle gain boost for quiet USB mics (never amplifies pure noise floor, never clips)
+    peak = float(np.max(np.abs(samples))) if samples.size else 0.0
+    if 220.0 <= peak < 10000.0:
+        gain = min(6.0, 14000.0 / peak)
+        samples = np.clip(samples * gain, -32767.0, 32767.0)
+    return samples.astype("<i2").tobytes()

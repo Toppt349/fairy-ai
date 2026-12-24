@@ -1,19 +1,22 @@
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 
 from fairy import appearance
 from fairy.core import Profile, Provider
 from fairy.credentials import Credentials
+from fairy.local_llm import LocalEngine
+from fairy.model_files import Library, load_catalog
 from fairy.settings import Settings
 from fairy.storage import Storage
-from fairy.widgets import Select
+from fairy.widgets import Select, Toggle
 from fairy.window import MainWindow
 
 
@@ -58,6 +61,10 @@ class WindowCase(unittest.TestCase):
         )
         self.store.set_preference("reply_sound", "0")
         self.store.set_preference("music_island", "0")
+        engine = LocalEngine(Library(base / "Fairy AI"), load_catalog())
+        models = patch("fairy.local_llm._shared", engine)  # Not the models and settings of this PC
+        models.start()
+        self.addCleanup(models.stop)
         folder = patch.object(MainWindow, "code_data_dir", staticmethod(lambda: base / "code"))
         folder.start()
         self.addCleanup(folder.stop)
@@ -98,6 +105,23 @@ class FitTests(WindowCase):
         self.assertEqual(self.window.text_scale, 1.0)
         self.assertEqual(self.window.styleSheet(), base)
 
+    def test_nothing_in_the_strip_is_cut_while_a_model_is_downloaded(self):
+        window = self.window
+        window.profile = replace(window.profile, model="Llama-3.2-3B-Instruct-uncensored-abliterated")
+        window.show_model()
+        with patch.object(window.downloads, "worker", object()):
+            for width in (*range(800, 1400, 50), 1920):
+                window.resize(width, 600)
+                window.downloads.advance(100, 100)
+                QTest.qWait(1)
+                for item in window.model.parentWidget().findChildren(QPushButton):
+                    if item.isVisible():
+                        need = item.sizeHint().width()
+                        self.assertGreaterEqual(item.width(), need, (width, item.text()))
+                self.assertIn("100%", window.download_status.text())
+        window.downloads.changed.emit()
+        self.assertFalse(window.download_status.isVisible())
+
     def test_a_theme_change_keeps_the_text_size_step(self):
         self.window.resize(1920, 1080)
         QTest.qWait(30)
@@ -118,7 +142,6 @@ class FitTests(WindowCase):
 class DeclutterTests(WindowCase):
     def test_what_belongs_to_chatting_is_hidden_on_the_other_pages(self):
         chat_parts = (
-            self.window.hint,
             self.window.history,
             self.window.search,
             self.window.conversations,
@@ -128,6 +151,7 @@ class DeclutterTests(WindowCase):
             self.window.nav[route].click()
             QTest.qWait(30)
             self.assertTrue(all(p.isHidden() for p in chat_parts), route)
+            self.assertFalse(self.window.mic_status.isHidden())  # What listens is shown on every page
         self.window.nav["chat"].click()
         QTest.qWait(30)
         self.assertTrue(all(not p.isHidden() for p in chat_parts))
@@ -154,17 +178,81 @@ class SettingsTests(WindowCase):
         QTest.qWait(30)
         return dialog
 
+    def test_shared_mouse_setting_reads_saved_permission(self):
+        self.store.set_preference("desktop_shared_mouse", "1")
+        dialog = self.settings()
+        for width, height in [(1366, 768), (1920, 1080)]:
+            dialog.resize(width, height)
+            self.assertTrue(dialog.desktop_shared_mouse.isChecked())
+
+    def test_groq_provider_has_endpoint_and_key_field(self):
+        dialog = self.settings()
+        self.assertGreaterEqual(dialog.provider.findData(Provider.GROQ), 0)
+        dialog.provider.setCurrentIndex(dialog.provider.findData(Provider.GROQ))
+        for width, height in [(1366,768),(1920,1080)]:
+            dialog.resize(width,height)
+            self.assertEqual(dialog.endpoint.text(), "https://api.groq.com/openai/v1")
+            self.assertTrue(dialog.endpoint.isReadOnly())
+            self.assertTrue(dialog.secret.isEnabled())
+            dialog.model.setEditText("vision-test")
+            self.assertEqual(dialog.profile().provider, Provider.GROQ)
+
+    def test_full_access_updates_existing_permissions(self):
+        self.store.set_preference("desktop_control", "0")
+        self.store.set_preference("desktop_prompt", "1")
+        dialog = self.settings()
+        for width, height in [(1366, 768), (1920, 1080)]:
+            dialog.resize(width, height)
+            dialog.full_access.click()
+            self.assertTrue(dialog.desktop_control.isChecked())
+            self.assertFalse(dialog.desktop_prompt.isChecked())
+            self.assertTrue(dialog.full_access.isChecked())
+            dialog.full_access.click()
+            self.assertTrue(dialog.desktop_prompt.isChecked())
+        dialog.desktop_prompt.setChecked(False)
+        self.assertTrue(dialog.full_access.isChecked())
+        dialog.desktop_control.setChecked(False)
+        self.assertFalse(dialog.full_access.isChecked())
+
     def test_only_the_chosen_section_is_shown(self):
         dialog = self.settings()
         shown = [key for key, card in dialog.cards.items() if not card.isHidden()]
         self.assertEqual(shown, ["provider"])
-        for key in dialog.cards:
+        self.assertEqual({card for *_, held in dialog.PAGES for card in held}, {*dialog.cards})
+        for key, _, title, held in dialog.PAGES:
             dialog.index_buttons[key].click()
             QTest.qWait(10)
-            shown = [k for k, card in dialog.cards.items() if not card.isHidden()]
-            self.assertEqual(shown, [key])
+            shown = {k for k, card in dialog.cards.items() if not card.isHidden()}
+            self.assertEqual(shown, {"provider"} if key == "models" else {*held})
+            self.assertEqual(dialog.tabs.isHidden(), key != "models")
+            self.assertEqual(dialog.heading.text(), dialog.t(title))
             self.assertTrue(dialog.index_buttons[key].isChecked())
             self.assertEqual(dialog.scroll.verticalScrollBar().value(), 0)
+
+    def test_the_models_page_has_four_tabs_that_cover_its_cards(self):
+        dialog = self.settings()
+        self.assertEqual(dialog.place, "provider")  # Where the model in use is
+        for index, (key, title, held) in enumerate(dialog.TABS):
+            dialog.tabs.setCurrentIndex(index)
+            shown = {k for k, card in dialog.cards.items() if not card.isHidden()}
+            self.assertEqual((shown, dialog.place), ({*held}, key))
+            self.assertIn(dialog.t(title), dialog.tabs.tabText(index))
+            self.assertIs(dialog.focusWidget(), dialog.tabs)  # The arrow keys go on from here
+        self.assertEqual(
+            [card for *_, held in dialog.TABS for card in held], [*dialog.PAGES[0][3]]
+        )
+        # Another section and back: the tab is still open.
+        dialog.show_section("general")
+        dialog.show_section("models")
+        self.assertEqual(dialog.place, "speed")
+        # The search leaves only the tabs that hold what was looked for.
+        dialog.search_input.setText("Flash Attention")
+        visible = [i for i in range(dialog.tabs.count()) if dialog.tabs.isTabVisible(i)]
+        self.assertEqual(visible, [3])
+        self.assertFalse(dialog.cards["engine"].isHidden())
+        dialog.search_input.setText("API key")
+        self.assertIn("provider", dialog.found)
+        self.assertFalse(dialog.cards["provider"].isHidden())
 
     def test_a_shortcut_still_reaches_its_control(self):
         dialog = self.settings()
@@ -185,7 +273,7 @@ class SettingsTests(WindowCase):
         dialog = self.settings()
         before = (dialog.provider.currentIndex(), dialog.web_mode.currentIndex())
         for control in (dialog.provider, dialog.web_mode):
-            dialog.index_buttons["provider" if control is dialog.provider else "web"].click()
+            dialog.index_buttons["models" if control is dialog.provider else "tools"].click()
             QTest.qWait(20)
             centre = QPointF(control.rect().center())
             for delta in (-120, 120, -120):
@@ -204,12 +292,21 @@ class SettingsTests(WindowCase):
                 )
         self.assertEqual((dialog.provider.currentIndex(), dialog.web_mode.currentIndex()), before)
 
-    def test_the_dialog_can_be_maximised_and_saving_still_reads_every_section(self):
-        dialog = self.settings()
-        self.assertTrue(dialog.windowFlags() & Qt.WindowType.WindowMaximizeButtonHint)
-        self.assertTrue(
-            dialog.web_mode.parent() is not None
-        )  # A control in a hidden section still exists
+    def test_every_section_fits_the_smallest_window(self):
+        page = self.settings()
+        page.resize(self.window.minimumSize())
+        for key in (*page.index_buttons, *(tab for tab, *_ in page.TABS)):
+            page.scroll_to(key)
+            QTest.qWait(20)
+            panel, view = page.scroll.widget(), page.scroll.viewport()
+            self.assertLessEqual(panel.width(), view.width(), key)
+            for card in page.cards.values():
+                if card.isVisible():
+                    self.assertLessEqual(card.minimumSizeHint().width(), card.width(), key)
+            for item in page.findChildren(Toggle):  # No caption is cut or drawn over the next one
+                if item.isVisible():
+                    need = item.heightForWidth(item.width())
+                    self.assertGreaterEqual(item.height(), need, item.accessibleName())
 
 
 class SelectTests(WindowCase):

@@ -4,6 +4,7 @@ import json
 import os
 import sys
 from array import array
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from queue import Empty, Full, Queue
 from threading import Event, Thread
@@ -12,8 +13,16 @@ from time import monotonic
 import httpx
 
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
+from .duplex import BargeInDetector
 from .local_asr import LocalASR, asr_root
-from .voice_audio import faint_speech, junk_transcript, mostly_rumble, plausible_speech
+from .tolerant import mend_heard
+from .voice_audio import (
+    faint_speech,
+    junk_transcript,
+    mostly_rumble,
+    plausible_speech,
+    prepare_speech_pcm,
+)
 from .wake_judge import WakeJudge, level
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
@@ -38,6 +47,7 @@ class Conversation:
         self.after_speech = "listening"
         self.executor = ThreadPoolExecutor(max_workers=1)
         self.job = None
+        self.early_job = None
         self.partial_job = None
         self.generation = 0
         self.model = None
@@ -49,6 +59,12 @@ class Conversation:
         self.audio = bytearray()
         self.interrupt = Event()
         self.playback = Queue()
+        self.speech_queue = deque(maxlen=16)
+        self.duplex = bool(options.get("duplex", False))
+        self.live_session = bool(options.get("live_session"))
+        self.fast_endpoint = self.live_session and bool(options.get("fast_endpoint", True))
+        self.barge = BargeInDetector()
+        self.speaking_since = 0.0
         self.used_stt = False
         self.mode = ""
         self.part_at = 0
@@ -59,13 +75,19 @@ class Conversation:
         self.ambient = (
             0.0  # The room's usual loudness between sounds (16-bit RMS), learned as it listens
         )
-        self.enter("armed" if self.armed else "listening")
+        self.enter("listening" if self.live_session or not self.armed else "armed")
 
     def enter(self, mode):
         from pocketsphinx import Endpointer
 
+        if self.live_session and mode == "armed":
+            mode = "listening"
         self.interrupt.set()
+        if mode != "speaking":
+            self.speech_queue.clear()
+        self.barge.reset()
         self.generation += 1
+        self.discard_early()
         if self.partial_job and self.partial_job.cancel():
             self.partial_job = None
         if self.job and self.job.cancel():
@@ -73,17 +95,20 @@ class Conversation:
         self.endpoint = (
             Endpointer(window=0.24, ratio=0.625, vad_mode=0)
             if mode in ("armed", "speaking", "calibrating")
-            else Endpointer(window=0.36, ratio=0.75, vad_mode=2 if self.armed else 1)
+            else Endpointer(window=0.30, ratio=0.75, vad_mode=3 if self.armed else 2)
         )
         self.audio.clear()
         self.quiet_frames = 0
-        self.part_at = 2.0
+        self.part_at = 1.2 if self.fast_endpoint else 2.6
         self.mode = mode
         self.mute_until = 0.0
         self.checked = 0
         # After the name is heard or a greeting is spoken, wait a short while for the request,
         # then go back to waiting for the name instead of listening to the room.
-        self.deadline = monotonic() + (self.window if mode == "listening" and self.armed else 30)
+        self.deadline = (
+            float("inf") if self.live_session and mode == "listening"
+            else monotonic() + (self.window if mode == "listening" and self.armed else 30)
+        )
         if mode == "listening" and self.armed:
             self.session_deadline = self.deadline
         self.notify("state", mode)
@@ -114,39 +139,53 @@ class Conversation:
                     self.feed(bytes(960), partial=False)
             if self.mode == "listening":
                 self.finish()
-        elif action in ("speak", "speak_reply"):
-            from .voice_audio import speak
-
+        elif action == "stop_speaking":
+            self.speech_queue.clear()
+            if self.mode == "speaking":
+                self.enter(self.after_speech)
+        elif action in ("speak", "speak_reply", "speak_chunk"):
             then = value.get("then") if isinstance(value, dict) else None
+            if action == "speak_chunk" and self.mode == "speaking":
+                if then == "listen":
+                    self.after_speech = "listening"
+                self.speech_queue.append(value)
+                return
+            self.speech_queue.clear()
             self.after_speech = (
                 "listening"
                 if then == "listen"
                 else "armed"
-                if action == "speak_reply" and self.armed
+                if action in ("speak_reply", "speak_chunk") and self.armed
                 else "listening"
             )
             self.enter("speaking")
-            self.interrupt = token = Event()
-            words, style, speed, online = (
-                (
-                    value.get("text", ""),
-                    value.get("style", "natural"),
-                    value.get("speed", 1.0),
-                    value.get("online", ""),
-                )
-                if isinstance(value, dict)
-                else (value, "natural", 1.0, "")
+            self.speaking_since = monotonic()
+            self._start_speech(value)
+
+    def _start_speech(self, value):
+        from .voice_audio import speak
+
+        self.interrupt = token = Event()
+        words, style, speed, online = (
+            (
+                value.get("text", ""),
+                value.get("style", "natural"),
+                value.get("speed", 1.0),
+                value.get("online", ""),
             )
+            if isinstance(value, dict)
+            else (value, "natural", 1.0, "")
+        )
 
-            def play():
-                try:
-                    heard = speak(words, token, style, speed, online)
-                    result = "voice_online_failed" if heard is False else "done"
-                except Exception:
-                    result = "voice_tts_error"
-                self.playback.put((token, result))
+        def play():
+            try:
+                heard = speak(words, token, style, speed, online)
+                result = "voice_online_failed" if heard is False else "done"
+            except Exception:
+                result = "voice_tts_error"
+            self.playback.put((token, result))
 
-            Thread(target=play, daemon=True).start()
+        Thread(target=play, daemon=True).start()
 
     def tick(self):
         if self.partial_job and self.partial_job.done():
@@ -166,10 +205,13 @@ class Conversation:
             pass
         else:
             if token is self.interrupt and not token.is_set():
-                self.enter(self.after_speech)
-                self.mute_until = monotonic() + 0.7  # The tail of Fairy's own voice in the room
                 if status != "done":
                     self.notify("notice", status)
+                if self.speech_queue and self.mode == "speaking":
+                    self._start_speech(self.speech_queue.popleft())
+                else:
+                    self.enter(self.after_speech)
+                    self.mute_until = monotonic() + (0.45 if self.duplex else 0.7)
         if self.mode == "calibrating" and monotonic() > self.deadline:
             self.notify("calibration", "timeout")
             self.enter("armed")
@@ -177,7 +219,7 @@ class Conversation:
             if not self.armed:
                 self.notify("notice", "voice_unclear")
             self.enter("armed" if self.armed else "off")
-            if self.armed and self.used_stt:
+            if self.armed and self.used_stt and not self.live_session:
                 self.notify("standby")
         if (
             self.mode in ("armed", "paused")
@@ -190,7 +232,8 @@ class Conversation:
     def heard(self, job):
         """A finished job's words. One failed phrase must not end the voice process; missing files still do."""
         try:
-            return job.result()
+            epoch, words = job.result()
+            return epoch, mend_heard(words)
         except (ImportError, FileNotFoundError):
             raise
         except Exception:
@@ -225,6 +268,11 @@ class Conversation:
         if self.local_asr is not None:
             self.local_asr.close()
 
+    def discard_early(self):
+        if self.early_job is not None:
+            self.early_job.cancel()
+            self.early_job = None
+
     def feed(self, block, partial=True):
         if (
             self.mode not in ("armed", "speaking", "listening", "calibrating")
@@ -240,6 +288,7 @@ class Conversation:
         if not data and not self.endpoint.in_speech and self.mode in ("armed", "listening"):
             self.learn_room(block)
         if data:
+            self.discard_early()
             self.quiet_frames = 0
             if not self.audio and self.mode == "listening":
                 self.notify("begin")
@@ -253,6 +302,22 @@ class Conversation:
         if self.mode in ("armed", "speaking", "calibrating"):
             # Cap memory on continuous background conversation.
             if self.mode == "speaking":
+                if self.duplex and self.barge.feed(
+                    block,
+                    in_speech=bool(self.endpoint.in_speech or data),
+                    elapsed=monotonic() - self.speaking_since,
+                    ambient=self.ambient,
+                ):
+                    onset = self.barge.take_onset()
+                    self.enter("listening")
+                    if onset:
+                        self.audio.extend(onset)
+                    self.notify("barge_in")
+                    self.notify("begin")
+                    if self.local_asr is not None:
+                        self.used_stt = True
+                        self.executor.submit(self.local_asr.start)
+                    return
                 # Fairy is talking, so the room is mostly its own voice and a call arrives in the middle of it.
                 # Keep the newest 3.2 s (not the oldest) and look for the name every 0.4 s.
                 if len(self.audio) > 104000:
@@ -289,7 +354,17 @@ class Conversation:
             # A pause before an English technical term is common in Thai.
             # Allow the VAD time to confirm the next onset before committing.
             self.quiet_frames += 1
-            if self.quiet_frames >= 25:
+            # Opensky speech.js: overlap local decoding with the endpoint pause.
+            # Only finish() may publish the result; resumed speech discards it.
+            if (
+                self.live_session and self.quiet_frames == 2 and self.early_job is None
+                and self.partial_job is None and len(self.audio) >= 3840
+                and not mostly_rumble(self.audio)
+                and (not self.armed or plausible_speech(self.audio, self.ambient))
+            ):
+                cleaned = prepare_speech_pcm(bytes(self.audio), self.ambient)
+                self.early_job = self.executor.submit(self.decode, cleaned, self.generation, False)
+            if self.quiet_frames >= (8 if self.fast_endpoint else 14):
                 self.finish()
         elif (
             partial
@@ -370,6 +445,7 @@ class Conversation:
             # and keep waiting until the window closes, instead of typing it or giving up.
             if faint_speech(pcm) and not mostly_rumble(pcm):
                 self.notify("notice", "voice_quiet")
+            self.discard_early()
             self.audio.clear()
             self.quiet_frames = 0
             return
@@ -381,7 +457,13 @@ class Conversation:
         self.audio.clear()
         self.mode = "transcribing"
         self.notify("state", self.mode)
-        self.job = self.executor.submit(self.decode, pcm, self.generation, False)
+        if self.early_job is not None:
+            self.job, self.early_job = self.early_job, None
+            return
+        cleaned = prepare_speech_pcm(pcm, self.ambient)
+        if self.partial_job and self.partial_job.cancel():
+            self.partial_job = None
+        self.job = self.executor.submit(self.decode, cleaned, self.generation, False)
 
 
 def main():

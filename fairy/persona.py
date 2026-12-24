@@ -1,7 +1,7 @@
 """Fairy's original character profile and explicit conversation preferences."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .asking import INSTRUCTIONS as ASKING
 
@@ -52,22 +52,36 @@ DRAWINGS = """เมื่อผู้ใช้ขอกราฟ แผนภ�
 ```
 type ใช้ bar, line, area, pie, donut ส่วน pie ให้เขียนแบบ {"type":"pie","title":"สัดส่วน","labels":["ก","ข"],"values":[3,1]}
 ใช้เฉพาะตัวเลขที่ผู้ใช้บอก ห้ามแต่งหรือเดาตัวเลข ถ้าผู้ใช้ไม่ได้ให้ตัวเลข ให้ถามกลับว่าขอตัวเลขอะไรบ้าง ห้ามอ้างว่าตรวจข้อมูลเครื่องมาแล้ว
-เมื่อผู้ใช้ขอแผนผังหรือลำดับขั้นตอน ให้ตอบด้วยบล็อก ```flow บรรทัดละหนึ่งเส้นทาง ขั้นสั้น ๆ ตัวอย่าง:
+เมื่อผู้ใช้ขอแผนผัง ผังงาน โรดแมป หรือลำดับขั้นตอน ให้ตอบด้วยบล็อก ```flow บรรทัดละหนึ่งเส้นทาง ขั้นสั้น ๆ (แยกได้หลายเส้นทางหากมีเงื่อนไข) ตัวอย่าง:
 ```flow
-เปิดแอป -> ล็อกอิน -> เลือกเมนู -> เสร็จ
-```"""
+เปิดแอป -> ล็อกอิน -> ตรวจสอบ -> ผ่าน -> เสร็จ
+ตรวจสอบ -> ไม่ผ่าน -> แก้ไข -> ตรวจสอบ
+```
+หากผู้ใช้ขอแผนตารางหรือโรดแมป ให้วาดบล็อก ```flow ภาพรวมก่อน แล้วตามด้วยตาราง Markdown สั้น ๆ (เช่น | ขั้นตอน | รายละเอียด | เป้าหมาย |)"""
 
 DRAWING_WORDS = re.compile(
-    r"กราฟ|กาฟ|กร๊าฟ|แผนภูมิ|แผนผัง|ผังงาน|ไดอะแกรม|สัดส่วน|แนวโน้ม|เปรียบเทียบ|ขั้นตอน|เปอร์เซ็นต์"
-    r"|chart|graph|diagram|flow ?chart|plot|visuali[sz]|trend|compar",
+    r"กราฟ|กาฟ|กร๊าฟ|แผนภูมิ|แผนผัง|ผังงาน|ผังความคิด|ไดอะแกรม|สัดส่วน|แนวโน้ม|เปรียบเทียบ|ขั้นตอน|เปอร์เซ็นต์"
+    r"|แผนงาน|แผนตาราง|ตารางแผน|โรดแมป|ไทม์ไลน์|โครงสร้าง"
+    r"|chart|graph|diagram|flow ?chart|work ?flow|road ?map|time ?line|mind ?map|plan\s+table|plot|visuali[sz]|trend|compar",
     re.I,
 )
 
 
 CHART_WORDS = re.compile(r"กราฟ|กาฟ|กร๊าฟ|แผนภูมิ|\bcharts?\b|\bgraphs?\b|\bplot\b", re.I)
-FLOW_WORDS = re.compile(r"แผนผัง|ผังงาน|ไดอะแกรม|flow ?chart|diagram", re.I)
+FLOW_WORDS = re.compile(
+    r"แผนผัง|ผังงาน|ผังความคิด|ไดอะแกรม|แผนงาน|แผนตาราง|ตารางแผน|โรดแมป|ไทม์ไลน์|โครงสร้าง"
+    r"|flow ?chart|work ?flow|road ?map|time ?line|mind ?map|diagram",
+    re.I,
+)
+PLAN_TABLE_WORDS = re.compile(
+    r"แผนตาราง|ตารางแผน|แผนงาน|โรดแมป|ไทม์ไลน์|road ?map|time ?line|plan\s+table",
+    re.I,
+)
 CHART_HINT = "\n\n(ตอบด้วยบล็อก ```chart ตามรูปแบบในคำสั่ง ไม่ต้องทำเป็นตารางข้อความ แล้วสรุปสั้น ๆ)"
 FLOW_HINT = "\n\n(ตอบด้วยบล็อก ```flow ตามรูปแบบในคำสั่ง บรรทัดละหนึ่งเส้นทางโดยใช้ -> แล้วสรุปสั้น ๆ)"
+FLOW_AND_TABLE_HINT = (
+    "\n\n(ตอบด้วยบล็อก ```flow แสดงลำดับขั้นตอนด้วย -> ก่อน แล้วตามด้วยตารางแผนงาน Markdown สั้น ๆ ที่อ่านเข้าใจง่าย)"
+)
 
 
 def drawing_hint(prompt: str) -> str:
@@ -75,6 +89,8 @@ def drawing_hint(prompt: str) -> str:
     outright for a chart or a diagram. A small model follows the form far more often with it."""
     if CHART_WORDS.search(prompt or ""):
         return CHART_HINT
+    if PLAN_TABLE_WORDS.search(prompt or ""):
+        return FLOW_AND_TABLE_HINT
     if FLOW_WORDS.search(prompt or ""):
         return FLOW_HINT
     return ""
@@ -103,24 +119,63 @@ DETAIL = {
 }
 
 
+# What a wish of the user's changes in the text above, so that the two never contradict each other.
+NO_PARTICLE = re.compile(r"(?:ไม่ต้อง|ไม่|อย่า|เลิก|หยุด|งด|เอา).{0,20}(?:ค่ะ|คะ(?![ก-๛]))")
+PARTICLE = re.compile(r" ?ค่ะ|คะ(?![ก-๛])")
+CALLED = re.compile(r"เรียก(?:ฉัน|ผม|เรา|หนู)ว่า\s*[\"“']?([^\s\"”']+)")
+
+
 @dataclass(frozen=True)
 class Persona:
     address: str = "master"
     humor: str = "balanced"
     detail: str = "adaptive"
+    wishes: tuple[str, ...] = ()  # How the user asked to be talked to, oldest first
+
+    @property
+    def particle(self) -> bool:
+        """Whether Fairy says ค่ะ and คะ."""
+        return not any(NO_PARTICLE.search(wish) for wish in self.wishes)
+
+    @property
+    def called(self) -> str:
+        """The name the user asked to be called by last, or ""."""
+        return next((m[1] for wish in reversed(self.wishes) if (m := CALLED.search(wish))), "")
+
+    def in_the_chat(self, messages: list) -> list:
+        """The messages with the wishes said right before the last one, for a small model.
+
+        It overlooks them in a long system prompt, and copies the ค่ะ of its own earlier answers.
+        """
+        if not self.wishes or not messages:
+            return messages
+        if not self.particle:
+            messages = [
+                replace(m, content=PARTICLE.sub("", m.content)) if m.role == "assistant" else m for m in messages
+            ]
+        yes = "ได้" + ("ค่ะ" if self.particle else "เลย") + (f" {self.called}" if self.called else "")
+        kind = type(messages[-1])
+        return [
+            *messages[:-1],
+            kind("user", "ต่อไปนี้ทุกคำตอบ: " + " และ ".join(self.wishes)),
+            kind("assistant", f"{yes} จะทำแบบนั้นทุกคำตอบ"),
+            messages[-1],
+        ]
 
     def title(self, language: str) -> str:
         return ADDRESS.get(self.address, ADDRESS["master"])[language == "en"]
 
     def instructions(self) -> str:
         th, en = ADDRESS.get(self.address, ADDRESS["master"])
+        if self.called:
+            th = en = self.called
         address = (
             f"คำเรียกที่ตั้งไว้คือ {th} (ภาษาอังกฤษใช้ {en}) ใช้เป็นครั้งคราวตามบริบท "
             f"เมื่อผู้ใช้ขอให้ใช้คำเรียกที่ตั้งไว้ ให้พูดกับผู้ใช้โดยตรง เช่น «รับทราบค่ะ {th}»"
             if th
             else "ใช้คำเรียกตามบริบทและงดคำเรียกประจำตัว"
         )
-        return "\n\n".join(
+        text = "\n\n".join(
             (
                 IDENTITY,
                 COMMUNICATION,
@@ -137,6 +192,9 @@ class Persona:
                 SCREEN_SIGHT,
             )
         )
+        if self.particle:
+            return text
+        return PARTICLE.sub("", text.replace(" ใช้ ค่ะ หรือ คะ ตามจังหวะ", ""))
 
 
 def clock_note(now=None):

@@ -10,7 +10,7 @@ from pathlib import Path
 import httpx
 
 from fairy.engine_update import latest_engine
-from fairy.hub import fit, repo_files, search
+from fairy.hub import fit, likely_bytes, repo_files, search
 from fairy.model_files import (
     Catalog,
     DownloadError,
@@ -163,6 +163,13 @@ class SearchTests(unittest.TestCase):
             with self.assertRaises(DownloadError):
                 repo_files(name, transport)
         self.assertEqual(seen, [])
+
+    def test_the_size_of_the_usual_file_is_guessed_from_the_name(self):
+        self.assertEqual(likely_bytes(""), 0)
+        self.assertEqual(likely_bytes("270M"), 167_400_000)
+        # The files these guesses stand for are 4.9 GB and 3.4 GB.
+        self.assertAlmostEqual(likely_bytes("8B") / 1e9, 4.9, delta=0.3)
+        self.assertAlmostEqual(likely_bytes("E4B") / 1e9, 3.4, delta=0.3)
 
     def test_fit_is_a_rough_guide(self):
         gib = 1 << 30

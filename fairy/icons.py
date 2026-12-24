@@ -21,6 +21,10 @@ def _path(name):
         s.lineTo(8.6, 12.4)
         s.lineTo(11.4, 12.4)
         s.lineTo(11.4, 16.2)
+    elif name == "back":
+        s.moveTo(12, 4.8)
+        s.lineTo(6.8, 10)
+        s.lineTo(12, 15.2)
     elif name == "chat":
         s.addRoundedRect(QRectF(3, 4, 14, 10), 4, 4)
         s.moveTo(6.5, 14)
@@ -64,6 +68,12 @@ def _path(name):
         s.lineTo(10, 15.5)
         s.moveTo(4.5, 10)
         s.lineTo(15.5, 10)
+    elif name == "dots":
+        for x in (4.5, 10, 15.5):
+            s.addEllipse(QPointF(x, 10), 0.8, 0.8)
+    elif name == "more":
+        for x, y in ((4.5, 4.5), (11.5, 4.5), (4.5, 11.5), (11.5, 11.5)):
+            s.addRoundedRect(QRectF(x, y, 4, 4), 1.2, 1.2)
     elif name == "search":
         s.addEllipse(QPointF(8.8, 8.8), 4.6, 4.6)
         s.moveTo(12.2, 12.2)
@@ -292,6 +302,48 @@ def _path(name):
         s.moveTo(5, 10.4)
         s.lineTo(8.6, 14)
         s.lineTo(15.2, 6.4)
+    elif name == "teach":
+        # Open book with a bookmark line: distinct from Memory and Activity.
+        s.moveTo(10, 5.2)
+        s.cubicTo(8.2, 4.2, 5.2, 4.2, 3.6, 5.2)
+        s.lineTo(3.6, 15.2)
+        s.cubicTo(5.2, 14.2, 8.2, 14.2, 10, 15.2)
+        s.cubicTo(11.8, 14.2, 14.8, 14.2, 16.4, 15.2)
+        s.lineTo(16.4, 5.2)
+        s.cubicTo(14.8, 4.2, 11.8, 4.2, 10, 5.2)
+        s.moveTo(10, 5.2)
+        s.lineTo(10, 15.2)
+    elif name == "cube":
+        # Isometric block for Minecraft.
+        s.moveTo(10, 3.2)
+        s.lineTo(16, 6.6)
+        s.lineTo(16, 13.4)
+        s.lineTo(10, 16.8)
+        s.lineTo(4, 13.4)
+        s.lineTo(4, 6.6)
+        s.closeSubpath()
+        s.moveTo(4, 6.6)
+        s.lineTo(10, 10)
+        s.lineTo(16, 6.6)
+        s.moveTo(10, 10)
+        s.lineTo(10, 16.8)
+    elif name == "bench":
+        # Target / benchmark ring.
+        s.addEllipse(QPointF(10, 10), 6.6, 6.6)
+        s.addEllipse(QPointF(10, 10), 3.4, 3.4)
+        f.addEllipse(QPointF(10, 10), 1.2, 1.2)
+    elif name == "wrench":
+        # Shield with check for tool diagnostics.
+        s.moveTo(10, 3.2)
+        s.lineTo(15.8, 5.6)
+        s.lineTo(15.8, 10.2)
+        s.cubicTo(15.8, 13.6, 13.2, 15.8, 10, 17)
+        s.cubicTo(6.8, 15.8, 4.2, 13.6, 4.2, 10.2)
+        s.lineTo(4.2, 5.6)
+        s.closeSubpath()
+        s.moveTo(7.4, 10.2)
+        s.lineTo(9.2, 12)
+        s.lineTo(12.8, 8.2)
     elif name in ("minimize", "maximize", "close"):
         if name == "minimize":
             s.moveTo(5.5, 10.5)

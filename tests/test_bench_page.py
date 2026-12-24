@@ -83,7 +83,7 @@ class PageTests(BenchCase):
         self.assertTrue(self.window.nav["bench"].isChecked())
         self.assertTrue(self.window.composer.isHidden())
         self.assertEqual(self.window.heading.text(), "ทดสอบโมเดล")
-        self.window.nav["home"].click()
+        self.window.navigate("home")
         QTest.qWait(30)
         self.assertFalse(self.window.nav["bench"].isChecked())
 

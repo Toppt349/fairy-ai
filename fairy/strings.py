@@ -18,7 +18,19 @@ STRINGS = {
         "receive screen text. If you want that, type “คุมจอ: {value}” to confirm.",
     ),
     "desktop_agent_thinking": ("กำลังคิดขั้นต่อไป…", "Planning the next step…"),
+    "desktop_model_loading": ("กำลังโหลดโมเดลคุมจอ รอสักครู่นะคะ…", "Loading the control model, one moment…"),
+    "desktop_agent_slow": ("ยังคิดอยู่ค่ะ รอบนี้ช้ากว่าปกติ สั่ง “หยุด” ได้ตลอด…", "Still thinking, slower than usual. You can say stop…"),
+    "desktop_window_gone": (
+        "หน้าต่างที่กำลังคุมไม่อยู่ข้างหน้าแล้วค่ะ Fairy จึงหยุด ไม่ไปกดหน้าต่างอื่น\n\n{value}",
+        "The window Fairy was working in is no longer in front, so it stopped rather than press anything in another one.\n\n{value}",
+    ),
+    "desktop_unsure": (
+        "Fairy ไม่แน่ใจว่าต้องกดปุ่มไหน จึงไม่กดมั่วค่ะ ลองบอกชื่อปุ่มตามที่เห็นบนจอ หรือเลือก “ตัวช่วยเมื่อคุมจอติด” ในการตั้งค่าถ้ายังไม่ได้เลือก\n\n{value}",
+        "Fairy was not sure which button to press, so it did not guess. Say the button's name as shown on screen, or choose a “Helper when screen control is stuck” in Settings if there is none yet.\n\n{value}",
+    ),
+    "desktop_asking_cloud": ("ติดอยู่ กำลังถามโมเดลคลาวด์…", "Stuck. Asking the cloud model…"),
     "desktop_agent_done": ("{value}", "{value}"),
+    "desktop_shortcut_sent": ("ส่งคีย์ลัด {value} แล้วค่ะ", "Sent the {value} shortcut."),
     "desktop_agent_ask": ("{value}", "{value}"),
     "island_attention_ask": ("Fairy มีคำถามค่ะ", "Fairy has a question"),
     "island_files": (
@@ -26,7 +38,6 @@ STRINGS = {
         "{n} attached: {names} (click to list)",
     ),
     "ask_hint": ("เลือกคำตอบ หรือพิมพ์ตอบเองก็ได้", "Pick an answer, or type your own"),
-    "ask_other": ("อื่น ๆ…", "Other…"),
     "ask_answered": ("ตอบแล้ว: {answer}", "Answered: {answer}"),
     "desktop_agent_stuck": (
         "Fairy ทำต่อไม่ได้ค่ะ\n\n{value}",
@@ -44,11 +55,11 @@ STRINGS = {
         "โมเดลนี้ตอบไม่อยู่ในรูปแบบที่ Fairy อ่านได้ค่ะ ลองใช้โมเดลที่ใหญ่ขึ้น\n\n{value}",
         "This model did not reply in a format Fairy can read. Try a larger model.\n\n{value}",
     ),
-    "agent_cloud_title": ("ส่งภาพรวมหน้าจอให้โมเดลออนไลน์", "Share screen text with an online model"),
+    "agent_cloud_title": ("ส่งข้อมูลหน้าจอให้โมเดลออนไลน์", "Share screen data with an online model"),
     "agent_cloud_body": (
-        "โหมดควบคุมหน้าจอจะส่งชื่อหน้าต่างและข้อความบนจอของคุณไปที่ {host} ทุกขั้น ยืนยันไหมคะ? "
+        "โหมดควบคุมจะส่งชื่อหน้าต่าง ข้อความบนจอ และภาพจากจอที่เลือกถ้าโมเดลดูภาพได้ ไปที่ {host} ในแต่ละขั้น อนุญาตไหมคะ? "
         "เลือกโมเดลในเครื่องถ้าไม่ต้องการให้ข้อมูลออกจากเครื่อง",
-        "Screen control sends window titles and on-screen text to {host} at every step. Continue? "
+        "Screen control sends window titles, on-screen text and, for vision models, screenshots of selected displays to {host} at each step. Allow? "
         "Choose a local model to keep it on this PC.",
     ),
     "desktop_website_result": (
@@ -97,8 +108,8 @@ STRINGS = {
         "Opened {value}, but Fairy cannot search inside this app yet.",
     ),
     "desktop_app_not_found": (
-        "ไม่พบแอปชื่อ “{value}” ในเมนู Start ของเครื่องนี้ค่ะ ลองพูดชื่อตามที่เห็นในเมนู Start",
-        "No app named “{value}” is in this PC's Start menu. Try the name shown in Start.",
+        "หาแอป “{value}” ไม่เจอค่ะ ลองใช้ชื่อใน Start หรือชื่อทางลัดบนเดสก์ท็อป หรือพิมพ์ เปิด ตามด้วยที่อยู่เต็มของไฟล์ .exe",
+        "Could not find “{value}”. Try its Start menu or desktop shortcut name, or type open followed by the full .exe path.",
     ),
     "desktop_app_choices": (
         "มีหลายแอปที่ตรงกับชื่อนี้ค่ะ: {value} บอกชื่อเต็มอีกครั้งได้เลย",
@@ -113,8 +124,8 @@ STRINGS = {
         "Windows could not open {value}.",
     ),
     "desktop_app_missing": (
-        "Windows-MCP หาโปรแกรมนี้ในเมนู Start ไม่เจอค่ะ",
-        "Windows-MCP could not find this app in the Start menu.",
+        "Freefall หาโปรแกรมนี้ในเมนู Start ไม่เจอค่ะ",
+        "Freefall could not find this app in the Start menu.",
     ),
     "wake_sound": (
         "เล่นเสียงบิ๊บเบา ๆ เมื่อ Fairy ได้ยินชื่อ",
@@ -126,7 +137,6 @@ STRINGS = {
     ),
     "desktop_pause": ("พักควบคุม", "Pause control"),
     "island_elapsed": ("{seconds} วิ", "{seconds}s"),
-    "nav_main": ("คุยกับ Fairy", "Fairy"),
     "settings_short": ("ตั้งค่า", "Settings"),
     "current_place": ("อยู่ที่นี่", "Current"),
     "copy_from": ("คัดลอกข้อความ{owner}", "Copy {owner} message"),
@@ -138,39 +148,32 @@ STRINGS = {
         "Whole-machine readings from Windows at the moment you refresh, not Fairy alone.",
     ),
     "cpu_sample": ("วัด 0.35 วินาที", "0.35-second sample"),
-    "model_current": ("โมเดลที่ใช้อยู่ตอนนี้", "Model in use"),
-    "settings_models": ("โมเดลและผู้ให้บริการ", "Models and providers"),
     "desktop_settings_note": (
         "สิทธิ์เปิดโปรแกรมใช้ได้แม้คุณใช้เครื่องอยู่ การคลิกและพิมพ์ต้องใช้สิทธิ์ควบคุม Windows "
         "ขณะ Fairy ควบคุม ถ้าคุณขยับเมาส์หรือกดคีย์บอร์ด การควบคุมจะกลับมาเป็นของคุณ "
-        "หรือกดปุ่มลัดหยุดด้านบนได้ทุกเมื่อ",
+        "หรือกดปุ่มลัดหยุดได้ทุกเมื่อ",
         "Opening apps works while you use the computer. Clicking and typing need Windows control. "
-        "Moving the mouse or pressing a key hands control back to you, and the stop key above "
+        "Moving the mouse or pressing a key hands control back to you, and the stop key "
         "ends it at any time.",
     ),
     "align_left": ("ซ้ายบน", "Top left"),
     "align_center": ("กลางบน", "Top center"),
     "align_right": ("ขวาบน", "Top right"),
-    "nav_work": ("ทำงาน", "Work"),
-    "nav_media": ("สื่อและเกม", "Media and games"),
-    "nav_system": ("ระบบ", "System"),
-    "nav_desktop": ("ควบคุม Windows", "Windows control"),
+    "nav_desktop": ("คุมหน้าจอ", "Screen control"),
+    "nav_more": ("เครื่องมืออื่น", "More tools"),
+    "ram_short": ("แรม {load}%", "RAM {load}%"),
+    "camera_live": ("กล้องเปิดอยู่", "Camera on"),
+    "camera_idle": ("กล้องปิด", "Camera off"),
+    "island_shown": ("Island เปิดอยู่", "Island on"),
+    "island_hidden": ("Island ปิดอยู่", "Island off"),
+    "find_all": ("Ctrl+K ค้นหาทุกอย่าง", "Ctrl+K find anything"),
     "nav_web": ("ค้นเว็บ", "Web research"),
     "nav_voice": ("เสียง", "Voice"),
     "nav_models": ("โมเดล AI", "AI models"),
     "nav_activity": ("กิจกรรม", "Activity"),
     "sidebar_collapse": ("ย่อแถบข้าง", "Collapse sidebar"),
     "sidebar_expand": ("ขยายแถบข้าง", "Expand sidebar"),
-    "card_model": ("โมเดลที่ใช้อยู่", "Current model"),
-    "state_on": ("เปิดอยู่", "On"),
-    "state_off": ("ปิดอยู่", "Off"),
-    "state_launch_only": ("เปิดโปรแกรมได้เท่านั้น", "Opening apps only"),
-    "ram_used": ("ใช้ {used:.1f} จาก {total:.1f} GiB", "{used:.1f} of {total:.1f} GiB used"),
-    "search_allowed": ("อนุญาตส่งคำค้นแล้ว", "Search queries allowed"),
-    "search_blocked": ("ยังไม่อนุญาตส่งคำค้น", "Search queries not allowed"),
-    "desktop_detail": ("ผ่าน Windows-MCP ในเครื่อง", "Through local Windows-MCP"),
     "greeting": ("สวัสดีค่ะ{title}", "Hello{title}"),
-    "conversation_count": ("{count} บทสนทนา", "{count} conversations"),
     "desktop_resume": ("ทำต่อ", "Resume"),
     "desktop_paused": ("พักการควบคุมแล้ว", "Desktop control paused"),
     "desktop_screenshot_result": (
@@ -192,9 +195,76 @@ STRINGS = {
         "จอที่เลือกไว้ไม่ได้ต่ออยู่แล้วค่ะ เลือกจอใหม่ในหน้าตั้งค่า",
         "The selected display is not connected. Choose another in Settings.",
     ),
+    "control_model": ("โมเดลสำหรับคุมจอ", "Model for screen control"),
+    "control_model_auto": ("อัตโนมัติ (Holo ถ้ามีในเครื่อง)", "Automatic (Holo when installed)"),
+    "control_model_same": ("ใช้โมเดลเดียวกับแชต", "Same model as chat"),
+    "control_model_note": (
+        "ใช้เมื่ออยู่ในโหมดคุมจอหรือผู้ช่วยสด โมเดลแชตไม่เปลี่ยน ถ้าเลือกโมเดลคลาวด์ ภาพหน้าจอจะถูกส่งไปให้ผู้ให้บริการนั้น โดย Fairy จะถามก่อน",
+        "Used in Control mode and Live Co-Pilot; the chat model stays as it is. A cloud model receives pictures of your screen, and Fairy asks first.",
+    ),
+    "control_helper": ("ตัวช่วยเมื่อคุมจอติด", "Helper when screen control is stuck"),
+    "control_helper_off": ("ไม่ใช้", "None"),
+    "control_helper_note": (
+        "เมื่อโมเดลในเครื่องติดหรือไม่แน่ใจว่าต้องกดปุ่มไหน Fairy จะส่งชื่อโปรแกรม คำสั่งของคุณ ขั้นที่ทำแล้ว และชื่อปุ่ม เมนู และช่องติ๊กในหน้าต่างที่กำลังคุม ไปถามโมเดลนี้เป็นข้อความ ไม่เกิน 3 ครั้งต่องาน ไม่ส่งภาพหน้าจอ และไม่ส่งชื่อรายการ ลิงก์ แท็บ หรือช่องพิมพ์",
+        "When the local model is stuck or not sure which button to press, Fairy sends the program's name, your request, the steps done and the names of the buttons, menus and check boxes in the window it is working in to this model as text, at most 3 times per task. It never sends a picture, or the names of list items, links, tabs or fields.",
+    ),
+    "live_engine": ("ปุ่มผู้ช่วยสดใช้", "The Live Co-Pilot button uses"),
+    "live_engine_local": ("ไมค์และโมเดลในเครื่อง", "This PC's microphone and model"),
+    "live_engine_gemini": ("Gemini Live (ฟัง เห็นจอ และตอบเป็นเสียง)", "Gemini Live (hears you, sees the screen, answers aloud)"),
+    "live_engine_note": (
+        "Gemini Live เป็นคนฟังและคุย ส่วนงานบนจอส่งให้โมเดลสำหรับคุมจอด้านบนทำและตรวจผล ต้องมี API Key ของ Google Gemini และส่งเสียงไมค์กับภาพหน้าจอไปที่ Google ตลอดที่เปิดอยู่ โดย Fairy จะถามก่อนเริ่มทุกครั้ง",
+        "Gemini Live listens and talks; jobs on the screen go to the screen control model above, which does them and checks the result. It needs a Google Gemini API key and sends microphone audio and screen pictures to Google while it is on. Fairy asks before every start.",
+    ),
+    "drive_mode": ("โหมด Freefall", "Freefall mode"),
+    "drive_execute": ("ควบคุมจริง", "Drive"),
+    "drive_guide": ("ชี้ตำแหน่ง", "Guide"),
+    "drive_dry": ("จำลองขั้นตอน", "Dry-run"),
+    "drive_preview_result": ("แผนจากหน้าจอปัจจุบัน (ยังไม่ได้ลงมือ): {value}", "Plan from current screen (no input posted): {value}"),
+    "drive_speed": ("ความเร็วในการตรวจจอ", "Screen observation speed"),
+    "drive_fast": ("เร็ว", "Fast"),
+    "drive_balanced": ("สมดุล", "Balanced"),
+    "drive_deliberate": ("แม่นยำ (ตรวจผลทุกขั้น)", "Deliberate (verify each action)"),
+    "drive_edge": ("ด้านยาวสุดของภาพ (พิกเซล)", "Maximum image edge (pixels)"),
+    "drive_json": ("รูปแบบคำสั่งโมเดลในเครื่อง", "Local model action format"),
+    "drive_auto": ("อัตโนมัติตามชื่อโมเดล", "Detect by model name"),
     "desktop_hotkey": ("ปุ่มลัดหยุดควบคุมหน้าจอ", "Key that stops screen control"),
+    "mode_chat": ("คุย", "Chat"),
+    "live_chat_consent": (
+        "อนุญาตให้ส่งเสียงไมค์และข้อความไปยัง Google Gemini เพื่อสนทนาสดไหม โหมดคุยไม่ส่งภาพหน้าจอและไม่ควบคุมเครื่อง",
+        "Send microphone audio and messages to Google Gemini for live chat? Chat mode does not stream your screen or control your computer.",
+    ),
+    "mode_control": ("คุมจอ", "Control"),
+    "mode_chat_hint": ("โหมดคุย • ไม่สั่งงานหน้าจอ", "Chat mode • Desktop actions are off"),
+    "mode_control_hint": ("โหมดคุมจอ • รับเฉพาะคำสั่ง เช่น เปิดเครื่องคิดเลข", "Control mode • Give a desktop command, such as open Calculator"),
+    "mode_control_refused": (
+        "ยังไม่ได้ส่งค่ะ โหมดคุมจอรับเฉพาะคำสั่ง เช่น กดค้นหา ถ้าอยากคุยให้กด “คุย” ก่อน",
+        "Not sent. Control mode only takes commands, such as click Search. To talk, choose Chat first.",
+    ),
+    "freefall_hint": ("เลือกคุมจอ แล้วพิมพ์หรือพูดคำสั่ง Freefall", "Select Control, then type or speak a Freefall task"),
+    "freefall_approval": ("อนุญาตให้ Freefall ทำขั้นตอนนี้หรือไม่", "Allow this Freefall action?"),
+    "spotify_play_result": ("กำลังเล่น “{value}” ใน Spotify ค่ะ", "Playing “{value}” in Spotify."),
+    "freefall_calculator_result": ("เครื่องคิดเลขแสดงผล {value} ค่ะ", "Calculator displays {value}."),
+    "freefall_window_closed": ("ปิดหน้าต่าง {value} แล้วค่ะ", "Closed the {value} window."),
+    "freefall_window_close_pending": ("ส่งคำสั่งปิด {value} แล้ว หน้าต่างยังเปิดอยู่ หากมีหน้าต่างบันทึกงานให้ตรวจสอบก่อนค่ะ", "Requested close for {value}. The window is still open; check any save prompt."),
+    "freefall_refused": (
+        "เจอปุ่มแล้วแต่ยังไม่ได้กดค่ะ มีอย่างอื่นบังอยู่ หรือหน้าจอเปลี่ยนก่อนกดทุกครั้ง ลองปิดสิ่งที่บังแล้วสั่งใหม่",
+        "The button was found but not pressed: something covers it, or the screen changed before every press. Clear it and ask again.",
+    ),
+    "freefall_no_action": (
+        "Freefall ยังไม่ได้ลงมือ โมเดลไม่ได้ส่งคำสั่งที่ใช้ได้ ลองระบุชื่อแอปและเป้าหมายค่ะ",
+        "Freefall received no usable commands. Specify the app and desired outcome.",
+    ),
+    "freefall_confirm": (
+        "อนุญาตให้ Fairy ควบคุมหน้าจอครั้งนี้หรือไม่? หากไม่ตอบใน 10 วินาที ระบบจะยกเลิก",
+        "Allow Fairy to control the screen this time? No response within 10 seconds cancels.",
+    ),
+    "desktop_shared_mouse": ("ขยับเมาส์ระหว่าง AI ทำงานได้", "Allow mouse movement during AI control"),
+    "desktop_shared_mouse_detail": ("ขยับเมาส์ได้โดยไม่ยกเลิกงาน คลิกหรือพิมพ์จริงยังหยุด AI เพื่อป้องกันคลิกผิด", "Moving the mouse does not cancel. Physical clicks and keys still stop AI to prevent conflicting input."),
+    "desktop_full_access": ("Full Access · ควบคุมจอโดยไม่เปิดหน้าต่างยืนยัน", "Full Access · control without approval pop-ups"),
+    "freefall_full_access_blocked": ("หยุดขั้นตอนที่มีความเสี่ยงหรือยังตรวจสอบไม่ได้ค่ะ หากต้องการยืนยันเอง ให้ปิด Full Access", "Stopped a sensitive or unverified action. Turn off Full Access to approve it manually."),
+    "desktop_full_access_detail": ("งานทั่วไปทำได้เลย งานเสี่ยงจะหยุดโดยไม่เปิดหน้าต่างถาม การแชร์คลาวด์ยังต้องยืนยัน", "Ordinary actions proceed. Sensitive actions stop without a pop-up. Cloud sharing still requires consent."),
     "desktop_prompt": (
-        "ให้ Windows-MCP ถามก่อนเริ่มคุมเครื่องทุกครั้ง (นับถอยหลัง 10 วินาที)",
+        "ให้ Freefall ถามก่อนเริ่มคุมเครื่องทุกครั้ง (นับถอยหลัง 10 วินาที)",
         "Ask before each control period starts (10 second countdown)",
     ),
     "desktop_consent": (
@@ -215,8 +285,8 @@ STRINGS = {
     ),
     "desktop_connecting": ("กำลังเชื่อมต่อ Windows…", "Connecting to Windows…"),
     "desktop_ready": (
-        "Windows-MCP พร้อมใช้งานค่ะ พบเครื่องมือ {value}",
-        "Windows-MCP is ready. Discovered tools: {value}",
+        "Freefall พร้อมใช้งานค่ะ พบเครื่องมือ {value}",
+        "Freefall is ready. Discovered tools: {value}",
     ),
     "desktop_observing": ("กำลังดูหน้าต่าง…", "Inspecting the desktop…"),
     "desktop_wait_idle": (
@@ -227,32 +297,40 @@ STRINGS = {
     "desktop_verifying": ("กำลังตรวจผลบนหน้าจอ…", "Checking the desktop result…"),
     "desktop_stop": ("หยุดควบคุม", "Stop control"),
     "desktop_missing": (
-        "เชื่อมต่อ Windows-MCP ไม่สำเร็จหรือหมดเวลาค่ะ",
-        "Windows-MCP did not connect or timed out.",
+        "เชื่อมต่อ Freefall ไม่สำเร็จหรือหมดเวลาค่ะ",
+        "Freefall did not connect or timed out.",
     ),
     "desktop_takeover": (
-        "Windows-MCP รายงานว่าเมาส์และคีย์บอร์ดยังอยู่ในการควบคุมของคุณค่ะ",
-        "Windows-MCP reports that keyboard and mouse control belongs to you.",
+        "Freefall รายงานว่าเมาส์และคีย์บอร์ดยังอยู่ในการควบคุมของคุณค่ะ",
+        "Freefall reports that keyboard and mouse control belongs to you.",
     ),
     "desktop_mcp_disabled": (
-        "ตัวบริการ Windows-MCP ปิดการควบคุมเดสก์ท็อปไว้ค่ะ",
-        "Desktop control is disabled in the Windows-MCP service.",
+        "ตัวบริการ Freefall ปิดการควบคุมเดสก์ท็อปไว้ค่ะ",
+        "Desktop control is disabled in the Freefall service.",
     ),
     "desktop_tool_error": (
         "เครื่องมือ Windows รายงานข้อผิดพลาดค่ะ",
         "The Windows tool reported a failure.",
     ),
     "desktop_control_interrupted": (
-        "Windows-MCP หยุดการส่งคีย์หรือเมาส์ระหว่างตรวจสิทธิ์ควบคุมค่ะ ตรวจหน้าต่างเป้าหมายก่อนส่งคำสั่งอีกครั้ง",
-        "Windows-MCP interrupted keyboard or mouse control. Check the target window before retrying.",
+        "Freefall หยุดการส่งคีย์หรือเมาส์ระหว่างตรวจสิทธิ์ควบคุมค่ะ ตรวจหน้าต่างเป้าหมายก่อนส่งคำสั่งอีกครั้ง",
+        "Freefall interrupted keyboard or mouse control. Check the target window before retrying.",
+    ),
+    "desktop_steps_unverified": (
+        "Fairy ทำขั้นตอนข้างล่างแล้ว แต่ดูจากหน้าจอไม่ออกว่าสำเร็จไหม ช่วยดูให้หน่อยนะคะ\n\n{value}",
+        "Fairy did the steps below but could not tell from the screen whether it worked. Please check.\n\n{value}",
+    ),
+    "desktop_no_window": (
+        "ไม่เห็นหน้าต่างโปรแกรมที่จะให้คุมค่ะ เปิดโปรแกรมนั้นไว้ก่อน แล้วสั่งใหม่อีกครั้ง",
+        "There is no program window to control. Open the program first, then ask again.",
     ),
     "desktop_unverified": (
         "Fairy ยังตรวจยืนยันผลบนหน้าจอไม่ได้ค่ะ",
         "Fairy could not verify the result on screen.",
     ),
     "desktop_capability": (
-        "Windows-MCP รุ่นนี้ไม่รองรับเครื่องมือที่จำเป็นค่ะ",
-        "This Windows-MCP version lacks a required capability.",
+        "Freefall รุ่นนี้ไม่รองรับเครื่องมือที่จำเป็นค่ะ",
+        "This Freefall version lacks a required capability.",
     ),
     "desktop_target": (
         "ใช้คำสั่งนี้ได้เฉพาะกับเป้าหมายที่ Fairy ยืนยันได้ค่ะ",
@@ -260,12 +338,21 @@ STRINGS = {
     ),
     "desktop_screen_result": ("หน้าต่างที่กำลังใช้งานคือ {value} ค่ะ", "The active window is {value}."),
     "desktop_window_result": ("ยืนยันว่าเปิดหน้าต่าง {value} อยู่ค่ะ", "Verified that {value} is active."),
+    "desktop_window_minimized": ("ย่อหน้าต่าง {value} แล้วค่ะ", "Minimized the {value} window."),
+    "desktop_window_maximized": ("ขยายหน้าต่าง {value} แล้วค่ะ", "Maximized the {value} window."),
+    "desktop_scrolled_down": ("เลื่อนหน้าจอลงแล้วค่ะ", "Scrolled down."),
+    "desktop_scrolled_up": ("เลื่อนหน้าจอขึ้นแล้วค่ะ", "Scrolled up."),
+    "desktop_scroll_still": (
+        "หน้าจอไม่ขยับค่ะ อาจสุดหน้าแล้ว หรือส่วนนี้เลื่อนไม่ได้",
+        "Nothing moved. It may be the end of the page, or this part does not scroll.",
+    ),
     "desktop_size_result": ("เปลี่ยนขนาดหน้าต่าง {value} แล้วค่ะ", "Resized the {value} window."),
     "desktop_type_result": (
         "พิมพ์ข้อความในแท็บใหม่ของ {value} และตรวจพบข้อความแล้วค่ะ",
         "Typed the text into a new {value} tab and verified it.",
     ),
     "desktop_input_result": ("ส่งคำสั่งเมาส์แล้วค่ะ", "Sent the mouse action."),
+    "web_mode": ("วิธีค้น", "How to search"),
     "web_settings": ("ค้นข้อมูลออนไลน์", "Web research"),
     "web_auto": ("อัตโนมัติ", "Auto"),
     "web_ask": ("เมื่อฉันสั่งเท่านั้น", "Only when I ask"),
@@ -280,10 +367,10 @@ STRINGS = {
     "web_ask_body": (
         "คำถามนี้ต้องใช้ข้อมูลจากอินเทอร์เน็ต Fairy จะส่งเฉพาะคำค้นสั้น ๆ (ไม่ส่งไฟล์หรือข้อมูลส่วนตัว) "
         "ไปยังเครื่องมือค้นหา เช่น Bing และ DuckDuckGo แล้วอ่านหน้าเว็บสาธารณะ และเก็บแหล่งที่มาไว้กับคำตอบ "
-        "ถ้ากด “ไม่ค้น” Fairy จะตอบจากความรู้ของโมเดลเท่านั้น อนุญาตแล้วปิดทีหลังได้ที่ตั้งค่า > ค้นข้อมูลออนไลน์",
+        "ถ้ากด “ไม่ค้น” Fairy จะตอบจากความรู้ของโมเดลเท่านั้น อนุญาตแล้วปิดทีหลังได้ที่ตั้งค่า > เครื่องมือ > ค้นข้อมูลออนไลน์",
         "This question needs the internet. Fairy sends only a short search query (no files or personal data) to "
         "search engines such as Bing and DuckDuckGo, reads public pages and keeps the sources with the answer. "
-        "If you decline, Fairy answers from the model alone. You can turn this off in Settings > Web research.",
+        "If you decline, Fairy answers from the model alone. You can turn this off in Settings > Tools > Web research.",
     ),
     "web_ask_yes": ("ค้นเลย", "Search"),
     "image_auto": (
@@ -363,8 +450,8 @@ STRINGS = {
         "command that is not a test or check. Undo with “code: undo”.",
     ),
     "code_no_folder": (
-        "ยังไม่ได้เลือกโฟลเดอร์โปรเจกต์ ลองใหม่และเลือกโฟลเดอร์ หรือเลือกในตั้งค่า > เขียนโค้ด",
-        "No project folder chosen. Try again and pick one, or choose it in Settings > Coding.",
+        "ยังไม่ได้เลือกโฟลเดอร์โปรเจกต์ ลองใหม่และเลือกโฟลเดอร์ หรือเลือกในตั้งค่า > เครื่องมือ > เขียนโค้ด",
+        "No project folder chosen. Try again and pick one, or choose it in Settings > Tools > Coding.",
     ),
     "code_approve_edit": ("อนุมัติการแก้ไฟล์", "Approve this change"),
     "code_approve_command": ("อนุญาตให้รันคำสั่งนี้ไหม", "Allow this command?"),
@@ -498,9 +585,11 @@ STRINGS = {
         "Let Fairy learn memories from our chats (filtered, and it tells me every time)",
     ),
     "memory_auto_note": (
-        "หลังตอบ ถ้าข้อความของคุณบอกอะไรเกี่ยวกับตัวคุณ Fairy จะให้โมเดลคัดเฉพาะเรื่องที่ควรจำระยะยาว (ชื่อ ความชอบ งาน โปรเจกต์ ผู้คนใกล้ตัว เป้าหมาย กิจวัตร นัดหมาย) "
+        "เมื่อพักคุยราว 3 นาที Fairy จะให้โมเดลอ่านสิ่งที่คุณเล่ารวมกันครั้งเดียว แล้วคัดเฉพาะเรื่องที่ควรจำระยะยาว (ชื่อ ความชอบ งาน โปรเจกต์ ผู้คนใกล้ตัว เป้าหมาย กิจวัตร นัดหมาย) "
+        "ถ้าบอกว่าอยากให้คุยแบบไหน เช่น “ไม่ต้องลงท้ายว่าค่ะ” จะจำทันที เรื่องใหม่แทนเรื่องเดิมได้ และกดใช้ของเดิมได้ "
         "ไม่จำรหัสผ่าน สุขภาพ การเงิน เลขประจำตัว ศาสนา การเมือง และไม่จำเรื่องที่มีอยู่แล้ว สูงสุด 3 เรื่องต่อข้อความ กดลบได้ทันทีที่แจ้ง",
-        "After a reply, if your message says something about you, the model picks only what is worth keeping long term (name, likes, work, projects, people close to you, goals, routines, dates). "
+        "After about 3 minutes without chat, the model reads what you told Fairy in one go and picks only what is worth keeping long term (name, likes, work, projects, people close to you, goals, routines, dates). "
+        "How you want to be talked to is kept at once. A new fact can take the place of an old one, and you can go back to the old one. "
         "Never passwords, health, money, ID numbers, religion or politics, and nothing already known; at most 3 per message. You can delete it right where it is announced.",
     ),
     "memory_learned_tag": ("เรียนรู้เอง", "learned by Fairy"),
@@ -509,6 +598,8 @@ STRINGS = {
     "memory_learned": ("จำไว้แล้ว: {text}", "Remembered: {text}"),
     "memory_learned_many": ("จำไว้แล้ว {n} เรื่อง", "Remembered {n} things"),
     "memory_undo": ("ลบ", "Delete"),
+    "memory_back": ("ใช้ของเดิม", "Use the old one"),
+    "memory_instead": ("แทนเรื่องเดิม: {old}", "In place of: {old}"),
     "brain_title": ("สมองความจำ 3 มิติ", "Memory brain in 3D"),
     "brain_hint": (
         "จุดแต่ละจุดคือความจำหนึ่งเรื่อง อยู่ในส่วนของสมองตามหมวด เส้นคือความเชื่อมโยงระหว่างเรื่อง ลากเพื่อหมุน เลื่อนล้อเพื่อซูม คลิกจุดเพื่อดูว่าเชื่อมกับอะไร (ใช้ปุ่มซ้าย/ขวาเลื่อนดูทีละจุดได้) กดหมวดด้านล่างเพื่อกรอง",
@@ -551,12 +642,27 @@ STRINGS = {
         "Trying. Fairy is thinking of something to say.",
     ),
     "companion_blocked": ("ตอนนี้ยังพูดไม่ได้ค่ะ: {why}", "Cannot speak now: {why}"),
-    "settings_live": (
-        "สวิตช์ ตัวเลือก และแถบเลื่อนมีผลทันที ช่องที่พิมพ์เองกด “บันทึก”",
-        "Switches, lists and sliders apply at once. Press Save for typed fields.",
+    "settings_live": ("ทุกอย่างในหน้านี้บันทึกให้เอง", "Everything on this page is saved by itself"),
+    "settings_applied": ("บันทึกแล้ว: {what}", "Saved: {what}"),
+    "settings_back": ("กลับ", "Back"),
+    "settings_pick_model": (
+        "เลือกหรือพิมพ์ชื่อโมเดลก่อน แล้วจะบันทึกให้ค่ะ",
+        "Choose or type a model name and it is saved.",
     ),
-    "settings_applied": ("ใช้แล้ว: {what}", "Applied: {what}"),
-    "settings_close": ("ปิด", "Close"),
+    "settings_talk": ("เสียงและการคุย", "Voice and chat"),
+    "settings_look": ("หน้าตาและ Island", "Look and Island"),
+    "settings_tools": ("เครื่องมือ", "Tools"),
+    "settings_devices": ("มือถือและบ้าน", "Phone and home"),
+    "settings_general": ("ทั่วไป", "General"),
+    "settings_answers": ("คำตอบ", "Answers"),
+    "settings_access": ("การอนุญาต", "Permissions"),
+    "settings_displays": ("จอที่ให้คุม", "Displays"),
+    "settings_hotkeys": ("ปุ่มลัด", "Shortcuts"),
+    "settings_screen": ("ถามจากหน้าจอ", "Asking about the screen"),
+    "settings_advanced": ("ขั้นสูง", "Advanced"),
+    "settings_island": ("Fairy Island", "Fairy Island"),
+    "settings_music": ("เพลงบน Island", "Music on the Island"),
+    "settings_days": ("วันพิเศษ", "Special days"),
     "holidays_on": ("ฉลองวันพิเศษ (ข้อความ เอฟเฟกต์ และเครื่องหมายที่ตา)", "Celebrate special days (words, effect and a mark on the eye)"),
     "birthday": ("วันเกิดของคุณ", "Your birthday"),
     "date_hint": ("วัน/เดือน เช่น 14/3", "day/month, e.g. 14/3"),
@@ -587,6 +693,7 @@ STRINGS = {
         "แสดงซับเพลงบนหน้าเพลงของ Island (ส่งชื่อเพลง ชื่อศิลปินและความยาวเพลงไปค้นที่บริการ LRCLIB ทางอินเทอร์เน็ต)",
         "Show synced lyrics on the Island music page (sends the song title, artist and length to the LRCLIB service online)",
     ),
+    "music_lyrics_finding": ("กำลังหาซับ…", "Looking for lyrics…"),
     "music_lyrics_none": ("ไม่พบซับของเพลงนี้", "No lyrics found for this song"),
     "page_chat": ("แชท", "Chat"),
     "page_music": ("เพลง", "Music"),
@@ -917,11 +1024,7 @@ STRINGS = {
         "Off by default. When on, the memories that fit your question are sent to the online provider with your message. Local models always use them.",
     ),
     "memory_settings": ("ตั้งค่าความจำ", "Memory settings"),
-    "home_status": ("สถานะเครื่องมือ", "Tool status"),
     "home_more": ("เพิ่มเติม", "More"),
-    "settings_group_ai": ("AI", "AI"),
-    "settings_group_devices": ("อุปกรณ์", "Devices"),
-    "settings_group_fairy": ("Fairy", "Fairy"),
     "sounds": ("เสียงเอฟเฟกต์", "Sound effects"),
     "sounds_on": ("เปิดเสียงเอฟเฟกต์ทั้งหมด", "Sound effects on"),
     "sound_volume": ("ความดัง", "Volume"),
@@ -1081,6 +1184,7 @@ STRINGS = {
     "usage_kind_chat": ("แชต", "Chat"),
     "usage_kind_files": ("สรุปไฟล์", "File summaries"),
     "usage_kind_control": ("คุมจอ", "Screen control"),
+    "usage_kind_desktop": ("คุมจอ", "Screen control"),
     "usage_kind_search": ("ค้นเว็บ", "Web search"),
     "usage_kind_other": ("อื่น ๆ", "Other"),
     "usage_tip_hour": ("{h}:00 · เข้า {i} · ออก {o}", "{h}:00 · in {i} · out {o}"),
@@ -1140,8 +1244,8 @@ STRINGS = {
     "voice_high": ("สูง", "High"),
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
     "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
-    "nav_fold": ("คลิกเพื่อพับกลุ่มนี้", "Click to fold this group"),
-    "nav_unfold": ("คลิกเพื่อกางกลุ่มนี้", "Click to unfold this group"),
+    "nav_fold": ("คลิกเพื่อพับ", "Click to fold"),
+    "nav_unfold": ("คลิกเพื่อกาง", "Click to unfold"),
     "island_camera_live": ("กล้องเปิดอยู่", "Camera on"),
     "voice_busy_stopped": ("หยุดแล้วค่ะ", "Stopped."),
     "voice_busy_nothing": ("ตอนนี้ไม่มีงานที่ทำอยู่ค่ะ", "Nothing is running now."),
@@ -1168,6 +1272,15 @@ STRINGS = {
         "คุยต่อเนื่อง: เรียกชื่อครั้งเดียว แล้วพูดต่อได้เลย (ฟังต่อ 1 นาที ทุกครั้งที่พูดหรือ Fairy ตอบจะนับใหม่ เงียบครบ 1 นาทีค่อยกลับไปรอชื่อ)",
         "Continuous talk: say the name once, then keep talking (listens for a minute; each time you speak or Fairy answers the minute restarts; after a minute of quiet it waits for the name again)",
     ),
+    "voice_duplex": (
+        "คุยสดพูดแทรกทันทีและพูดไปพร้อมคิด (Full-Duplex — แนะนำเมื่อใส่หูฟัง)",
+        "Live Full-Duplex: instant barge-in & streaming speech (recommended with headphones)",
+    ),
+    "voice_duck": (
+        "ลดเสียงโปรแกรมอื่นอัตโนมัติเวลาเรียกและคุยกับ Fairy",
+        "Automatically lower other apps' volume while talking to Fairy",
+    ),
+    "voice_barge_in": ("กำลังฟังคุณแทรก…", "Listening to your interruption..."),
     "voice_greet": (
         "พูดคำทักทายก่อนให้พูด (ช้าลงหลายวินาที ปิดไว้จะฟังได้ทันทีหลังเสียงเรียก)",
         "Speak a greeting before listening (several seconds slower; off means it listens right after the chime)",
@@ -1242,6 +1355,34 @@ STRINGS = {
     "island_attention_risky": ("ต้องให้คุณกดเอง", "Needs you to do this step"),
     "island_attention_stuck": ("ทำต่อไม่ได้ ต้องการคุณ", "Stuck: needs your help"),
     "island_stop_key": ("หยุด: {keys}", "Stop: {keys}"),
+    "island_open_chat": ("เปิดแชต", "Open chat"),
+    "island_answer": ("คำตอบ", "Answer"),
+    "island_answering": ("กำลังตอบ", "Answering"),
+    "island_again": ("ถามต่อ", "Ask more"),
+    "island_last_answer": ("ดูคำตอบล่าสุด", "Show the latest answer"),
+    "island_prompt": ("ถาม Fairy…", "Ask Fairy…"),
+    "island_own_answer": ("หรือพิมพ์คำตอบเอง…", "Or type your own answer…"),
+    "island_retry": ("ลองใหม่", "Try again"),
+    "open_settings_short": ("เปิดตั้งค่า", "Open settings"),
+    "island_controlling": ("กำลังคุมจอ", "Controlling"),
+    "island_step": ("ขั้นที่ {n} จาก {total}", "step {n} of {total}"),
+    "island_paused": ("พักอยู่", "Paused"),
+    "island_speed": ("ความเร็ว: {speed}", "Speed: {speed}"),
+    "island_listen_stop": ("หยุดฟัง", "Stop listening"),
+    "island_listen_hint": (
+        "พูดจบแล้วเงียบไว้ เดี๋ยว Fairy ส่งให้เองค่ะ",
+        "Stop speaking when you are done and Fairy sends it.",
+    ),
+    "island_needs_permission": ("รอคุณอนุญาต", "Needs your OK"),
+    "island_confirm_title": ("ขออนุญาตก่อนค่ะ", "Your permission, please"),
+    "island_risk_high": ("ความเสี่ยงสูง", "High risk"),
+    "island_approve": ("อนุญาต", "Allow"),
+    "island_deny": ("ไม่ให้ทำ", "Don't"),
+    "island_n_mic": ("ฟังเสียง", "Listen"),
+    "island_n_hand": ("ใช้มือ", "By hand"),
+    "island_n_hand_pause": ("พักมือ", "Pause"),
+    "island_n_hand_resume": ("คุมต่อ", "Resume"),
+    "island_n_music": ("เพลง", "Music"),
     "island_copy": ("คัดลอก", "Copy"),
     "island_copied": ("คัดลอกแล้ว", "Copied"),
     "island_q_mic": ("เปิดหรือปิดการฟัง", "Toggle listening"),
@@ -1385,14 +1526,40 @@ STRINGS = {
     "model_count": ("พบ {count} โมเดล", "{count} models found"),
     "seen": ("ได้รับการตอบกลับในการเปิดแอปครั้งนี้", "Responded in this session"),
     "unverified": ("ยังไม่ได้ยืนยันการเชื่อมต่อครั้งนี้", "Connection not verified this session"),
-    "appearance": ("หน้าตาและภาษา", "Appearance and language"),
+    "appearance": ("หน้าตา", "Appearance"),
     "models": ("โมเดลที่ใช้งานได้", "Available models"),
-    "model_search": ("ค้นหาชื่อโมเดล", "Search model names"),
     "activity": ("กิจกรรมของ Fairy", "Fairy activity"),
     "empty_activity": ("ยังไม่มีกิจกรรมในการเปิดแอปครั้งนี้", "No activity in this session"),
     "session": ("การเปิดแอปครั้งนี้", "Current session"),
     "island_size": ("ขนาด Island", "Island size"),
     "island_gap": ("ระยะห่างจากขอบบนจอ (0 = ติดขอบ)", "Gap from the top edge (0 = flush)"),
+    "thinking_shapes": ("แอนิเมชันตอนกำลังคิด", "Thinking animation"),
+    "thinking_shapes_how": (
+        "กดแบบที่ชอบ มีผลทันที หรือกดที่ตัวแอนิเมชันบน Island ตอน Fairy กำลังคิด เพื่อเปลี่ยนเป็นแบบถัดไป",
+        "Press the one you like; it is used at once. Or press the animation on the island while Fairy thinks for the next one",
+    ),
+    "shape_next": ("กดเพื่อเปลี่ยนแบบ · ตอนนี้: {name}", "Press for the next one · now: {name}"),
+    "shape_wings": ("ปีกแฟรี่", "Fairy wings"),
+    "shape_dust": ("ผงแฟรี่", "Fairy dust"),
+    "shape_seer": ("ลูกแก้ววิเศษ", "Crystal ball"),
+    "shape_lotus": ("ดอกบัวแสง", "Lotus of light"),
+    "shape_saturn": ("ดาวเสาร์", "Saturn"),
+    "shape_atom": ("อะตอม", "Atom"),
+    "shape_galaxy": ("กาแล็กซี", "Galaxy"),
+    "shape_eclipse": ("สุริยุปราคา", "Eclipse"),
+    "shape_tesseract": ("ลูกบาศก์ซ้อน", "Cube in a cube"),
+    "shape_puzzle": ("ลูกบาศก์ปริศนา", "Puzzle cube"),
+    "shape_gem": ("อัญมณียี่สิบหน้า", "Gem"),
+    "shape_donut": ("ห่วงแก้ว", "Glass ring"),
+    "shape_helix": ("เกลียวคู่", "Double helix"),
+    "shape_coil": ("สปริง", "Spring"),
+    "shape_sheet": ("ผืนคลื่น", "Waves"),
+    "shape_whirl": ("พายุหมุน", "Whirlwind"),
+    "shape_net": ("ใยความคิด", "Web of thought"),
+    "shape_book": ("หนังสือ", "Book"),
+    "shape_bounce": ("ลูกบอลเด้ง", "Bouncing balls"),
+    "shape_hourglass": ("นาฬิกาทราย", "Hourglass"),
+    "shape_blocks": ("กล่องแบบเดิม", "Three blocks (as before)"),
     "island_holo": ("เอฟเฟกต์โฮโลแกรมพิกเซล", "Pixel hologram effect"),
     "island_holo_off": ("ปิด", "Off"),
     "island_holo_light": ("เบา", "Light"),
@@ -1417,8 +1584,8 @@ STRINGS = {
     ),
     "home_invalid_light": ("รหัสไฟโต๊ะต้องขึ้นต้นด้วย light.", "Desk light ID must start with light."),
     "home_setup": (
-        "เปิดใช้งานและกรอกที่อยู่ โทเคน และรหัสอุปกรณ์นี้ใน ตั้งค่า → อุปกรณ์ในบ้าน ก่อนค่ะ",
-        "Enable the connection and configure the server, token, and device ID under Settings → Smart home.",
+        "เปิดใช้งานและกรอกที่อยู่ โทเคน และรหัสอุปกรณ์นี้ใน ตั้งค่า > มือถือและบ้าน > อุปกรณ์ในบ้าน ก่อนค่ะ",
+        "Enable the connection and configure the server, token, and device ID under Settings > Phone and home > Smart home.",
     ),
     "home_offline": (
         "โหมดออฟไลน์อ่านเฉพาะ Home Assistant ในเครือข่ายภายในค่ะ",
@@ -1475,7 +1642,7 @@ STRINGS = {
         "ต่อกับ ComfyUI หรือ Automatic1111/Forge ที่รันในเครื่อง หรือ API แบบ OpenAI แล้วพิมพ์ “วาดรูป…” ในแชต ภาพเก็บไว้ในโฟลเดอร์ภาพของ Fairy",
         "Connect a local ComfyUI or Automatic1111/Forge, or an OpenAI-style API, then type “draw a picture of…” in chat. Pictures are kept in Fairy's image folder.",
     ),
-    "image_off": ("ยังไม่ได้เลือกตัวสร้างภาพค่ะ ตั้งได้ในตั้งค่า > วาดรูป", "No image AI is chosen yet. Set one in Settings > Draw pictures."),
+    "image_off": ("ยังไม่ได้เลือกตัวสร้างภาพค่ะ ตั้งได้ในตั้งค่า > เครื่องมือ > วาดรูป", "No image AI is chosen yet. Set one in Settings > Tools > Draw pictures."),
     "image_cloud": ("ตัวสร้างภาพนี้อยู่ออนไลน์ ต้องเปิด “อนุญาตส่งคำสั่งวาด” ในตั้งค่าก่อนค่ะ", "This image AI is online. Turn on “Allow sending the drawing prompt” in Settings first."),
     "image_done": ("วาดเสร็จแล้วค่ะ\nคำสั่งที่ใช้: {value}", "Done.\nPrompt used: {value}"),
     "image_empty": ("บอกหน่อยว่าจะให้วาดอะไรค่ะ", "Tell me what to draw."),
@@ -1907,8 +2074,6 @@ STRINGS = {
     "hardware": ("ทรัพยากรเครื่อง", "Hardware"),
     "refresh": ("วัดอีกครั้ง", "Refresh readings"),
     "gpu_unavailable": ("GPU · ยังไม่มีค่าที่อ่านได้", "GPU · Reading unavailable"),
-    "recent": ("บทสนทนาล่าสุด", "Recent conversation"),
-    "none_yet": ("ยังไม่มีบทสนทนา", "No conversations yet"),
     "attach": ("แนบไฟล์", "Attach files"),
     "copy": ("คัดลอก", "Copy"),
     "drop_hint": ("ลากไฟล์มาวางที่นี่", "Drop files here"),
@@ -1997,15 +2162,14 @@ STRINGS = {
     "new": ("แชตใหม่", "New chat"),
     "history": ("บทสนทนา", "Conversations"),
     "search": ("ค้นหาบทสนทนา", "Search conversations"),
-    "settings": ("ตั้งค่าโมเดลและแอป", "Model and app settings"),
     "connect": ("ตั้งค่าโมเดล", "Set up a model"),
     "unconfigured": ("ยังไม่ได้เลือกโมเดล", "No model selected"),
     "local": ("ในเครื่อง", "On this device"),
     "cloud": ("ออนไลน์", "Cloud"),
-    "welcome": ("วันนี้อยากให้ Fairy\nช่วยอะไรบ้าง?", "What can Fairy\nhelp you with today?"),
-    "intro": (
-        "คุยกับ AI ในเครื่องหรือออนไลน์ แล้วกลับมาอ่าน\nบทสนทนาของคุณได้ทุกเมื่อ",
-        "Chat with AI on this device or online and pick\nup your conversations whenever you like.",
+    "intro": ("พิมพ์สิ่งที่อยากให้ช่วยได้เลย", "Type what you would like help with"),
+    "intro_voice": (
+        "พิมพ์สิ่งที่อยากให้ช่วย หรือพูดว่า “Fairy”",
+        "Type what you would like help with, or say “Fairy”",
     ),
     "draft": ("ร่างข้อความ", "Draft a message"),
     "explain": ("อธิบายเรื่องยาก", "Explain a topic"),
@@ -2021,9 +2185,6 @@ STRINGS = {
     "try_screen_prompt": ("ช่วยดูหน้าจอตอนนี้แล้วอธิบายให้หน่อย", "Look at my screen and explain it"),
     "try_fingers": ("กล้อง: ชูกี่นิ้ว", "Camera: count fingers"),
     "try_fingers_prompt": ("เปิดกล้องแล้วดูว่าฉันชูกี่นิ้ว", "Open the camera and count my fingers"),
-    "camera_card_on": ("เปิดอยู่", "On"),
-    "camera_card_off": ("ปิดอยู่", "Off"),
-    "camera_card_detail": ("ภาพอยู่ในเครื่อง ไม่ถูกบันทึก", "Pictures stay on this PC, never saved"),
     "draft_prompt": ("ช่วยร่างข้อความสำหรับ ", "Help me draft a message for "),
     "explain_prompt": ("ช่วยอธิบายแบบเข้าใจง่ายเรื่อง ", "Explain this in simple terms: "),
     "ideas_prompt": ("ช่วยระดมไอเดียสำหรับ ", "Help me brainstorm ideas for "),
@@ -2035,6 +2196,11 @@ STRINGS = {
         "Enter to send · Shift+Enter for a new line",
     ),
     "waiting": ("กำลังรอคำตอบจากโมเดล…", "Waiting for the model…"),
+    "chat_spare": (
+        "โมเดลออนไลน์ยังตอบไม่ได้ กำลังเปิดโมเดลในเครื่องมาตอบแทน…",
+        "The online model cannot answer now. Opening the model on this PC instead…",
+    ),
+    "chat_spare_by": ("ตอบโดยโมเดลในเครื่อง {model}", "Answered on this PC by {model}"),
     "streaming": ("กำลังรับคำตอบ…", "Receiving the response…"),
     "cancelled": ("หยุดการตอบแล้ว", "Response stopped"),
     "interrupted": ("คำตอบถูกขัดจังหวะ", "Response interrupted"),
@@ -2047,7 +2213,6 @@ STRINGS = {
         "Delete this conversation and its messages from this device?",
     ),
     "cancel": ("ยกเลิก", "Cancel"),
-    "settings_save": ("บันทึกการตั้งค่า", "Save settings"),
     "search_keys_note": (
         "คีย์ของบริการค้นหา (ไม่บังคับ): ใส่เฉพาะบริการที่คุณมีบัญชี ถ้าไม่ใส่ Fairy ยังค้นได้ด้วย Bing, DuckDuckGo, "
         "Wikipedia, Stack Overflow, GitHub และ OpenAlex คีย์เก็บใน Windows Credential Manager",
@@ -2074,6 +2239,7 @@ STRINGS = {
         "เปิดเซิร์ฟเวอร์ในแอปโมเดล แล้วกดเชื่อมต่อและค้นหาโมเดล",
         "Start the server in your model app, then connect to find models.",
     ),
+    "groq_setup": ("เชื่อมต่อ Groq Cloud ด้วย API Key จาก Groq Console แล้วกดดึงรายชื่อโมเดล เลือกโมเดลที่รองรับภาพเมื่อต้องการควบคุมจอ", "Connect Groq Cloud with an API key from Groq Console, then fetch models. Choose a vision-capable model for screen control."),
     "cloud_setup": (
         "ใช้ API key จากผู้ให้บริการ บัญชีสมาชิกแชตอาจไม่รวมสิทธิ์ API",
         "Use a provider API key. A chat subscription may not include API access.",
@@ -2083,53 +2249,51 @@ STRINGS = {
         "Enter an OpenAI-compatible API address, such as http://127.0.0.1:8080/v1.",
     ),
     "fairy_setup": (
-        "Fairy เปิดโมเดลในเครื่องเอง ติดตั้งโมเดลได้จากปุ่มใช้โมเดลในเครื่อง",
-        "Fairy runs the model on this PC. Install one with the local model button.",
+        "Fairy เปิดโมเดลในเครื่องนี้เอง เลือกและติดตั้งได้ที่แท็บ “โมเดลของฉัน” และ “หาโมเดลใหม่”",
+        "Fairy runs the model on this PC itself. Choose and install one under “My models” and “Get a model”.",
     ),
+    "settings_open": ("เปิด…", "Open…"),
+    "models_tab_mine": ("โมเดลของฉัน", "My models"),
+    "models_tab_find": ("หาโมเดลใหม่", "Get a model"),
+    "models_tab_provider": ("ออนไลน์และแอปอื่น", "Online and other apps"),
+    "models_tab_speed": ("ความเร็ว", "Speed"),
+    "models_more": ("ตัวเลือกอื่น", "More options"),
+    "models_waiting": ("จะโหลดเมื่อถามคำถามแรก", "loads at the first question"),
+    "models_loaded": ("พร้อมใช้บน {device}", "ready on {device}"),
+    "models_added": (
+        "เพิ่มแล้ว {count} โมเดล กด “ใช้ตัวนี้” ที่ตัวที่ต้องการ",
+        "{count} added. Press “Use this one” on the one you want.",
+    ),
+    "models_busy": (
+        "Fairy กำลังตอบอยู่ รอให้ตอบเสร็จก่อนแล้วลองใหม่",
+        "Fairy is answering. Wait until it is done and try again.",
+    ),
+    "local_installed": (
+        "ติดตั้ง {name} เสร็จแล้ว เลือกใช้ได้ที่ “โมเดลของฉัน”",
+        "{name} is installed. Choose it under “My models”.",
+    ),
+    "local_downloading": ("กำลังดาวน์โหลดโมเดล {percent}%", "Downloading a model {percent}%"),
+    "local_get": ("ดาวน์โหลด {size}", "Download {size}"),
+    "search_order_fit": ("เหมาะกับเครื่องนี้ก่อน", "Best for this PC"),
+    "search_folder_pick": ("เลือกโฟลเดอร์เอง…", "Browse for a folder…"),
+    "search_count": ("โหลดแล้ว {count} ครั้ง", "{count} downloads"),
+    "search_more": ("แสดงอีก {count} โมเดล", "Show {count} more"),
+    "search_fit_here": ("มีในเครื่องแล้ว", "on this PC"),
+    "perf_recommended": ("แนะนำ", "recommended"),
     "local_button": (
         "ใช้โมเดลในเครื่อง",
         "Use a local model",
     ),
-    "local_title": (
-        "ใช้โมเดลในเครื่อง",
-        "Use a local model",
-    ),
-    "local_subtitle": (
-        "Fairy ดาวน์โหลดและเปิดโมเดลเอง ข้อความแชตไม่ออกจากเครื่อง",
-        "Fairy downloads and runs the model. Chat text stays on this PC.",
-    ),
     "local_file": (
-        "{name}\n{size} · จาก {source} · สัญญาอนุญาต {licence}",
-        "{name}\n{size} · from {source} · licence {licence}",
+        "• {name} ({size}) จาก {source} · สัญญาอนุญาต {licence}",
+        "• {name} ({size}) from {source} · licence {licence}",
     ),
-    "local_ready": (
-        "ไฟล์ครบแล้ว ไม่ต้องดาวน์โหลด",
-        "Everything is here. Nothing to download.",
-    ),
-    "local_total": (
-        "ดาวน์โหลดรวม {size}",
-        "Total download {size}",
-    ),
-    "local_place": (
-        "เก็บที่ {folder}\nพื้นที่ว่าง {free}",
-        "Saved in {folder}\n{free} free",
-    ),
-    "local_vision": (
-        "ดูภาพได้ (โหลดไฟล์เพิ่ม)",
-        "Can see images (an extra file)",
-    ),
+    "local_place": ("เก็บที่ {folder} · ว่าง {free}", "Saved in {folder} · {free} free"),
     "local_download": (
         "ดาวน์โหลด",
         "Download",
     ),
-    "local_use": (
-        "ใช้โมเดลนี้",
-        "Use this model",
-    ),
-    "local_own": (
-        "ใช้ไฟล์ที่มีอยู่",
-        "Use my own file",
-    ),
+    "local_own": ("ใช้ไฟล์ที่มีอยู่…", "Use my own file…"),
     "local_clean": (
         "ลบไฟล์ค้าง",
         "Delete unfinished files",
@@ -2158,13 +2322,14 @@ STRINGS = {
         "กำลังติดตั้ง…",
         "Installing…",
     ),
-    "local_got": (
-        "ได้แล้ว {done} จาก {total}",
-        "{done} of {total}",
-    ),
+    "local_got": ("กำลังดาวน์โหลด · ได้แล้ว {done} จาก {total}", "Downloading · {done} of {total}"),
     "local_checking": (
         "กำลังตรวจไฟล์…",
         "Checking the files…",
+    ),
+    "local_busy": (
+        "กำลังดาวน์โหลดอยู่ รอให้เสร็จก่อนแล้วลองใหม่",
+        "A download is running. Wait until it is done and try again.",
     ),
     "local_offline": (
         "อยู่ในโหมดออฟไลน์ จึงไม่ดาวน์โหลด",
@@ -2207,7 +2372,6 @@ STRINGS = {
         "The installation failed.",
     ),
     "local_loading": ("กำลังโหลดโมเดล…", "Loading the model…"),
-    "local_change": ("เปลี่ยนโฟลเดอร์ติดตั้ง…", "Change install folder…"),
     "local_folder_denied": (
         "เขียนไฟล์ลงโฟลเดอร์นี้ไม่ได้ เลือกโฟลเดอร์อื่น",
         "Fairy cannot write to this folder. Choose another one.",
@@ -2227,22 +2391,6 @@ STRINGS = {
     "local_scan_none": (
         "ไม่พบไฟล์โมเดล GGUF ในโฟลเดอร์นี้",
         "No GGUF model was found there.",
-    ),
-    "local_scan_choose": (
-        "เลือกโมเดลที่จะใช้ (ไฟล์ของคุณยังไม่ได้ตรวจสอบแหล่งที่มา)",
-        "Choose the model to use (your files are not verified)",
-    ),
-    "local_scan_item": (
-        "{name} · ดูภาพได้",
-        "{name} · can see images",
-    ),
-    "local_scan_plain": (
-        "{name}",
-        "{name}",
-    ),
-    "perf_title": (
-        "ประสิทธิภาพ",
-        "Performance",
     ),
     "perf_subtitle": (
         "Fairy ใช้เครื่องนี้แค่ไหน มีผลกับคำถามถัดไป",
@@ -2324,10 +2472,6 @@ STRINGS = {
         "ถอดโมเดลออกจากหน่วยความจำ",
         "Unload the model",
     ),
-    "perf_save": (
-        "บันทึก",
-        "Save",
-    ),
     "perf_flash": (
         "Flash Attention (เร็วขึ้น ใช้หน่วยความจำน้อยลง)",
         "Flash attention (faster, less memory)",
@@ -2372,18 +2516,6 @@ STRINGS = {
         "โหลดโมเดลรอไว้ตั้งแต่เปิด Fairy",
         "Load the model when Fairy opens",
     ),
-    "models_title": (
-        "จัดการโมเดล",
-        "Manage models",
-    ),
-    "models_subtitle": (
-        "โมเดลที่ Fairy เปิดเองได้",
-        "Models Fairy can run itself",
-    ),
-    "models_none": (
-        "ยังไม่มีโมเดล เพิ่มจากหน้าใช้โมเดลในเครื่อง",
-        "No models yet. Add one from the local model window.",
-    ),
     "models_sees": (
         "ดูภาพได้",
         "sees images",
@@ -2396,10 +2528,7 @@ STRINGS = {
         "ไฟล์ของคุณ",
         "your file",
     ),
-    "models_use": (
-        "ใช้โมเดลนี้",
-        "Use this model",
-    ),
+    "models_use": ("ใช้ตัวนี้", "Use this one"),
     "models_delete": (
         "ลบไฟล์",
         "Delete files",
@@ -2449,21 +2578,14 @@ STRINGS = {
     "search_order_likes": ("ถูกใจมากสุด", "Most liked"),
     "search_order_lastModified": ("อัปเดตล่าสุด", "Recently updated"),
     "search_order_createdAt": ("ใหม่ล่าสุด", "Newest"),
-    "search_updated": (" · อัปเดต {date}", " · updated {date}"),
-    "search_folder": ("📁 เก็บโมเดลไว้ที่: {folder}  (ไดรฟ์นี้ว่าง {free})", "📁 Models are saved in: {folder}  ({free} free)"),
-    "search_folder_change": ("เลือกโฟลเดอร์เอง…", "Browse for a folder…"),
+    "search_updated": ("อัปเดต {date}", "updated {date}"),
+    "search_folder_change": ("เปลี่ยนที่เก็บ…", "Change the folder…"),
     "search_folder_open": ("เปิดโฟลเดอร์", "Open folder"),
     "search_folder_set": (
         "เปลี่ยนที่เก็บแล้ว โมเดลที่โหลดไว้ก่อนยังอยู่ที่เดิม",
         "Folder changed. Models downloaded before stay where they are.",
     ),
-    "search_drive": ("ย้ายไปไดรฟ์อื่น…", "Put them on another drive…"),
     "search_drive_item": ("ไดรฟ์ {drive}  ว่าง {free}", "Drive {drive}  {free} free"),
-    "search_start": (
-        "กดปุ่มหมวดด้านบน หรือพิมพ์ชื่อโมเดลแล้วกด “ค้นหา”",
-        "Press a button above, or type a name and press Search.",
-    ),
-    "search_pick": ("เลือกโมเดลทางซ้ายก่อน", "Choose a model on the left first."),
     "search_quick_thai": ("ภาษาไทย", "Thai"),
     "search_quick_gemma": ("Gemma", "Gemma"),
     "search_quick_qwen": ("Qwen", "Qwen"),
@@ -2477,7 +2599,7 @@ STRINGS = {
     "search_tag_vision": ("ดูภาพ", "vision"),
     "search_tag_code": ("เขียนโค้ด", "code"),
     "search_tag_reasoning": ("คิดหลายขั้น", "reasoning"),
-    "search_best": ("★ แนะนำ · ", "★ Suggested · "),
+    "search_best": ("แนะนำ · ", "Suggested · "),
     "search_go": (
         "ค้นหา",
         "Search",
@@ -2490,13 +2612,9 @@ STRINGS = {
         "ไม่พบโมเดล",
         "No models found.",
     ),
-    "search_repo": (
-        "{name}\n{kind}\n⬇ {downloads} · ♥ {likes} · {license}",
-        "{name}\n{kind}\n⬇ {downloads} · ♥ {likes} · {license}",
-    ),
     "search_gated": (
-        "{name}\nต้องใช้บัญชี Hugging Face ยังติดตั้งในแอปไม่ได้",
-        "{name}\nNeeds a Hugging Face account; cannot be installed here yet.",
+        "โดย {author} · ต้องใช้บัญชี Hugging Face ยังติดตั้งในแอปไม่ได้",
+        "by {author} · needs a Hugging Face account; cannot be installed here yet",
     ),
     "search_unknown_license": (
         "ไม่ระบุสัญญา",
@@ -2506,14 +2624,7 @@ STRINGS = {
         "โมเดลนี้ไม่มีไฟล์ที่ติดตั้งได้",
         "This model has no file that can be installed.",
     ),
-    "search_models": (
-        "โมเดลที่พบ",
-        "Models found",
-    ),
-    "search_files": (
-        "ไฟล์ของโมเดลที่เลือก (ป้ายความพอดีเป็นการประมาณ)",
-        "Files of the chosen model (the fit is a guess)",
-    ),
+    "search_files": ("ไฟล์ที่จะติดตั้ง", "File to install"),
     "search_fit_gpu": (
         "น่าจะลงการ์ดจอ",
         "should fit the card",
@@ -2530,13 +2641,10 @@ STRINGS = {
         "ดูภาพได้ (+{size})",
         "Can see images (+{size})",
     ),
-    "search_install": (
-        "ติดตั้ง",
-        "Install",
-    ),
+    "search_install": ("ติดตั้ง…", "Install…"),
     "search_confirm": (
-        "{repo}\n{files}\n\nดาวน์โหลดรวม {size} จาก huggingface.co\nสัญญาอนุญาต: {license} (อ่านเงื่อนไขที่หน้าโมเดลก่อนใช้)\nเก็บที่ {folder}\n\nการตรวจไฟล์ยืนยันว่าตรงกับต้นทาง ไม่ได้รับรองผู้เผยแพร่",
-        "{repo}\n{files}\n\nTotal download {size} from huggingface.co\nLicence: {license} (read the model page first)\nSaved in {folder}\n\nThe checksum proves the file matches the source, not that the publisher is trustworthy.",
+        "{repo}\n\n{files}\n\nดาวน์โหลดรวม {size}\nเก็บที่ {folder}\n\nอ่านเงื่อนไขที่หน้าโมเดลก่อนใช้ การตรวจไฟล์ยืนยันว่าตรงกับต้นทาง ไม่ได้รับรองผู้เผยแพร่",
+        "{repo}\n\n{files}\n\nTotal download {size}\nSaved in {folder}\n\nRead the terms on the model page first. The checksum proves the file matches the source, not that the publisher is trustworthy.",
     ),
     "search_too_big": (
         "\n\nคำเตือน: ไฟล์นี้น่าจะใหญ่เกินเครื่อง",
@@ -2550,10 +2658,6 @@ STRINGS = {
         "อัปเดต llama.cpp หรือย้อนไปรุ่นเดิม รุ่นเก่าไม่ถูกลบ",
         "Update llama.cpp or go back. Older builds are kept.",
     ),
-    "engine_now": (
-        "กำลังใช้: {build}",
-        "In use: {build}",
-    ),
     "engine_none": (
         "ยังไม่ได้ติดตั้ง",
         "not installed",
@@ -2565,10 +2669,6 @@ STRINGS = {
     "engine_untested": (
         "{build} (ยังไม่ได้ทดสอบกับ Fairy)",
         "{build} (not tested with Fairy)",
-    ),
-    "engine_use": (
-        "ใช้รุ่นนี้",
-        "Use this build",
     ),
     "engine_check": (
         "ตรวจรุ่นใหม่",
@@ -2590,62 +2690,19 @@ STRINGS = {
         "จะใช้ {build} กับคำถามถัดไป",
         "{build} is used from the next question.",
     ),
-    "local_close": (
-        "ปิด",
-        "Close",
-    ),
-    "local_tab_mine": (
-        "โมเดลของฉัน",
-        "My models",
-    ),
-    "local_tab_find": (
-        "หาโมเดลใหม่",
-        "Get a model",
-    ),
-    "local_tab_settings": (
-        "ตั้งค่า",
-        "Settings",
-    ),
     "local_empty": (
-        "ยังไม่มีโมเดล เลือกได้สองทาง: ติดตั้งโมเดลแนะนำ หรือใช้ของที่มีอยู่ในเครื่อง",
-        "No model yet. Install the recommended one, or use files you already have.",
+        "ยังไม่มีโมเดลในเครื่อง ติดตั้งโมเดลแนะนำ หรือใช้ไฟล์ที่มีอยู่แล้วก็ได้",
+        "No model on this PC yet. Install the recommended one, or use files you already have.",
     ),
     "local_recommend": (
         "ติดตั้งโมเดลแนะนำ",
         "Install the recommended model",
     ),
     "local_suggested": (
-        "โมเดลแนะนำ: {name}",
-        "Recommended: {name}",
+        "แนะนำ · ใช้กับ Fairy ได้ครบทุกอย่าง · {size} รวมตัวเปิดโมเดล",
+        "Recommended · works with everything in Fairy · {size} with its engine",
     ),
-    "local_now_none": (
-        "ยังไม่ได้เลือกโมเดลในเครื่อง",
-        "No local model is in use",
-    ),
-    "local_now_chosen": (
-        "ใช้ {name} · จะโหลดเมื่อถามคำถามแรก",
-        "Using {name} · loads at the first question",
-    ),
-    "local_now_ready": (
-        "พร้อมใช้: {name} · {device}",
-        "Ready: {name} · {device}",
-    ),
-    "models_using": (
-        "ใช้อยู่",
-        "in use",
-    ),
-    "perf_hint_saving": (
-        "ใช้ทรัพยากรน้อย",
-        "Light on the PC",
-    ),
-    "perf_hint_balanced": (
-        "แนะนำ",
-        "Recommended",
-    ),
-    "perf_hint_fast": (
-        "ใช้เครื่องเต็มที่ขึ้น",
-        "Uses more of the PC",
-    ),
+    "models_using": ("กำลังใช้", "In use"),
     "perf_advanced": (
         "ขั้นสูง",
         "Advanced",
@@ -2812,6 +2869,131 @@ STRINGS = {
     "tray_quit": ("ออกจาก Fairy", "Quit Fairy"),
     "loading": ("กำลังเปิด Fairy", "Opening Fairy"),
     "already_running": ("Fairy เปิดอยู่แล้ว", "Fairy is already running"),
+    "tools_menu": ("เครื่องมือด่วน", "Quick tools"),
+    "tools_menu_tip": (
+        "เลือกเครื่องมือด่วน (แนบไฟล์, แปลหน้าจอ, สไลด์, วาดรูป…)",
+        "Quick tools (attach, translate screen, slides, draw…)",
+    ),
+    "tool_screen": ("ถามจากหน้าจอ", "Ask about the screen"),
+    "tool_briefing": ("สรุปประจำวัน (นัด · งานค้าง · กิจกรรม)", "Daily briefing (schedule, notes, diary)"),
+    "tool_features": ("ฟีเจอร์ทั้งหมดของ Fairy", "All Fairy features"),
+    "tool_group_create": ("สร้างงาน & ช่วยทำ", "Create & Assist"),
+    "tool_group_advanced": ("ตั้งค่าด่วน & ขั้นสูง", "Quick Controls & Advanced"),
+    "tool_copilot": ("โหมดผู้ช่วยสด (Co-Pilot)", "Live Co-Pilot Mode"),
+    "tool_live_session": ("เริ่มโหมดผู้ช่วยสดครบชุด (1 คลิก)", "1-Click Live Co-Pilot Session"),
+    "voice_fast_endpoint": ("ถอดเสียงเร็วในผู้ช่วยสด (เว้นช่วงพูดสั้น)", "Fast transcription in Live Co-Pilot (short pauses)"),
+    "live_queued": ("รับทราบค่ะ จะทำต่อจากงานนี้: {text}", "Got it. Next after this job: {text}"),
+    "live_accepted": ("รับทราบค่ะ", "Got it."),
+    "live_queue_dropped": ("งานก่อนหน้าไม่สำเร็จ จึงยังไม่ทำงานที่ต่อคิวไว้ {count} งานค่ะ", "The job before failed, so {count} waiting jobs were not started."),
+    "live_correct_goal": ("งานก่อนหน้าเพื่อเป็นบริบท: {old}\nคำสั่งล่าสุด: {new} ตรวจหน้าจอปัจจุบันแล้วทำตามคำสั่งล่าสุด", "Previous task for context: {old}\nLatest instruction: {new}. Inspect the current screen and follow the latest instruction."),
+    "live_session_btn": ("ผู้ช่วยสด", "Live Co-Pilot"),
+    "live_session_btn_on": ("● ผู้ช่วยสด", "● Live ON"),
+    "live_sound_off": ("ปิดเสียง", "Mute"),
+    "live_sound_on": ("เปิดเสียง", "Unmute"),
+    "live_sound_off_tip": ("ปิดเสียงพูดของ Fairy ให้ตอบเป็นข้อความแทน ไมค์ยังฟังอยู่", "Mute Fairy's voice and read the answers instead. The microphone stays on."),
+    "live_sound_on_tip": ("ตอนนี้ Fairy ตอบเป็นข้อความ กดเพื่อให้พูดออกเสียงอีกครั้ง", "Fairy answers in text. Press to hear its voice again."),
+    "live_muted": ("ปิดเสียงพูดแล้ว Fairy จะตอบเป็นข้อความ ไมค์ยังฟังอยู่", "Voice off. Fairy answers in text; the microphone stays on."),
+    "live_unmuted": ("เปิดเสียงพูดแล้ว", "Voice on."),
+    "live_session_tip": (
+        "คลิกเพื่อคุมจอด้วยเสียง ไมค์ฟังต่อเนื่องจนปิดโหมด พูดแทรกได้ กด «คุย» ถ้าอยากคุยเฉย ๆ",
+        "Control the screen by voice. Listens until you turn it off; speak to interrupt. Press Chat to just talk.",
+    ),
+    "live_control_on": (
+        "ผู้ช่วยสดคุมจอ • ใช้ {model} • กด «คุย» ถ้าอยากคุยเฉย ๆ",
+        "Live control • Using {model} • Press Chat to just talk",
+    ),
+    "live_session_on": (
+        "เปิดโหมดผู้ช่วยสดครบชุดแล้ว — พูดคุยสวนทับเสียง ชี้ปุ่มบนจอ และเร่งความเร็วกลางทางได้เลย",
+        "Live Co-Pilot session ON — barge-in voice, on-screen guide, and live speed control are active.",
+    ),
+    "live_session_on_hint": (
+        "เปิดโหมดผู้ช่วยสดครบชุดแล้ว (ถ้าต้องการให้ช่วยคลิกจอด้วย เปิด «ควบคุมหน้าจอ» ในตั้งค่าได้)",
+        "Live Co-Pilot ON (to also let Fairy click for you, turn on Screen Control in Settings).",
+    ),
+    "live_session_off": (
+        "ปิดโหมดผู้ช่วยสดและคืนค่าเดิมแล้ว",
+        "Live Co-Pilot session ended and previous settings restored.",
+    ),
+    "tool_duplex": ("คุยสดพูดแทรกทันที (Full-Duplex)", "Live Full-Duplex Voice"),
+    "duplex_on": (
+        "เปิดโหมดคุยสด Full-Duplex แล้ว — พูดสวนทับเสียง AI และเริ่มพูดตั้งแต่ประโยคแรกได้ทันที",
+        "Full-Duplex Voice ON — interrupt Fairy anytime and hear replies as sentences stream.",
+    ),
+    "duplex_off": ("ปิดโหมดคุยสด Full-Duplex แล้ว", "Full-Duplex Voice OFF."),
+    "copilot_on": (
+        "เปิดโหมดผู้ช่วยสด Co-Pilot แล้ว — แสดงป้ายชี้เป้าบนจอและเปลี่ยนคำสั่งกลางทางได้",
+        "Live Co-Pilot enabled — on-screen callouts and mid-task steering are active.",
+    ),
+    "copilot_off": ("ปิดโหมดผู้ช่วยสด Co-Pilot แล้ว", "Live Co-Pilot disabled."),
+    "copilot_takeover": (
+        "คุณขยับเมาส์เอง — Fairy หยุดและคืนการควบคุมให้แล้ว",
+        "You moved the mouse — Fairy stopped and handed control back.",
+    ),
+    "tool_copilot_speed": ("ความเร็ว Co-Pilot", "Co-Pilot Speed"),
+    "copilot_speed_fast": (
+        "เร่งความเร็ว Co-Pilot เป็นเร็วสุดแล้ว",
+        "Co-Pilot speed set to Fastest.",
+    ),
+    "copilot_speed_normal": (
+        "ปรับความเร็ว Co-Pilot เป็นปกติแล้ว",
+        "Co-Pilot speed set to Normal.",
+    ),
+    "copilot_speed_slow": (
+        "ปรับความเร็ว Co-Pilot เป็นช้าลงแล้ว",
+        "Co-Pilot speed set to Slow (careful).",
+    ),
+    "copilot_esc_stop": (
+        "กด Esc 2 ครั้ง — หยุดการทำงานทั้งหมดทันที",
+        "Double-Esc pressed — stopped all active tasks immediately.",
+    ),
+    "tool_gemini_live": (
+        "Gemini Live สด (วิดีโอจอ+เสียง)",
+        "Gemini Live (Real-time Screen + Voice)",
+    ),
+    "gemini_live_need_key": (
+        "กรุณาตั้งค่า API Key และชื่อโมเดล Google Gemini ในหน้าตั้งค่าก่อนเปิดโหมด Gemini Live",
+        "Please configure your Google Gemini API key and model in Settings before starting Gemini Live.",
+    ),
+    "gemini_live_consent_title": (
+        "ยืนยันการส่งภาพหน้าจอไปที่ Google Gemini Live",
+        "Confirm live screen sharing with Google Gemini",
+    ),
+    "gemini_live_consent_body": (
+        "โหมด Gemini Live จะสตรีมเสียงจากไมโครโฟน ภาพหน้าจอที่เลือก คำสั่ง และผลของงานบนจอไปยังเซิร์ฟเวอร์ Google Gemini (generativelanguage.googleapis.com) ถ้าใช้ key แบบฟรี Google อาจนำข้อมูลนี้ไปปรับปรุงบริการ กด Esc 2 ครั้งเพื่อหยุดได้ทุกเมื่อ อนุญาตหรือไม่?",
+        "Gemini Live streams microphone audio, selected screen images, prompts and the results of screen tasks to Google Gemini (generativelanguage.googleapis.com). With a free key, Google may use this data to improve its products. Press Esc twice anytime to stop. Allow?",
+    ),
+    "gemini_live_on": (
+        "เชื่อมต่อ Gemini Live สดแล้ว — พิมพ์หรือพูดถามเกี่ยวกับหน้าจอได้เลย (กด Esc 2 ครั้งเพื่อหยุด)",
+        "Gemini Live connected — ask or speak about your screen (press Esc twice to stop).",
+    ),
+    "gemini_live_off": ("ตัดการเชื่อมต่อ Gemini Live แล้ว", "Gemini Live disconnected."),
+    "copilot_steering": ("กำลังสลับไปทำคำสั่งใหม่…", "Switching to your new instruction…"),
+    "tool_translate": ("แปลภาษาหน้าจอนี้", "Translate this screen"),
+    "tool_deck": ("สร้างสไลด์นำเสนอ (PowerPoint)", "Create PowerPoint slides"),
+    "tool_flowchart": ("วาดผังงาน / แผนตาราง (Flowchart)", "Draw Flowchart / Plan Table"),
+    "tool_audio_summary": ("สรุปไฟล์เสียง (MP3 / WAV / M4A)", "Summarize Audio File (MP3 / WAV / M4A)"),
+    "tool_image": ("วาดรูปด้วย AI", "Generate an image"),
+    "tool_search": ("ค้นข้อมูลออนไลน์", "Search the web"),
+    "tool_browser": ("เปิดเบราว์เซอร์ของ Fairy", "Open Fairy's browser"),
+    "tool_mcp": ("จัดการ MCP Server ภายนอก…", "Manage external MCP servers…"),
+    "tool_backup": ("สำรองข้อมูล (Backup .zip)…", "Backup data (.zip)…"),
+    "backup_saved": (
+        "สำรองข้อมูลเรียบร้อย ({count} แชต) — ไม่รวมรหัสผ่าน/คีย์ API",
+        "Backup saved ({count} chats) — credentials/API keys excluded",
+    ),
+    "backup_failed": ("สำรองข้อมูลไม่สำเร็จ: {value}", "Backup failed: {value}"),
+    "tool_memory": ("บันทึกความจำใหม่", "Save a memory"),
+    "tool_palette": ("คำสั่งด่วน (Ctrl+K)", "Command Palette (Ctrl+K)"),
+    "tool_canvas": ("เปิดพรีวิวสด (Live Canvas)", "Open Live Canvas"),
+    "palette_open": ("คำสั่งด่วน (Ctrl+K)", "Command Palette (Ctrl+K)"),
+    "palette_hint": ("ค้นหาคำสั่ง หน้า หรือแชต…", "Search commands, pages, or chats…"),
+    "canvas_open": ("เปิดพรีวิวสด (Live Canvas)", "Open Live Canvas"),
+    "canvas_none": (
+        "ไม่พบโค้ด HTML หรือ SVG ในคำตอบล่าสุดของแชตนี้",
+        "No HTML or SVG code found in the latest reply of this chat.",
+    ),
+    "settings_search": ("ค้นหาการตั้งค่า…", "Search settings…"),
+    "settings_search_empty": ("ไม่พบการตั้งค่าที่ตรงกัน", "No matching settings"),
 }
 
 ERRORS = {
@@ -2844,6 +3026,11 @@ ERRORS = {
     Failure.INCOMPLETE: (
         "การเชื่อมต่อสิ้นสุดก่อนรับคำตอบครบ",
         "The connection ended before the response finished.",
+    ),
+    Failure.FULL_SCREEN: (
+        "โมเดลออนไลน์ยังตอบไม่ได้ และมีเกมหรือโปรแกรมเปิดเต็มจออยู่ Fairy จึงไม่เปิดโมเดลในเครื่อง ออกจากเต็มจอแล้วส่งใหม่ได้ค่ะ",
+        "The online model cannot answer now. A game or program fills the screen, so Fairy did not open the model on "
+        "this PC. Leave full screen and send again.",
     ),
     Failure.EMPTY: ("โมเดลไม่ได้ส่งข้อความกลับมา", "The model returned no text."),
     Failure.STORAGE: ("เปิดหรือบันทึกข้อมูลในเครื่องไม่ได้", "Local data could not be opened or saved."),

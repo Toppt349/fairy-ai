@@ -19,7 +19,17 @@ from .voice_audio import RATE
 
 # Words the engine otherwise mishears, given to it as context. Kept as a bare list: a labelled one was once repeated
 # back for a silent recording.
-VOCABULARY = "เสก คราฟต์ วิธีคราฟต์ คบเพลิง เพชร ฆ่ามอนสเตอร์ กลางวัน กลางคืน เปิดยูทูป Minecraft"
+VOCABULARY = (
+    "แฟรี่ Fairy หยุด พักก่อน ทำต่อ ถึงไหนแล้ว ใช่ ไม่ เปิด ปิด ยูทูป YouTube Spotify Chrome Notepad "
+    "Settings สรุปวันนี้ วาดรูป ทำสไลด์ แปลหน้าจอ ดูหน้าจอ ค้นหา ความจำ โค้ด Python GitHub MCP "
+    "เสก คราฟต์ วิธีคราฟต์ คบเพลิง เพชร ฆ่ามอนสเตอร์ กลางวัน กลางคืน เปิดยูทูป Minecraft "
+    "Paint Discord เครื่องคิดเลข การตั้งค่า บลูทูธ เลื่อนหน้าจอลง เลื่อนหน้าจอขึ้น เต็มจอ ย้อนกลับ ดินสอ ยางลบ เพลงที่ถูกใจ"
+)
+
+
+def asr_threads() -> int:
+    """Use physical CPU cores (4..8) so Qwen3-ASR decodes near full speed without starving the UI."""
+    return min(8, max(4, (os.cpu_count() or 8) // 2))
 
 
 class JobLimits(ctypes.Structure):
@@ -131,6 +141,7 @@ class LocalASR:
             port = listener.getsockname()[1]
         key = secrets.token_urlsafe(24)
         self.job = ProcessJob()
+        threads = str(asr_threads())
         args = [
             str(self.engine),
             "-m",
@@ -159,13 +170,13 @@ class LocalASR:
             "off",
             "--no-webui",
             "-t",
-            "4",
+            threads,
             "-tb",
-            "4",
+            threads,
             "-b",
-            "128",
+            "512",
             "-ub",
-            "128",
+            "512",
             "--poll",
             "0",
             "--poll-batch",
@@ -180,7 +191,7 @@ class LocalASR:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS,
+                creationflags=subprocess.CREATE_NO_WINDOW,
             )
             self.job.attach(self.process)
             self.client = httpx.Client(
@@ -218,6 +229,7 @@ class LocalASR:
                 ],
                 "max_tokens": 128 if partial else 384,
                 "temperature": 0,
+                "cache_prompt": True,
                 "stream": False,
             },
         )

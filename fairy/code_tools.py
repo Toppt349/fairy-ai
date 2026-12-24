@@ -6,8 +6,10 @@ nothing is deleted. A change is only a proposal until it is applied; applying sa
 so it can be undone. Commands run without a shell, with a time limit and a trimmed environment.
 """
 
+import ast
 import difflib
 import hashlib
+import json
 import os
 import re
 import shlex
@@ -153,6 +155,49 @@ def runs_code(command: str) -> bool:
     return not re.match(r"(?:git|ruff)\b", normalize_command(command), re.I)
 
 
+def syntax_check(path: str, text: str) -> str:
+    """Fast, safe in-process syntax check for .py and .json files (never executes code)."""
+    low = (path or "").lower()
+    if low.endswith(".py"):
+        try:
+            ast.parse(text, filename=path)
+        except SyntaxError as err:
+            line = f" line {err.lineno}" if err.lineno else ""
+            return f"Syntax error in {path}{line}: {err.msg}"
+    elif low.endswith(".json"):
+        try:
+            json.loads(text)
+        except json.JSONDecodeError as err:
+            return f"JSON syntax error in {path} line {err.lineno} col {err.colno}: {err.msg}"
+    return ""
+
+
+def closest_block_hint(flat: str, old: str, max_lines: int = 8) -> str:
+    """Return a verbatim numbered snippet from `flat` closest to `old` so small models fix mismatches in 1 turn."""
+    file_lines = flat.splitlines()
+    old_lines = [ln.strip() for ln in old.splitlines() if ln.strip()]
+    if not file_lines or not old_lines:
+        return ""
+    wanted = old_lines[0]
+    best_idx = -1
+    best_ratio = 0.0
+    for idx, line in enumerate(file_lines):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        ratio = difflib.SequenceMatcher(None, wanted, stripped).ratio()
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_idx = idx
+    if best_idx < 0 or best_ratio < 0.45:
+        return ""
+    span = min(max_lines, max(3, len(old_lines) + 2))
+    start = max(0, best_idx - 1)
+    end = min(len(file_lines), start + span)
+    snippet = "\n".join(f"{i + 1}: {file_lines[i]}" for i in range(start, end))
+    return f" The closest lines in this file (copy exact indentation without line numbers):\n{snippet}"
+
+
 class Workspace:
     def __init__(self, root, data_dir):
         self.root = Path(root).resolve()
@@ -274,13 +319,8 @@ class Workspace:
             raise WorkspaceError("empty", "the text to replace must not be empty")
         count = flat.count(old)
         if count == 0:
-            lines = [line.strip() for line in flat.splitlines() if line.strip()]
-            wanted = old.strip().splitlines()[0].strip() if old.strip() else ""
-            close = difflib.get_close_matches(wanted, lines, n=2, cutoff=0.45)
-            hint = (
-                " The closest lines in this file are: " + " | ".join(close) + "."
-                if close
-                else " Nothing like it is in this file, so check the path."
+            hint = closest_block_hint(flat, old) or (
+                " Nothing like it is in this file, so check the path."
             )
             raise WorkspaceError(
                 "nomatch",

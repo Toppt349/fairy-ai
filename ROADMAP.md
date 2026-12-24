@@ -1,5 +1,155 @@
 # Roadmap
 
+Next for a version 1.0 (after 0.4.0 of 2026-12-25): the user's own trial of the installed program, screen control that finishes jobs of several steps, stage 6 of the new look, and a second AI test after those.
+
+Next for the speed of screen control (Holo leaves 512 MiB of the card free since 2026-12-24): one real job of several steps on the real screen, then one beside a program that uses the card.
+
+Next for the thinking level (it works with the local model since 2026-12-24): try it in the running program, and see what Gemini 3 does with "ปิด" when the user agrees to spend a request.
+
+Next for the local models (the chat model fills the graphics card since 2026-12-24): look at it in the running program, and once beside a program that needs the card's memory too.
+
+Next for memory (changes, real dates, wishes and learning in one go are built since 2026-12-24 and worked with the model on this PC): try them in the running program, and with Gemini. Then ask the user whether old chats may go to the online model, before building a search through all of them. Search by meaning needs a small model to download and helps only beyond about a hundred memories.
+
+Next for screen control (scrolling, Windows settings pages, "เปิดเครื่องคิดเลขคำนวณ ..." and pressed links were right on the real screen on 2026-12-24): the last fault left from the measurement, 125 x 8 once stayed at 0.
+
+Next for the chat, after 15:00 on 2026-12-25 and with the user's yes to spend the requests: ask Gemini five questions one at a time, count the requests (one each) and the seconds to the first word, and see whether 45 s is a good limit. Then let an attached document go to the model on this PC too when the online one is out of requests.
+
+Next for the look (design A, `UI_REDESIGN.md`; stages 1 to 5 are built): 6. the rest (visible arrows in number boxes, "ลองใหม่" on a failed answer in the chat (it says why since 2026-12-24), as the Island has now, route names in English in the Ctrl+K list). Before that, look at stages 1 to 5 on the real screen. The new Dynamic Island is built; look at it on the real screen too. After that, the boxes for music and the camera beside it can get the same look.
+
+Next decide what saved routines ("ทำขั้นตอน ...") should do now that there are two modes: they can be started in neither. Then try in the real window: a question about the screen in Chat mode, "เปิดดครม" and "ใช่" in Control mode, and one order from a paired phone while the PC is in Chat mode.
+
+Next, with no game running, measure Holo's first and second answer right after loading (the first once took 50 s, the next 3.5 s), then decide whether to ask it something small while loading. After that, choose "the first video" by position.
+
+Next, with Fairy restarted and the local live mode on, press Chrome's Back and a bookmark on real sites by voice (test pages passed with made-up speech), then count 20 real requests as right, wrong or withheld. `Freefall refused` in the log gives the reason for each one withheld.
+
+Next record ten new spoken screen orders and count them right or wrong before adding any repair to `tolerant.mend_heard`. The first ten were used to write it.
+
+Next measure model-level selection on a disposable button grid with and without the local crop reader, then rerun the secondary display at 100%, 125%, 150% Windows DPI. 14/14 selected modules passed. Real UIA callbacks passed 6/6 across two screens and 9/9 on the primary at three Qt scales. No model accuracy estimate yet.
+
+Next run a disposable button-grid fixture on both monitors at 100%, 125% and 150% using the same prompts for each available model. Record correct, incorrect and withheld clicks and latency separately. Nine integration modules and eight targeting tests passed with controlled data.
+
+Next verify one Ctrl+Tab transition with two disposable browser tabs, then confirm zero key events with Notepad focused. Record the observed effect separately from dispatch success. Seven targeted modules and a simulated Live Win+Left regression passed.
+
+Next add a disposable local executable shortcut to the Desktop after warming the catalog, request it by Thai voice in Drive and verify the foreground process and window title. Remove the fixture afterward. Six targeted modules and two launch tests passed. Catalog lookup covered 153 names without launching programs.
+
+Next measure physical button hits and cursor error on the primary and secondary monitor using a disposable foreground window, including the case where a window moves between displays during planning.
+
+Next run a disposable browser fixture with an existing loopback CDP session at 100% and 150% scale, verify tab changes block stale requests, and measure spontaneous zoom use and voice endpoint latency in the Thai acceptance matrix.
+
+Next validate Thai pointing questions on two physical monitors by moving from A to B mid-utterance. Measure added click-review time and false stops with animated buttons, then run the existing Thai task matrix.
+
+Checkbox on/on/off verified on a real Windows control. Next exercise Thai voice corrections during dispatch, tab and edit postconditions, and run the representative 100-trial acceptance matrix on an interactive desktop.
+
+## Crowded screens and chains (2026-12-23)
+
+Done on drawn screens and throwaway windows, including a typed request with Fairy in front. The search chain finished live with Holo. Spotify playlists by name finished live. Next: requests that control names cannot decide. Gemini Live played a Spotify playlist on the real screen once; voice and other apps are untested. Later, if needed: synonyms of button names, and chains that scroll or search first.
+
+## Local pointing follow-up (2026-12-23)
+
+- Separate control model: done. Next say "เปิด Notepad แล้วพิมพ์สวัสดี" to `ผู้ช่วยสด` with a real microphone, confirm the text, turn it off and confirm Gemma is back. Then measure 20 real button requests with Holo 4B in ordinary apps.
+- Choose the button with a second local model when Holo is unsure; the cloud helper comes last: done, tried with Paint, Notepad and Calculator. Next restart Fairy and run the 20 requests above, counting right, wrong and withheld presses.
+- Gemini Live hands jobs to the control model: done against a stand-in on this PC. Next one consented minute with the real service: one job, "หยุด" in the middle of a second one.
+- Local live mode queues requests and answers aloud: done with made-up speech in the real window. Next the user gives two requests in a row and then "หยุด" with the real microphone.
+- Thai labels that Windows does not name: try Windows' Thai OCR pack or a larger model.
+
+## Thai Windows control acceptance plan
+
+1. Ground same-name controls in their named UIA row. Implemented for list, data and tree items with accessible names. Next validate on an interactive foreground app with a reorderable file list.
+2. Verify requested state after semantic actions. Begin with a checkbox already on versus off, selected tab and focused edit. Record missed transitions and extra activations.
+3. Exercise spoken corrections before dispatch and during a multi-step task. Check that superseded actions never reach Windows after cancellation.
+4. Run 20 representative Thai tasks five times each with varied layouts. Include launching, typing, selecting rows, switching tabs, toggling settings, scrolling, canvas targets, multi-step work and interruption. Count a pass only for independently verified final state without manual correction. Report first-click hits, wrong clicks, wrong-window actions, median and p95 speech-to-first-correct-action latency. The target is 90 successful tasks out of 100. Compare Skydive only using the same tasks and starting states.
+
+## Direct Windows controls
+
+Next verify tab selection, checkbox state and edit focus in a disposable foreground window on the interactive desktop, then repeat one named Thai instruction through the installed model.
+
+## Reproduce the reported incorrect clicks
+
+Next reproduce the specific spoken instruction and app in a disposable fixture, recording the parsed goal, expected control and observed selection on synthetic data.
+
+## Click target selection
+
+Next measure first-click hit rate on labeled adjacent buttons and on canvas controls separately, using a disposable app and the selected vision model.
+
+## Windows pointer placement
+
+Next measure requested versus observed cursor positions and actual button hits in a disposable window on two physical monitors with different DPI settings, then repeat with the selected vision model to measure target selection separately.
+
+## Screen coordinate accuracy
+
+Next reproduce the reported incorrect click on a disposable controlled target with the selected provider and gather its screenshot dimensions, input coordinates, monitor DPI and result without logging screen contents.
+
+## Groq Cloud provider
+
+Next test an explicitly consented Groq vision control task with the user's selected model. Groq uses the existing phrase-based voice route; Gemini Live remains the realtime audio/video implementation.
+
+## Realtime audio/video Live Co-Pilot
+
+Next run a consented real Gemini Live session. Verify two spoken commands without chat submission, interrupt mid-action and confirm no old input arrives, then measure audio-to-action latency and session reconnect behavior. Local VLM users still need the local phrase pipeline; upstream Freefall LiveAgent remains separate.
+
+## Deterministic calculator and Gemini latency
+
+Next benchmark the deterministic lane on a disposable Windows Calculator window and compare actual Gemini Helium/Neon latency on identical multi-step screen tasks. Add further deterministic app-specific operations only with verified native targets.
+
+## Hybrid target selection and step verification
+
+Next test named control selection and Deliberate step verification with a running Holo or other vision model on Calculator and Notepad. Compare Fast, Balanced and Deliberate by first action time, action success and duplicate click count. Repeat guarded real editor smoke with an unobscured foreground editor.
+
+## Full Access step confirmations
+
+Next exercise Freefall Full Access on real search input, ordinary typing and an intentionally risky target. Check that no step approval dialog appears and that risky actions stop.
+
+## Continuous Live microphone
+
+Next verify a sustained real microphone session with silence, multiple voice turns, TTS interruption, mic unplug/replug and ending the mode.
+
+## Expanded Windows application discovery
+
+Next validate direct launch of a curated set of the user's installed apps and compound workflows. For software without registry or Start menu entries, allow explicit path or user-assigned alias.
+
+## Direct Windows launch fix
+
+Next test real multi-step spoken commands with a configured model, including Calculator arithmetic and interruption. Simple launch has passed on Windows without the model.
+
+## Open Skydive integration
+
+Next measure first action latency and test exact invocation in Calculator, Notepad and browser controls with a configured local VLM. Expand the pointer-free lane to supported selection and value patterns after testing. Mixed DPI, native GPU capture and full upstream realtime voice remain open.
+
+## Local VLM Windows control
+
+Next exact task: with a running Local VLM endpoint, exercise the JSON action contract on a disposable editor and Calculator, compare actual end-to-end latency and success for the speed presets, then implement and validate a Windows graphics-capture backend, pointer-free UIA background actions and upstream LiveAgent. Full Access Calculator close and other close refusal tests are complete. Real mixed-DPI and live microphone trials are pending.
+
+## Shared mouse follow-up
+
+Next test simultaneous real mouse movement and a guarded disposable editor task, then investigate UI Automation invocation for independent pointer-free supported controls. Windows SendInput retains one physical cursor; mouse clicks and keyboard input remain takeover events.
+
+## Freefall in Live Co-Pilot
+
+Live Co-Pilot voice-to-Freefall integration completed using local speech recognition and the selected Fairy planner. Next compare fast and normal endpoint settings on consented Thai utterances with pauses. Measure first input, interruption latency and task success. The upstream realtime LiveAgent transport is a separate outstanding milestone.
+
+Full Access settings milestone completed. Next verify the saved preference after relaunch on an interactive Windows session.
+
+## Windows realtime control delivery plan
+
+| Stage | Implementation and dependency | Acceptance before rollout |
+|---|---|---|
+| 1. Establish a baseline and remove redundant capture | Record UI observation and time to first model chunk separately. Capture adjacent equal-height displays in one Windows call. Reject frames captured across a foreground switch. | Controlled tests cover negative origins, gaps and mid-capture focus changes. Completed for these cases. |
+| 2. Measure user-visible delay | Measure end of utterance or text submission to first posted action and visible result. Report cold and warm runs separately for the same model and prompt. Include unsuccessful runs. | Run Calculator, Notepad and a changing window at least 30 times per scenario. Report median, p95, completion and wrong-target counts. Candidate warm p95 targets are 1 s for local shortcuts and 3 s for first model-driven action. |
+| 3. Integrate upstream Live | Adapt Freefall LiveAgent to Fairy audio, selected displays, existing provider settings and exclusive input lease. Start with a scripted offline realtime backend. Then exercise the provider under explicit cloud consent. | Two consecutive voice turns and an interruption during a pending action. No input from the cancelled turn after takeover. All microphone, socket and hook resources close on every exit path. |
+| 4. Improve target accuracy | Prefer a unique current UI Automation target. For pixel actions bind the frame to its display geometry and foreground window. Refresh and replan on ambiguity. | Test duplicate labels, moving targets, negative origins and mixed DPI. At least 95% task completion in the agreed fixture set and zero input into an unauthorized target. |
+| 5. Overlap work safely | Prepare the next observation while waiting for the app. Permit local verification of observable results. Run the next mutation only after confirming the current target and preceding outcome. | Test delayed app response, stalled model and provider disconnect. Never repeat an action with an uncertain result automatically. |
+| 6. Validate and enable | Compare optional Live path against the baseline on the same Windows setup. Exercise microphone denial, interrupt, restart and provider failure. | Publish measured p50/p95, success rate and sample counts. Enable by default only after the previous acceptance checks. Keep a switch back to the tested path during rollout. |
+
+Next exact task: instrument first posted input and first changed frame with one monotonic clock, then run the controlled latency scenarios in stage 2.
+
+## Freefall Brain in chat (2026-12-21)
+
+The button, streamed planning and verification are integrated. 29 selected modules passed, with 5 Brain tests passing on the final focused run. Next run Calculator from the Freefall button with a consented vision provider, check 8 + 5 = 13 on screen, then check physical takeover and retry on mixed-DPI displays.
+
+### Freefall on Windows (2026-12-21)
+
+The in-process input port is active. 28/28 selected modules and 8/8 scripted desktop cases passed. Full discovery remains incomplete. First repeat the isolated editor run, then interrupt it mid-typing with physical input and verify a new turn works. Follow with Notepad, Calculator, mixed-DPI and explicit-consent Gemini Live tests. Measure input-to-visible-result latency before making speed claims.
+
 ### Hologram mode (2026-12-06)
 
 Done: full-screen projection look, glowing hands, tags, four movable cards, floating real windows (move, scale, close, press named buttons). Next, in this order:
@@ -35,9 +185,21 @@ Next: days of real use to tune how often and what she says on her own.
 - Next: run Gemma 4 E2B/E4B and Qwen 3.5 4B on the real card with and without `-fa`/q8_0; record VRAM, first-token time and speed;
   then decide on thinking-safe JSON-schema output for code and screen control.
 
-### Screen control (2026-12-05)
-- Next: replace the Windows-MCP `Snapshot` text with a direct UI Automation scan of the foreground window (only interactive
-  controls, short IDs) and measure the token and latency drop; test internal control on real apps and a browser box.
+### Fairy Live Canvas, Drop-to-Island Magic & Ctrl+K Command Palette (2026-12-16)
+- Done: sandboxed `fairy/canvas.py` (`extract_artifact`, `build_document` with strict CSP, locked-down `CanvasDialog` + fallback), Qt-free `fairy/drop_magic.py` (file classification + 1-click Thai/English prefill chips in `drop_magic_bar`), and `fairy/palette.py` (`Ctrl+K` `CommandPalette` across sidebar routes, Quick Tools, and top 15 recent chats) wired cleanly via `fairy/window_tools.py` and minimal `fairy/window.py` hooks. Verified 8/8 test modules passed (46s total) and 1,241 string catalog keys checked with 0 parity issues.
+- Next: live acceptance — restart Fairy via `Start Fairy.cmd`, press `Ctrl+K` to jump to pages/chats/tools, attach a `.py` or `.pdf` file to try the 1-click Drop Magic chips, and ask Fairy to generate a small HTML/SVG widget then open `+` -> Live Canvas.
+
+### Unified tool router & chat MCP bridge (2026-12-16)
+- Done: unified `"briefing"`, `"image"`, `"browse"`, and `"mcp"` into `fairy/routing.py` with backward-compatible `Context` flags and small-model intent classifier helpers (`available_tools`, `intent_prompt`, `parse_intent`, `classify_intent`); added Qt-free `fairy/mcp_bridge.py` and `[[MCP: ...]]` support in `fairy/worker.py` with explicit user approval gating, untrusted output fencing, and recursion guard. Verified 8/8 test modules (27 new tests OK).
+- Next: wire `MainWindow.send` to pass `mcp_registry` + approval dialog into `ChatWorker` and exercise a live local MCP server tool call from chat.
+
+### Web research (2026-12-16)
+- Done: direct keyless API sources (`fairy/research_direct.py`: Open-Meteo weather, Frankfurter exchange rates, PyPI/npm package versions) and Thai-aware `thai_tokens()`, plus `fairy/research.py` upgrades (safe 2-hop HTTPS redirect following with per-hop DNS pinning & `robots.txt`, `SearchHit(str)` snippet fallback with `date_kind="snippet"`, `direct_sources()` integration, and compact Markdown `evidence_prompt()` for small local models). Verified 8/8 research test modules (23/23 new controlled tests) with zero live network.
+- Next: live acceptance with Thai queries in Fairy (`"สภาพอากาศกรุงเทพวันนี้"`, `"100 เยน กี่บาท"`, `"PySide6-Essentials เวอร์ชันล่าสุด"`, and `"ราคาทองคำแท่งวันนี้กี่บาท"`) confirming instant direct API sources, Thai matching/snippet fallback, and grounded Thai answers.
+
+### Screen control (2026-12-17)
+- Done: small-model agent upgrades (`fairy/agent.py`: thinking-tag stripping, `"action"`/`"tool"` aliases, string ID coercion, single-name `click`/`type`, Thai/English goal-aware `MAX_ELEMENTS` ranking + `★` highlighting, compact `SYSTEM_TEXT_ONLY` with 3 few-shot examples, and safe `Closest elements:` recovery hints), 10 standalone Thai/English 0-model-call shortcut fast-paths (`fairy/desktop_control.py`), `[control]` UIA extras (`uiautomation`, `pycaw`, `pywin32`) installed in `.venv`, and the Continuous Screen-Control Training System (`fairy/desktop_learning.py` expanded families, `fairy/desktop_trainer.py` secret/PII-scrubbed portable playbooks + retrieval + atomic ChatML SFT JSONL export, `fairy/control_bench.py` 14-task 3-tier curriculum with `--list` and UIA-gated `--train`, and `fairy/storage.py` + `fairy/agent.py` + `fairy/worker.py` + `fairy/window.py` live self-learning playbook loop preserving KV-Cache prefix immutability — verified 171/171 tests across 9 modules).
+- Next: live acceptance on an idle Windows desktop — run `python -m fairy.control_bench --provider <PROVIDER> --model <MODEL> --level all --train` across at least one strong teacher model and one 2B–4B local GGUF model, inspect captured playbooks with `python -m fairy.desktop_trainer --stats`, verify few-shot playbook reuse lowers step count/latency in Fairy chat, and export verified trajectories (`python -m fairy.desktop_trainer --export playbooks.jsonl`) to evaluate whether a QLoRA fine-tune improves small-model pass rate on held-out complex desktop tasks.
 
 ### Phone (2026-11-29)
 
@@ -48,6 +210,7 @@ Next: days of real use to tune how often and what she says on her own.
 
 - Source copy: private GitHub remote `origin` (set up 2026-11-29). Push only when the user asks.
 - Split `MainWindow.send` further when its routing next changes (about 300 lines remain).
+- 2026-12-16: Fixed cross-thread worker signal lambdas, `ArWorker` shutdown wait, `imagegen` HTTPS/proxy/cancel handling, and `phone_server` validation; added general stdio MCP client/UI, local Daily Briefing, Code Page `/compact` + clipboard image paste + gated web search, promoted `PySide6-Addons` to core dependencies, and extracted `window_tools.py`. Next: verify live with a real external MCP server and continue splitting `window.py` when adjacent sections change.
 
 ### Fairy assistant priorities
 
@@ -82,7 +245,7 @@ Next, measure adaptive desktop timing with a reversible task in a real Windows a
 | 0 | Initialize Git, document architecture and security, provide quality checks and handoff files | Complete |
 | 1 | Native Thai desktop app, guided setup, local/cloud text adapters, switching, streaming, cancellation and persistent history | First functional milestone complete. Live LM Studio verified. Authenticated cloud, live Ollama and Windows 10 validation remain open. |
 | 2 | User-provided Fairy eye, event-driven mascot and independent Fairy Island with settings and resource measurements | Native Island, the supplied eye, real status transitions and reduced motion implemented. Layered mascot, configurable overlay and optional fullscreen hiding implemented. Physical mixed-monitor, fullscreen and GPU attribution validation remain open. |
-| 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | Windows-MCP adapter and deterministic route verified on the real desktop: Chrome, Calculator, Paint, missing Edge, switching, and Notepad typing confirmed through UI Automation. Live physical takeover, MCP process reuse and broader target plans remain. |
+| 3 | Permissioned tool registry, scoped Windows UI automation, cancellation and verified results | Freefall now supplies native Windows input. Recheck Calculator, Notepad, physical takeover and mixed-DPI targeting on the new path. |
 | 4 | Research, browser tasks, grounded citations, documents, file workspace and selective memory retrieval | First web research milestone implemented. Authenticated broad search, multilingual relevance evaluation and richer document retrieval remain open. |
 | 5 | Approved project changes, checkpoint and recovery, Git, build and test reporting | Planned |
 | 6 | Optional Thai voice, notification and overlay accessibility improvements | Local wake, dictation, readback and voice controls implemented. Native-speaker wake/false-alarm trials, broader technical vocabulary and room echo tests remain open. |
@@ -96,9 +259,7 @@ first run with the recommended model. After that, step 2: search and install mod
 
 The next voice task is to benchmark real Thai speakers, accents and room noise on two microphones. The next overlay task is physical mixed-DPI and fullscreen validation. See [PROJECT_STATE.md](PROJECT_STATE.md) for the handoff and acceptance checks.
 
-Free-form screen requests run through a checked step-by-step agent for local and online models; live multi-step runs on an idle desktop remain to be measured. Fairy now opens any installed Start menu app by Thai or English name, verified by the app's window. Browser searches are verified by the window title. Notepad typing is verified on the real desktop. A cold Windows-MCP start costs about 5.5 s per turn and each UI tree read about 5 s. One MCP process is now kept for two idle minutes. Warm turns skip that start, and an app launch takes about 4 s. Next, interrupt a typing turn with physical input to confirm takeover, including on a kept session.
-
-The selected model receives Fairy's desktop permissions and Windows-MCP installation status. Natural status questions query the live tools directly. Next, confirm the new zero-step recovery on an idle real desktop and repeat the physical takeover check.
+Free-form screen requests run through a checked step-by-step agent for local and online models; live multi-step runs on an idle desktop remain to be measured. Fairy now opens any installed Start menu app by Thai or English name, verified by the app's window. Browser searches are verified by the window title. Notepad typing is verified on the real desktop. Freefall replaced the subprocess on 2026-12-21. Repeat live acceptance with the new input path.
 
 Direct website shortcuts and YouTube search work through the default browser. Next, say “เปิดยูทูป” and a YouTube search on the approved microphone and verify the browser's destination from the voice entry point.
 
@@ -140,9 +301,9 @@ Ideas agreed with the user to do later, not started (2026-11-22):
 - **Training the models (started 2026-11-22).** Built: a fixed six-case eval (`python -m fairy.evals`) and opt-in local collection of good/bad coding examples with redaction. Also built: `fairy.evalgen` (generated tasks, verified runs of a strong model, 22 good examples so far). Next, in order: generate hundreds more and read the provider's terms on training with its outputs; use `/collect on` on real projects and review the labels; add more eval cases (more files, bigger bugs, Thai-only tasks, refusing secrets); a converter from the saved examples to a trainer's chat format; then, on a stronger or rented GPU, LoRA on a 7–14B coding model, tuning the Thai/English speech recogniser to the user's voice and words, and a character voice. Never train on anything that was not redacted and allowed.
 - **Code page (built 2026-11-22).** A dedicated page with step cards, plan, inline diff approval, modes, file tree, slash commands, `@` mentions and saved sessions; a 4B local model fixed a planted bug through it. Still to do: a human run, 150% scaling check, a larger model on multi-file work, collapse repeated lines in the report, an OS-level sandbox and a stop key.
 - **Coding mode, next steps (phase 5).** Stages 1 to 3 are built (read and explain, approved diffs, tests and approved commands; see PROJECT_STATE.md). Still to do: run it with a real model and record how well it works, add a stop key, show the diff next to a project tree, and consider a sandboxed shell. The original plan was: **A coding mode like Claude Code or Codex.** Reuse the checked step-by-step loop and native tool calling with new tools: read and search files only inside a folder the user picks, edit files with a diff the user approves first, run commands and tests with confirmation, then repeat edit, test and read the result. Keep secret files out of reach and give it a stop key like screen control. Build in stages: read and explain a project, then approved edits, then tests. Small local models such as `gemma-3-4b-it` are expected to be weak at multi-file work, so judge it with a larger or online model, with the usual cloud consent. Open question for the user: help with Fairy's own project or small general scripts, and local or online model first.
-- **A packaged app (phase 8).** Not needed while development is fast. Points to settle: Windows-MCP runs on its own Python 3.14 with `mcp_shim.py`, the voice extras make the environment large (about 592 MB), user data must live in the user's data folder so updates keep it, and an unsigned build triggers SmartScreen. Until then a desktop shortcut to `Start Fairy.cmd` does the job.
+- **A packaged app (phase 8).** Not needed while development is fast. Points to settle: the voice extras make the environment large (about 592 MB), user data must live in the user's data folder so updates keep it, and an unsigned build triggers SmartScreen. Until then a desktop shortcut to `Start Fairy.cmd` does the job.
 - **A resource-saving mode for local models.** Send fewer past messages, cap reply length, read fewer pieces of big files and send smaller screenshots, with a one-switch setting and a before and after measurement using the new token counts.
-| 8 | Hand-gesture control of the real desktop (opt-in, rehearsal first) | Gesture state machine, SendInput output, coordinator with Windows-MCP, HUD, Island, voice commands implemented and tested with a fake mouse. Real cursor trials, the global stop key in use, 30 pictures a second, mixed DPI and several monitors remain open. |
+| 8 | Hand-gesture control of the real desktop (opt-in, rehearsal first) | Gesture state machine, SendInput output, coordinator with Freefall, HUD, Island, voice commands implemented and tested with a fake mouse. Real cursor trials, the global stop key in use, 30 pictures a second, mixed DPI and several monitors remain open. |
 
 ## Fairy's room and beat dance
 

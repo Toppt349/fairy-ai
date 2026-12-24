@@ -1,12 +1,13 @@
 """A small box beside the Dynamic Island that pops up when music starts: the song, three buttons and a bigger lyric
 that fills with light as it is sung, like karaoke.
 
-It is its own little window that follows the island (like the camera box) and sits on the right of it, or on the left
+It looks like the Island (`island_view`), lit by the colours of the song's picture; folded, only the picture is left,
+as a drop beside the Island. It is its own little window that follows the island (like the camera box) and sits on the right of it, or on the left
 when the camera box already is there or there is no room. It reads only what island_music.MusicState already
 reads (the title, artist and position Windows reports); nothing extra leaves the PC.
 """
 
-from math import atan2, degrees, hypot, pi, sin, tau
+from math import atan2, degrees, hypot, pi, sin
 from time import monotonic
 
 from PySide6.QtCore import QEasingCurve, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation
@@ -14,29 +15,48 @@ from PySide6.QtGui import (
     QColor,
     QFont,
     QFontMetrics,
+    QImage,
     QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
+    QRadialGradient,
 )
 from PySide6.QtWidgets import QApplication, QInputDialog, QWidget
 
 from .core import FairyError
 from .icons import icon
+from .island import CLOSED_HEIGHT, EXPANDED_WIDTH, OPEN_RADIUS, mix
 from .island_music import clock, line_timing, lyric_next, parse_time, split_words
+from .island_view import EDGE, INK, blend, rim_brush, soft_rect
+from .loader25d import cover_tones
 
-CARD_WIDTH = 318
-CARD_HEIGHT = 172
-GAP = 10  # Between the island and the box
+CARD_WIDTH = EXPANDED_WIDTH
+CARD_HEIGHT = 106  # And the room for the lyrics, see `lyrics_height`
+INSIDE = 14  # Between the edge of the box and what is in it
+COVER = 44  # The song's picture
+LYRICS_TOP = 6 + INSIDE + COVER + 8
+GAP = 8  # Between the island and the box
 SLIDE = 26  # How far it slides in from the island
 POP = 0.5  # Seconds a word takes to ease into place
 FLASH = 0.9  # Seconds its first soft flash of light takes to settle
+RISE = 0.3  # Seconds a new line takes to come up from below
 FADE = 0.2  # Seconds the line that was sung fades away
 LINGER = 6.0  # Seconds it stays after the music stops or pauses
-BUTTON = 28
+BUTTON = 34
 PAD = 18  # Clear margin round the box, so it has room to stretch like a drop while it is dragged
-VOLUME_WIDTH = 40  # The open slider, in pixels
-MINI = 58  # The folded box: a round button with a note
+VOLUME_WIDTH = 68  # The open slider, in pixels
+MINI = CLOSED_HEIGHT  # The folded box: a drop as high as the closed island
+
+
+def readable(tone: QColor) -> QColor:
+    """The colour, lighter if it must be to be seen on black and to carry a dark sign."""
+    amount = 0.0
+    seen = tone
+    while 0.2126 * seen.redF() + 0.7152 * seen.greenF() + 0.0722 * seen.blueF() < 0.6 and amount < 1:
+        amount += 0.1
+        seen = mix(tone, "#FFFFFF", amount)
+    return seen
 
 
 class MusicCard(QWidget):
@@ -67,9 +87,12 @@ class MusicCard(QWidget):
             pass
         self.folded = self.main.store.preference("music_card_mini", "0") == "1"
         self.fold = 1.0 if self.folded else 0.0  # 0 open ... 1 folded, animated
+        self.tall = 0.0  # 1 with room for the lyrics, 0 for only a short note about them
+        self.flush = False  # The island touches the screen's top edge and so does the box: square corners there
+        self.cover_song, self.cover_data, self.cover = None, b"", None
+        self.tones = QColor(INK.accent), QColor(INK.violet)
         self.apply_fold()
         self.fold_glide = QVariantAnimation(self, duration=300)
-        self.fold_glide.setEasingCurve(QEasingCurve.Type.OutCubic)
         self.fold_glide.valueChanged.connect(self.fold_moved)
         self.side = 1
         self.slide = 1.0
@@ -108,13 +131,29 @@ class MusicCard(QWidget):
         self.watch.start()
         island.installEventFilter(self)
 
+    def lyrics_height(self) -> float:
+        return blend(self.tall, 20, 54)
+
     def lyric_area(self) -> QRectF:
-        return QRectF(18, 62, CARD_WIDTH - 24, 70)
+        return QRectF(6, LYRICS_TOP - 6, CARD_WIDTH, self.lyrics_height() + 10)
+
+    def fit_lyrics(self) -> bool:
+        """The box is lower for a song without lyrics; True while its height is still moving."""
+        lyrics = self.page.lyrics
+        goal = self.tall if lyrics.busy else float(bool(lyrics.lines))  # Between two songs it stays as it is
+        if goal == self.tall:
+            return False
+        step = (goal - self.tall) * 0.2
+        near = abs(goal - self.tall) < 0.01 or not (self.isVisible() and self.main.motion_enabled)
+        self.tall = goal if near else self.tall + step
+        self.apply_fold()
+        self.follow()
+        return True
 
     def frame(self) -> None:
         """Repaint only the lyric area while words move; the rest (the progress line) a few times a second."""
         self.ticks += 1
-        moving = self.glide_volume()
+        moving = self.glide_volume() | self.fit_lyrics() | (monotonic() < self.toast_until + 0.1)
         if self.liquid:
             self.liquid_step(0.016)
             self.update()
@@ -152,6 +191,7 @@ class MusicCard(QWidget):
         self.hiding = False
         animate = self.main.motion_enabled
         self.slide = 0.0 if animate else 1.0
+        self.fit_lyrics()
         self.setWindowOpacity(0.0 if animate else 1.0)
         if not self.isVisible():
             self.show()
@@ -206,6 +246,7 @@ class MusicCard(QWidget):
                     break
             x = max(area.left() - PAD, min(area.right() - bw + 1 + PAD, self.free[0]))
             y = max(area.top() - PAD, min(area.bottom() - bh + 1 + PAD, self.free[1]))
+            self.flush = False
             self.go(x, y)
             return
         camera = getattr(self.main, "island_camera", None)
@@ -221,11 +262,13 @@ class MusicCard(QWidget):
             # A narrow screen: under the island instead, never on top of it.
             x = rect.center().x() - bw // 2
             y = rect.bottom() + GAP - 6
+            self.flush = False
         else:
-            x = rect.right() + GAP if self.side == 1 else rect.left() - GAP - bw
+            x = rect.right() + 1 + GAP - 6 if self.side == 1 else rect.left() - GAP + 6 - bw
+            self.flush = self.island.flush
             x += slide
         x = max(area.left(), min(area.right() - bw + 1, x))
-        y = max(area.top(), min(area.bottom() - bh, y))
+        y = max(area.top() - 6, min(area.bottom() - bh, y))  # The box begins 6 px inside the window's margin
         self.go(x - PAD, y - PAD)
 
     def go(self, x, y) -> None:
@@ -278,7 +321,7 @@ class MusicCard(QWidget):
     # -- the buttons -------------------------------------------------------------------------------
 
     def apply_fold(self) -> None:
-        full = (CARD_WIDTH + 12 + 2 * PAD, CARD_HEIGHT + 12 + 2 * PAD)
+        full = (CARD_WIDTH + 12 + 2 * PAD, CARD_HEIGHT + self.lyrics_height() + 12 + 2 * PAD)
         mini = (MINI + 12 + 2 * PAD, MINI + 12 + 2 * PAD)
         self.setFixedSize(
             *(round(a + (b - a) * self.fold) for a, b in zip(full, mini, strict=True))
@@ -301,6 +344,10 @@ class MusicCard(QWidget):
             pass
         self.fold_glide.stop()
         if self.main.motion_enabled:
+            # Opening springs a little too far and back, as the island does; folding does not.
+            curve = QEasingCurve(QEasingCurve.Type.OutCubic if folded else QEasingCurve.Type.OutBack)
+            curve.setOvershoot(0.7)
+            self.fold_glide.setEasingCurve(curve)
             self.fold_glide.setStartValue(self.fold)
             self.fold_glide.setEndValue(1.0 if folded else 0.0)
             self.fold_glide.start()
@@ -310,34 +357,39 @@ class MusicCard(QWidget):
             self.follow()
             self.update()
 
-    def fold_rect(self) -> QRectF:
-        return QRectF(16, 16, 22, 22)
-
     def buttons(self) -> dict[str, QRectF]:
-        right, top = self.width() - 2 * PAD - 18, 18
-        names = ("next", "playpause", "previous")
-        return {
-            name: QRectF(right - (i + 1) * BUTTON - i * 5, top, BUTTON, BUTTON)
-            for i, name in enumerate(names)
-        }
+        middle, right, found = 6 + INSIDE + COVER / 2, 6 + CARD_WIDTH - INSIDE, {}
+        for name, size in (("next", BUTTON), ("playpause", 38), ("previous", BUTTON)):
+            found[name] = QRectF(right - size, middle - size / 2, size, size)
+            right -= size + 2
+        return found
 
-    def progress_y(self) -> float:
-        return 6 + CARD_HEIGHT - 14
+    # The last row: the volume, the time, the progress line, the length and the button that folds the box.
 
-    def rail_rect(self) -> QRectF:
-        """The progress line with room above and below it to hit: click or drag anywhere on it to jump there."""
-        return QRectF(6 + 46, self.progress_y() - 10, CARD_WIDTH - 92, 20)
-
-    def elapsed_rect(self) -> QRectF:
-        return QRectF(6 + 6, self.progress_y() - 10, 40, 20)
+    def row_y(self) -> float:
+        return LYRICS_TOP + self.lyrics_height() + 17
 
     def volume_icon_rect(self) -> QRectF:
-        return QRectF(6 + 10, 6 + CARD_HEIGHT - 50, 26, 22)
+        return QRectF(6 + INSIDE - 3, self.row_y() - 11, 26, 22)
 
     def volume_rect(self) -> QRectF:
         """The volume slider (of the player itself): press or drag anywhere on it. It is only the speaker until the
-        pointer comes near it, and folds back by itself when it has not been used for a moment."""
-        return QRectF(6 + 36, 6 + CARD_HEIGHT - 50, 12 + VOLUME_WIDTH * self.volume_open, 22)
+        pointer comes near it, then the progress line makes room; it folds back when it has not been used for a moment."""
+        return QRectF(6 + INSIDE + 24, self.row_y() - 11, VOLUME_WIDTH * self.volume_open, 22)
+
+    def elapsed_rect(self) -> QRectF:
+        return QRectF(self.volume_rect().right(), self.row_y() - 10, 36, 20)
+
+    def fold_rect(self) -> QRectF:
+        return QRectF(6 + CARD_WIDTH - INSIDE - 22, self.row_y() - 11, 22, 22)
+
+    def total_rect(self) -> QRectF:
+        return QRectF(self.fold_rect().left() - 42, self.row_y() - 10, 38, 20)
+
+    def rail_rect(self) -> QRectF:
+        """The progress line with room above and below it to hit: click or drag anywhere on it to jump there."""
+        left = self.elapsed_rect().right() + 8
+        return QRectF(left, self.row_y() - 10, self.total_rect().left() - 8 - left, 20)
 
     def volume_share(self, point: QPointF) -> float:
         rect = self.volume_rect().adjusted(6, 0, -6, 0)
@@ -431,7 +483,7 @@ class MusicCard(QWidget):
             return
         self.moved = False
         if self.fold <= 0.5:
-            if self.fold_rect().adjusted(-4, -4, 4, 4).contains(self.local(event)):
+            if self.fold_rect().adjusted(-2, -4, 4, 4).contains(self.local(event)):
                 self.set_folded(True)
                 return
             for name, rect in self.buttons().items():
@@ -520,97 +572,147 @@ class MusicCard(QWidget):
     def font_of(self, pixels: int, bold: bool = False) -> QFont:
         font = QFont(self.font())
         font.setPixelSize(pixels)
-        font.setBold(bold)
+        font.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
         return font
+
+    def set_cover(self, song, data: bytes) -> None:
+        """Take the song's picture and the two colours the box is lit with; the Island's own without a picture."""
+        if data == self.cover_data or (not data and song == self.cover_song):
+            return  # Windows is not asked for the picture while the song is paused
+        self.cover_song = song
+        self.cover_data = data
+        image = QImage.fromData(data) if data else QImage()
+        self.cover = None if image.isNull() else image
+        self.tones = QColor(INK.accent), QColor(INK.violet)
+        if self.cover is not None:
+            found = sorted(cover_tones(self.cover, INK, 5), key=lambda tone: tone.saturationF(), reverse=True)
+            if found[0].saturationF() > 0.2:  # A grey picture has no colour to give
+                self.tones = readable(found[0]), readable(found[-1] if found[-1].saturationF() > 0.2 else found[1])
 
     def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-        colors = self.main.colors
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         track = self.page.track()
+        named = track is not None and bool(track.title)
+        self.set_cover((track.title, track.artist) if named else None, track.cover if named else b"")
+        fold = max(0.0, min(1.0, self.fold))
         painter.translate(PAD, PAD)
         self.stretch(painter)
         rect = QRectF(6, 6, self.width() - 2 * PAD - 12, self.height() - 2 * PAD - 12)
-        radius = 24 - (24 - MINI / 2) * self.fold
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, radius, radius)
-        fill = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        glass = self.main.glass_alpha if self.main.quality != "Eco" else 255
-        for stop, tone in ((0, colors.hover), (0.5, colors.sidebar), (1, colors.hero_end)):
-            shade = QColor(tone)
-            shade.setAlpha(min(255, glass))
-            fill.setColorAt(stop, shade)
-        painter.fillPath(shape, fill)
-        edge = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        edge.setColorAt(0, QColor(colors.accent))
-        edge.setColorAt(1, QColor(colors.violet))
-        painter.setPen(QPen(edge, 1.2))
+        line = rect.adjusted(0.75, 0.75, -0.75, -0.75)
+        shape = soft_rect(line, blend(fold, OPEN_RADIUS, MINI / 2), square_top=self.flush)
+        rich = self.main.quality != "Eco"
+        body = QColor(INK.shell)
+        body.setAlpha(self.main.glass_alpha if rich else 255)
+        painter.fillPath(shape, body)
+        playing = named and track.playing
+        first, second = self.tones
+        if rich and fold < 1:  # The picture's colours fall softly into the box
+            for tone, at, strength in ((first, line.topLeft(), 0.30), (second, line.bottomRight(), 0.20)):
+                light = QRadialGradient(at, CARD_WIDTH * 0.62)
+                near, far = QColor(tone), QColor(tone)
+                near.setAlphaF(strength * (1 - fold) * (1.0 if playing else 0.5))
+                far.setAlphaF(0.0)
+                light.setColorAt(0, near)
+                light.setColorAt(1, far)
+                painter.fillPath(shape, light)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(EDGE, 1.2))
         painter.drawPath(shape)
-        if self.fold > 0.55:  # Folded: just the note, breathing a little while it plays
-            painter.setOpacity(min(1.0, (self.fold - 0.55) / 0.45))
-            playing = track is not None and track.playing
-            breath = 0.5 + 0.5 * sin(monotonic() * tau / 1.6) if playing else 0.0
-            ring = QColor(colors.accent)
-            ring.setAlphaF(0.18 + 0.22 * breath)
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(ring)
-            painter.drawEllipse(rect.center(), MINI / 2 - 7 + 3 * breath, MINI / 2 - 7 + 3 * breath)
-            pic = icon("music", colors.accent, 20, self.devicePixelRatioF())
-            pic.paint(
-                painter, QRectF(rect.center().x() - 11, rect.center().y() - 11, 22, 22).toRect()
+        if playing and fold < 1:  # The rim is lit while something plays, as the Island's is while Fairy works
+            painter.setPen(QPen(rim_brush(line, first, second, 0.85 * (1 - fold), 200), 1.6))
+            painter.drawPath(shape)
+        painter.save()
+        painter.setClipPath(shape, Qt.ClipOperation.IntersectClip)
+        if named and fold < 0.4:
+            painter.setOpacity(1 - fold / 0.4)
+            self.paint_song(painter, track)
+            painter.setOpacity(1.0)
+        # The picture travels: in the corner of the open box, all there is of the folded one.
+        end = QPointF(6 + MINI / 2, 6 + MINI / 2)  # The middle of the folded box
+        small = QRectF(end.x() - 13, end.y() - 13, 26, 26)
+        open_at = QRectF(6 + INSIDE, 6 + INSIDE, COVER, COVER)
+        place = QRectF(
+            blend(fold, open_at.x(), small.x()),
+            blend(fold, open_at.y(), small.y()),
+            blend(fold, COVER, 26),
+            blend(fold, COVER, 26),
+        )
+        self.paint_cover(painter, place, blend(fold, 12, 13), playing)
+        painter.restore()
+        if fold > 0.6 and named and track.duration:  # Folded, a ring shows how far the song is
+            painter.setOpacity((fold - 0.6) / 0.4)
+            ring = QRectF(end.x() - 16, end.y() - 16, 32, 32)
+            painter.setPen(QPen(QColor(255, 255, 255, 40), 2.2))
+            painter.drawEllipse(ring)
+            painter.setPen(QPen(first, 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawArc(ring, 90 * 16, -round(360 * 16 * min(1.0, track.now() / track.duration)))
+
+    def paint_cover(self, painter, place: QRectF, radius: float, playing: bool) -> None:
+        shape = QPainterPath()
+        shape.addRoundedRect(place, radius, radius)
+        if self.cover is None:
+            fill = QLinearGradient(place.topLeft(), place.bottomRight())
+            fill.setColorAt(0, mix(INK.accent, INK.shell, 0.55))
+            fill.setColorAt(1, mix(INK.violet, INK.shell, 0.55))
+            painter.fillPath(shape, fill)
+            size = round(place.width() * 0.5)
+            icon("music", INK.text, size, self.devicePixelRatioF()).paint(
+                painter,
+                round(place.center().x() - size / 2),
+                round(place.center().y() - size / 2),
+                size,
+                size,
             )
-            return
-        if self.fold > 0.0 or track is None or not track.title:
-            return
-        rect = QRectF(6, 6, CARD_WIDTH, CARD_HEIGHT)
-        fold = self.fold_rect()
-        if self.hover == "fold":
-            painter.setPen(Qt.PenStyle.NoPen)
-            soft = QColor(colors.text)
-            soft.setAlpha(30)
-            painter.setBrush(soft)
-            painter.drawEllipse(fold)
-        painter.setPen(
-            QPen(QColor(colors.muted), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        )
-        painter.drawLine(
-            QPointF(fold.center().x() - 4, fold.center().y()),
-            QPointF(fold.center().x() + 4, fold.center().y()),
-        )
-        text_left = 46
-        text_right = min(r.left() for r in self.buttons().values()) - 8
-        self.elided(
-            painter,
-            track.title,
-            QRectF(text_left, 17, text_right - text_left, 18),
-            self.font_of(13, True),
-            colors.text,
-        )
+        else:
+            side = min(self.cover.width(), self.cover.height())  # Its middle square; a video's picture is wide
+            middle = QRectF((self.cover.width() - side) / 2, (self.cover.height() - side) / 2, side, side)
+            painter.save()
+            painter.setClipPath(shape, Qt.ClipOperation.IntersectClip)
+            painter.drawImage(place, self.cover, middle)
+            painter.restore()
+        if not playing:
+            painter.fillPath(shape, QColor(0, 0, 0, 90))
+
+    def paint_song(self, painter, track) -> None:
+        """Everything of the open box but the picture."""
+        left = 6 + INSIDE + COVER + 10
+        room = min(r.left() for r in self.buttons().values()) - 8 - left
+        toast = monotonic() < self.toast_until
         by = " · ".join(p for p in (track.artist, track.app) if p)
+        if toast:
+            by = self.toast_text or self.main.t("music_shift", s=f"{self.page.offset:+.2f}")
+        bold, small = self.font_of(15, True), self.font_of(13)
+        self.elided(painter, track.title, QRectF(left, 6 + INSIDE, room, 23), bold, INK.text)
         self.elided(
-            painter,
-            by,
-            QRectF(text_left, 35, text_right - text_left, 15),
-            self.font_of(11),
-            colors.muted,
+            painter, by, QRectF(left, 6 + INSIDE + 23, room, 20), small, self.tones[0] if toast else INK.muted
         )
+        dpr = self.devicePixelRatioF()
         for name, button in self.buttons().items():
             main = name == "playpause"
-            if main or self.hover == name:
-                painter.setPen(Qt.PenStyle.NoPen)
-                tint = QColor(colors.accent)
-                if not main:
-                    tint.setAlpha(60)
-                painter.setBrush(tint)
+            painter.setPen(Qt.PenStyle.NoPen)
+            if main:
+                painter.setBrush(self.tones[0].lighter(112) if self.hover == name else self.tones[0])
+                painter.drawEllipse(button)
+            elif self.hover == name:
+                painter.setBrush(QColor(255, 255, 255, 51))
                 painter.drawEllipse(button)
             glyph = ("pause" if track.playing else "play") if main else name
-            pic = icon(glyph, colors.ink if main else colors.text, 16, self.devicePixelRatioF())
-            pic.paint(painter, button.adjusted(6, 6, -6, -6).toRect())
-        self.paint_lyrics(painter, track, rect)
+            picture = icon(glyph, INK.ink if main else INK.text, 18, dpr)
+            picture.paint(painter, round(button.center().x() - 9), round(button.center().y() - 9), 18, 18)
+        self.paint_lyrics(painter, track)
         self.paint_volume(painter)
         if track.duration:
-            self.paint_progress(painter, track, rect)
+            self.paint_progress(painter, track)
+        fold = self.fold_rect()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(255, 255, 255, 51 if self.hover == "fold" else 31))
+        painter.drawEllipse(fold)
+        painter.setPen(QPen(QColor(INK.text), 1.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        middle = fold.center()
+        painter.drawLine(QPointF(middle.x() - 4, middle.y()), QPointF(middle.x() + 4, middle.y()))
 
     def stretch(self, painter) -> None:
         """While it moves fast the whole box (text too) stretches along its direction and thins across, a little like
@@ -635,14 +737,17 @@ class MusicCard(QWidget):
             rect, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shown
         )
 
-    def paint_lyrics(self, painter, track, rect) -> None:
-        colors = self.main.colors
-        t = self.main.t
-        area = QRectF(rect.left() + 14, rect.top() + 56, rect.width() - 28, 62)
+    def paint_lyrics(self, painter, track) -> None:
+        area = QRectF(6 + INSIDE, LYRICS_TOP, CARD_WIDTH - 2 * INSIDE, self.lyrics_height())
         lines = self.page.lyrics.lines
         if not lines:
-            message = "music_lyrics_none" if self.page.allowed else "music_lyrics_off"
-            self.elided_center(painter, t(message), area, self.font_of(12), colors.muted)
+            message = "none" if self.page.allowed else "off"
+            if self.page.lyrics.busy:
+                message = "finding"
+            self.elided_center(
+                painter, self.main.t("music_lyrics_" + message), area, self.font_of(13), INK.muted
+            )
+            self.animating = False
             return
         now = track.now() + self.page.offset
         words, elapsed, span = line_timing(lines, now)
@@ -653,39 +758,37 @@ class MusicCard(QWidget):
                 clock_now,
             )  # The old line fades out as the new one starts
             self.shown = words
+        rise = min(1.0, (clock_now - self.before_at) / RISE) if self.main.motion_enabled else 1.0
+        rise = 1.0 - (1.0 - rise) ** 3
         fading = self.before and clock_now - self.before_at < FADE
         line_area = QRectF(area.left(), area.top(), area.width(), 34)
         if fading:
             gone = (clock_now - self.before_at) / FADE
             self.rest_line(
-                painter, self.before, line_area.translated(0, -7 * gone), 0.6 * (1.0 - gone) ** 2
+                painter,
+                self.before,
+                self.room_for(self.before, area, line_area).translated(0, -12 * gone),
+                0.6 * (1.0 - gone) ** 2,
             )
+        two_rows = False
         if not words:
-            self.elided_center(painter, "♪", area, self.font_of(20, True), colors.muted)
+            self.elided_center(painter, "♪", line_area, self.font_of(20, True), INK.muted)
         else:
-            self.pop_line(painter, words, line_area, elapsed, span)
+            place = self.room_for(words, area, line_area)
+            two_rows = place is area
+            self.pop_line(painter, words, place.translated(0, 16 * (1.0 - rise)), elapsed, span)
         last = span * (1.0 - 1.0 / max(1, len(words))) + POP + FLASH
-        toast = monotonic() < self.toast_until
-        if toast:
-            self.elided_center(
-                painter,
-                self.toast_text or t("music_shift", s=f"{self.page.offset:+.2f}"),
-                QRectF(area.left(), area.top() - 8, area.width(), 14),
-                self.font_of(10),
-                colors.accent,
-            )
-        self.animating = toast or bool(fading) or (bool(words) and 0.0 <= elapsed < last)
-        ahead = lyric_next(lines, now)
+        self.animating = rise < 1.0 or bool(fading) or (bool(words) and 0.0 <= elapsed < last)
+        ahead = "" if two_rows else lyric_next(lines, now)
         if ahead:
-            dim = QColor(colors.muted)
-            dim.setAlphaF(0.8)
-            self.elided_center(
-                painter,
-                ahead,
-                QRectF(area.left(), area.top() + 40, area.width(), 20),
-                self.font_of(12),
-                dim,
-            )
+            dim = QColor(INK.muted)
+            dim.setAlphaF(0.85 * rise)
+            below = QRectF(area.left(), area.top() + 34 + 8 * (1.0 - rise), area.width(), 20)
+            self.elided_center(painter, ahead, below, self.font_of(13), dim)
+
+    def room_for(self, words, area, line_area):
+        """A line that needs two rows takes the place of the next line too."""
+        return area if words and self.layout(words, area.width())[1] else line_area
 
     def elided_center(self, painter, text, rect, font, color) -> None:
         painter.setFont(font)
@@ -694,61 +797,68 @@ class MusicCard(QWidget):
         painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), shown)
 
     def layout(self, words, width):
-        """The words of a line fitted to the width, with each word's path and its place in the line; done once per line."""
+        """(the words with their paths and their place in the line, whether they need two rows); done once per line."""
         key = (words, round(width))
         found = self.layouts.get(key)
         if found is not None:
             return found
-        size = 19
+        tokens = split_words(words)
+
+        def measure(size, *rows):
+            metrics = QFontMetrics(self.font_of(size, True))
+            return max(metrics.horizontalAdvance("".join(row)) for row in rows)
+
+        rows = [tokens]
+        size = next((s for s in range(20, 15, -1) if measure(s, tokens) <= width), None)
+        if size is None and len(tokens) > 1:  # Two rows of about the same length
+            cut = min(range(1, len(tokens)), key=lambda at: measure(16, tokens[:at], tokens[at:]))
+            rows = [tokens[:cut], tokens[cut:]]
+        if size is None:
+            size = next((s for s in range(17, 12, -1) if measure(s, *rows) <= width), 12)
         font = self.font_of(size, True)
-        while size > 12 and QFontMetrics(font).horizontalAdvance(words) > width:
-            size -= 1
-            font = self.font_of(size, True)
         metrics = QFontMetrics(font)
-        text = "".join(split_words(words))
-        if (
-            metrics.horizontalAdvance(text) > width
-        ):  # Still too long: the end is cut, the words keep their places
-            text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, int(width))
-        total = metrics.horizontalAdvance(text)
-        baseline = (metrics.ascent() - metrics.descent()) / 2
-        letters = max(1, len(text.replace(" ", "")))
-        items, position, done = [], 0, 0
-        for token in split_words(text):
-            word = token.rstrip()
-            x = -total / 2 + metrics.horizontalAdvance(text[:position])
-            path = QPainterPath()
-            path.addText(QPointF(x, baseline), font, word)
-            items.append((path, path.boundingRect().center(), done / letters))
-            position += len(token)
-            done += len(word)
+        letters = max(1, sum(len(token.rstrip()) for token in tokens))
+        items, done = [], 0
+        for index, row in enumerate(rows):
+            text = "".join(row)
+            if metrics.horizontalAdvance(text) > width:  # Still too long: the end is cut
+                text = metrics.elidedText(text, Qt.TextElideMode.ElideRight, int(width))
+                row = split_words(text)
+            left = -metrics.horizontalAdvance(text) / 2
+            baseline = (metrics.ascent() - metrics.descent()) / 2 + (index - (len(rows) - 1) / 2) * 26
+            position = 0
+            for token in row:
+                word = token.rstrip()
+                path = QPainterPath()
+                path.addText(QPointF(left + metrics.horizontalAdvance(text[:position]), baseline), font, word)
+                items.append((path, path.boundingRect().center(), done / letters))
+                position += len(token)
+                done += len(word)
         if len(self.layouts) > 6:
             self.layouts.clear()
-        self.layouts[key] = items
-        return items
+        self.layouts[key] = items, len(rows) > 1
+        return self.layouts[key]
 
     def rest_line(self, painter, words, rect, alpha) -> None:
         """A finished line, fully lit and still, fading away."""
         painter.save()
         painter.translate(rect.center())
-        painter.setOpacity(max(0.0, alpha) * 0.7)
+        painter.setOpacity(painter.opacity() * max(0.0, alpha) * 0.7)
         painter.setPen(Qt.PenStyle.NoPen)
-        lit = QColor(self.main.colors.text)
-        for path, _centre, _share in self.layout(words, rect.width()):
+        lit = QColor(INK.text)
+        for path, _centre, _share in self.layout(words, rect.width())[0]:
             painter.fillPath(path, lit)
         painter.restore()
 
     def pop_line(self, painter, words, rect, elapsed, span) -> None:
         """The words ease in one after another as they are sung: each rises a few pixels, grows a little and fades in,
         with a soft flash of light that rests as a faint glow. Words not sung yet wait as a faint outline."""
-        colors = self.main.colors
-        faint = QColor(colors.muted)
-        faint.setAlphaF(0.28)
-        accent = QColor(colors.accent)
+        faint = QColor(255, 255, 255, 82)
+        accent, still = self.tones[0], painter.opacity()
         painter.save()
         painter.translate(rect.center())
         painter.setPen(Qt.PenStyle.NoPen)
-        for path, centre, share in self.layout(words, rect.width()):
+        for path, centre, share in self.layout(words, rect.width())[0]:
             age = elapsed - span * share
             if age < 0:
                 painter.fillPath(path, faint)
@@ -762,7 +872,7 @@ class MusicCard(QWidget):
             painter.translate(centre.x(), centre.y() + 4 * (1.0 - ease))
             painter.scale(scale, scale)
             painter.translate(-centre)
-            painter.setOpacity(min(1.0, age / 0.18))
+            painter.setOpacity(still * min(1.0, age / 0.18))
             halo = QColor(accent)
             halo.setAlphaF(0.10 + 0.22 * flash)
             painter.setPen(
@@ -779,80 +889,57 @@ class MusicCard(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.fillPath(
                 path,
-                QColor(colors.text).lighter(100 + round(25 * flash))
-                if flash < 0.3
-                else accent.lighter(112),
+                mix(INK.text, accent, 0.8 * flash),
             )
             painter.restore()
         painter.restore()
 
-    def paint_progress(self, painter, track, rect) -> None:
-        colors = self.main.colors
-        y = rect.bottom() - 14
-        left, right = rect.left() + 46, rect.right() - 46
+    def paint_progress(self, painter, track) -> None:
+        rail = self.rail_rect()
+        y, tone = rail.center().y(), self.tones[0]
         scrubbing = self.scrub is not None
+        touched = scrubbing or self.hover == "rail"
         painter.setPen(Qt.PenStyle.NoPen)
-        rail = QColor(colors.muted)
-        rail.setAlpha(60)
-        painter.setBrush(rail)
-        thick = 5.0 if scrubbing or self.hover == "rail" else 3.0
-        painter.drawRoundedRect(
-            QRectF(left, y - thick / 2, right - left, thick), thick / 2, thick / 2
-        )
+        painter.setBrush(QColor(255, 255, 255, 41))
+        thick = 7.0 if touched else 5.0
+        painter.drawRoundedRect(QRectF(rail.left(), y - thick / 2, rail.width(), thick), thick / 2, thick / 2)
         share = self.scrub if scrubbing else min(1.0, track.now() / track.duration)
-        painter.setBrush(QColor(colors.accent))
-        painter.drawRoundedRect(
-            QRectF(left, y - thick / 2, (right - left) * share, thick), thick / 2, thick / 2
-        )
-        if scrubbing or self.hover == "rail":
-            painter.drawEllipse(QPointF(left + (right - left) * share, y), 5.5, 5.5)
+        painter.setBrush(tone)
+        done = QRectF(rail.left(), y - thick / 2, max(thick, rail.width() * share), thick)
+        painter.drawRoundedRect(done, thick / 2, thick / 2)
+        if touched:
+            painter.setBrush(QColor(INK.text))
+            painter.drawEllipse(QPointF(rail.left() + rail.width() * share, y), 6, 6)
         shown = self.scrub * track.duration if scrubbing else track.now()
-        painter.setPen(QColor(colors.accent if scrubbing else colors.muted))
-        painter.setFont(self.font_of(10, scrubbing))
-        painter.drawText(
-            QRectF(rect.left() + 8, y - 8, 34, 16),
-            int(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter),
-            clock(shown),
-        )
-        painter.setPen(QColor(colors.muted))
-        painter.setFont(self.font_of(10))
-        painter.drawText(
-            QRectF(right + 6, y - 8, 36, 16),
-            int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter),
-            clock(track.duration),
-        )
+        painter.setFont(self.font_of(12, True))
+        painter.setPen(tone if touched else QColor(INK.muted))
+        middle = Qt.AlignmentFlag.AlignVCenter
+        painter.drawText(self.elapsed_rect(), int(Qt.AlignmentFlag.AlignRight | middle), clock(shown))
+        painter.setPen(QColor(INK.muted))
+        painter.drawText(self.total_rect(), int(Qt.AlignmentFlag.AlignLeft | middle), clock(track.duration))
 
     def paint_volume(self, painter) -> None:
-        colors = self.main.colors
         level = self.page.level
-        icon_rect = self.volume_icon_rect()
-        pic = icon(
+        place = self.volume_icon_rect()
+        picture = icon(
             "mute" if level == 0 else "volume",
-            colors.accent if self.hover == "volume" else colors.muted,
-            16,
+            INK.text if self.hover == "volume" else INK.muted,
+            18,
             self.devicePixelRatioF(),
         )
-        pic.paint(
-            painter, QRectF(icon_rect.center().x() - 9, icon_rect.center().y() - 9, 18, 18).toRect()
-        )
+        picture.paint(painter, round(place.center().x() - 9), round(place.center().y() - 9), 18, 18)
         if self.volume_open < 0.05:
             return
         painter.save()
         painter.setOpacity(painter.opacity() * self.volume_open)
         rect = self.volume_rect().adjusted(6, 0, -6, 0)
         y = rect.center().y()
-        faint = QColor(colors.muted)
-        faint.setAlpha(70)
-        painter.setPen(QPen(faint, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        painter.setPen(QPen(QColor(255, 255, 255, 41), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(QPointF(rect.left(), y), QPointF(rect.right(), y))
         x = rect.left() + rect.width() * level
-        painter.setPen(
-            QPen(QColor(colors.accent), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
-        )
+        painter.setPen(QPen(QColor(INK.text), 5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawLine(QPointF(rect.left(), y), QPointF(x, y))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(colors.text))
-        painter.drawEllipse(
-            QPointF(x, y), 5.5 if self.volume_drag else 4.5, 5.5 if self.volume_drag else 4.5
-        )
+        painter.setBrush(QColor(INK.text))
+        painter.drawEllipse(QPointF(x, y), 6, 6)
         painter.restore()

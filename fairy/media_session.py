@@ -105,7 +105,7 @@ async def cover_of(key, properties) -> bytes:
     return picture
 
 
-async def read_track() -> Track | None:
+async def read_track(picture: bool = True) -> Track | None:
     """The track now playing (or, if everything is paused, the one Windows calls current)."""
     from winrt.windows.media.control import (
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -147,7 +147,7 @@ async def read_track() -> Track | None:
                 playing,
                 position,
                 duration,
-                cover=await cover_of((app, title, artist), properties) if playing else b"",
+                cover=await cover_of((app, title, artist), properties) if playing and picture else b"",
             )
         )
     return pick(found)

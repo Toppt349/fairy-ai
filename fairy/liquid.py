@@ -6,8 +6,8 @@ the app's springs, only while something is moving, and jumps straight to the end
 
 from time import monotonic
 
-from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
+from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QWidget
 
 from .appearance import glass_stops
@@ -57,53 +57,6 @@ def paint_glass(painter, rect: QRectF, colors, radius: float, lift: float = 0.0,
     if focus:
         painter.setPen(QPen(QColor(colors.accent), 2))
         painter.drawPath(shape)
-
-
-def paint_ripple(painter, rect: QRectF, colors, radius: float, centre: QPointF, progress: float):
-    """The ring a drop leaves where the card was pressed; `progress` runs 0..1."""
-    if not 0.0 < progress < 1.0:
-        return
-    clip = QPainterPath()
-    clip.addRoundedRect(rect, radius, radius)
-    painter.save()
-    painter.setClipPath(clip)
-    reach = 12 + progress * max(rect.width(), rect.height()) * 0.9
-    ring = QRadialGradient(centre, reach)
-    fade = 1.0 - progress
-    ring.setColorAt(0.0, tint(colors.accent, 0.0))
-    ring.setColorAt(0.72, tint(colors.accent, 0.10 * fade))
-    ring.setColorAt(0.9, tint("#ffffff", 0.34 * fade))
-    ring.setColorAt(1.0, tint(colors.accent, 0.0))
-    painter.fillRect(rect, ring)
-    painter.restore()
-
-
-def paint_drop_glass(painter, shape: QPainterPath, rect: QRectF, colors, glow: float = 0.0):
-    """What makes a filled shape read as a drop of water: light on top, light gathered below, a wet rim."""
-    if colors.finish == "off":
-        return
-    light = light_theme(colors)
-    gleam = 0.0 if colors.finish == "frosted" else (0.45 if light else 0.07)
-    gloss = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + rect.height() * 0.4))
-    gloss.setColorAt(0, tint("#ffffff", gleam + 0.06 * glow))
-    gloss.setColorAt(1, tint("#ffffff", 0.0))
-    painter.fillPath(shape, gloss)
-    pool = QRadialGradient(
-        QPointF(rect.center().x(), rect.bottom() + 6), max(40.0, rect.width() * 0.42)
-    )
-    pool.setColorAt(0, tint(colors.accent, 0.08 + 0.12 * glow))
-    pool.setColorAt(1, tint(colors.accent, 0.0))
-    painter.fillPath(shape, pool)
-    painter.save()
-    painter.setClipPath(shape)
-    rim = QLinearGradient(rect.topLeft(), rect.bottomLeft())
-    rim.setColorAt(0, tint("#ffffff", 0.9 if light else 0.5))
-    rim.setColorAt(0.45, tint("#ffffff", 0.04))
-    rim.setColorAt(1, tint(colors.accent, 0.25))
-    painter.setBrush(Qt.BrushStyle.NoBrush)
-    painter.setPen(QPen(rim, 3.0))  # Half of it is clipped away: a thin line just inside the edge
-    painter.drawPath(shape)
-    painter.restore()
 
 
 class Flow(QTimer):
@@ -197,6 +150,10 @@ class NavDrop(QWidget):
         rect = QRectF(left + pinch, self.top.value, self.target.width() - 2 * pinch, height)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        paint_glass(
-            painter, rect.adjusted(0.5, 0.5, -0.5, -0.5), self.window().colors, 14, lift=0.8
-        )
+        colors, rect = self.window().colors, rect.adjusted(0.5, 0.5, -0.5, -0.5)
+        if colors.finish == "off":
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(tint(colors.accent, 0.17))
+            painter.drawRoundedRect(rect, 9, 9)
+        else:
+            paint_glass(painter, rect, colors, 14, lift=0.8)

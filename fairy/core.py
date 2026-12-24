@@ -8,6 +8,7 @@ class Provider(StrEnum):
     OLLAMA = "Ollama"
     OPENAI = "OpenAI"
     NVIDIA = "NVIDIA"
+    GROQ = "Groq Cloud"
     GEMINI = "Google Gemini"
     CLAUDE = "Anthropic Claude"
     COMPATIBLE = "OpenAI-compatible"
@@ -19,6 +20,7 @@ DEFAULT_ENDPOINTS = {
     Provider.OLLAMA: "http://127.0.0.1:11434",
     Provider.OPENAI: "https://api.openai.com/v1",
     Provider.NVIDIA: "https://integrate.api.nvidia.com/v1",
+    Provider.GROQ: "https://api.groq.com/openai/v1",
     Provider.GEMINI: "https://generativelanguage.googleapis.com/v1beta",
     Provider.CLAUDE: "https://api.anthropic.com/v1",
     Provider.COMPATIBLE: "",
@@ -28,7 +30,7 @@ LISTEN_WINDOW = 12  # Seconds Fairy waits for a request after hearing its name
 CONVERSATION_WINDOW = (
     60  # With continuing on: seconds of quiet after which it waits for the name again
 )
-CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GEMINI, Provider.CLAUDE})
+CLOUD_PROVIDERS = frozenset({Provider.OPENAI, Provider.NVIDIA, Provider.GROQ, Provider.GEMINI, Provider.CLAUDE})
 LOOPBACK = {"127.0.0.1", "::1"}
 
 
@@ -47,6 +49,7 @@ class Failure(StrEnum):
     ENGINE = "engine"
     VISION = "vision"
     CONTEXT = "context"
+    FULL_SCREEN = "full_screen"
 
 
 class FairyError(Exception):
@@ -155,7 +158,7 @@ def add_machine_reply(history: list[Message], content: str, local: bool) -> None
         history.append(Message("assistant", HELD_RESULT))
 
 
-def chat_context(messages: list[Message], prompt: str) -> list[Message]:
+def chat_context(messages: list[Message], prompt: str, *, max_chars: int = HISTORY_CHARS) -> list[Message]:
     """Bound history without dropping the current question or leaving a reply without its question.
 
     Answers that did not finish are left out, except the very last one: the user may ask to go on with it, so it is
@@ -165,7 +168,7 @@ def chat_context(messages: list[Message], prompt: str) -> list[Message]:
     """
     recent = list(messages[-30:])
     keep = [m for m in recent if m.role == "user" or m.status == "complete"]
-    budget = HISTORY_CHARS - len(prompt)
+    budget = max(1000, max_chars) - len(prompt)
     if recent and recent[-1].role == "assistant":
         last = recent[-1]
         if last.status != "complete" and last.content.strip():
