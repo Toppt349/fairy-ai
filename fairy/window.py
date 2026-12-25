@@ -440,6 +440,7 @@ class MainWindow(QWidget):
         self.phone.changed.connect(self.show_phone_badge)
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
         apply_backdrop(self)
+        self.winId()  # Makes the handle: on Windows 10 apply_backdrop returns before it asks for one
         self.windowHandle().screenChanged.connect(lambda _: self.island.place(self.island.phase))
         QShortcut(QKeySequence("Ctrl+Shift+I"), self, activated=self.island_toggle.click)
         self.palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)

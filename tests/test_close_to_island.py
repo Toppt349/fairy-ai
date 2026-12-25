@@ -1,6 +1,7 @@
 """The big window's cross puts it away and leaves Fairy running with her Island."""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
@@ -54,6 +55,12 @@ class CloseToIslandTests(unittest.TestCase):
         self.assertFalse(window.tray.isVisible())
         self.assertFalse(window.island.isVisible())
         leave.assert_called_once()
+
+    def test_the_window_opens_on_windows_10(self):
+        old = SimpleNamespace(build=19045)  # Nothing asks for the window's handle there before the window does
+        with patch("fairy.material.sys.getwindowsversion", return_value=old):
+            window = self.window()
+        self.assertIsNotNone(window.windowHandle())
 
     def test_the_cross_says_what_it_does(self):
         window = self.window()

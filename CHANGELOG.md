@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-25: Version 0.5.1
+
+- Fixed: Fairy did not open at all on Windows 10 and on the first Windows 11 (21H2). It was so in every version before this one.
+
 ## 2026-12-25: Version 0.5.0
 
 - Everything down to version 0.4.0 is in this release.

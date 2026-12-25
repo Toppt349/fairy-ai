@@ -1,5 +1,17 @@
 # Project state
 
+## Version 0.5.1: Fairy opens on Windows 10 (2026-12-25, Claude Code)
+
+**What happened.** The user installed 0.5.0 on the PC where Fairy did not open and sent a photo of the new message: `AttributeError: 'NoneType' object has no attribute 'screenChanged'`.
+
+**The cause.** `MainWindow.__init__` used `windowHandle()`, which exists only after something has asked for `winId()`. `apply_backdrop` did that by chance, but it returns early below Windows build 22621. So no version since 2026-11-21 could open on Windows 10 or Windows 11 21H2. Now the window asks for `winId()` itself.
+
+**Checked.** The published 0.5.0 files, told that Windows is build 19045, gave the very same message; the fixed code opens the Island and the big window there. `test_the_window_opens_on_windows_10` failed before the fix. The whole suite: 3,039 tests in 260 parts, one failure under load (`test_the_window_hears_of_the_bytes_a_few_times_a_second`; its module passed three times alone). The 74 test modules with the real window ran once more as build 19045: 1,075 tests, the same one failure. The files packed for `dist/FairyAI-Setup-0.5.1.exe` start there too.
+
+**Not checked.** A real Windows 10. Only the version number was imitated on this Windows 11, so a part of Windows that is really missing there would not show.
+
+**Next exact task.** Install 0.5.1 on that PC: the Island must appear, a second press on the icon must open the chat, and one question must be answered.
+
 ## Version 0.5.0, and Fairy says why she cannot start (2026-12-25, Claude Code)
 
 **What the user asked.** Why the installed program does not open on some other PCs, then to put everything on GitHub and make the app.
