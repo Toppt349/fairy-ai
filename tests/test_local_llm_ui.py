@@ -3,6 +3,7 @@
 import os
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -187,6 +188,7 @@ class LocalSetupTests(unittest.TestCase):
         for _ in range(tries):
             if job.worker is None:
                 return
+            time.sleep(0.005)  # qWait keeps Python's lock, so the job's thread hardly ran
             QTest.qWait(10)
         self.fail("the job did not finish")
 

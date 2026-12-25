@@ -34,7 +34,7 @@ Only the crowded card slows every answer. A game was starting on that evening, s
 
 Holo loads and answers as quickly as before. The first answer of E4B about a picture took 8.7 s instead of 7.7 (once each).
 
-The real window off screen with the real models, told to rest after 4 s: one key pressed, no order sent, and Holo was back 4.4 s later, the small model 5.5 s after it. The whole suite ran on a separate checkout with only this change, because another session was changing the drawing files in this folder: 3,051 tests in 261 parts, one failure (`test_the_window_hears_of_the_bytes_a_few_times_a_second`, "the job did not finish"). That one is not from this change and not from load, as was written here before: alone, eight times each, it failed three times without this change and never with it. The user's `windows-control.log` was not touched.
+The real window off screen with the real models, told to rest after 4 s: one key pressed, no order sent, and Holo was back 4.4 s later, the small model 5.5 s after it. The whole suite ran on a separate checkout with only this change, because another session was changing the drawing files in this folder: 3,051 tests in 261 parts, one failure (`test_the_window_hears_of_the_bytes_a_few_times_a_second`, "the job did not finish"). It fails without this change too, and the fault was in the test: `QTest.qWait` keeps Python's lock, so the thread of the job hardly ran. With a short sleep beside it, it hung 0 times of 32 instead of 26 (four at once). The user's `windows-control.log` was not touched.
 
 **Not checked.** The running program with the real microphone, a rest of ten real minutes (the engine was told 4 s), a real game, and a text question to E4B. The installed copy does not have this yet.
 
