@@ -1,11 +1,14 @@
 """Native controls for the optional, isolated microphone process."""
 
+import asyncio
 import json
 import sys
+import threading
+from contextlib import suppress
 from pathlib import Path
 from time import monotonic
 
-from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer
+from PySide6.QtCore import QObject, QProcess, QProcessEnvironment, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
     QDialog,
@@ -19,7 +22,9 @@ from PySide6.QtWidgets import (
 
 from . import copilot_guide, copilot_overlay, displays, online_voice, routing, screen_ask, voice_fx
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
+from .desktop_control import Command
 from .duplex import SentenceStream
+from .freefall import loose, picker
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .widgets import Select, Toggle, button, center_labels, dialog_header, scroll_body
@@ -44,6 +49,8 @@ def launch(proc, *args):
 
 
 class Voice(QObject):
+    made_out = Signal(str, str)  # What was heard, and the order that is meant
+
     def __init__(self, main):
         super().__init__(main)
         self.main = main
@@ -78,6 +85,10 @@ class Voice(QObject):
         self.stopped = False  # After "stop", the ending job must not talk over the answer
         self.live_spoken_goal = ""
         self.queue = []  # Requests said in a live session while a job runs
+        self.last_order = ""  # The last one carried out, for "อีกที"
+        self.loosely = ""  # What the small model is asked about now
+        self.own_words = ""  # What Fairy said last: an open microphone hears that too
+        self.made_out.connect(self.carry_out)
         self.command_timer = QTimer(self)
         self.command_timer.setSingleShot(True)
         self.command_timer.timeout.connect(self.expire_command)
@@ -135,6 +146,7 @@ class Voice(QObject):
 
     def speech(self, text):
         """What the voice process is given to say: the words and the chosen voice style."""
+        self.own_words = (self.own_words + text)[-600:]
         store = self.main.store
         try:
             speed = float(store.preference("voice_speed", "1.0"))
@@ -476,9 +488,9 @@ class Voice(QObject):
         else:
             self.write("arm")
 
-    def reply(self, text):
-        self.say(text)
-        self.main.island.say_notice(text)
+    def reply(self, text, shown=""):
+        self.say(shown or text)
+        self.main.island.say_notice(shown or text)
         if self.main.store.preference("voice_tts") == "1" and not live_muted(self.main):
             self.write("speak_reply", self.speech(text))
         else:
@@ -494,15 +506,52 @@ class Voice(QObject):
             self.submit_live(self.queue.pop(0))
 
     def submit_live(self, value):
-        """Send what was said in a live session. False when it was not taken."""
+        """Send what was said in a live session. False when it was not taken, or not yet."""
+        self.loosely = ""
+        if self.last_order and loose.AGAIN.fullmatch(value):
+            value = self.last_order
+        sent = self.send_live(value)
+        if not sent and live_control(self.main) and self.main.worker is None:
+            self.make_out(value)
+        return sent
+
+    def send_live(self, value, shown="", plan=None):
         self.pending = self.live_submission = True
         try:
-            sent = self.main.send(quick_prompt=value)
+            sent = self.main.send(quick_prompt=value, **({"forced_plan": plan} if plan else {}))
         finally:
             self.live_submission = False
         if sent and self.main.worker is not None and self.main.worker.desktop:
-            self.reply(self.main.t("live_accepted"))
+            self.last_order = value
+            self.reply(self.main.t("live_accepted"), shown)  # An order said aloud could be heard as the next one
         return sent
+
+    def make_out(self, heard):
+        """Not in the words of an order: the small model on this computer may know what is meant, or that nothing is."""
+        if "".join(heard.split()) in "".join(self.own_words.split()):
+            return self.run_next()
+        self.loosely = heard
+        title, program = loose.in_front()
+
+        def work():
+            name = picker.installed()
+            order = asyncio.run(loose.order(name, heard, title, program)) if name else ""
+            with suppress(RuntimeError):  # Fairy was closed meanwhile
+                self.made_out.emit(heard, order)
+
+        threading.Thread(target=work, name="fairy-loose-order", daemon=True).start()
+
+    def carry_out(self, heard, order):
+        """The model's answer, unless something else was said or begun since."""
+        if heard != self.loosely or not live_control(self.main) or self.main.worker is not None:
+            return
+        self.loosely = ""
+        if not order:
+            self.run_next()  # Only talk: it does not hold up what was said after it
+        elif order == heard:
+            self.send_live(heard, plan=Command("agent", heard))
+        else:
+            self.send_live(order, self.main.t("live_understood", text=order))
 
     def clear_pointed_frame(self):
         self.pointed_frame = None

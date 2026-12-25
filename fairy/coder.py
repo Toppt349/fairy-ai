@@ -90,6 +90,34 @@ def short(text, limit=300):
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def read_action(reply: str) -> dict | None:
+    """The action in a reply; a plan written as {"plan": [...]} without "do" counts too, as small models send it."""
+    if (action := parse_action(reply)) is not None:
+        return action
+    try:
+        data = json.loads(reply[reply.index("{") : reply.rindex("}") + 1])
+    except ValueError:
+        return None
+    plan = data.get("plan") if isinstance(data, dict) else None
+    if isinstance(plan, list):
+        plan = {"steps": plan, "done": data.get("done")}
+    if not isinstance(plan, dict) or not isinstance(plan.get("steps"), list):
+        return None
+    done = plan.get("done")
+    return {
+        "do": "plan",
+        "thought": data.get("thought", ""),
+        "steps": plan["steps"],
+        "done": done if isinstance(done, list) else [],
+    }
+
+
+def kept(action: dict, limit: int) -> str:
+    """An action as the model sees it later, with its indentation: a small model copies the spaces it sees there."""
+    text = json.dumps(action, ensure_ascii=False)
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 TEST_FILE = re.compile(
     r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)test_[^/]*$|_test\.[a-z]+$|\.(?:test|spec)\.[a-z]+$",
     re.I,
@@ -132,6 +160,7 @@ class CodeAgent:
         self.undo_hint = undo_hint
         self.last_outcome: tuple[str, str] | None = None
         self.repeats = 0  # How many times in a row each failing action was sent
+        self.returned = False  # A question handed back to the user who asked it, answered with "you answer it"
         self.pushed = False  # A model that gives up early is sent back to work once
         self.steps = 0  # Tool calls so far; each gets a number the page can refer to
         self.approve, self.notify = approve, notify  # approve(kind, title, detail, warn) -> bool
@@ -253,6 +282,13 @@ class CodeAgent:
                 if isinstance(options, list)
                 else []
             )
+            if self.mode == "read" and not self.returned:
+                self.returned = True
+                return (
+                    "The user asked you this and is waiting for your answer. Read what you still need, then answer it "
+                    'yourself, in full: {"do":"done","say":"..."}. Ask only if the answer depends on the user\'s choice.',
+                    None,
+                )
             if question and self.can_ask:
                 self.send(type="ask", question=question, options=options)
                 return "", asking.compose(question, options, self.report())
@@ -360,6 +396,11 @@ class CodeAgent:
             output=text[:PREVIEW],
             code=code,
         )
+        if code and "Start directory is not importable" in output:
+            text += (
+                "\n\nThis project has no such test folder, so this says nothing about your change. "
+                'Check the change itself, for example: python -c "from module import name; print(name(1))"'
+            )
         return text
 
     # -- the loop --------------------------------------------------------------------------------
@@ -464,7 +505,7 @@ class CodeAgent:
             if time.monotonic() - started > TOTAL_SECONDS:
                 raise CodeError("time", self.report())
             reply = await self.reply(history)
-            action = parse_action(reply)
+            action = read_action(reply)
             if action is None or action["do"] not in {
                 "list", "read", "search", "web", "edit", "write", "run", "ask", "plan", "done", "stuck",
             }:  # fmt: skip
@@ -488,13 +529,25 @@ class CodeAgent:
             if action["do"] == "done" and (early := self.too_early()):
                 self.bounces += 1
                 history += [
-                    Message("assistant", short(json.dumps(action, ensure_ascii=False), 600)),
+                    Message("assistant", kept(action, 600)),
                     Message("user", f"Not yet. {early}{self.progress()}\n\nNext action as JSON."),
                 ]
                 continue
             if action["do"] == "done":
                 self.send(type="done", say=say)
                 return "\n\n".join(part for part in (say, self.report()) if part)
+            if action["do"] == "stuck" and not self.pushed and self.changes and not self.rejected:
+                # Often the work is done and only the check could not run
+                self.pushed = True
+                history += [
+                    Message("assistant", kept(action, 600)),
+                    Message(
+                        "user",
+                        "You have already changed files. Read them once more. If they do what the task asks, reply "
+                        "done and say in \"say\" what you could not check. If not, fix them. Next action as JSON.",
+                    ),
+                ]
+                continue
             if (
                 action["do"] == "stuck"
                 and not self.pushed
@@ -504,7 +557,7 @@ class CodeAgent:
                 # Small models often give up at the first error. Tell it once that the task can be done.
                 self.pushed = True
                 history += [
-                    Message("assistant", short(json.dumps(action, ensure_ascii=False), 600)),
+                    Message("assistant", kept(action, 600)),
                     Message(
                         "user",
                         "Do not give up yet. The task can be done. Try once more in a different way: read the "
@@ -518,8 +571,9 @@ class CodeAgent:
                 raise CodeError("stuck", "\n\n".join(part for part in (say, self.report()) if part))
             if self.needs_plan(action["do"]):
                 observation, final = (
-                    'Before you change anything, send your plan: {"do":"plan","steps":["...","..."],"done":[]} '
-                    "with 3 to 6 concrete steps, the last one being to run the tests. Then do the first step.",
+                    'Nothing was changed: that edit was NOT made. Before you change anything, send your plan: '
+                    '{"do":"plan","steps":["...","..."],"done":[]} with 3 to 6 concrete steps, the last one being '
+                    "to run the tests. Then send the edit again.",
                     None,
                 )
             else:
@@ -528,9 +582,7 @@ class CodeAgent:
                 return final
             observation = self.stuck_in_a_loop(action, observation)
             observation += self.advice() + self.progress()
-            history.append(
-                Message("assistant", short(json.dumps(action, ensure_ascii=False), 1500))
-            )
+            history.append(Message("assistant", kept(action, 1500)))
             history.append(
                 Message("user", f"Result:\n{observation[:OBSERVATION]}\n\nNext action as JSON.")
             )

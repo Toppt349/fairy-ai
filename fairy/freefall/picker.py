@@ -76,23 +76,29 @@ async def pick(name, goal, done, marks, app=""):
         + (f"\nSteps done: {'; '.join(done[-8:])}" if done else "")
         + f"\nRequest: {goal}"
     )
+    answer = await ask(name, PROMPT, text, len(numbers))
+    return answer and (numbers[answer[0] - 1], answer[1])
+
+
+async def ask(name, system, text, count, seconds=None):
+    """(number from 1 to count, how sure), or None: another answer, no model, or too late."""
+    seconds = seconds or SECONDS
     try:
-        async with asyncio.timeout(SECONDS):
+        async with asyncio.timeout(seconds):
             loading = warm(name)  # Its own thread: asyncio.run would wait for a to_thread one after the job is over
             while loading.is_alive():
                 await asyncio.sleep(0.02)
             if (running := engine().status()) is None:
                 return None
-            async with httpx.AsyncClient(trust_env=False, timeout=SECONDS) as client:
+            async with httpx.AsyncClient(trust_env=False, timeout=seconds) as client:
                 reply = await client.post(
                     running.url + "/chat/completions",
                     headers={"Authorization": f"Bearer {running.key}"},
                     json={
-                        "messages": [{"role": "system", "content": PROMPT}, {"role": "user", "content": text}],
+                        "messages": [{"role": "system", "content": system}, {"role": "user", "content": text}],
                         "temperature": 0, "max_tokens": 8, "logprobs": True,
                     },
                 )
-                answer = read(reply.raise_for_status().json()["choices"][0], len(numbers))
+                return read(reply.raise_for_status().json()["choices"][0], count)
     except (EngineError, OSError, TimeoutError, httpx.HTTPError, KeyError, IndexError, TypeError, ValueError):
         return None
-    return answer and (numbers[answer[0] - 1], answer[1])

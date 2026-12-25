@@ -258,7 +258,7 @@ def tidy_plan(items: list[dict], middle: int, datasets) -> list[dict]:
         seen.add(title)
         if str(item.get("layout", "")).lower() == "section":
             sections += 1
-            if sections > 1:
+            if sections > 1 or middle < 5:  # In a short deck it is a slide that says nothing
                 continue
         kept.append(item)
     while kept and str(kept[-1].get("layout", "")).lower() == "section":
@@ -469,6 +469,7 @@ async def make_deck(
 
     slides: list[Slide] = [Slide("title", title=title, subtitle=subtitle)]
     used: set[int] = set()
+    offered: set[int] = set()  # What the slides were written from, for a model that never says which it used
     dataset_pool = list(evidence.datasets)
     lost, unreachable, last_error = 0, 0, None  # Slides the model could not be asked about
     for index, item in enumerate(items, 1):
@@ -494,12 +495,14 @@ async def make_deck(
                 )
             )
         raw = None
+        given = excerpts(evidence, goal + " " + title)
+        offered.update(int(n) for n in re.findall(r"^\[(\d+)\] ", given, re.M))
         if unreachable < GIVE_UP_AFTER:
             try:
                 raw = await ask_json(
                     provider,
                     SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
-                    f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}",
+                    f"{brief_text}\n\nEvidence:\n{given}",
                 )
                 unreachable = 0
             except FairyError as error:
@@ -530,7 +533,7 @@ async def make_deck(
                 again = await ask_json(
                     provider,
                     SLIDE_SYSTEM.format(shape=SLIDE_SHAPES[layout], language=language),
-                    f"{brief_text}\n\nEvidence:\n{excerpts(evidence, goal + ' ' + title)}\n\nYour first attempt was too thin. {why}",
+                    f"{brief_text}\n\nEvidence:\n{given}\n\nYour first attempt was too thin. {why}",
                 )
             except FairyError:
                 again = None  # The first attempt is kept
@@ -602,7 +605,7 @@ async def make_deck(
             photo = pictures.pop(0)
             slides[position] = replace(slide, image=photo.data, credit=photo.credit)
             used.add(1 + evidence.references.index(photo.reference))
-    chosen = sorted(used) or ([1] if evidence.references else [])
+    chosen = sorted(used) or sorted(offered)[:5]
     sources = tuple(
         (
             evidence.references[n - 1].title,

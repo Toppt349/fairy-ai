@@ -418,6 +418,7 @@ THAI_CURRENCIES: dict[str, str] = {
     "ดอลล่า": "USD",
     "เหรียญ": "USD",
     "บาท": "THB",
+    "เงินไทย": "THB",
     "เยน": "JPY",
     "ยูโร": "EUR",
     "ปอนด์": "GBP",
@@ -749,8 +750,8 @@ async def _exchange_rate_source(client: httpx.AsyncClient, prompt: str) -> Sourc
 
     data = await _fetch_json(
         client,
-        "https://api.frankfurter.app/latest",
-        params={"from": base, "to": target},
+        "https://api.frankfurter.dev/v1/latest",
+        params={"base": base, "symbols": target},
         limit=64_000,
     )
     if not isinstance(data, dict):
@@ -778,7 +779,7 @@ async def _exchange_rate_source(client: httpx.AsyncClient, prompt: str) -> Sourc
             f"(1 {base} = {rate:.4f} {target})."
         )
 
-    source_url = public_url(f"https://api.frankfurter.app/latest?from={base}&to={target}")
+    source_url = public_url(f"https://api.frankfurter.dev/v1/latest?base={base}&symbols={target}")
     if source_url is None:
         return None
     return Source(

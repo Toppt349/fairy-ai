@@ -54,6 +54,19 @@ ANSWER_ROOM = 1024  # Tokens kept free for the answer itself
 RESTING: dict[tuple, float] = {}  # (endpoint, model, key) out of requests, and when to ask it again
 
 
+def lighter(turns: list[dict], kind: str) -> list[dict] | None:
+    """The request with less in it, after the engine said it does not fit: the oldest turns go first, then the middle
+    of a long text Fairy added herself. None when only the user's own words are left."""
+    first = 1 if turns and turns[0]["role"] == "system" else 0
+    if len(turns) - first > 1:
+        return turns[:first] + turns[first + 2 if len(turns) - first > 2 else first + 1 :]
+    text = turns[-1]["content"]
+    if kind not in ("search", "files") or not isinstance(text, str) or len(text) < 2000:
+        return None
+    keep = int(len(text) * 0.35)
+    return [*turns[:-1], {**turns[-1], "content": f"{text[:keep]}\n…\n{text[-keep:]}"}]
+
+
 def rest_seconds(header: str, body: bytes) -> int:
     """How long a "too many requests" reply says to wait. Google writes it in the body."""
     found = re.search(rb'"retryDelay":\s*"(\d+)', body) or re.match(rb"(\d+)", header.encode())
@@ -272,9 +285,15 @@ class ChatProvider:
         try:
             with safe_errors():
                 async with self.client(120) as client:
-                    for _attempt in range(3):
+                    for _attempt in range(12):
                         async with client.stream("POST", path, json=payload) as response:
-                            await self._check_length(response)
+                            try:
+                                await self._check_length(response)
+                            except FairyError:
+                                if (less := lighter(payload["messages"], self.kind)) is None:
+                                    raise
+                                payload["messages"] = less
+                                continue
                             if response.status_code in {400, 422}:
                                 # A server that does not know an option: ask again without it.
                                 if payload.pop("reasoning_effort", None):

@@ -1,8 +1,8 @@
 import re
-from math import pi, sin
 
 from PySide6.QtCore import (
     QEasingCurve,
+    QElapsedTimer,
     QEvent,
     QMimeData,
     QObject,
@@ -13,6 +13,7 @@ from PySide6.QtCore import (
     QRectF,
     QSize,
     Qt,
+    QTimer,
     QTranslator,
     QUrl,
     QVariantAnimation,
@@ -54,6 +55,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from . import thinking3d
 from .eye_motion import AnimatedEye
 from .icons import icon, pixmap
 from .liquid_drag import LiquidMover
@@ -891,49 +893,33 @@ class Fold:
 
 
 class TypingDots(QWidget):
-    """Three dots that rise and fall in turn, shown in Fairy's reply until its first words arrive.
-    The animation runs only while the dots are shown, and not at all with reduced motion."""
+    """The thinking animation the user chose (`thinking3d`), in Fairy's reply until its first words arrive.
+    It runs only while it is shown, and not at all with reduced motion."""
 
-    def __init__(self, color, *, moving=True, parent=None):
+    def __init__(self, colors, shape, *, moving=True, parent=None):
         super().__init__(parent)
-        self.color = QColor(color)
-        self.setFixedSize(44, 18)
+        self.colors, self.shape, self.moving = colors, shape, moving
+        self.setFixedSize(44, 34)
         self.setAccessibleName("Fairy กำลังคิด")
-        self.phase = 0.0
-        self.wave = QVariantAnimation(self, duration=1100, loopCount=-1)
-        self.wave.setStartValue(0.0)
-        self.wave.setEndValue(1.0)
-        self.wave.valueChanged.connect(self.step)
-        self.moving = moving
-
-    def step(self, value):
-        self.phase = float(value)
-        self.update()
+        self.clock = QElapsedTimer()
+        self.timer = QTimer(self, interval=34)
+        self.timer.timeout.connect(self.update)
 
     def showEvent(self, event):
         super().showEvent(event)
         if self.moving:
-            self.wave.start()
+            self.clock.start()
+            self.timer.start()
 
     def hideEvent(self, event):
-        self.wave.stop()
+        self.timer.stop()
         super().hideEvent(event)
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(Qt.PenStyle.NoPen)
-        for index in range(3):
-            # Each dot lifts a little later than the one before it.
-            lift = (
-                max(0.0, sin(pi * ((self.phase * 1.5 - index * 0.18) % 1.5) / 0.75))
-                if self.moving
-                else 0.0
-            )
-            tone = QColor(self.color)
-            tone.setAlphaF(0.45 + 0.55 * lift)
-            painter.setBrush(tone)
-            painter.drawEllipse(QPointF(8 + index * 14, 11 - 4 * lift), 3.6, 3.6)
+        now = self.clock.elapsed() / 1000 if self.timer.isActive() else thinking3d.STILL
+        thinking3d.paint(painter, QRectF(0, 2, 44, 30), now, self.colors, self.shape)
+
 
 
 class FlowLayout(QLayout):

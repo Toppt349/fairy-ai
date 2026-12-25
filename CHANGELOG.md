@@ -1,5 +1,38 @@
 # Changelog
 
+## 2026-12-25: Version 0.5.0
+
+- Everything down to version 0.4.0 is in this release.
+- When Fairy cannot start, a message now says why, and the kind of error goes into `errors.log`. Before, nothing at all appeared when a file was missing or blocked on that PC.
+- New panel at the icon beside the clock, in the look of the Dynamic Island: a press shows what Fairy does, four switches (live assistant, screen control, web, Island), the chat and a new chat. While she controls the screen it has pause and stop; when she asks for permission it has allow and don't. It replaces the menu with three lines. A double press opens the chat, as before with one press.
+- The icon beside the clock is still Fairy's own eye and now has a small sign: thinking, microphone on, controlling the screen, paused, waiting for you, or failed. Pointing at it says it in words.
+- New install window in Fairy's own look, in Thai or English after the region of Windows. It looks at the graphics card, the memory and the free space, recommends an AI to talk with, one to control the screen and one to understand speech, and fetches them during the installation.
+- The download goes on after a lost connection. "ไว้โหลดต่อใน Fairy" ends the installer, and Fairy fetches the rest when it starts. A model fetched by the installer is used at once when no other model was chosen before.
+- An update over an existing copy keeps the models and does not ask about them again. A silent update still works.
+- Uninstalling also removes the speech model that the installer fetched.
+- Fixed: choosing a local model before the settings had ever been opened stopped with an error.
+- Sums are worked out by the program: percentages, discounts, VAT, averages, hours, days between dates, and figures said as words such as "สองหมื่นแปด". The local model only writes the formula. A plain sum such as "3487 คูณ 269" works with every model.
+- Web search with the local model no longer ends with "ข้อความยาวเกินบริบทของโมเดล". It waits less for slow sites, leaves out pages about something else, and understands a short next question such as "แล้วรุ่นโปรล่ะ".
+- Fixed: the exchange rate shortcut never worked, because its address had moved. A question such as "ใครชนะ" was cut in the middle of a word before the search.
+- New: attach a video (MP4, MOV, MKV, AVI, WMV) or a whole folder. A video is told by its speech and a few still pictures. In a folder, files that look like passwords are listed but never opened.
+- Totals of CSV and Excel files are added up from every row by the program. Empty Excel cells no longer move the columns.
+- The next question about an attached file still knows the file.
+- Reminders understand "วันที่ 5 มกราคม", "พุธหน้า" and a corrected time ("สิบโมง เออไม่ใช่ บ่ายโมง"). "เตือนความจำหน่อย" no longer sets one.
+- Slides keep the sources they used, and a short deck has no empty section slide.
+- Code mode: the model now sees its own code with the right indentation, and small slips in the shape of its replies no longer stop a job.
+- The live assistant on this PC understands orders in everyday words in Control mode, such as "เสียงดังไปหน่อย", "ตัวหนังสือเล็กจัง" or "ไปหมวดกีฬา". Before, it did nothing unless the order began with a word such as กด or เลื่อน. It shows what it understood, and still lets talk in the room pass. "อีกที" does the last order again.
+- When the free quota of Gemini Live runs out, the live assistant goes on with this PC's microphone and local model instead of ending.
+- "เสียงดังขึ้น" and "ลดเสียงลง" now change the volume by 10 of 100, before by 2. "ซูมเข้า" and "ซูมออก" work in browsers, Notepad and VS Code. "เพลงก่อนหน้า" is understood.
+- Talk in the room while a job runs no longer holds up the order that was said after it.
+- Fairy has a pointer of her own while she controls the screen: a glowing arrow with her eye flying behind it, and a motion for moving, clicking, right clicking, double clicking, dragging, scrolling, typing and keys. Simple orders such as "เลื่อนลง" show it too.
+- The thinking animation chosen in Settings now stays while Fairy answers and controls the screen, and shows in the chat as well. Before, it was replaced by blocks or a ring after the first moment.
+
+## 2026-12-25: Fairy learns only from clean screen jobs
+
+- Fairy remembers how it did a screen job. It no longer remembers one that emptied a page, pressed "Don't save", went back and forth, or pressed something that is only there that day, such as the title of a clip.
+- Fixed: the buttons pressed in Control mode were missing from what it remembered.
+- This does not make Control mode with a model on this PC better yet: that mode does not read these examples.
+
 ## 2026-12-25: Version 0.4.0
 
 - Everything below down to version 0.3.0 (2026-12-14) is in this release: Freefall screen control, a model of its own for control, local models that fill the graphics card, the thinking level for local models, the new Dynamic Island, one page for the models, and a memory that keeps up with changes.

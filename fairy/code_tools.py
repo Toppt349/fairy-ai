@@ -6,7 +6,6 @@ nothing is deleted. A change is only a proposal until it is applied; applying sa
 so it can be undone. Commands run without a shell, with a time limit and a trimmed environment.
 """
 
-import ast
 import difflib
 import hashlib
 import json
@@ -160,7 +159,7 @@ def syntax_check(path: str, text: str) -> str:
     low = (path or "").lower()
     if low.endswith(".py"):
         try:
-            ast.parse(text, filename=path)
+            compile(text, path, "exec", dont_inherit=True)  # Unlike `ast.parse`, sees a `return` outside a function
         except SyntaxError as err:
             line = f" line {err.lineno}" if err.lineno else ""
             return f"Syntax error in {path}{line}: {err.msg}"
@@ -170,6 +169,9 @@ def syntax_check(path: str, text: str) -> str:
         except json.JSONDecodeError as err:
             return f"JSON syntax error in {path} line {err.lineno} col {err.colno}: {err.msg}"
     return ""
+
+
+LINE_NUMBER = re.compile(r"^ *\d+\| ?", re.M)  # As `Workspace.read` puts it before every line
 
 
 def closest_block_hint(flat: str, old: str, max_lines: int = 8) -> str:
@@ -318,6 +320,10 @@ class Workspace:
         if not old:
             raise WorkspaceError("empty", "the text to replace must not be empty")
         count = flat.count(old)
+        if count == 0 and all(LINE_NUMBER.match(line) for line in old.split("\n") if line.strip()):
+            # Copied as `read` shows it, with the numbers: the right text all the same
+            old, new = LINE_NUMBER.sub("", old), LINE_NUMBER.sub("", new)
+            count = flat.count(old) if old.strip() else 0
         if count == 0:
             hint = closest_block_hint(flat, old) or (
                 " Nothing like it is in this file, so check the path."
@@ -333,7 +339,14 @@ class Workspace:
             )
         if old == new:
             raise WorkspaceError("same", "nothing would change")
-        return Change(self.relative(path), flat, flat.replace(old, new, 1))
+        rel, at = self.relative(path), flat.index(old)
+        after = flat.replace(old, new, 1)
+        lead = flat[flat.rfind("\n", 0, at) + 1 : at]
+        if lead and not lead.strip() and "\n" in new and rel.endswith(".py") and syntax_check(rel, after):
+            # Copied from the first letter on: the lines after the first one lack the indentation of the place
+            moved = flat[:at] + re.sub(r"\n(?=[^\n])", "\n" + lead, new) + flat[at + len(old) :]
+            after = after if syntax_check(rel, moved) else moved
+        return Change(rel, flat, after)
 
     def propose_write(self, relative, content) -> Change:
         path = self.resolve(relative, write=True)

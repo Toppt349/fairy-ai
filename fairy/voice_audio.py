@@ -180,11 +180,18 @@ def classify(name, candidates, span, seconds):
     return "maybe"
 
 
+def speech_name() -> str:
+    """Which Whisper to load: the one asked for, the one the installer fetched, or Hugging Face's own copy."""
+    from .model_files import Library, load_catalog
+
+    return os.getenv("FAIRY_STT_MODEL") or str(Library().speech(load_catalog().speech) or "turbo")
+
+
 def speech_model():
     from faster_whisper import WhisperModel
 
     return WhisperModel(
-        os.getenv("FAIRY_STT_MODEL") or "turbo",
+        speech_name(),
         device="cpu",
         compute_type="int8",
         cpu_threads=max(4, (os.cpu_count() or 8) // 2),  # About one per real core

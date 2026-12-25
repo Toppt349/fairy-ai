@@ -17,6 +17,7 @@ from .core import FairyError, Provider
 from .window_tools import live_control, live_muted
 
 ENGINE = "live_engine"  # What the live button uses in Control mode: "" is this PC, "gemini" is Gemini Live
+QUOTA_OUT = re.compile(r"quota|exhausted|depleted|\b429\b", re.I)  # Google's reasons; "1011" alone also means a fault of theirs
 
 _SECRET_PATTERNS = (
     # Query-string / key-value credentials (e.g. ?key=AIza..., token=..., api_key=...)
@@ -376,6 +377,25 @@ def warm_models(name) -> None:
         picker.warm(chooser, after=pointing)  # Both at once fight for the disk and the memory
 
 
+def listen_here(window) -> None:
+    """The local way of a live session: this PC's microphone and the model that is set."""
+    if getattr(window, "control_only", False) and window.profile.provider is Provider.FAIRY:
+        warm_models(window.profile.model)
+    window.voice.start(True)
+
+
+def go_on_here(window) -> None:
+    """Gemini Live's quota is used up: the session goes on in the local way instead of ending."""
+    window._live_session_cloud = False
+    listen_here(window)
+    if window.worker is not None and window.worker.live_task:
+        window.worker.live_task = False  # Gemini can no longer say how it ended
+        window.voice.voice_turn = True
+    msg = window.t("live_quota_out", model=window.profile.model or window.t("unconfigured"))
+    window.status.setText(msg)
+    window.island.say_notice(msg)
+
+
 def on_gemini_live_task_stop(window) -> None:
     if window.worker is not None and window.worker.live_task:
         window.stop_response()
@@ -414,6 +434,8 @@ def on_gemini_live_failed(window, err: str) -> None:
     if overlay is not None:
         overlay.clear()
     if getattr(window, "_live_session_cloud", False):
+        if QUOTA_OUT.search(err) and not window.closing:
+            return go_on_here(window)
         on_gemini_live_finished(window)  # Ends the session now: its "off" message must not cover the reason
     clean = sanitize_error(err, secrets=secrets)
     notice = f"Gemini Live: {clean}" if clean else "Gemini Live: error"

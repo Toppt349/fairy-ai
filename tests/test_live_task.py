@@ -175,13 +175,13 @@ class LongSessionTests(unittest.IsolatedAsyncioTestCase):
 
         async def known_then_refuse(google, ws):
             await google.say(ws, update("h1"))
-            await ws.close(1011)
+            await ws.close(1011, "You exceeded your current quota")
 
         _, client = await self.connect(refuse)
         with self.assertRaises(ConnectionClosed):
             await self.read(client, "after")
         google, client = await self.connect(known_then_refuse)
-        with self.assertRaises(RuntimeError):
+        with self.assertRaisesRegex(RuntimeError, "quota"):  # The reason decides whether the local model takes over
             await self.read(client, "after")
         self.assertEqual(len(google.setups), 1)
 
@@ -463,6 +463,42 @@ class HandoverTests(unittest.TestCase):
             self.main._on_gemini_live_finished()
         self.assertFalse(window_tools.live_session_active(self.main))
         self.assertIn("Microphone unavailable", self.main.status.text())
+
+    def test_when_the_quota_is_used_up_the_session_goes_on_with_the_local_microphone(self):
+        self.store.set_preference(window_live.ENGINE, "gemini")
+        self.store.set_preference("web_mode", "auto")
+        self.addCleanup(setattr, self.main, "worker", None)
+        cloud = []
+
+        def begin(*_, **__):
+            self.main.gemini_live_worker, self.main._live_session_cloud = MagicMock(), True
+            return True
+
+        for reason in (
+            "received 1011 (internal error) You exceeded your current quota, please check your plan and billing details.",
+            "received 1011 (internal error) Resource has been exhausted (e.g. check quota).",
+            "received 1011 (internal error) Your prepayment credits are depleted.",
+            "server rejected WebSocket connection: HTTP 429",
+        ):
+            with (
+                self.subTest(reason),
+                patch.object(window_live, "toggle_gemini_live", begin),
+                patch.object(self.main.voice, "start", side_effect=lambda armed: cloud.append(self.main._live_session_cloud)) as local,
+            ):
+                window_tools.toggle_live_session(self.main)
+                job = self.main.worker = MagicMock(live_task=True)
+                self.main._on_gemini_live_failed(reason)
+                self.main._on_gemini_live_finished()  # The end of the cloud thread must not end the session
+                local.assert_called_once_with(True)
+                self.assertFalse(cloud.pop())  # Else the microphone refuses to start
+                self.assertTrue(window_tools.live_session_active(self.main))
+                self.assertIn("โควตา Gemini Live หมด", self.main.status.text())
+                self.assertIn(self.main.profile.model, self.main.status.text())
+                self.assertFalse(job.live_task)  # Its result is told here now
+                self.assertTrue(self.main.voice.should_speak_reply())
+                job.cancel.assert_not_called()
+                self.main.worker = None
+                window_tools.toggle_live_session(self.main)
 
     def local_job(self):
         """A local live session with a job running."""

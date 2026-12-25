@@ -606,7 +606,7 @@ class GeminiLiveClient:
             if self._ws is not lost:
                 return  # Closed by us, or already carried over
             if time.monotonic() - self._opened < SHORTEST:
-                raise RuntimeError("Gemini Live keeps closing the connection.")
+                raise RuntimeError(f"Gemini Live keeps closing the connection. {lost.close_reason or ''}".strip())
             await lost.close()
             ws = await self._open()
             try:

@@ -15,15 +15,14 @@ import sys
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
-from typing import Callable, TextIO, Protocol
+from typing import Callable, Protocol, TextIO
 
-from ..console import pad, truncate
+from .. import draw
 from ..act.events import HeldState, OSEvent
 from ..act.executor import ExecResult, type_refusal
 from ..act.focus import FrontApp, bring_to_front
 from ..act.mapping import Mapping
 from ..clock import ActionTiming, SessionClock
-from .. import draw
 from ..commands import (
     GUIDE_VERBS,
     MAX_LABEL_CHARS,
@@ -35,16 +34,26 @@ from ..commands import (
     LineParser,
     Rejected,
     coordinate_space,
-    element_name,
     element_describe,
+    element_name,
     parse_line,
     quote,
 )
+from ..console import pad, truncate
 from ..decide import base as dq
 from ..decide.base import Decider
 from ..open_links import SCHEME
-from ..providers.base import Message, Provider, ProviderError, blip_delay, next_step, unreadable_reply
+from ..platforms import resolve_platform
+from ..providers.base import (
+    Message,
+    Provider,
+    ProviderError,
+    blip_delay,
+    next_step,
+    unreadable_reply,
+)
 from ..redact import error_text
+from ..safety.acting import acting
 from ..safety.gate import (
     AX_FOCUS_FAILED,
     CHORD_MODIFIERS,
@@ -54,12 +63,10 @@ from ..safety.gate import (
     Verdict,
     leaves_field_at,
 )
-from ..safety.acting import acting
 from ..safety.killswitch import KillSwitch
 from ..tasks import TaskStore
 from ..telemetry import Telemetry
 from ..types import Frame
-from ..platforms import resolve_platform
 from .prompt import build_context, system_prompt
 from .stream_guard import StreamGuard
 

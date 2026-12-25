@@ -39,8 +39,13 @@ class UninstallTests(unittest.TestCase):
         other = self.put("D", "engine", "b99-cpu", "llama-server.exe")
         part = self.put("D", "models", "me", "half", "r1", "half.gguf.part")
         chats = self.put("Fairy AI", "fairy.sqlite3")
+        ears = self.root / "D" / "models" / "me" / "ears" / "r1" / "model.bin"
+        uninstall.note(ears)
+        self.put("D", "models", "me", "ears", "r1", "model.bin")
+        plan = self.put("Fairy AI", "setup.json")  # What the installer left to download
         uninstall.clean()
         self.assertFalse(new.exists() or engine.exists() or part.exists())
+        self.assertFalse(ears.exists() or plan.exists())
         self.assertFalse((self.root / "D" / "models" / "me" / "new").exists())
         self.assertTrue(before.exists() and other.exists() and chats.exists())
         self.assertFalse(uninstall.ledger().exists())

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from fairy import coder
 from fairy.code_tools import Workspace
-from fairy.coder import CodeAgent, CodeError
+from fairy.coder import CodeAgent, CodeError, read_action
 
 PASS = {"do": "run", "command": 'python -c "print(1)"'}  # A check that passes
 
@@ -369,6 +369,36 @@ class SmallModelHelpTests(CoderCase):
         self.assertNotIn("exactly this before", first)
         self.assertIn("exactly this before", second)
         self.assertIn("exactly this before", third)
+
+    def test_a_plan_without_its_verb_is_a_plan(self):
+        for reply in ('{"thought": "t", "plan": {"steps": ["a", "b"], "done": [0]}}', '{"thought": "t", "plan": ["a", "b"], "done": [0]}'):
+            self.assertEqual(read_action(reply), {"do": "plan", "thought": "t", "steps": ["a", "b"], "done": [0]})
+        for reply in ("no", "{}", "[1]", '{"plan": "x"}', '{"plan": {"steps": 1}}', "} {"):
+            self.assertIsNone(read_action(reply), reply)
+
+    def test_giving_up_after_a_change_is_sent_back_once(self):
+        edit = {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"}
+        model = FakeModel(edit, {"do": "stuck", "say": "x"}, PASS, {"do": "done", "say": "fixed"})
+        self.assertIn("fixed", self.run_agent(model))
+        self.assertIn("already changed files", model.seen[2][-1][1])
+
+    def test_a_question_of_the_user_is_not_handed_back(self):
+        ask = {"do": "ask", "question": "What is wrong?", "options": ["A", "B"]}
+        model = FakeModel(ask, {"do": "done", "say": "The sign."})
+        agent = CodeAgent("what is wrong?", model, self.work, Approvals(), lambda *_: None, mode="read")
+        self.assertIn("The sign.", asyncio.run(agent.run()))
+        self.assertIn("waiting for your answer", model.seen[1][-1][1])
+
+    def test_a_missing_test_folder_is_no_failure_of_the_change(self):
+        model = FakeModel({"do": "run", "command": "python -m unittest discover -s nowhere"}, {"do": "stuck", "say": "x"}, {"do": "done", "say": "x"})
+        self.run_agent(model)
+        self.assertIn("no such test folder", model.seen[1][-1][1])
+
+    def test_the_model_sees_its_own_code_with_the_indentation_it_wrote(self):
+        edit = {"do": "edit", "path": "calc.py", "old": "    return a - b", "new": "    if a:\n        return a + b"}
+        model = FakeModel(edit, {"do": "done", "say": "x"}, {"do": "done", "say": "x"}, {"do": "done", "say": "x"})
+        self.run_agent(model)
+        self.assertIn("\\n        return a + b", model.seen[1][-2][1])
 
     def test_a_model_that_gives_up_early_is_sent_back_to_work_once(self):
         model = FakeModel(

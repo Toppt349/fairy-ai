@@ -21,9 +21,6 @@ class CloseToIslandTests(unittest.TestCase):
     def cross(self, window):
         QTest.mouseClick(window.chrome[-1][0], Qt.MouseButton.LeftButton)
 
-    def actions(self, window):
-        return {action.text(): action for action in window.tray.contextMenu().actions()}
-
     def test_the_cross_hides_the_window_and_keeps_the_island_and_a_tray_icon(self):
         window = self.window()
         self.cross(window)
@@ -43,16 +40,16 @@ class CloseToIslandTests(unittest.TestCase):
         window.island.open_chat()
         self.assertFalse(window.island.isVisible())
 
-    def test_the_tray_menu_opens_the_chat_again_or_quits(self):
+    def test_the_tray_panel_opens_the_chat_again_or_quits(self):
         window = self.window()
         self.cross(window)
-        self.actions(window)[window.t("tray_open")].trigger()
+        window.tray.panel.chat.click()
         self.assertTrue(window.isVisible())
         self.cross(window)
         with patch.object(QApplication, "exit") as leave:
             self.app.setQuitOnLastWindowClosed(False)  # As the running app does
             self.addCleanup(self.app.setQuitOnLastWindowClosed, True)
-            self.actions(window)[window.t("tray_quit")].trigger()
+            window.tray.panel.quit.click()
         self.assertTrue(window.closing)
         self.assertFalse(window.tray.isVisible())
         self.assertFalse(window.island.isVisible())

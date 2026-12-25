@@ -1084,7 +1084,7 @@ class DriveExecutor(Executor):
             # Draw only after review so the overlay cannot invalidate its own click.
             if self.capture:
                 self.capture.gate.watch = mapping.to_shot(*xy)
-            self.agent.point("click", xy)
+            self.agent.point("right" if step["right"] else "double" if step["double"] else "click", xy)
         self.agent.notify("desktop_acting")
         self.planner.worked_in = self.session.target, apps.window_pid(self.session.target)
         if verb == "open":
@@ -1096,6 +1096,7 @@ class DriveExecutor(Executor):
             self.agent.notify("desktop_mouse_busy")
             self.planner.typed = ""
             held = await self.session.reader.times_typed(args["text"]) if verb == "type" else 0
+            self.show_input(verb, args, step)
             try:
                 # Open Skydive's background lane uses UI Automation patterns.
                 # Prefer a verified control's native action in shared-pointer mode.
@@ -1106,6 +1107,9 @@ class DriveExecutor(Executor):
                     result = await super().execute(cmd, frame)
             finally:
                 self.agent.notify("desktop_mouse_done")
+                if verb == "drag":
+                    self.agent.point("release", step["to"])
+                self.agent.point("rest", (0, 0))
         if not result.error:
             if self.capture and verb not in ("move", "wait"):
                 self.capture.wake.set()
@@ -1210,6 +1214,22 @@ class DriveExecutor(Executor):
                 self.agent.progress(description, len(self.agent.steps), MAX_STEPS)
         LOG.info("Freefall drive %s %s", verb, "failed" if result.error else "posted")
         return result
+
+    def show_input(self, verb, args, step):
+        """Let Fairy's AI pointer show what is about to happen; clicks and moves were shown on the way."""
+        if verb == "type":
+            box = next((e for e in self.planner.elements if e.focused), None)
+            self.agent.point("type", (box.x, box.y) if box else (0, 0))
+        elif verb == "press" or (verb == "hold" and args["key"] != "mouse"):
+            self.agent.point("key", (0, 0))
+        elif verb == "drag":
+            self.agent.point("press", step["from"])
+            self.agent.point("glide", step["to"])
+        elif verb == "scroll":
+            across, along = args["dx"], args["dy"]
+            sideways = abs(across) > abs(along)
+            way = ("left" if across < 0 else "right") if sideways else ("up" if along < 0 else "down")
+            self.agent.point("scroll_" + way, (step["x"], step["y"]))
 
     async def try_pointer_free_click(self, cmd, hit):
         if (
@@ -1320,7 +1340,7 @@ async def face_target(goal):
 SCROLL_SPOTS = ((0.5, 0.5), (0.5, 0.7), (0.35, 0.5), (0.65, 0.5), (0.5, 0.3))  # Of a window's width and height
 
 
-async def scroll(session, plan, notify, pause=None):
+async def scroll(session, plan, notify, pause=None, cursor=None):
     """Turn the wheel over the window meant, a step at a time, and look whether its page moved."""
     await face_target(f"ใน {plan.app_id}" if plan.app_id else "")
     session.target = hwnd = apps.foreground()
@@ -1347,6 +1367,8 @@ async def scroll(session, plan, notify, pause=None):
             await session.status()
         notify("desktop_acting")
         notify("desktop_mouse_busy")
+        if cursor:
+            cursor("scroll_" + plan.target, x, y)
         try:
             await session.call("Scroll", loc=[x, y], direction=plan.target, wheel_times=3)
         finally:
@@ -1384,7 +1406,9 @@ async def drive(agent):
             if text and not MORE_STEPS.search(text[1]) and not steps.OUTCOME.search(text[1]):
                 # The verified way into a new tab: it never touches the text already there
                 value = text[1].strip('"“” ')
-                outcome = await execute(Command("launch", app.name, value, app_id=app.app_id), agent.notify, connect=agent.connect)
+                outcome = await execute(
+                    Command("launch", app.name, value, app_id=app.app_id), agent.notify, connect=agent.connect, cursor=agent.cursor
+                )
             else:
                 agent.goal = leg
                 outcome = await drive_one(agent)
@@ -1410,7 +1434,7 @@ async def drive_one(agent):
         options = getattr(agent, "drive_options", {})
         if options.get("drive_mode", "drive") == "drive":
             if page := scroll_command(agent.goal):
-                return await scroll(session, page, agent.notify, agent.pause)
+                return await scroll(session, page, agent.notify, agent.pause, agent.cursor)
             shortcut = shortcut_command(agent.goal)
             if shortcut and shortcut.target in desktop_shortcuts.NAVIGATION:
                 if agent.offline and shortcut.uses_browser:
@@ -1418,6 +1442,7 @@ async def drive_one(agent):
                 await face_target(agent.goal)
                 desktop_shortcuts.check_focus(session, shortcut.target)
                 agent.notify("desktop_acting")
+                agent.point("key", (0, 0))
                 await session.call("Shortcut", shortcut=shortcut.target)
                 return "desktop_shortcut_sent", shortcut.target
             launch = await asyncio.to_thread(direct_launch, agent.goal)

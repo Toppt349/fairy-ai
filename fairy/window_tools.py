@@ -254,9 +254,7 @@ def toggle_live_session(window, *, start_mic: bool = True, control: bool | None 
                 if window_live.toggle_gemini_live(window, realtime=True):
                     sync_live_button(window)
                     return True
-            if getattr(window, "control_only", False) and window.profile.provider is Provider.FAIRY:
-                window_live.warm_models(window.profile.model)
-            voice.start(True)
+            window_live.listen_here(window)
         sync_live_button(window)
         msg = window.t("mode_chat_hint")
         if window.control_only:

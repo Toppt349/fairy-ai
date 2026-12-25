@@ -54,12 +54,24 @@ class Model:
     license: str
     file: RemoteFile
     mmproj: RemoteFile | None = None
+    key: str = ""  # What the installer calls it
+
+
+@dataclass(frozen=True)
+class Speech:
+    """The model that hears: one folder of files."""
+
+    repo: str
+    revision: str
+    license: str
+    files: tuple[RemoteFile, ...]
 
 
 @dataclass(frozen=True)
 class Catalog:
     engine: Engine
-    models: tuple[Model, ...]
+    models: tuple[Model, ...]  # The first is the one the settings recommend
+    speech: Speech | None = None
 
 
 @dataclass(frozen=True)
@@ -80,11 +92,21 @@ def load_catalog(path: Path = CATALOG) -> Catalog:
             m["license"],
             RemoteFile(**m["file"]),
             RemoteFile(**m["mmproj"]) if m.get("mmproj") else None,
+            m["key"],
         )
         for m in data["models"]
     )
     file = RemoteFile(**engine["file"])
-    return Catalog(Engine(engine["build"], engine["variant"], engine["license"], file), models)
+    heard = data["speech"]
+    speech = Speech(
+        heard["repo"],
+        heard["revision"],
+        heard["license"],
+        tuple(RemoteFile(**item) for item in heard["files"]),
+    )
+    return Catalog(
+        Engine(engine["build"], engine["variant"], engine["license"], file), models, speech
+    )
 
 
 def check_gguf(path: Path) -> None:
@@ -189,8 +211,15 @@ class Library:
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "engine_build.txt").write_text(build, encoding="utf-8")
 
-    def target(self, model: Model, item: RemoteFile) -> Path:
+    def target(self, model: Model | Speech, item: RemoteFile) -> Path:
         return self.folder / "models" / model.repo / model.revision / item.name
+
+    def speech(self, speech: Speech) -> Path | None:
+        """The folder of the model that hears, once all of it is here."""
+        files = [(self.target(speech, item), item.bytes) for item in speech.files]
+        if all(path.is_file() and path.stat().st_size == size for path, size in files):
+            return files[0][0].parent
+        return None
 
     def _entries(self) -> list[Installed]:
         try:

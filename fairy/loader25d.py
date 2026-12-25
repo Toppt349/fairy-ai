@@ -1,4 +1,4 @@
-"""Small animations for the Dynamic Island: 2.5D blocks for thinking and working, sound bars for music.
+"""Small animations for the Dynamic Island: 2.5D blocks for thinking, sound bars for music.
 
 Everything is drawn with QPainter as isometric blocks (a lit top, a lighter left side, a darker right side,
 and a soft shadow on the "floor") so the shapes read as solid and have depth, with no image files and no
@@ -8,7 +8,7 @@ test, and reduced motion simply draws one fixed `t`.
 
 from math import cos, pi, sin
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath, QPen
 
 DX = 0.866  # Isometric: a unit edge goes 0.866 across and 0.5 down
@@ -102,28 +102,6 @@ def paint_thinking(painter: QPainter, rect: QRectF, t: float, colors) -> None:
         block(painter, x, floor, edge, height, tone, lift)
 
 
-def paint_working(painter: QPainter, rect: QRectF, t: float, colors) -> None:
-    """A 2 by 2 floor of blocks that lift in turn around the square, like a loader that is busy."""
-    edge, gap = 5.3, 1.16
-    centre = QPointF(rect.center().x(), rect.bottom() - 15)
-    cells = ((0, 0), (1, 0), (1, 1), (0, 1))  # The order the lift travels in
-    cycle = (t / 1.6) % 1.0 * 4
-    tones = (QColor(colors.accent), QColor(colors.violet))
-    stand = []
-    for slot in sorted(range(4), key=lambda s: cells[s][0] + cells[s][1]):  # Far blocks first
-        i, j = cells[slot]
-        x = centre.x() + (i - j) * edge * DX * gap
-        floor = centre.y() + (i + j - 1) * edge * DY * gap
-        distance = (cycle - slot) % 4
-        raised = max(0.0, 1.0 - min(distance, 4 - distance) / 1.25)
-        raised = raised * raised * (3 - 2 * raised)
-        stand.append((x, floor, 5.0 * raised, tones[(i + j) % 2]))
-    for x, floor, lift, _ in stand:
-        shadow(painter, x, floor, edge, lift)
-    for x, floor, lift, tone in stand:
-        block(painter, x, floor, edge, 3.4, tone, lift)
-
-
 def cover_tones(cover: QImage | None, colors, count: int) -> list[QColor]:
     """One colour per bar, left to right across the cover; the theme's two colours without a picture."""
     if cover is None or cover.isNull():
@@ -160,4 +138,4 @@ def paint_music(
     painter.restore()
 
 
-MODES = {"thinking": paint_thinking, "working": paint_working, "music": paint_music}
+MODES = {"thinking": paint_thinking, "music": paint_music}

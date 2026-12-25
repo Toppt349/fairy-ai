@@ -30,6 +30,8 @@ SCOPES = {
     "ctrl+shift+tab": BROWSERS,
     "ctrl+l": BROWSERS,
     "ctrl+f": BROWSERS | EDITORS,
+    "ctrl+=": BROWSERS | {"notepad.exe", "code.exe"},  # In Word it is something else
+    "ctrl+-": BROWSERS | {"notepad.exe", "code.exe"},
     "ctrl+s": EDITORS,
     "f2": EXPLORER,
     "alt+up": EXPLORER,
@@ -59,6 +61,8 @@ PATTERNS = (
     ("ctrl+l", r"(?:ไป|โฟกัส)(?:ที่)?(?:แถบที่อยู่|ช่องเว็บไซต์)|focus (?:the )?address bar"),
     ("ctrl+f", r"เปิดช่องค้นหาใน(?:หน้านี้|เอกสาร)|find in (?:page|document)"),
     ("ctrl+s", r"บันทึกไฟล์(?:นี้)?|save (?:this |the )?file"),
+    ("ctrl+=", r"ซูมเข้า|ขยายตัวหนังสือ|zoom in"),
+    ("ctrl+-", r"ซูมออก|ย่อตัวหนังสือ|zoom out"),
     ("f2", r"เปลี่ยนชื่อไฟล์ที่เลือก|rename selected file"),
     ("alt+up", r"ไป(?:ที่)?โฟลเดอร์แม่|go to parent folder"),
     ("win+left", r"จัดหน้าต่างชิดซ้าย|snap window left"),

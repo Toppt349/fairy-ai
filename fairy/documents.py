@@ -163,6 +163,14 @@ def odf_units(path):
                     yield line
 
 
+def column(reference):
+    """The place of a cell like "C7" in its row, counted from 0; 0 when the file does not say."""
+    place = 0
+    for letter in re.match(r"[A-Z]{0,3}", reference)[0]:
+        place = place * 26 + ord(letter) - 64
+    return max(0, place - 1)
+
+
 def xlsx_units(path):
     shared = []
     with zipfile.ZipFile(path) as archive:
@@ -185,6 +193,8 @@ def xlsx_units(path):
                 if event == "start":
                     if name == "c":
                         kind, value = element.get("t", ""), ""
+                        # An empty cell is left out of the file: without this the next ones slide under its heading
+                        row.extend([""] * (column(element.get("r", "")) - len(row)))
                     continue
                 if name in {"v", "t"} and element.text is not None:
                     value = element.text
@@ -300,7 +310,7 @@ def read_pdf(path, chunk, count, name):
 # --- entry point -----------------------------------------------------------------------------
 
 
-def read_pieces(item, *, local_model=True):
+def read_pieces(item, *, local_model=True, question=""):
     """The pieces of an attached file to summarise, and how much of the file they cover."""
     limits = LOCAL if local_model else ONLINE
     chunk, count = limits["chunk"], limits["chunks"]
@@ -319,6 +329,18 @@ def read_pieces(item, *, local_model=True):
             raise DocumentError("failed", item.name) from exc
         pieces = split_text(text, chunk)
         return Reading(spread(pieces, count), 1.0 if len(pieces) <= count else count / len(pieces))
+    if item.kind == "video":
+        from .video_files import video_text
+
+        try:
+            pieces = split_text(video_text(item.path, item.name), chunk)
+        except Exception as exc:  # noqa: BLE001 - a broken file fails in as many ways as there are formats
+            raise DocumentError("failed", item.name) from exc
+        return Reading(spread(pieces, count), 1.0 if len(pieces) <= count else count / len(pieces))
+    if item.kind == "folder":
+        from .folder_files import folder_text
+
+        return Reading([folder_text(item.path, item.name, question, local_model=local_model)], 1.0)
     raise DocumentError("failed", item.name)
 
 

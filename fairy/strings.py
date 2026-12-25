@@ -185,8 +185,8 @@ STRINGS = {
         "The screen changed while paused. Check the target and send the command again.",
     ),
     "desktop_cursor": (
-        "แสดงเมาส์ AI พร้อมเอฟเฟกต์ตอนคลิก",
-        "Show the AI pointer with click effects",
+        "แสดงเมาส์ของ Fairy พร้อมแอนิเมชันตอนเลื่อน คลิก ลาก และพิมพ์",
+        "Show Fairy's pointer, with motion for scrolling, clicking, dragging and typing",
     ),
     "desktop_all_displays": ("ให้ AI ควบคุมได้ทุกจอ", "Let the AI control every display"),
     "display_name": ("จอ {number} · {width}×{height}", "Display {number} · {width}×{height}"),
@@ -378,6 +378,7 @@ STRINGS = {
         "Send attached pictures, screen pictures and camera pictures to an online model without asking each time",
     ),
     "web_budget": ("เวลาค้นสูงสุด (วินาที)", "Research time limit (seconds)"),
+    "sums": ("กำลังคำนวณ…", "Working out the sum…"),
     "web_classify": ("กำลังพิจารณาว่าต้องค้นหรือไม่…", "Checking whether to research…"),
     "web_search": ("กำลังค้นหาข้อมูล…", "Searching the web…"),
     "web_read": ("กำลังอ่านเว็บไซต์…", "Reading sources…"),
@@ -2111,7 +2112,6 @@ STRINGS = {
     "attach_unreadable": ("เปิดไฟล์ไม่ได้: {name}", "Cannot open: {name}"),
     "attach_binary": ("ไม่ใช่ไฟล์ข้อความ: {name}", "Not a text file: {name}"),
     "attach_empty": ("ไฟล์ว่าง: {name}", "Empty file: {name}"),
-    "attach_folder": ("แนบโฟลเดอร์ไม่ได้: {name}", "Folders cannot be attached: {name}"),
     "attach_limit": ("แนบได้สูงสุด 5 ไฟล์", "At most 5 files"),
     "attach_budget": ("ข้อความยาวเกินไปถ้าแนบ {name}", "Too much text with {name}"),
     "attach_remove": ("เอาออก: {name}", "Remove: {name}"),
@@ -2313,6 +2313,14 @@ STRINGS = {
     "local_engine_confirm": (
         "ต้องดาวน์โหลดเอนจิน {size} จาก {source} เก็บที่ {folder}",
         "The engine ({size}) will be downloaded from {source} into {folder}.",
+    ),
+    "local_setup_on": (
+        "กำลังโหลด AI ที่เลือกไว้ตอนติดตั้งต่อ ใช้ Fairy ไปก่อนได้เลย",
+        "Going on with the AI chosen at installation. You can use Fairy meanwhile.",
+    ),
+    "local_setup_done": (
+        "AI ที่เลือกไว้ตอนติดตั้งครบแล้ว",
+        "The AI chosen at installation is all here.",
     ),
     "local_progress": (
         "ความคืบหน้าการดาวน์โหลด",
@@ -2865,8 +2873,16 @@ STRINGS = {
     "maximize": ("ขยายหรือคืนขนาดหน้าต่าง", "Maximize or restore"),
     "close": ("ปิด", "Close"),
     "close_hide": ("ซ่อนแชต (Fairy ยังทำงานอยู่)", "Hide the chat (Fairy keeps running)"),
-    "tray_open": ("เปิดแชต", "Open the chat"),
+    "tray_open": ("เปิดแชต", "Open chat"),
     "tray_quit": ("ออกจาก Fairy", "Quit Fairy"),
+    "tray_new": ("เรื่องใหม่", "New chat"),
+    "tray_ready": ("พร้อมค่ะ", "Ready"),
+    "tray_stop": ("หยุดตอบ", "Stop"),
+    "tray_live_switch": ("ผู้ช่วยสด", "Live"),
+    "tray_live": ("ผู้ช่วยสดเปิดอยู่", "Live Co-Pilot is on"),
+    "tray_mic": ("ไมค์เปิดอยู่", "The microphone is on"),
+    "tray_island": ("Island", "Island"),
+    "tray_online": ("ออนไลน์", "Online"),
     "loading": ("กำลังเปิด Fairy", "Opening Fairy"),
     "already_running": ("Fairy เปิดอยู่แล้ว", "Fairy is already running"),
     "tools_menu": ("เครื่องมือด่วน", "Quick tools"),
@@ -2884,6 +2900,7 @@ STRINGS = {
     "voice_fast_endpoint": ("ถอดเสียงเร็วในผู้ช่วยสด (เว้นช่วงพูดสั้น)", "Fast transcription in Live Co-Pilot (short pauses)"),
     "live_queued": ("รับทราบค่ะ จะทำต่อจากงานนี้: {text}", "Got it. Next after this job: {text}"),
     "live_accepted": ("รับทราบค่ะ", "Got it."),
+    "live_understood": ("เข้าใจว่า: {text}", "Understood as: {text}"),
     "live_queue_dropped": ("งานก่อนหน้าไม่สำเร็จ จึงยังไม่ทำงานที่ต่อคิวไว้ {count} งานค่ะ", "The job before failed, so {count} waiting jobs were not started."),
     "live_correct_goal": ("งานก่อนหน้าเพื่อเป็นบริบท: {old}\nคำสั่งล่าสุด: {new} ตรวจหน้าจอปัจจุบันแล้วทำตามคำสั่งล่าสุด", "Previous task for context: {old}\nLatest instruction: {new}. Inspect the current screen and follow the latest instruction."),
     "live_session_btn": ("ผู้ช่วยสด", "Live Co-Pilot"),
@@ -2901,6 +2918,10 @@ STRINGS = {
     "live_control_on": (
         "ผู้ช่วยสดคุมจอ • ใช้ {model} • กด «คุย» ถ้าอยากคุยเฉย ๆ",
         "Live control • Using {model} • Press Chat to just talk",
+    ),
+    "live_quota_out": (
+        "โควตา Gemini Live หมด • ใช้ไมค์ในเครื่องกับ {model} ต่อให้แล้วค่ะ",
+        "Gemini Live's quota is used up • Going on with this PC's microphone and {model}",
     ),
     "live_session_on": (
         "เปิดโหมดผู้ช่วยสดครบชุดแล้ว — พูดคุยสวนทับเสียง ชี้ปุ่มบนจอ และเร่งความเร็วกลางทางได้เลย",

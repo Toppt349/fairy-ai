@@ -8,7 +8,6 @@ from collections import deque
 
 from ..types import Frame
 
-
 # How long _settle waits for a frame's metadata (and its `captured`) after the JPEG.
 META_GRACE_S = 0.05
 

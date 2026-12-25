@@ -145,10 +145,10 @@ class DirectSourcesTests(unittest.IsolatedAsyncioTestCase):
         for prompt, expected_from, expected_to, rate, expected_snippet in cases:
             with self.subTest(prompt=prompt):
                 def handler(request, ef=expected_from, et=expected_to, r=rate):
-                    self.assertEqual(request.url.host, "api.frankfurter.app")
-                    self.assertEqual(request.url.path, "/latest")
-                    self.assertEqual(request.url.params["from"], ef)
-                    self.assertEqual(request.url.params["to"], et)
+                    self.assertEqual(request.url.host, "api.frankfurter.dev")
+                    self.assertEqual(request.url.path, "/v1/latest")
+                    self.assertEqual(request.url.params["base"], ef)
+                    self.assertEqual(request.url.params["symbols"], et)
                     return httpx.Response(
                         200,
                         json={

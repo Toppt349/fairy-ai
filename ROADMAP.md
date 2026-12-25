@@ -1,5 +1,11 @@
 # Roadmap
 
+Next for the installer (new window with recommended models, built and tried with stand-in downloads since 2026-12-25): the user opens it once on the real screen and lets it fetch the models for real. The new version number is 0.5.0.
+
+Next for PCs where Fairy does not open (she says why since 0.5.0): install 0.5.0 on one of them and read the message. If Windows blocks her because she is not signed, decide about a code signing certificate.
+
+Next for sums, search, files and spoken words (built and measured with the local model since 2026-12-25): the user's own trial in the running program with a real folder, a real video and an Excel file. Then, with the user's yes to spend the requests, the same new questions with Gemini.
+
 Next for a version 1.0 (after 0.4.0 of 2026-12-25): the user's own trial of the installed program, screen control that finishes jobs of several steps, stage 6 of the new look, and a second AI test after those.
 
 Next for the speed of screen control (Holo leaves 512 MiB of the card free since 2026-12-24): one real job of several steps on the real screen, then one beside a program that uses the card.
@@ -50,6 +56,7 @@ Done on drawn screens and throwaway windows, including a typed request with Fair
 - Choose the button with a second local model when Holo is unsure; the cloud helper comes last: done, tried with Paint, Notepad and Calculator. Next restart Fairy and run the 20 requests above, counting right, wrong and withheld presses.
 - Gemini Live hands jobs to the control model: done against a stand-in on this PC. Next one consented minute with the real service: one job, "หยุด" in the middle of a second one.
 - Local live mode queues requests and answers aloud: done with made-up speech in the real window. Next the user gives two requests in a row and then "หยุด" with the real microphone.
+- Orders in everyday words in the local live mode, and going on locally when Gemini Live's quota is used up: done with made-up sentences and stand-ins (2026-12-25). Next ten such orders and some ordinary talk with the real microphone, counting right, wrong and missed; the switch is seen the next time the quota really runs out.
 - Thai labels that Windows does not name: try Windows' Thai OCR pack or a larger model.
 
 ## Thai Windows control acceptance plan

@@ -75,12 +75,14 @@ def speech_to_text():
     from faster_whisper.utils import download_model
 
     from .local_asr import LocalASR, asr_root
+    from .voice_audio import speech_name
 
     root = asr_root()
     if root and root.lower() != "off" and LocalASR.installed(root):
         return OK, "Qwen3-ASR พร้อม และมี Whisper สำรอง"
     try:
-        download_model(os.getenv("FAIRY_STT_MODEL") or "turbo", local_files_only=True)
+        if not os.path.isdir(name := speech_name()):
+            download_model(name, local_files_only=True)
     except Exception:  # noqa: BLE001 - not in the cache
         return WARN, "ไม่พบทั้ง Qwen3-ASR และโมเดล Whisper", "ติดตั้งชุดเสียงตาม README"
     return OK, f"ใช้ Whisper (ไม่พบ Qwen3-ASR ที่ {root} ตั้ง FAIRY_ASR_ROOT ถ้าย้ายไว้ที่อื่น)"

@@ -112,7 +112,7 @@ class OneProgram(unittest.TestCase):
 
         agent = SimpleNamespace(
             goal=goal, notify=Mock(), connect=connect, drive_options={}, preview=None, displays=None, pause=None,
-            offline=True, launcher=None, background="",
+            offline=True, launcher=None, background="", cursor=None,
         )  # fmt: skip
         return asyncio.run(drive.drive(agent))
 

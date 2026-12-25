@@ -9,8 +9,10 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from .memory import MONTHS as SHORT_MONTHS
+
 REMIND = re.compile(
-    r"^\s*(?:(?:ตั้งเตือน|ช่วยเตือน|เตือน)(?:ฉัน|ผม|หนู)?|remind me\b|set (?:a )?reminder\b)[\s:,]*", re.I
+    r"^\s*(?:(?:ตั้งเตือน|ช่วยเตือน|เตือน(?!ความจำ|ภัย|สติ))(?:ฉัน|ผม|หนู)?|remind me\b|set (?:a )?reminder\b)[\s:,]*", re.I
 )
 ASK = re.compile(r"^\s*(?:ตั้งเวลา(?:ให้)?|ตั้งงาน|schedule\b)[\s:,]*", re.I)
 WEEKDAYS = {
@@ -59,6 +61,17 @@ for _tens, _word in enumerate(("ยี่สิบ", "สามสิบ", "ส�
     NUMBERS |= {_word: _tens * 10, _word + "ห้า": _tens * 10 + 5}
 _NUMBER = "|".join(sorted(NUMBERS, key=len, reverse=True))
 NUMBER_WORD = re.compile(rf"({_NUMBER})\s*(?=โมง|ทุ่ม|นาที|ชั่วโมง|ชม)|(?<=ตี)({_NUMBER})|(?<=บ่าย)({_NUMBER})")
+MONTHS = "มกราคม กุมภาพันธ์ มีนาคม เมษายน พฤษภาคม มิถุนายน กรกฎาคม สิงหาคม กันยายน ตุลาคม พฤศจิกายน ธันวาคม".split()
+ON_DATE = re.compile(
+    rf"(?:วันที่\s*)?(\d{{1,2}})\s*({'|'.join(map(re.escape, MONTHS + SHORT_MONTHS))})(?:\s*(?:พ\.ศ\.\s*|ปี\s*)?(20\d\d|25\d\d))?"
+)
+# "วันศุกร์นี้", "พุธหน้า"; "อาทิตย์หน้า" alone is next week, not Sunday
+ON_DAY = re.compile(
+    r"(?:วัน)?(จันทร์|อังคาร|พุธ|พฤหัส|ศุกร์|เสาร์)(?:บดี)?(นี้|หน้า|ที่จะถึง)?|วัน(อาทิตย์)(นี้|หน้า|ที่จะถึง)?|"
+    r"\b(?:on|this|next) (monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+    re.I,
+)
+SLIP = re.compile(r"\s*(?:เออ|เอ้ย|เอ๊ย|อุ๊ย|โทษที|ไม่สิ)\s*(?:ไม่ใช่)?(?:สิ|ๆ)?\s*|\s*ไม่ใช่(?:สิ)?\s+")
 AT_HOUR = re.compile(r"\bat (\d{1,2})(?::([0-5]\d))?\s*(am|pm)?\b", re.I)
 
 
@@ -119,6 +132,37 @@ def clock_time(text: str):
     return None
 
 
+def day_named(body: str, now: datetime):
+    """(the day, the words for it) for "วันศุกร์นี้" or "5 มกราคม", else None. A date that does not exist is None."""
+    if match := ON_DATE.search(body):
+        month = (MONTHS.index(match[2]) if match[2] in MONTHS else SHORT_MONTHS.index(match[2])) + 1
+        year = int(match[3] or now.year)
+        year -= 543 if year > 2400 else 0
+        try:
+            day = now.replace(year=year, month=month, day=int(match[1]))
+            if not match[3] and day.date() < now.date():
+                day = day.replace(year=year + 1)
+        except ValueError:
+            return None
+        return day, match[0]
+    if match := ON_DAY.search(body):
+        weekday = WEEKDAYS[(match[1] or match[3] or match[5]).lower()]
+        ahead = (weekday - now.weekday()) % 7
+        if (match[2] or match[4]) == "หน้า" and weekday >= now.weekday():
+            ahead += 7
+        return now + timedelta(days=ahead), match[0]
+    return None
+
+
+def without_slip(body: str) -> str:
+    """"สิบโมง เออไม่ใช่ บ่ายโมง" means the second time only."""
+    for match in SLIP.finditer(body):
+        said, meant = clock_time(body[: match.start()]), clock_time(body[match.end() :])
+        if said and meant and said[2] not in DAY_PARTS:
+            return body[: match.start()].replace(said[2], "", 1).rstrip() + " " + body[match.end() :]
+    return body
+
+
 def request(text: str, now: datetime) -> Job | None:
     """The job a sentence asks for, or None when it is not a request to remind or to run something later."""
     kind = "remind" if REMIND.match(text) else "ask" if ASK.match(text) else None
@@ -126,8 +170,10 @@ def request(text: str, now: datetime) -> Job | None:
         return None
     body = (REMIND if kind == "remind" else ASK).sub("", text, count=1).strip()
     body = NUMBER_WORD.sub(lambda m: f"{NUMBERS[m[1] or m[2] or m[3]]} ", body)
+    body = without_slip(body)
     weekday = None
     once_at = None
+    day = None
     cut = []
     if match := WEEKLY.search(body):
         weekday = WEEKDAYS[(match[1] or match[2]).lower()]
@@ -144,6 +190,10 @@ def request(text: str, now: datetime) -> Job | None:
         cut.append(match[0])
     elif match := DAILY.search(body):
         cut.append(match[0])
+    elif day := day_named(body, now):
+        cut.append(day[1])
+    elif ON_DATE.search(body):
+        return None  # 31 ก.พ.: better answered in the chat than set for today
     elif (when := clock_time(body)) is None or when[2] in DAY_PARTS:
         return None  # No day and no real time of day: just a sentence
     when = clock_time(body)
@@ -156,6 +206,10 @@ def request(text: str, now: datetime) -> Job | None:
             once_at = (now + timedelta(days=1)).replace(
                 hour=hour, minute=minute, second=0, microsecond=0
             )
+        elif day:
+            once_at = day[0].replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if once_at <= now:  # "วันศุกร์" said on a Friday after that hour is the next one
+                once_at += timedelta(days=7)
         elif weekday is None and not DAILY.search(body):
             once_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if once_at <= now:  # Already past today

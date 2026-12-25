@@ -84,7 +84,7 @@ class IslandBriefTests(unittest.TestCase):
         window, island = self.ready(live=True)
         self.job(window)
         island.set_live_voice("hearing", heard="ได้ยินว่า: เปลี่ยนเป็นเปิดเพลงอื่นแทนได้ไหม")
-        self.assertEqual((island.face_words, island.face_picture), ("3/12", "steps"))
+        self.assertEqual((island.face_words, island.face_picture), ("3/12", "working"))
         island.append_reply(LONG)
         self.assertFalse(island.expanded)
         window.worker = None

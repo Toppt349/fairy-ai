@@ -1009,7 +1009,9 @@ class AgentTests(QtCase):
         self.assertNotEqual(tidy[-1]["layout"], "section")
         self.assertEqual(tidy[1]["layout"], "chart")  # Right after the first slide
         self.assertEqual(tidy[1]["title"], DATASET.title)
-        self.assertEqual(len(deck_agent.tidy_plan(raw * 3, 4, [])), 4)
+        short = deck_agent.tidy_plan(raw * 3, 4, [])
+        self.assertNotIn("section", [i["layout"] for i in short])  # A short deck has no slide to spare for a heading
+        self.assertLessEqual(len(short), 4)
 
     def test_sections_are_numbered_one_two_three_not_by_their_place(self):
         slides = [

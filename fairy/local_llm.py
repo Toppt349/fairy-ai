@@ -93,10 +93,16 @@ def mmproj_fits_vram(model: Installed, vram_bytes: int | None, settings=EngineSe
 
 
 def context_cap_for_vram(model: Installed, settings: EngineSettings, vram_bytes: int | None) -> int:
-    """Cap default context to 4096 when a tight model fills >70% of VRAM (honors explicit user context)."""
+    """Cap default context to 4096 when a tight model fills >70% of VRAM (honors explicit user context).
+
+    Not for Gemma: most of its layers look back through a short window, so twice the context cost gemma-4-E4B
+    38 MiB on an RTX 3050, with every layer still on the card and the same speed. At 4096 a web answer did not fit.
+    """
     if settings.context is not None or not vram_bytes or vram_bytes <= 0:
         return settings.context_size
     model_size = _file_bytes(model.path)
+    if "gemma" in model.name.casefold():
+        return settings.context_size
     if model_size is not None and model_size > int(vram_bytes * 0.70):
         return min(settings.context_size, 4096)
     return settings.context_size

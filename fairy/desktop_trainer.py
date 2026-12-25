@@ -3,8 +3,9 @@ r"""Self-learning playbooks for screen control: keep what worked, hint it next t
 A finished screen task's executed steps become a small *playbook*: only steps that succeeded and name what they
 touch (an app, a button by its name, a shortcut, typed text) are kept, with screen positions removed so the hint
 still fits tomorrow's layout. A playbook is never built when the goal or any step involves a password, an OTP, an
-API key or other secret, or touches a risky target (delete, pay, transfer, send). Typed text and goals are scrubbed
-of emails, phone numbers and long card/ID numbers before anything is stored.
+API key or other secret, or touches a risky target (delete, pay, transfer, send, empty a page). Nor is it built from
+a job with a step that has no name, or that got there by a detour (`_wandered`): a job that ended well is no proof of
+good steps. Typed text and goals are scrubbed of emails, phone numbers and long card/ID numbers before anything is stored.
 
 Retrieval ranks saved playbooks against a new goal (Thai and English word overlap, app, task family, verified
 runs first) and returns nothing for unrelated goals. `export_sft_jsonl` writes verified playbooks as ChatML lines
@@ -27,7 +28,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from .desktop_learning import APPS, WEB_APPS, task_family
 
@@ -35,6 +36,7 @@ MAX_GOAL = 300
 MAX_TEXT = 200
 MAX_STEPS = 24
 MAX_HINT_STEPS = 8
+MAX_NAME = 40  # A longer name is not a button's: it is the title of a clip or a song, another one tomorrow
 MIN_SIMILARITY = 0.25  # Below this much shared wording a saved playbook is about something else
 MIN_SCORE = 0.30
 
@@ -73,7 +75,7 @@ PHONE = re.compile(
 
 RISKY = re.compile(
     r"\b(?:delete|remove|erase|format|uninstall|pay|payment|purchase|buy|checkout|place order|send|"
-    r"submit|sign out|log ?out|empty|reset|transfer|donate|wipe)\b|"
+    r"submit|sign out|log ?out|empty|reset|transfer|donate|wipe|discard|don.?t save)\b|ไม่บันทึก|"
     r"ลบ|ถอนการติดตั้ง|ชำระ|จ่าย|ซื้อ|สั่งซื้อ|ส่ง|ออกจากระบบ|ล้างข้อมูล|รีเซ็ต|โอน|บริจาค|ฟอร์แมต",
     re.I,
 )
@@ -88,7 +90,13 @@ BLOCKED_KEYS = {
     "del",
     "shift+delete",
     "shift+del",
+    "forwarddelete",
+    "backspace",
+    "ctrl+a",  # What comes next takes the place of the whole page
+    "ctrl+w",
+    "win",  # Opens the Start menu, and what is typed next lands there
 }
+KEY_NAMES = {"option": "alt", "cmd": "win"}  # As control mode writes them
 
 
 def contains_secret(text: str) -> bool:
@@ -158,8 +166,12 @@ FAILED = (
     "unknown",
 )
 NON_ACTIONS = {"look", "zoom", "ask", "stuck", "done"}
-COORDINATE = re.compile(r"^\(?\s*-?\d+\s*,\s*-?\d+\s*\)?$|^(?:point|cell)\b|^\d+ of \d+", re.I)
+COORDINATE = re.compile(r"^[(\[]?\s*-?\d+\s*,\s*-?\d+\s*[)\]]?$|^(?:point|cell)\b|^\d+ of \d+", re.I)
 DIRECTIONS = {"up", "down", "left", "right"}
+PRESSED = re.compile(r"^คลิก .*?“(.+)”$")  # What control mode writes down: the place, then the button's name
+DETOUR = re.compile(r"^(?:undo|cancel|clear|clear entry|close .+|ยกเลิก|เลิกทำ|ล้าง)$|\d+ running windows?$", re.I)
+QUOTED = re.compile(r"[“\"]([^“”\"]+)[”\"]")
+DIGITS = re.compile(r"\d+")
 
 
 def _failed(outcome: str) -> bool:
@@ -168,18 +180,21 @@ def _failed(outcome: str) -> bool:
 
 
 def _clicked_name(outcome: str) -> str:
-    """The control name in an agent receipt like 'Clicked Save (without the mouse: ...)'."""
+    """The control name in a receipt like 'Clicked Save (without the mouse: ...)' or 'คลิก (80,300) “Save”'."""
     outcome = str(outcome or "")
-    if not outcome.startswith("Clicked "):
+    if match := PRESSED.match(outcome):
+        name = match[1].strip()
+    elif outcome.startswith("Clicked "):
+        name = outcome[len("Clicked ") :].split(" (without the mouse", 1)[0].strip().rstrip(".")
+    else:
         return ""
-    name = outcome[len("Clicked ") :].split(" (without the mouse", 1)[0].strip().rstrip(".")
     if not name or COORDINATE.search(name) or len(name) > 80:
         return ""
     return name
 
 
 def _touches_risk(step: dict, outcome: str = "") -> bool:
-    """A step that clicks a risky/secret target, presses a dangerous key, or types a secret."""
+    """A step that clicks a risky/secret target, presses a dangerous key, empties a text, or types a secret."""
     clicked = _clicked_name(outcome)
     targets = [step.get("name"), step.get("url"), *(step.get("names") or []), clicked]
     targets = [str(t) for t in targets if isinstance(t, (str, int, float)) and str(t).strip()]
@@ -192,7 +207,9 @@ def _touches_risk(step: dict, outcome: str = "") -> bool:
     ):
         return True
     keys = str(step.get("keys") or "").strip().lower().replace(" ", "")
-    if keys and keys in BLOCKED_KEYS:
+    if "+".join(KEY_NAMES.get(key, key) for key in keys.split("+")) in BLOCKED_KEYS:
+        return True
+    if step.get("clear") is True:
         return True
     if contains_secret(str(step.get("text") or "")):
         return True
@@ -205,7 +222,7 @@ def _normalize(step: dict, outcome: str = "") -> dict | None:
     if not kind or kind in NON_ACTIONS:
         return None
     name = step.get("name")
-    name = _clean_line(name, 80) if isinstance(name, str) and name.strip() else ""
+    name = _clean_line(name, 80) if isinstance(name, str) and not COORDINATE.search(name.strip()) else ""
     if kind in {"click", "hover"}:
         names = step.get("names")
         if kind == "click" and isinstance(names, list) and names:
@@ -221,12 +238,9 @@ def _normalize(step: dict, outcome: str = "") -> dict | None:
             if batch_names:
                 return {"do": "click", "names": batch_names[:12]}
         name = name or _clean_line(_clicked_name(outcome), 80)
-        if name:
-            kept = {"do": kind, "name": name}
-        elif isinstance(step.get("id"), int) and not isinstance(step.get("id"), bool):
-            kept = {"do": kind, "id": step["id"]}  # No name to go by: the element number is all there is
-        else:
-            return None  # Only a screen point or grid cell: wrong on another day
+        if not name:
+            return None  # Only a number, a screen point or a grid cell: wrong on another day
+        kept = {"do": kind, "name": name}
         if kind == "click":
             kept.update({k: True for k in ("double", "right") if step.get(k) is True})
         return kept
@@ -288,6 +302,25 @@ def _pairs(raw_steps) -> list[tuple[dict, str]]:
     return pairs
 
 
+def _wandered(goal: str, steps: Sequence[dict]) -> bool:
+    """The steps got there by a detour, by something only that day had, or not at all: no example for the next time."""
+    clicks = [step.get("names") or [step["name"]] for step in steps if step["do"] == "click"]
+    typed = [step["text"] for step in steps if step["do"] == "type"]
+    words = [text.casefold() for text in (*typed, *(unquote_plus(step.get("url", "")) for step in steps))]
+    names = {name.casefold() for step in steps for name in (*step.get("names", ()), step.get("name", ""))}
+    return (
+        any(clicks.count(pressed) > 1 for pressed in clicks)  # Pressed or typed again: it was still looking
+        or any(typed.count(text) > 1 for text in typed)
+        or any(DETOUR.search(name) for name in names)
+        or any(len(name) > MAX_NAME for pressed in clicks for name in pressed)
+        or not set(DIGITS.findall(" ".join(typed))) <= set(DIGITS.findall(goal))  # The answer of that day
+        or not all(
+            said in names or any(said in text for text in words)
+            for said in map(str.casefold, QUOTED.findall(goal))
+        )  # What the user asked to have written was not written
+    )
+
+
 def build_playbook(
     goal: str,
     raw_steps: Sequence[tuple[dict, str] | dict],
@@ -311,15 +344,19 @@ def build_playbook(
             continue
         normal = _normalize(step, outcome)
         if normal is None:
-            continue
+            if str(step.get("do") or step.get("action") or "").strip().lower() in NON_ACTIONS | {"hover"}:
+                continue
+            return None  # A job with a step left out is no way to do it
         if contains_secret(json.dumps(normal, ensure_ascii=False)):
             return None
         if kept and kept[-1] == normal and normal["do"] not in {"click", "key", "scroll"}:
             continue  # The same open/type twice in a row taught nothing
         kept.append(normal)
-    if not kept:
+    # One step alone is carried out directly, without an example; the control test counts what it has confirmed
+    if not kept or (not verified and len(kept) < 2 and len(kept[0].get("names", ())) < 2):
         return None
-    kept = kept[:MAX_STEPS]
+    if len(kept) > MAX_STEPS or _wandered(clean_goal, kept):
+        return None
     try:
         secs = round(max(0.0, float(seconds)), 1)
     except (TypeError, ValueError):

@@ -35,6 +35,21 @@ def full_hint(prompt: str) -> str:
     return FULL_HINT if IN_FULL.search(prompt or "") else ""
 
 
+EXACT = re.compile(
+    r"(?:ไม่เกิน|แค่|เพียง|สั้น ?ๆ ?|ใน|เป็น|เอา|ขอ)?\s*(?:\d+|หนึ่ง|สอง|สาม|สี่|ห้า)\s*(?:ประโยค|บรรทัด|ย่อหน้า|คำ(?!ถาม|ตอบ|สั่ง|นวณ))"
+    r"(?:เดียว)?|(?:ประโยค|บรรทัด|คำ|ย่อหน้า)เดียว|\b(?:in|at most|only|max)\s+(?:\d+|one|two|three)\s+(?:sentences?|lines?|words?)\b",
+    re.I,
+)
+
+
+def exact_hint(prompt: str) -> str:
+    """A reminder for the model, not stored, when the user says how long the answer may be."""
+    found = EXACT.search(prompt or "")
+    if not found:
+        return ""
+    return f"\n\n(ความยาวที่ผู้ใช้กำหนดคือ “{found[0].strip()}” ทำตามนั้นพอดี ไม่มีหัวข้อ คำนำ หรือประโยคปิดท้ายเพิ่ม)"
+
+
 def limit_for(prompt: str, detail: str) -> int:
     """How many characters an answer to this may run to before it is wound up; 0 means no limit."""
     text = " ".join(prompt.split())

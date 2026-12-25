@@ -78,6 +78,19 @@ OFFICIAL_RELEASE_REPOS = {"ollama": "ollama/ollama", "llama.cpp": "ggml-org/llam
 RELEASE_REQUEST = re.compile(r"release|version|รุ่น|เวอร์ชัน", re.I)
 
 
+# Words that lean on what was said before: searched alone they find nothing ("แล้วรุ่นโปรล่ะ ราคาเท่าไหร่")
+FOLLOWS = re.compile(
+    r"^(?:แล้ว|งั้น|ส่วน)|ล่ะ|หล่ะ|(?:ตัว|อัน|เรื่อง|คน|รุ่น|ที่|เครื่อง|ร้าน|เกม|หนัง)(?:นี้|นั้น|นั่น)|(?<!ภู)เขา(?!ใหญ่|ค้อ|หลัก)|"
+    r"(?<![ก-๙])มัน|ของมัน|\b(?:it|its|he|she|his|her|they|that one|this one|what about|how about)\b",
+    re.I,
+)
+
+
+def follows(prompt):
+    """Whether a message can only be understood with the ones before it."""
+    return len(prompt) < 120 and bool(FOLLOWS.search(prompt))
+
+
 def is_sum(prompt):
     return len(re.findall(r"\d[\d,.]*", prompt)) > 1 and bool(SUM.search(prompt)) and not LIVE.search(prompt)
 
@@ -724,6 +737,23 @@ async def encyclopedia(client, query, _configuration, fresh):
     return [found] if found else []
 
 
+async def enough_of(work, enough, good, grace=1.0):
+    """The results in order. Once `enough` of them are good the slow rest gets a moment more, then counts as None."""
+    tasks = [asyncio.ensure_future(each) for each in work]
+    waiting, late = set(tasks), None
+    try:
+        while waiting:
+            done, waiting = await asyncio.wait(waiting, timeout=late, return_when=asyncio.FIRST_COMPLETED)
+            if not done:
+                break
+            if sum(good(task.result()) for task in tasks if task.done()) >= enough:
+                late = grace
+        return [task.result() if task.done() else None for task in tasks]
+    finally:
+        for task in waiting:
+            task.cancel()
+
+
 async def keyless(client, query, _configuration, fresh):
     """Several key-free engines at once, interleaved so no single engine decides the sources.
 
@@ -746,7 +776,7 @@ async def keyless(client, query, _configuration, fresh):
         except (httpx.HTTPError, OSError, ValueError, TypeError, KeyError, AttributeError):
             return []
 
-    lists = await asyncio.gather(*(safe(engine) for engine in engines))
+    lists = [found or [] for found in await enough_of([safe(engine) for engine in engines], 2, bool)]
     merged = []
     for rank in range(max((len(found) for found in lists), default=0)):
         for found in lists:
@@ -800,9 +830,12 @@ def query_words(query):
 # Polite and filler phrases that a search engine should not be asked for.
 QUERY_FILLERS = (
     "ช่วยค้นหา|ช่วยหา|ช่วยบอก|ช่วยสรุป|รบกวน|กรุณา|ขอข้อมูลเรื่อง|ขอข้อมูล|ข้อมูลเรื่อง|ข้อมูลเกี่ยวกับ|ค้นหาข้อมูล|"
-    "อยากรู้ว่า|อยากรู้|อยากทราบ|หน่อยนะ|หน่อย|ให้หน่อย|นะคะ|นะครับ|ด้วยนะ|ค่ะ|ครับ"
+    "อยากรู้ว่า|อยากรู้|อยากทราบ|หน่อยนะ|หน่อย|ให้หน่อย|นะคะ|นะครับ|ด้วยนะ|ค่ะ|ครับ|(?:ใน|จาก|ทาง)?(?:อินเทอร์เน็ต|อินเตอร์เน็ต|เน็ต)"
 )
-QUERY_EDGE = re.compile(rf"^(?:{QUERY_FILLERS}|ค้นหา|เสิร์ช)+|(?:{QUERY_FILLERS}|ด้วย|นะ|คะ)+$")
+# "ใครชนะ" ends in no polite word
+QUERY_EDGE = re.compile(
+    rf"^(?:{QUERY_FILLERS}|ค้นหา|เสิร์ช|ลองค้นหา|ลองค้น|ลองหา)+|(?:{QUERY_FILLERS}|ด้วย|(?<!ช)นะ|คะ|ล่ะ| ค้นหาให้| ค้นให้| ค้นหา)+$"
+)
 QUERY_ENGLISH = re.compile(
     r"\b(?:please|can you|could you|would you|tell me|i want to know|i would like to know|search for|look up|find out)\b",
     re.I,
@@ -950,6 +983,23 @@ def answers(source, query):
     return sum(word in text for word in words) >= needed
 
 
+# Sites that let no program read their pages; the few words the search engine shows of them are still used
+CLOSED = ("reddit.com", "facebook.com", "instagram.com", "tiktok.com", "youtube.com", "x.com", "twitter.com", "quora.com")
+
+
+def promising(hits, query, fresh):
+    """Search hits worth opening, the best first. An engine sometimes returns pages about something else entirely."""
+    words = query_words(query)
+
+    def shared(hit):
+        text = f"{getattr(hit, 'title', '')} {getattr(hit, 'snippet', '')}".casefold()
+        return sum(word in text for word in words) if text.strip() and words else len(words)
+
+    kept = [hit for hit in hits if shared(hit) * 3 >= len(words)] or hits
+    kept = [hit for hit in kept if not (urlsplit(hit).hostname or "").endswith(CLOSED)]
+    return kept if fresh else sorted(kept, key=shared, reverse=True)  # News keeps its order: newest first
+
+
 SEARCH_TOOLS = {"brave": brave, "tavily": tavily, "serper": serper, "exa": exa, "jina": jina}
 
 
@@ -1047,8 +1097,13 @@ class Research:
         self.cache = {}
         self.cooldowns = {}
 
-    async def run(self, prompt, mode, notify, budget=16, detail=None):
-        if decide(prompt, mode) == "skip":
+    async def run(self, prompt, mode, notify, budget=16, detail=None, words=""):
+        """Sources for a question. `words` is what to search for when the message alone does not say it."""
+        if words:
+            if mode == "offline" or PRIVATE.search(words) or PRIVATE.search(prompt):
+                return ()
+            prompt = words if RECENT.search(words) or not RECENT.search(prompt) else f"{words} ล่าสุด"
+        elif decide(prompt, mode) == "skip":
             return ()
         fresh = bool(RECENT.search(prompt))
         budget = max(5, min(30, budget))
@@ -1162,29 +1217,37 @@ class Research:
                 seen = set()
 
                 async def open_pages(candidates, asked=None):
-                    queue = []
+                    queue, opened = [], False  # In a chat two sources do; a third is not worth more waiting
                     for raw in candidates:
                         url = public_url(raw)
                         if url and str(url) not in seen and site(url.host) not in domains:
                             seen.add(str(url))
                             queue.append(str(url))
                     # Read what is still missing; if some pages fail, try the next candidates.
-                    while queue and len(sources) < target:
+                    while queue and len(sources) < (2 if mode == "auto" and opened else target):
                         # One spare read, since some pages fail or are off topic.
                         need = target - len(sources) + 1
                         selected, queue = queue[:need], queue[need:]
                         notify("web_read")
-                        finished = 0
+                        finished, opened = 0, True
 
                         async def read_one(url):
                             nonlocal finished
-                            item = await optional(read_public(url))
+                            try:
+                                async with asyncio.timeout(6):  # Its limits are per step; a page has several
+                                    item = await optional(read_public(url))
+                            except TimeoutError:
+                                item = None
                             finished += 1
                             if detail:
                                 detail(f"{finished}/{len(selected)} · {urlsplit(url).hostname}")
                             return item
 
-                        batch = await asyncio.gather(*(read_one(url) for url in selected))
+                        batch = await enough_of(
+                            [read_one(url) for url in selected],
+                            (2 if mode == "auto" else target) - len(sources),
+                            lambda item: item is not None and (not asked or answers(item, asked)),
+                        )
                         readable = [item for item in batch if item is not None]
                         if asked and (fresh or mode in {"verify", "deep"}):
                             readable.sort(key=lambda item: source_rank(item, fresh), reverse=True)
@@ -1202,6 +1265,8 @@ class Research:
                     + [("keyless", keyless, True)]
                 )
                 for search_query in queries:
+                    if mode == "auto" and len(sources) >= 2:
+                        break
                     for name, search, configuration in tools:
                         if len(sources) >= target:
                             break
@@ -1222,7 +1287,9 @@ class Research:
                                             (str(item), getattr(item, "title", ""), snippet, search_query)
                                         )
                             await open_pages(
-                                [r for r in results or [] if not isinstance(r, Source)],
+                                promising(
+                                    [r for r in results or [] if not isinstance(r, Source)], search_query, fresh
+                                ),
                                 search_query,
                             )
                 fill_snippets()
@@ -1272,7 +1339,7 @@ def evidence_prompt(prompt, sources):
         f"Give the direct answer in the first sentence, then {length_rule} "
         "Prefer the newest dated source; keep publication dates apart from event dates. "
         "Note disagreements or single-source/unconfirmed claims in one sentence. "
-        "Do not mention websites, do not write citation numbers like [1], and never write links. No preface.\n"
+        "Do not mention websites, do not write citation numbers like [1], and never write links. No preface and no closing remark.\n"
         f"Evidence:\n{evidence}\n"
         f"Question: {prompt}"
     )

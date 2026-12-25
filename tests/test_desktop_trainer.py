@@ -255,14 +255,11 @@ class AppHintAndDataclassTests(unittest.TestCase):
 
 
 class BuildPlaybookTests(unittest.TestCase):
-    def test_filters_failed_non_action_and_coordinate_steps_and_strips_pixels(self) -> None:
+    def test_filters_failed_and_non_action_steps_and_strips_pixels(self) -> None:
         raw_steps = [
             ({"do": "look"}, "Attached screenshot"),
             ({"do": "open_app", "name": "Notepad"}, "Opened Notepad"),
             ({"do": "click", "id": 9, "x": 500, "y": 400}, "Skipped: the current page is loading."),
-            ({"do": "click", "x": 640, "y": 360}, "Clicked (640, 360)"),
-            ({"do": "click", "point": [640, 360]}, "Clicked (640, 360)"),
-            ({"do": "click", "cell": "C4"}, "Clicked cell C4"),
             ({"do": "zoom", "cell": "C4"}, "Zoomed"),
             ({"do": "type", "text": "orphan"}, "Give the id of the text box to type into"),
             ({"do": "click", "id": 3, "x": 200, "y": 80}, "Clicked Edit (without the mouse: Invoke)"),
@@ -318,13 +315,24 @@ class BuildPlaybookTests(unittest.TestCase):
             ],
         )
 
-    def test_keeps_id_only_when_name_is_absent_and_drops_when_no_real_steps_remain(self) -> None:
-        pb = build_playbook("คลิกปุ่มแรก", [{"do": "click", "id": 2, "x": 100, "y": 50}])
-        self.assertIsNotNone(pb)
-        assert pb is not None
-        self.assertEqual(pb["steps"], [{"do": "click", "id": 2}])
+    def test_a_job_with_a_step_that_has_no_name_is_not_kept_with_a_hole_in_it(self) -> None:
+        paint = [
+            ({"do": "open_app", "name": "Paint"}, "เปิดแอป “Paint”"),
+            ({"do": "click", "x": 9, "y": 9}, "คลิก (9,9) “Rectangle”"),
+        ]
+        self.assertIsNotNone(build_playbook("เปิด Paint เลือกสี่เหลี่ยม", paint))
+        for gone in (
+            ({"do": "drag", "from": [1, 1], "to": [9, 9]}, "ลากเมาส์จาก [1, 1] ไป [9, 9]"),
+            ({"do": "click", "x": 640, "y": 360}, "คลิก (640,360)"),
+            ({"do": "click", "point": [640, 360]}, "Clicked (640, 360)"),
+            ({"do": "click", "cell": "C4"}, "Clicked cell C4"),
+            ({"do": "click", "name": "[248, 376]"}, "ok"),
+            ({"do": "click", "id": 2, "x": 100, "y": 50}, "ok"),  # Another button has that number tomorrow
+        ):
+            with self.subTest(gone=gone):
+                self.assertIsNone(build_playbook("เปิด Paint เลือกสี่เหลี่ยม", [*paint, gone]))
 
-        # Coordinate-only and failed steps leave 0 real steps -> None
+        # Failed steps leave 0 real steps -> None
         empty = build_playbook(
             "คลิกกลางจอ",
             [
@@ -334,6 +342,60 @@ class BuildPlaybookTests(unittest.TestCase):
             ],
         )
         self.assertIsNone(empty)
+
+    def test_the_button_that_control_mode_pressed_is_kept_by_its_name(self) -> None:
+        from fairy.agent import label
+
+        press = {"do": "click", "x": 80, "y": 300, "double": False, "right": False}
+        song = [
+            ({"do": "open_app", "name": "Spotify"}, "เปิดแอป “Spotify”"),
+            (press, label(press, []) + " “Liked Songs”"),  # As DriveExecutor writes it
+        ]
+        pb = build_playbook("เปิด Spotify ไปที่เพลงที่ถูกใจ", song)
+        assert pb is not None
+        self.assertEqual(pb["steps"][1], {"do": "click", "name": "Liked Songs"})
+        send = ({"do": "click", "x": 5, "y": 5}, "คลิก (5,5) “ส่ง”")
+        self.assertIsNone(build_playbook("เปิด Spotify ไปที่เพลงที่ถูกใจ", [*song, send]))
+
+    def test_a_risky_or_wandering_job_teaches_nothing(self) -> None:
+        """After the bad examples that Fairy had saved on a real PC until 2026-12-25."""
+        for goal, *done in (
+            ("เปิดโปรแกรม Paint เลือกวงกลม", {"do": "click", "name": "Don’t save"}, {"do": "click", "name": "Oval"}),
+            ("ลบข้อความในหน้า Notepad", {"do": "key", "keys": "ctrl+a"}, {"do": "key", "keys": "backspace"}),
+            ("ปิดแท็บที่สอง", {"do": "key", "keys": "ctrl+w"}, {"do": "key", "keys": "ctrl+w"}),
+            ("พิมพ์ว่า สวัสดี", {"do": "open_app", "name": "Notepad"}, {"do": "type", "text": "สวัสดี", "clear": True}),
+            ("ปิดโปรแกรม", {"do": "switch", "name": "Paint"}, {"do": "key", "keys": "option+f4"}),
+            ("เลือกแปรง", {"do": "click", "name": "Brushes"}, {"do": "click", "name": "Undo"}),
+            ("เปิด Spotify เล่นเพลง", {"do": "click", "name": "Spotify - 1 running window"}, {"do": "click", "name": "Play"}),
+            ("เปิด Spotify เล่นเพลง", {"do": "switch", "name": "Spotify - 1 running window"}, {"do": "click", "name": "Play"}),
+            ("ค้นหาเพลง Sunflower", {"do": "key", "keys": "cmd"}, {"do": "type", "text": "Sunflower"}),
+            ("เปลี่ยนเป็นสีแดง", {"do": "click", "names": ["Red"]}, {"do": "click", "name": "Red"}),
+            (
+                "ค้นหา piano relax แล้วเล่นคลิปแรก",
+                {"do": "open_url", "url": "https://www.youtube.com/results?search_query=piano+relax"},
+                {"do": "click", "name": "Peaceful Piano & Soft Rain - Relaxing Sleep Music"},
+            ),
+            ("คำนวณ 88 บวก 12 แล้วพิมพ์คำตอบ", {"do": "open_app", "name": "Notepad"}, {"do": "type", "text": "100"}),
+            ('พิมพ์ว่า "ตรวจแล้ว"', {"do": "open_app", "name": "Notepad"}, {"do": "click", "name": "ตรวจแล้ว. Modified"}),
+            ("เลื่อนลงมา", {"do": "scroll", "direction": "up"}),
+        ):
+            with self.subTest(goal=goal):
+                self.assertIsNone(build_playbook(goal, done))
+
+    def test_a_clean_job_is_still_kept(self) -> None:
+        for goal, *done in (
+            ("ไปที่โฟลเดอร์ Downloads", {"do": "open_app", "name": "File Explorer"}, {"do": "click", "name": "Downloads (pinned)"}),
+            (
+                'ค้นหา "Python 3.12" แล้วเลื่อนลง',
+                {"do": "open_url", "url": "https://www.google.com/search?q=Python+3.12"},
+                {"do": "scroll", "direction": "down"},
+                {"do": "scroll", "direction": "down"},
+            ),
+            ("คำนวณ 144 หาร 12", {"do": "click", "names": ["One", "Four", "Four", "Divide by", "One", "Two", "Equals"]}),
+            ('พิมพ์ว่า "ยอด 25 บาท"', {"do": "open_app", "name": "Notepad"}, {"do": "type", "text": "ยอด 25 บาท"}),
+        ):
+            with self.subTest(goal=goal):
+                self.assertIsNotNone(build_playbook(goal, done))
 
     def test_rejects_entire_playbook_on_secret_or_risky_target(self) -> None:
         safe_open = ({"do": "open_app", "name": "Chrome"}, "Opened Chrome")

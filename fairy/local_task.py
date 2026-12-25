@@ -5,8 +5,9 @@ from time import monotonic
 
 from PySide6.QtCore import QObject, QThread, Signal
 
-from . import errorlog
+from . import errorlog, setup_ai
 from .core import FairyError
+from .local_llm import shared
 from .model_files import DownloadError
 
 
@@ -95,6 +96,32 @@ class Downloads(Job):
 
     def engine(self, operation) -> None:
         self.start(operation, self.engine_ready, self.trouble)
+
+    def setup(self) -> None:
+        """The AI picked in the install window: use it, or first fetch what the installer could not."""
+        plan, library = setup_ai.saved(), shared().library
+        if not plan or self.worker is not None or self.main.store.preference("web_mode") == "offline":
+            return
+        catalog = shared().catalog
+        if setup_ai.wanted(library, catalog, plan):
+            self.say(self.main.t("local_setup_on"))
+
+        def operation(progress, cancelled):
+            return setup_ai.run(library, catalog, plan, progress, cancelled)
+
+        self.start(operation, self.setup_ready, self.setup_trouble)
+
+    def setup_ready(self, installed) -> None:
+        setup_ai.forget()
+        if installed is not None:
+            self.model_ready(installed)
+        else:
+            self.say(self.main.t("local_setup_done"))
+
+    def setup_trouble(self, error: str) -> None:
+        if error == "local_error_cancelled":  # The user stopped it: not again at the next start
+            setup_ai.forget()
+        self.trouble(error)
 
     @property
     def share(self) -> float:

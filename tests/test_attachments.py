@@ -47,7 +47,8 @@ class LoadTests(unittest.TestCase):
         self.assertEqual(load(self.write("old.txt", thai)).text, "สวัสดีครับ")
 
     def test_files_that_cannot_be_read_as_text_say_why(self):
-        self.assertEqual(self.reason(self.write("movie.mp4", b"\x00\x00")), "unsupported")
+        self.assertEqual(self.reason(self.write("setup.exe", b"\x00\x00")), "unsupported")
+        self.assertEqual(self.reason(self.write("movie.mp4", b"\x00\x00")), "corrupt")
         self.assertEqual(self.reason(self.write("data.txt", b"a\x00b")), "binary")
         self.assertEqual(self.reason(self.write("empty.txt", b"")), "empty")
         self.assertEqual(self.reason(self.write("old.doc", b"x")), "legacy")
@@ -59,7 +60,7 @@ class LoadTests(unittest.TestCase):
         # Too long for one message, yet a small file: read in pieces instead of being refused when sent
         self.assertTrue(load(self.write("medium.txt", "x" * (INLINE_CHARS + 1))).deferred)
         self.assertFalse(load(self.write("thai.txt", "ก" * INLINE_CHARS)).deferred)
-        self.assertEqual(self.reason(self.root), "folder")
+        self.assertEqual((load(self.root).kind, load(self.root).deferred), ("folder", True))
         self.assertEqual(self.reason(self.root / "missing.txt"), "unreadable")
         # Bytes valid in neither encoding are refused rather than shown as garbage.
         self.assertEqual(self.reason(self.write("junk.txt", b"\xd5\xfe\xff\xfd")), "binary")

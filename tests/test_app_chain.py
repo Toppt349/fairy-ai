@@ -17,7 +17,7 @@ GOAL = (
 class AppChain(unittest.TestCase):
     def run_goal(self, goal, outcome=("freefall_calculator_result", "15000")):
         """(goals given to one program's run, texts typed into a new Notepad tab, result)"""
-        goals, agent = [], SimpleNamespace(goal=goal, notify=None, connect=None, drive_options={})
+        goals, agent = [], SimpleNamespace(goal=goal, notify=None, connect=None, cursor=None, drive_options={})
 
         async def one(agent):
             goals.append(agent.goal)

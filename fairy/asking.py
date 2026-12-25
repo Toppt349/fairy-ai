@@ -47,8 +47,14 @@ def parse(reply: str) -> Question | None:
     if not lines:
         return None
     found = MARK.match(lines[0])
+    before = ""
     if not found:
-        return None
+        # A small model first explains why it asks. Only with choices below: "ASK:" in a text is no question.
+        at = next((n for n, line in enumerate(lines) if MARK.match(line)), 0)
+        if not at or "```" in reply or sum(bool(OPTION.match(line)) for line in lines[at + 1 :]) < 2:
+            return None
+        before, lines = "\n".join(lines[:at]).strip(), lines[at:]
+        found = MARK.match(lines[0])
     question = [found.group("rest").strip()]
     options: list[str] = []
     note: list[str] = []
@@ -76,7 +82,7 @@ def parse(reply: str) -> Question | None:
     if options and not 2 <= len(kept) <= MAX_OPTIONS:
         # One option is no choice, and a long list is not a question: show it as text instead.
         return None
-    return Question(text, tuple(kept), "\n".join(note).strip())
+    return Question(text, tuple(kept), "\n\n".join(filter(None, (before, "\n".join(note).strip()))))
 
 
 def as_text(question: Question) -> str:
@@ -139,6 +145,11 @@ def follow_up_hint(reply: str, answer: str) -> str:
     return ""
 
 
+ASKED = re.compile(
+    r"อะไร|ไหน|ใคร|กี่|เมื่อไร|เมื่อไหร่|ยังไง|อย่างไร|ทำไม|เท่าไร|เท่าไหร่|ไหม|มั้ย|[?？]|\b(?:what|who|when|where|why|how|which)\b",
+    re.I,
+)
+ANSWER_NOW = "\n\n(ตอบคำถามนี้เลยจากบทสนทนาและข้อมูลที่มี ห้ามถามกลับ ถ้าไม่แน่ใจให้บอกข้อสมมติสั้น ๆ)"
 INSTRUCTIONS = """ถามผู้ใช้กลับได้เมื่อไม่รู้จริง ๆ โดยตอบเฉพาะรูปแบบนี้ (บรรทัดแรกขึ้นต้น ASK:) แล้วหยุด:
 ASK: คำถามสั้น ๆ หนึ่งข้อ
 - ตัวเลือกที่น่าจะเป็นข้อที่ 1

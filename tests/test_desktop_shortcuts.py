@@ -43,6 +43,7 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
             goal="ช่วยเปิดแท็บใหม่ครับ",
             connect=connect,
             notify=Mock(),
+            point=Mock(),
             preview=None,
             displays=None,
             offline=False,
@@ -56,6 +57,7 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
     async def test_drive_no_planner_or_mouse(self):
         self.assertEqual(await drive(self.agent), ("desktop_shortcut_sent", "ctrl+t"))
         self.session.call.assert_awaited_once_with("Shortcut", shortcut="ctrl+t")
+        self.agent.point.assert_called_once_with("key", (0, 0))
         self.assertEqual(self.session.target, 17)
 
     async def test_blocked(self):

@@ -28,7 +28,9 @@ class LocalModelAutoUnloadTests(unittest.TestCase):
         self.store = Storage(base / "f.sqlite3")
         self.addCleanup(self.store.close)
         self.store.save_settings(
-            Profile.checked(Provider.FAIRY, DEFAULT_ENDPOINTS[Provider.FAIRY], "model-a"), "th", "dark"
+            Profile.checked(Provider.FAIRY, DEFAULT_ENDPOINTS[Provider.FAIRY], "model-a"),
+            "th",
+            "dark",
         )
         self.store.set_preference("reply_sound", "0")
         self.store.set_preference("music_island", "0")
@@ -56,7 +58,9 @@ class LocalModelAutoUnloadTests(unittest.TestCase):
         fake_engine.running.side_effect = lambda name: name == "model-a"
 
         self.store.save_settings(
-            Profile.checked(Provider.FAIRY, DEFAULT_ENDPOINTS[Provider.FAIRY], "model-b"), "th", "dark"
+            Profile.checked(Provider.FAIRY, DEFAULT_ENDPOINTS[Provider.FAIRY], "model-b"),
+            "th",
+            "dark",
         )
         with patch("fairy.window.shared", return_value=fake_engine):
             self.window.load_preferences()
@@ -68,11 +72,19 @@ class LocalModelAutoUnloadTests(unittest.TestCase):
         fake_engine.running.side_effect = lambda name: name == "model-a"
 
         self.store.save_settings(
-            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "qwen3-4b"), "th", "dark"
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "qwen3-4b"),
+            "th",
+            "dark",
         )
         with patch("fairy.window.shared", return_value=fake_engine):
             self.window.load_preferences()
             fake_engine.close.assert_called_once()
+
+    def test_a_model_is_taken_before_the_settings_were_ever_opened(self):
+        """The first start after the installer fetched one."""
+        with patch("fairy.window.shared", return_value=MagicMock()):
+            self.window.use_local_model("model-b")
+        self.assertEqual(self.window.profile.model, "model-b")
 
 
 if __name__ == "__main__":

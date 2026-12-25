@@ -47,6 +47,7 @@ def main() -> int:
                 window.dismiss()  # Only the Island shows; the big window waits in the tray until called
                 effects.start(window)
                 QTimer.singleShot(400, lambda: intro.play(window))  # Once the first frames are up
+                QTimer.singleShot(3000, window.downloads.setup)
                 QTimer.singleShot(5000, window.check_updates)
                 window.celebrations.start()
                 server = single.listen(single.server_name(data), window.island.open_chat)

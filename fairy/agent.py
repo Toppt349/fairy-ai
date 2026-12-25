@@ -1101,7 +1101,7 @@ class Agent:
         self.displays = displays
         self.indices = None
         self.allowed = []
-        # cursor(kind, x, y): draws Fairy's AI pointer; kinds glide, click, press, release, hide.
+        # cursor(kind, x, y): draws Fairy's AI pointer; the kinds are in ai_cursor.AICursor.handle.
         self.cursor = cursor
         # progress(text, step, total): what Fairy is about to do, for the island.
         self.progress = progress
@@ -2078,7 +2078,11 @@ class Agent:
             keys = re.sub(r"\s+", "", str(step.get("keys", ""))).lower()
             if not keys or len(keys) > 40 or keys in BLOCKED_KEYS:
                 raise DesktopError("desktop_agent_risky", self.report(f"ปุ่มที่โมเดลต้องการกด: {keys}"))
-            await session.call("Shortcut", shortcut=keys)
+            self.point("key", (0, 0))
+            try:
+                await session.call("Shortcut", shortcut=keys)
+            finally:
+                self.point("rest", (0, 0))
             return f"Pressed {keys}"
         if kind in {"click", "type", "scroll", "hover"} and "id" in step and item is None:
             if kind in {"click", "type"}:
@@ -2123,6 +2127,7 @@ class Agent:
                     max(b[3] for b in self.bounds) - min(b[1] for b in self.bounds),
                 )
                 before_scroll = opensky_engine.capture_viewport_bgra(*scroll_box)
+            self.point("scroll_" + direction, args.get("loc", (0, 0)))
             await self._mouse_input(session, "Scroll", args.get("loc", (0, 0)), **args)
             if before_scroll is not None and scroll_box is not None:
                 await asyncio.sleep(0.12)
@@ -2284,7 +2289,7 @@ class Agent:
         args = {"loc": where, "clicks": 2 if step.get("double") is True else 1}
         if step.get("right") is True:
             args["button"] = "right"
-        self.point("click", where)
+        self.point("right" if "button" in args else "double" if args["clicks"] == 2 else "click", where)
         before_px = (
             desktop_engine.capture_region(int(where[0]), int(where[1]))
             if isinstance(session, FreefallSession) and self.launcher is launch_app and not self.indices
@@ -2371,7 +2376,11 @@ class Agent:
             args["clear"] = True
         if press_enter:
             args["press_enter"] = True
-        await self._mouse_input(session, "Type", [target.x, target.y], **args)
+        self.point("type", [target.x, target.y])
+        try:
+            await self._mouse_input(session, "Type", [target.x, target.y], **args)
+        finally:
+            self.point("rest", (0, 0))
         self.last_typed = signature
         return "Typed"
 

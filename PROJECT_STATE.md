@@ -1,5 +1,154 @@
 # Project state
 
+## Version 0.5.0, and Fairy says why she cannot start (2026-12-25, Claude Code)
+
+**What the user asked.** Why the installed program does not open on some other PCs, then to put everything on GitHub and make the app.
+
+**What was found, with the installed 0.4.0 on this PC.** The runtime files are complete, a second Python 3.12 is not mixed in, and a Thai folder name works. With one file missing, `Fairy.exe` ended without a message and without a line in `errors.log`. A start that failed on 2026-12-17 on this PC was just as silent. A normal start shows only the Island (84 x 38 pixels), which can look like "it did not open". `Fairy.exe`, the installer and some libraries (NumPy, Pillow, websockets) are not signed, so Smart App Control of Windows 11 may block them, and it has no exception for one app. Which of these the other PCs have is not known.
+
+**The change.** `Fairy.exe` runs `fairy/start.py` (standard library only). It shows the reason and notes the kind of error in `errors.log`. `packaging/launcher.cs` watches the first 20 s and tells an exit code that nobody has explained.
+
+**Checked.** `test_start.py` (5). The staged program with the real `Fairy.exe` on a hidden desktop: a missing file and a crash are told, a good start works, a second start ends quietly. The whole suite: 3,038 tests in 260 parts, all passed.
+
+**Not checked.** Another PC, Windows 10, a PC with Smart App Control on, a real antivirus. A frozen first copy still makes a second start end in silence (`single.ask_to_show` only needs the connection).
+
+**Next exact task.** Install 0.5.0 on a PC where 0.4.0 did not open, and read the message.
+
+## The icon beside the clock has a panel in the Island's look (2026-12-25, Claude Code)
+
+**What the user asked.** A new design for the system tray, samples first. Of three samples (`docs/ui-audit/tray-design.html`, not in Git) the user chose A, the black panel.
+
+**What it does (`tray.py`).** `moment` names what Fairy does: ask, pause, control, think, bad, listen or ready, in that order of importance. The icon is her own eye with a sign for it (each with its own shape and a dark edge, drawn for 16 to 64 pixels), the tooltip says it, and the panel shows the words and buttons for it. The buttons call the Island's own commands. One press, left or right, opens or closes the panel; a double press opens the chat. It closes when another window gets the focus. A permission is read whole there: a request over 600 letters can only be refused from the panel. While a question window of Fairy is open, a press brings that window to the front, because it blocks the others.
+
+**Controlled tests.** New `test_tray.py` (11). Every moment was drawn off screen from the real window in Thai and English and looked at (`docs/ui-audit/tray-panel.png`). The whole suite: 252 groups, 3,033 tests, one failure: `test_the_window_hears_of_the_bytes_a_few_times_a_second` under load; its module passed three times alone.
+
+**Not checked.** The real taskbar: whether the panel gets the focus after a press there and closes on a press elsewhere, its place at 150%, with several monitors, with a hidden taskbar, and with the icon in the overflow of Windows 11.
+
+**Next exact task.** Start Fairy from this folder, press the icon beside the clock, press on the desktop (the panel must close), then begin a screen job and use pause and stop in the panel.
+
+## The installer has Fairy's own look and fetches the AI (2026-12-25, Claude Code)
+
+**What the user asked.** A beautiful install window that recommends the local AI for this PC and installs it with one press, with a choice for the AI that controls the screen. The design (`docs/ui-audit/installer-design.png`, not in Git) was shown first and approved.
+
+**The window (`packaging/fairy.iss`, `packaging/art.py`).** Four pages of our own over the Inno Setup wizard: welcome and folder, the AI, progress, ready. `art.py` draws the pictures at build time for five screen scales (591 files, 8.5 MB). Recommended: Gemma 4 E4B and Holo with a graphics card of 3.5 GB or more and 12 GB of memory; Gemma 4 E2B for both jobs from 7 GB of memory; else no AI. Whisper turbo is offered, not ticked. The page is left out in a silent update and when a model is installed already.
+
+**The download (`fairy/setup_ai.py`).** The installer copies the program, then runs `python -m fairy.setup_ai` from it. It uses the same verified, resumable downloader as the settings. What was chosen stays in `setup.json` in the data folder until all of it is there. "ไว้โหลดต่อใน Fairy", the window's cross, or two minutes without the network end the installer normally, and `Downloads.setup` goes on 3 s after Fairy starts, not in offline mode. If the user stops it there, it does not come back.
+
+**Found on the way.** `use_local_model` crashed when the settings had never been opened (`prompt_in_use`). Fixed in `window.py`, with a test.
+
+**Tried on a hidden desktop** with a separate test name, a small package and stand-in downloads: all fetched, put off, the cross while downloading, no AI, the network lost twice, a second installation over the first, a silent update, a program that holds the files, 150 % on a PC without a graphics card, a folder on another drive, uninstalling. Then once the whole real program (1.17 GB, 6,964 files, installer 310 MB) without AI: copied in 79 s, its window and the download helper start from the installed folder, and uninstalling left no file of the program.
+
+**Controlled tests.** The whole suite: 3,033 tests in 259 parts, all passed. New: `test_setup_ai.py`, and cases in `test_uninstall.py` and `test_local_unload.py`. The build script itself ran up to the compiler without writing its file.
+
+**Not checked.** A real download of gigabytes through the installer. The window on the real screen: the colour of the title bar cannot be seen on the hidden desktop. Whisper from the installer's folder with a real microphone. Narrator.
+
+**Building.** `tools/build_installer.py` writes `dist/FairyAI-Setup-<version>.exe`. Raise `__version__` before a build, or it writes over a published installer.
+
+Next exact task: the user opens the installer on the real screen, looks at the title bar, leaves the recommended models ticked and lets it finish. Fairy must then answer one question without any other setup.
+
+## Sums, web search, files and spoken words with the local model (2026-12-25, Claude Code)
+
+**What the user asked.** Tune the code, not the model, so that Fairy searches the web better, talks smoothly, makes slides, handles files, folders, pictures, sound and video, writes code, understands loosely spoken words and calculates well. Measure, repair, measure again.
+
+**The idea.** The program does the exact work and the model only words it.
+
+- **Sums (`sums.py`, `ChatWorker.work_out`).** A plain expression is worked out without a model, for every provider. For a word problem a local model writes the formulas and the program works them out. Only numbers, names and a fixed list of functions are accepted. Foreign money without a given rate is left to the web.
+- **Tables (`tables.py`).** Totals, averages, groups and months of CSV and Excel files come from every row. Empty Excel cells keep their column. `shortcut:` .ods files are only read as text.
+- **Folders and videos (`folder_files.py`, `video_files.py`).** A folder is counted and listed, and the files nearest to the question are read. Files named like secrets are listed, never opened. A video is a local transcript and 4 stills (6 online).
+- **Web search.** The main fault: with the local model many answers ended in "ข้อความยาวเกินบริบทของโมเดล". Such a request is now sent again with less (`providers.lighter`), and Gemma no longer has the 4,096 limit. Slow pages and engines are not waited for, pages about something else are left out, and a question that leans on the chat gets its own search words. The exchange rate shortcut never worked (its address had moved). "ใครชนะ" was cut inside the word.
+- **Words.** Reminders know dates, named days and a corrected time. A length asked for ("3 ประโยค") is told to the model exactly. The next question about a file still has its notes and pictures.
+- **Slides.** The offered sources are kept when the model names none. A short deck has no empty section slide.
+- **Code mode.** The history given back to the model had lost the indentation of its own code, so it copied the wrong spaces. Kept now. Also: text copied with line numbers is accepted, lines without the indentation of their place are moved in, a plan without its verb counts, a missing test folder is no failure of the change, and a question of the user is not handed back once.
+
+**Live results.** Model gemma-4-E4B on this PC's graphics card, made-up questions, real web pages, no Gemini request. "New" questions were not used for tuning before their first run. "Old" is the untouched program of the same night.
+
+| | Old | Now |
+|---|---|---|
+| Sums, new questions | 2 of 10 | 10 of 10 (one after a repair) |
+| Spoken and messy words, new | 5 of 6 | 6 of 6 (one after a repair) |
+| Web questions in the chat | 6 of 10 | 10 of 10 (two after a repair) |
+| Coding tasks, 14 tasks twice | 20 of 28 | 22 of 28 |
+
+- The answers were checked by rules (a number or a name that must be there), not read one by one by a person. One web answer added a needless remark about "conflicting" sources.
+- **The coding result is within chance.** The same task passes in one run and fails in the next. Do not call it better.
+- A web answer starts after about 11 to 25 s, before 24 to 32 s in the answers that came at all.
+- Slides: 6 in 43 s with 4 sources, 8 in 71 s with 2 sources.
+
+**Controlled tests.** The whole suite: 3,004 tests in 243 modules, all passed. New: `test_sums.py`, `test_attached_data.py`, and cases in the coding and engine tests.
+
+**Not checked.** Gemini and the other online models with these changes. The running window with a real folder, video or Excel file of the user. Long videos. Once the local model said it had saved something it had not; it did not happen again in 8 tries, so nothing was changed for it.
+
+**Next exact task.** The user closes and opens Fairy, attaches one real folder, one video and one Excel file, and asks for a total. Then, with the user's yes to spend the requests, the 10 web and 10 sum questions with Gemini.
+
+## The local live assistant understands everyday words, and takes over from Gemini Live (2026-12-25, Claude Code)
+
+**What the user asked.** Items 2 and 3 of my list: a small local model that turns a loosely spoken order into a clear one, measured first; and going on locally when the quota of Gemini Live is used up.
+
+**Found.** This is a main reason why the local way felt less clever than Gemini Live: in Control mode the live microphone takes only words that look like an order (กด, เลื่อน, เปิด …). Of 48 made-up spoken orders such as "เสียงดังไปหน่อย" 42 were dropped without a word.
+
+**Everyday words (`freefall/loose.py`, `voice_ui.submit_live`, `make_out`, `carry_out`).** Words that the patterns refuse go to the small text model that already helps to choose buttons (gemma-4-E2B, on the processor). It names one of 20 things or none: sound, music, scrolling, back, reload, tabs, zoom, copy, undo, save, minimize, fill the screen, or "something this program shows", which goes to the control model as said. Nothing on the list deletes, closes or sends, because talk in the room can be mistaken. Clear orders do not wait for it. An answer after 6 s, or after something else was said, is dropped. Without that model nothing changes.
+- She shows "เข้าใจว่า: ลดเสียงลง" but says only "รับทราบค่ะ": with an open microphone an order said aloud could be heard as the next one. For the same reason words that are part of what she said last are not asked about.
+- "อีกที", "ทำแบบเมื่อกี้อีกที" repeat the last order by a rule: the model took them for undo.
+- Talk among waiting orders no longer holds up the order after it.
+
+**Orders it needed.** Louder and quieter now press the key five times (10 of 100; once was 2) for typed and spoken orders, not for the buttons of the phone and the Island. New: "ซูมเข้า", "ซูมออก". Fixed: "เพลงก่อนหน้า" lost "น้า" as a polite ending.
+
+**Quota (`window_live.go_on_here`).** When Google closes the session because of the quota (its texts say quota, exhausted or depleted), the session goes on with this PC's microphone and the local model, and says so. A job that was running goes on. Any other fault ends the session as before.
+
+**Measured, with the real model and made-up sentences, sureness of 0.7 or more.** The second set was not used for the wording.
+
+| | First set | Second set |
+|---|---|---|
+| Orders: right / wrong / left alone | 19 / 0 / 4 of 23 | 17 / 0 / 7 of 24 |
+| Something the program shows, by its name | 6 / 0 / 2 of 8 | 4 / 1 / 3 of 8 |
+| Talk in the room taken for an order | 0 of 16 | 0 of 16 |
+
+The wrong one was "ใช้เครื่องมือยางลบหน่อย", taken for undo. One question takes about 0.5 s, the first one up to 4 s. From the heard words to the key, in the real window with the real model and a stand-in for the keys: eight of eight sentences as meant.
+
+**Checked.** 17 new tests in `test_loose_orders`; those for the quota failed before the change. The whole suite: 255 groups, 2,967 tests, four that failed. `test_the_window_hears_of_the_bytes_a_few_times_a_second` also failed alone while the suite ran, and passed three times once the PC was quiet. `test_research_route_persists_only_retrieved_citations`, `test_the_evidence_check_defaults_to_no` and `test_exchange_rates_thai_and_english` belong to unfinished work of another session in `worker.py`, `research.py` and `research_direct.py`, changed during the run; left to it. That work is finished now: on the combined code of both sessions `test_research`, `test_research_direct` and `test_desktop` (179 tests, 3 skipped) and seven modules around this work, `test_local_llm_ui` included (95 tests), all passed.
+
+**Not verified.** The real microphone, the real screen, a quota that really ran out, and the echo of her own voice with "พูดแทรก" switched on.
+
+Next exact task: restart Fairy, turn on ผู้ช่วยสด with this PC's engine in Control mode, play a YouTube video and say "เสียงดังไปหน่อย", "ขอดูข้างล่างหน่อย", "ตัวหนังสือเล็กจัง", "อีกที", then talk about something else for a minute: it must do nothing.
+
+## Fairy's own pointer, and the chosen animation everywhere she works (2026-12-25, Claude Code)
+
+**What the user asked.** A mouse pointer for screen control in Fairy's look, with motion for moving, clicking, scrolling and everything else; and that the thinking animation chosen in Settings is also the one seen while Fairy thinks or controls the screen.
+
+**The pointer (`ai_cursor.py`).** A glowing arrow in the Island's colours whose white heart lies exactly under the white arrow of Windows, and a small black capsule with the original eye that flies behind it. It has a sign for move, click, right click, double click, drag, scroll (four ways), typing and keys, and a calm light while Fairy only thinks. A press is drawn when the arrow arrives. `AICursor.handle` lists the kinds; the drive (`show_input`), replays, and simple orders (`desktop_control.execute`, `drive.scroll`) all send them. The worker sends "hide" at the end of every job. The cursor of Windows itself is not changed.
+
+**Left out of captures.** The window has `WDA_EXCLUDEFROMCAPTURE`: Fairy compares screen pictures to see whether a page moved, and a moving pointer would count as a change. Where Windows refuses, scrolling shows no sign and nothing moves while Fairy looks. It also means that recordings and shared screens do not show the pointer.
+
+**The animation.** Cause: the choice was used only until the first word of an answer; answering and screen control had fixed blocks or a ring. Now `ActivityDots.CHOSEN` covers both, the step count stays beside it as words, and the ring is left for a paused job. The chat bubble shows the same picture in place of three dots.
+
+**Checked.** Every sign drawn off screen on a light and a dark page and looked at, and all 21 animations in the chat in both themes. Windows accepts the capture setting for this kind of window (tested on one that was never shown). The whole suite: 247 groups, 2,950 tests, three failures. One was a fake agent without `point` in `test_desktop_shortcuts` (fixed). `test_the_window_hears_of_the_bytes_a_few_times_a_second` failed under load and passed three times alone. `test_the_evidence_check_defaults_to_no` fails because another session was changing `ChatWorker.needs_evidence` at that time; left to it.
+
+**Not verified.** The pointer on the real screen during a real job, screens at 150%, and two monitors with different scaling. `copilot_overlay` (the Co-Pilot ring) is still seen by captures.
+
+Next exact task: restart Fairy, choose Control mode, give one order with a click, typing and scrolling, and watch the pointer and the Island.
+
+## Fairy saves only clean examples of screen jobs (2026-12-25, Claude Code)
+
+**What the user asked.** Whether to teach Fairy more about screen control, then to take out what was wrong ("ลบ 47 เรื่อง"), then "แก้เลย" for the way examples are saved.
+
+**Found.** Fairy saves each finished screen job as an example (`desktop_playbooks`). The user had 68, about 19 KB. Read one by one, 47 were no use: "Don't save" pressed on the way, whole Notepad pages emptied, buttons kept as numbers, titles of that day's clips, "เลื่อนลง" kept as up. 17 of them were marked verified, which only means that the job ended right.
+- Control mode writes a press as `คลิก (x,y) “name”`, but `desktop_trainer` only read "Clicked name". So every press in the present control mode was left out of its example, and a press on "ส่ง" was not seen as risky.
+- The local control mode never reads the examples: `run_agent` puts `playbook_hint` in `agent.guidance`, which only the old loop uses. Only Gemini Live in Control mode gets some (verified ones, 750 characters). The user was asked and said "ยังก่อน" to connecting them.
+
+**Changed, in `fairy/desktop_trainer.py` only.**
+- The name is read from what control mode writes.
+- Nothing is saved from a job with a step that has no name (a number, a place, a drag), with "Don't save", an emptied text, a closed tab or the Start menu, or with a detour: the same press or text twice, Undo, Cancel, Clear, a taskbar button, a name longer than 40 characters, a typed number that the order does not hold, or quoted words that were never typed.
+- One step alone is not saved, unless the control test confirmed it on the screen: its training loop counts those.
+- Keys are compared under both names (`option+f4` is `alt+f4`).
+
+**The user's data.** The 47 were deleted on the user's word with Fairy closed, in one transaction; no other table changed and 21 are left. The copy of all 68 and the list with reasons are in the shared notes folder (`desktop-playbooks-2026-12-25.json`, `playbooks-to-remove.md`).
+
+**Checked.** The new tests failed before and pass now. Two older expectations were changed on purpose: a press known only by a place or a number used to be dropped or kept by its number, now the job is not saved. The 68 real examples sent through the new rules: 42 of the 47 bad ones are stopped. Of the other 5, four most likely lost a drag or a press without a name when they were saved, which the new way stops at that moment, and one is about a single file. Of the 21 good ones 7 would not be saved again: six of one step, and one that pressed the taskbar. 17 related modules, 298 tests, no failure; ruff is clean. The whole suite was not run.
+
+**Not verified.** A real job on the real screen. A wrong choice with a clean path (Blue-gray for "สีน้ำเงิน") cannot be seen from the steps. The rules look at new examples only; a PC with old ones keeps them. The installer 0.4.0 was built before this.
+
+Next exact task: restart Fairy, give one order of two or three presses in Control mode, and look at the newest row of `desktop_playbooks`: every press should be there by its name. Only then is it worth asking the user again about connecting the examples to control mode, with a before and after measurement.
+
 ## Version 0.4.0, and scroll orders no longer fail at random (2026-12-25, Claude Code)
 
 **What the user asked.** To make this an app and put it on GitHub. Asked about 1.0, I advised 0.4.0 first; the user answered "ออก 0.4.0".

@@ -793,6 +793,8 @@ class DisplayAndPointerTests(unittest.TestCase):
                 ("release", 700, 400),
                 ("glide", 900, 115),
                 ("click", 900, 115),
+                ("type", 900, 115),
+                ("rest", 0, 0),
                 ("hide", 0, 0),
             ],
         )

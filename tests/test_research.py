@@ -56,14 +56,13 @@ class ResearchTests(unittest.IsolatedAsyncioTestCase):
 
         class Model:
             async def stream(self, messages, *, system=None):
-                asked.append(messages[0].content)
+                asked.append((system, messages[0].content))
                 yield "WEB"
 
         self.assertTrue(asyncio.run(ChatWorker.needs_evidence(Model(), "ราคาทองวันนี้")))
-        self.assertIn("When unsure, output LOCAL", " ".join(asked[0].split()))
-        self.assertIn("chit-chat", asked[0])
-        # The message itself follows the instruction on its own lines, not as literal "\n".
-        self.assertTrue(asked[0].endswith("\n\nราคาทองวันนี้"))
+        self.assertIn("When unsure, output LOCAL", " ".join(asked[0][0].split()))
+        self.assertIn("chit-chat", asked[0][0])
+        self.assertEqual(asked[0][1], "ราคาทองวันนี้")  # The instruction stands in the place of Fairy's character
 
     def test_public_urls_and_metadata(self):
         for url in (

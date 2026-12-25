@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import errorlog, paths, updates
 
-KINDS = {".gguf", ".onnx", ".task", ".tflite", ".json", ".zip"}
+KINDS = {".gguf", ".bin", ".onnx", ".task", ".tflite", ".json", ".zip"}
 
 
 def ledger() -> Path:
@@ -75,6 +75,7 @@ def clean() -> None:
             if folder.name in ("models", "engine", "vision"):
                 break
     ledger().unlink(missing_ok=True)
+    (paths.data_dir() / "setup.json").unlink(missing_ok=True)  # What the installer left to download
 
 
 def close_running() -> None:

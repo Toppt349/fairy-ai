@@ -68,7 +68,7 @@ MORE_STEPS = re.compile(
 )
 POLITE = re.compile(
     r"(?:\s*(?:ให้(?:หน่อย|ที|ด้วย)?|หน่อย|หนอย|ที|ด้วย|เลย|ได้(?:ไหม|มั้ย|ป่าว|เปล่า)|please|for me|"
-    r"ครับผม|คร้าบ|ค้าบ|คับ|ครับ|ค่ะ|ค่า|คร่า|คะ|ค้า|นะ|น้า|จ้า|จ้ะ|จ๊ะ|สิ|ซิ|ดิ|เถอะ|เถิด|[.!?。？]))+$",
+    r"ครับผม|คร้าบ|ค้าบ|คับ|ครับ|ค่ะ|ค่า|คร่า|คะ|ค้า|นะ|(?<!ห)น้า|จ้า|จ้ะ|จ๊ะ|สิ|ซิ|ดิ|เถอะ|เถิด|[.!?。？]))+$",
     re.I,
 )
 SHORTCUT_POLITE = re.compile(
@@ -959,6 +959,7 @@ async def execute(
     launcher=launch_app,
     open_website=None,
     displays=None,
+    cursor=None,
 ):
     if plan.action == "choose":
         raise DesktopError("desktop_app_choices", ", ".join(plan.value))
@@ -1016,7 +1017,8 @@ async def execute(
     if plan.action == "media":
         notify("desktop_acting")
         try:
-            await sysfast.run(sysfast.press_media, plan.target, plan.value[0])
+            for _ in range(5 if plan.target in ("up", "down") else 1):  # One press is 2 of 100: nobody hears that
+                await sysfast.run(sysfast.press_media, plan.target, plan.value[0])
         except sysfast.Unavailable as error:
             raise DesktopError("desktop_media_none", str(error)) from None
         return "desktop_media_result", plan.target
@@ -1065,7 +1067,7 @@ async def execute(
                 from .freefall import drive
 
                 only_displays(session, displays)
-                return await drive.scroll(session, plan, notify, pause)
+                return await drive.scroll(session, plan, notify, pause, cursor)
             notify("desktop_observing")
 
             async def inspect():
@@ -1088,10 +1090,17 @@ async def execute(
                     desktop_shortcuts.check_focus(session, plan.target)
                 notify("desktop_acting")
                 notify("desktop_mouse_busy")
+                sign = {"Click": "click", "Type": "type", "Shortcut": "key", "Move": "glide"}.get(tool)
+                if cursor and sign:
+                    if kwargs.get("drag"):
+                        cursor("press", *kwargs["from_loc"])
+                    cursor(sign, *kwargs.get("loc", (0, 0)))
                 try:
                     return await session.call(tool, **kwargs)
                 finally:
                     notify("desktop_mouse_done")
+                    if cursor and sign:
+                        cursor("release" if kwargs.get("drag") else "rest", 0, 0)
 
             async def check_window(app):
                 # One UI tree read per check; WaitFor rebuilds the whole tree on every attempt.

@@ -258,6 +258,9 @@ class EngineTests(unittest.TestCase):
                 self.assertEqual(mmproj_fits_vram(tight, vram_4g, settings), fits)
         with mock.patch("fairy.local_llm._file_bytes", return_value=int(3.12 * (1 << 30))):
             self.assertEqual(context_cap_for_vram(tight, EngineSettings(), vram_4g), 4096)
+            # Gemma looks back through a short window: a larger context costs it next to nothing
+            gemma = Installed("gemma-4-E4B-it-Q4_K_M", Path("m.gguf"), Path("mm.gguf"), True)
+            self.assertEqual(context_cap_for_vram(gemma, EngineSettings(), vram_4g), 8192)
             # Explicit user context is respected
             self.assertEqual(context_cap_for_vram(tight, EngineSettings(context=8192), vram_4g), 8192)
 

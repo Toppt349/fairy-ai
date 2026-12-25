@@ -266,11 +266,12 @@ class ReplyBrowser(QTextBrowser):
 class ActivityDots(QWidget):
     """The small picture at the right of the capsule: Fairy thinking or working, the steps done, music, the voice level…
 
-    Thinking is the 3D picture the user chose (`thinking3d`), working is 2.5D blocks and music is sound bars in the
-    cover's colours (`loader25d`). While Fairy thinks and the card is open, a click shows the next 3D picture.
+    Thinking and working are the 3D picture the user chose (`thinking3d`) and music is sound bars in the cover's
+    colours (`loader25d`). While Fairy thinks or works and the card is open, a click shows the next 3D picture.
     """
 
     WIDTH, HEIGHT = 44, 30
+    CHOSEN = ("thinking", "working")  # The modes that show the picture the user chose
 
     def __init__(self, island):
         super().__init__(island)
@@ -299,16 +300,18 @@ class ActivityDots(QWidget):
     def sync(self, active, *, thinking=False, mode=None):
         """`mode` names the picture; with only `thinking` given, busy work shows as "working"."""
         mode = mode or ("thinking" if thinking else "working")
+        chosen = mode in self.CHOSEN
         if self.mode != mode:
+            if not (chosen and self.mode in self.CHOSEN):  # From thinking to working the picture runs on
+                self.step = 0
+                self.clock.start()
             self.mode = mode
-            self.step = 0
-            self.clock.start()
         self.setVisible(active)
-        if mode == "thinking":
+        if chosen:
             self.shape = thinking3d.known(self.island.pref("thinking_shape", thinking3d.DEFAULT))
         # Closed, a press on it opens or drags the island like the rest of the capsule
         self.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not (mode == "thinking" and self.island.expanded)
+            Qt.WidgetAttribute.WA_TransparentForMouseEvents, not (chosen and self.island.expanded)
         )
         self.name_shape()
         still = mode in ("check", "camera", "steps")
@@ -323,7 +326,7 @@ class ActivityDots(QWidget):
 
     def name_shape(self):
         t = self.island.main.t
-        self.setToolTip(t("shape_next", name=t("shape_" + self.shape)) if self.mode == "thinking" else "")
+        self.setToolTip(t("shape_next", name=t("shape_" + self.shape)) if self.mode in self.CHOSEN else "")
 
     def mousePressEvent(self, event):
         event.accept()  # Not the start of a drag of the island
@@ -365,7 +368,7 @@ class ActivityDots(QWidget):
         """Animation time; a calm fixed moment while motion is off."""
         if self.timer.isActive():
             return self.clock.elapsed() / 1000
-        return {"thinking": thinking3d.STILL, "working": 0.3, "music": 0.8}.get(self.mode, 0.0)
+        return thinking3d.STILL if self.mode in self.CHOSEN else 0.8
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -384,10 +387,8 @@ class ActivityDots(QWidget):
             tone = OK if self.mode == "check" else WARN
             picture = icon(self.mode, tone, 20, self.devicePixelRatioF())
             picture.paint(painter, 12, 5, 20, 20)
-        elif self.mode == "thinking":
+        elif self.mode in self.CHOSEN:
             thinking3d.paint(painter, rect, self.seconds(), INK, self.shape)
-        else:
-            loader25d.paint_working(painter, rect, self.seconds(), INK)
 
     def paint_steps(self, painter, centre):
         """A ring that fills with the steps done."""
@@ -888,7 +889,7 @@ class FairyIsland(QWidget):
         voice = getattr(self.main, "voice", None)
         busy = (
             self.state
-            in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify")
+            in ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify", "sums")
             or self.state.startswith("desktop_")
             or (voice is not None and voice.state in ("listening", "transcribing", "speaking"))
         )
@@ -1089,6 +1090,8 @@ class FairyIsland(QWidget):
         self.fit_face()
         self.set_bud(busy and not self.expanded)
         self.update()
+        if tray := getattr(self.main, "tray", None):  # The icon beside the clock tells the same moment
+            tray.sync()
 
     # -- what the closed capsule shows -----------------------------------------------------------------
 
@@ -1113,7 +1116,7 @@ class FairyIsland(QWidget):
             if worker is not None and worker.desktop_paused:
                 return t("island_paused"), WARN, "steps" if self.step[1] else ""
             done, total = self.step
-            return (f"{done}/{total}", WARN, "steps") if total else ("", WARN, "working")
+            return f"{done}/{total}" if total else "", WARN, "working"
         if self.heard_live or self.mic_hearing:
             return "" if live_control(self.main) else self.heard_live, INK.text, "listening"
         if worker is not None or self.state in ("waiting", "streaming") or self.state.startswith("web_"):

@@ -124,6 +124,12 @@ class ReadingTests(WorkspaceCase):
 
 
 class ChangeTests(WorkspaceCase):
+    def test_lines_without_the_indentation_of_the_place_are_moved_in(self):
+        change = self.work.propose_edit("a.py", "return a - b", "if a > b:\n    return a\nreturn a + b")
+        self.assertIn("    if a > b:\n        return a\n    return a + b\n", change.after)
+        right = self.work.propose_edit("a.py", "return a - b", "a += 1\n    return a + b")  # Fits as it is
+        self.assertIn("    a += 1\n    return a + b\n", right.after)
+
     def test_an_edit_needs_text_that_appears_exactly_once(self):
         change = self.work.propose_edit("a.py", "return a - b", "return a + b")
         self.assertEqual(change.counts, (1, 1))
@@ -133,6 +139,10 @@ class ChangeTests(WorkspaceCase):
             "return a - b", (self.root / "a.py").read_text()
         )  # A proposal changes nothing
         self.refused("nomatch", self.work.propose_edit, "a.py", "return a * b", "x")
+        self.refused("nomatch", self.work.propose_edit, "a.py", "    1| ", "x")
+        shown = next(line for line in self.work.read("a.py").split("\n") if "return a - b" in line)
+        change = self.work.propose_edit("a.py", shown, shown + "\n# end")  # With its line number
+        self.assertIn("    return a - b\n# end\n", change.after)
         self.refused("ambiguous", self.work.propose_edit, "a.py", "return", "yield")
         self.refused("same", self.work.propose_edit, "a.py", "return a - b", "return a - b")
         self.refused("empty", self.work.propose_edit, "a.py", "", "x")

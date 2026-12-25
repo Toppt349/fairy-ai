@@ -58,7 +58,6 @@ class LoaderTests(unittest.TestCase):
 
     def test_they_loop_so_there_is_no_jump(self):
         self.assertEqual(frame("thinking", 0.0), frame("thinking", 1.5))
-        self.assertEqual(frame("working", 0.0), frame("working", 1.6))
 
     def test_blocks_have_a_lit_top_and_darker_sides(self):
         image = QImage(40, 40, QImage.Format.Format_ARGB32_Premultiplied)

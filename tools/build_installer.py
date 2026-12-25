@@ -16,6 +16,7 @@ sys.path[:0] = [str(ROOT), str(ROOT / "packaging")]
 import art  # noqa: E402
 
 from fairy import __version__  # noqa: E402
+from fairy.model_files import load_catalog  # noqa: E402
 
 STAGE = ROOT / "build" / "package"
 SKIP_LIB = ("test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "site-packages")
@@ -27,6 +28,20 @@ SKIP_QT = (
     "*.pyi", "*debug*", "assistant.exe", "balsam*.exe", "designer.exe", "linguist.exe", "l*.exe",
     "qml*.exe", "qsb.exe", "rcc.exe", "svgtoqml.exe", "uic.exe", "__pycache__",
 )  # fmt: skip
+
+
+def downloads() -> dict[str, int]:
+    """Bytes to fetch for each choice in the install window. A model to talk with brings the engine along."""
+    catalog = load_catalog()
+    engine = catalog.engine.file.bytes
+    model = {m.key: m.file.bytes + m.mmproj.bytes for m in catalog.models}
+    return {
+        "engine": engine,
+        "e4b": model["e4b"] + engine,
+        "e2b": model["e2b"] + engine,
+        "holo": model["holo"],
+        "voice": sum(item.bytes for item in catalog.speech.files),
+    }
 
 
 def main() -> None:
@@ -77,7 +92,8 @@ def main() -> None:
         shutil.copy2(eye, STAGE / "app" / eye.name)
         print("This build carries your eye picture: whoever gets the installer gets it too.")
     pictures = ROOT / "build" / "art"
-    art.make(pictures)
+    sizes = downloads()
+    art.make(pictures, sizes)
     icon = pictures / "fairy.ico"
     code = ROOT / "build" / "launcher.cs"
     text = (ROOT / "packaging" / "launcher.cs").read_text(encoding="utf-8")
@@ -90,9 +106,11 @@ def main() -> None:
     )  # fmt: skip
     if "--stage" in sys.argv:
         return
+    sizes["program"] = sum(file.stat().st_size for file in STAGE.rglob("*") if file.is_file())
+    megabytes = [f"/D{name.capitalize()}Mb={size // 1_000_000 + 1}" for name, size in sizes.items()]
     subprocess.run(
         [inno, "/Q", f"/DVersion={__version__}", f"/DStage={STAGE}", f"/DArt={pictures}",
-         f"/O{ROOT / 'dist'}",
+         f"/DFonts={art.FONTS}", *megabytes, f"/O{ROOT / 'dist'}",
          ROOT / "packaging" / "fairy.iss"],
         check=True,
     )  # fmt: skip

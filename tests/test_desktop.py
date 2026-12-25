@@ -1126,7 +1126,7 @@ class DesktopTests(unittest.TestCase):
         )
         received = []
 
-        async def stream(provider, messages):
+        async def stream(provider, messages, system=None):
             received.append(messages)
             if len(received) == 1:
                 yield "WEB"
@@ -4163,9 +4163,9 @@ class DesktopTests(unittest.TestCase):
         window = self.window()
         island = window.island
         with patch.object(island.eye, "react") as react:
-            self.drag("drop", island, self.files(clip__mp4=b"\x00\x00"))
+            self.drag("drop", island, self.files(clip__exe=b"\x00\x00"))
             react.assert_called_with("error")
-        self.assertEqual(island.notice, window.t("attach_unsupported", name="clip.mp4"))
+        self.assertEqual(island.notice, window.t("attach_unsupported", name="clip.exe"))
         self.assertEqual(window.attachments, [])
         text_only = QMimeData()
         text_only.setText("hello")

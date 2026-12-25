@@ -8,7 +8,7 @@ from PySide6.QtGui import QImage, QPainter
 from PySide6.QtTest import QTest
 
 from fairy import thinking3d
-from fairy.core import Provider
+from fairy.core import Message, Provider
 from fairy.island_view import INK
 from fairy.settings import Settings
 from tests import test_desktop
@@ -94,8 +94,32 @@ class Thinking3dTests(unittest.TestCase):
         self.assertEqual(self.store.preference("thinking_shape"), following)
         self.assertEqual(window.settings_page.shapes.current(), following)
         self.assertIn(window.t("shape_" + following), dots.toolTip())
-        dots.sync(True, mode="working")
+        dots.sync(True, mode="steps")
         self.assertTrue(dots.testAttribute(through))
+
+    def test_the_chosen_picture_stays_from_thinking_through_answering_and_screen_control(self):
+        self.chat_model()
+        self.store.set_preference("thinking_shape", "saturn")
+        window = self.window()
+        window.motion_enabled = False
+        island, dots = window.island, window.island.activity_dots
+        reply = window.add_message(Message("assistant", "", "active"))
+        window.show_typing(reply)
+        self.assertEqual(reply.typing.shape, "saturn")  # In the chat as well
+        island.set_state("waiting")
+        thinking = dots.grab().toImage()
+        self.addCleanup(setattr, window, "worker", None)
+        window.worker = SimpleNamespace(desktop=None, desktop_paused=False, pending=None)
+        island.set_state("streaming")
+        self.assertEqual(dots.grab().toImage(), thinking)
+        window.worker = SimpleNamespace(desktop=(None,), desktop_paused=False, pending=None)
+        island.set_state("desktop_acting")
+        island.set_progress("คลิก", 2, 5)
+        self.assertEqual((island.face_words, dots.grab().toImage()), ("2/5", thinking))
+        self.store.set_preference("thinking_shape", "atom")  # Changed in the settings while she works
+        island.sync()
+        self.assertEqual(dots.shape, "atom")
+        self.assertNotEqual(dots.grab().toImage(), thinking)
 
     def test_only_the_chosen_tile_moves_and_nothing_when_motion_is_off(self):
         self.chat_model()
