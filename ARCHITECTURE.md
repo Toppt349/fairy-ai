@@ -167,6 +167,8 @@ If a supported installation is present (`D:\FAIRY\assets`, `FAIRY` beside the pr
 
 The Qt shell owns the optional voice process through QProcess. The process opens one input stream, runs the PocketSphinx endpointer on 30 ms PCM frames and checks short candidate utterances against a keyword and an unrestricted decoder. Accepted calls activate a bounded conversational listening window. Whisper multilingual INT8 and Silero VAD load on demand. A single background decoder produces provisional and final text while the audio loop continues to capture and accept interruptions. Final decoding reuses the encoder output for language detection and transcription.
 
+In a live session in Control mode, `Voice.open_early` reads the provisional text with `desktop_control.early_launch` and lets `apps.open_ahead` open the installed app an order begins with. `apps.launch` waits for an app on its way, so the finished order starts no second copy.
+
 Only state and recognized text cross the local pipe. The UI protects edited drafts, routes sending through the regular chat consent path. While a job runs, the process keeps waiting for the name; the phrase after it is matched by `routing.busy_command` (stop, status, pause, resume), never typed or sent to a model, and a screen-control job is held until it is understood. Readback uses Windows speech synthesis or a separately installed offline Thai voice. Standalone readback opens only the output device. Disabling voice terminates the interpreter that owns the audio handles. The wake setting always starts off in a new application session.
 
 ## Fairy personality

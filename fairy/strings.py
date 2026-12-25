@@ -2926,6 +2926,7 @@ STRINGS = {
     "voice_fast_endpoint": ("ถอดเสียงเร็วในผู้ช่วยสด (เว้นช่วงพูดสั้น)", "Fast transcription in Live Co-Pilot (short pauses)"),
     "live_queued": ("รับทราบค่ะ จะทำต่อจากงานนี้: {text}", "Got it. Next after this job: {text}"),
     "live_accepted": ("รับทราบค่ะ", "Got it."),
+    "live_opening": ("กำลังเปิด {app} พูดต่อได้เลยค่ะ", "Opening {app}. Keep talking."),
     "live_understood": ("เข้าใจว่า: {text}", "Understood as: {text}"),
     "live_queue_dropped": ("งานก่อนหน้าไม่สำเร็จ จึงยังไม่ทำงานที่ต่อคิวไว้ {count} งานค่ะ", "The job before failed, so {count} waiting jobs were not started."),
     "live_correct_goal": ("งานก่อนหน้าเพื่อเป็นบริบท: {old}\nคำสั่งล่าสุด: {new} ตรวจหน้าจอปัจจุบันแล้วทำตามคำสั่งล่าสุด", "Previous task for context: {old}\nLatest instruction: {new}. Inspect the current screen and follow the latest instruction."),

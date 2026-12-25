@@ -21,8 +21,9 @@ from PySide6.QtWidgets import (
 )
 
 from . import copilot_guide, copilot_overlay, displays, online_voice, routing, screen_ask, voice_fx
+from .apps import App, installed, open_ahead
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
-from .desktop_control import Command
+from .desktop_control import LOG, Command, early_launch
 from .duplex import SentenceStream
 from .freefall import loose, picker
 from .material import style_titlebar
@@ -86,6 +87,7 @@ class Voice(QObject):
         self.live_spoken_goal = ""
         self.queue = []  # Requests said in a live session while a job runs
         self.last_order = ""  # The last one carried out, for "อีกที"
+        self.opened_early = False  # The phrase being said has opened its app already
         self.loosely = ""  # What the small model is asked about now
         self.own_words = ""  # What Fairy said last: an open microphone hears that too
         self.made_out.connect(self.carry_out)
@@ -231,6 +233,7 @@ class Voice(QObject):
             "duplex": self.duplex_enabled(),
             "live_session": bool(getattr(self.main, "_live_session_active", False)),
             "fast_endpoint": self.main.store.preference("voice_fast_endpoint", "1") == "1",
+            "orders": live_control(self.main),
         }
 
         def opened():
@@ -553,6 +556,26 @@ class Voice(QObject):
         else:
             self.send_live(order, self.main.t("live_understood", text=order))
 
+    def open_early(self, heard):
+        """Open the app an order begins with while the rest is still being said. The order then finds it open."""
+        main, preference = self.main, self.main.store.preference
+        if (
+            self.opened_early
+            or not live_control(main)
+            or main.ask_goal  # The words are an answer
+            or QApplication.activeModalWidget()
+            or preference("desktop_control") != "1"
+            or preference("drive_mode", "drive") != "drive"
+            or "1" in (preference("plan_preview"), preference("desktop_prompt"))  # She asks before she begins
+        ):
+            return
+        plan = early_launch(heard, installed.get(wait=0))
+        if plan and not (plan.uses_browser and preference("web_mode", "auto") == "offline"):
+            self.opened_early = True
+            open_ahead(App(plan.target, plan.app_id))
+            LOG.info("Live order opens %s while it is still being said", plan.target)
+            self.say(main.t("live_opening", app=plan.target))
+
     def clear_pointed_frame(self):
         self.pointed_frame = None
         self.frame_timer.stop()
@@ -561,6 +584,7 @@ class Voice(QObject):
         if event in ("begin", "wake", "error", "standby", "barge_in"):
             self.clear_pointed_frame()
         if event in ("begin", "wake"):
+            self.opened_early = False
             self.main.wake_local_model()
         try:
             return self._handle_event(event, value)
@@ -734,6 +758,8 @@ class Voice(QObject):
                 self.say(self.main.t("voice_review"))
                 self.after_phrase(True)
         elif event in ("partial", "final"):
+            if event == "partial":
+                self.open_early(value)
             if self.original is not None and self.draft_text() == self.preview:
                 self.preview, caret = self.join_speech(self.split[0], value, self.split[1])
                 self.write_draft(self.preview, caret)

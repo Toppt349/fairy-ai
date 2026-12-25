@@ -1,5 +1,24 @@
 # Project state
 
+## An app opens while its order is still being said (2026-12-25, Claude Code)
+
+**What the user asked.** After a comparison with NUS Companion: make Fairy feel faster by starting simple, safe spoken orders before the sentence ends.
+
+**What it does.** In the live assistant with the local microphone, in Control mode: in "เปิด Notepad แล้วพิมพ์...", Notepad starts opening as soon as the words after its name begin. Only installed programs are opened this way. Websites, music, typing and pressing still wait for the whole order. Gemini Live has its own voice path and is not changed.
+
+**How.**
+- `Voice.open_early` reads each preview of the speech with `desktop_control.early_launch`: the same reading as the order itself (`first_launch`), plus a sign that the job has begun ("แล้ว...", or a verb such as พิมพ์ or กด), so the name is whole. "เปิด Chrome ไม่ได้", "เปิด Chrome แล้วไม่ขึ้น" and "เปิด Chrome แล้วนะ" open nothing. Once per phrase, and only where the order would open the app without a question: control allowed, no job running, no plan preview, no "ask first", drive mode.
+- `apps.open_ahead` opens it on a thread, and `apps.launch` waits for that thread. Without the wait the order started a second copy (seen in the test).
+- `voice_worker`: while the words so far only open something, the next preview comes at once instead of 2.5 s later. The final words now wait in line right behind a running preview, not only after the whole pause.
+
+**Measured (the user's ten recorded sentences and two made-up ones, played in real time to the voice process, speech engine on the processor).** A preview takes 0.4 to 1.4 s. Of the five that open an app first, all three of the user's opened 1.0 to 1.3 s before the final words came; both made-up ones were heard wrong. No app was opened by the others. The final words come as soon as before: 1.36 s after the end of speech, 1.38 s before (medians of ten each, played in turn). An order with a second preview has them 0.1 to 0.2 s later. Longer orders gain more, as the app no longer waits for the end.
+
+**Checked.** Whole suite on this change alone: 3,095 tests, none failed; the test of the whole path (half an order, then all of it, one start) was added after that and passed. On the shared folder with the other chats' unfinished work: 487 tests of 19 related modules, none failed. Fourteen deliberate faults were all noticed. Ruff is clean on the changed files.
+
+**Not checked, next.** The real microphone and a real app on the real screen. Say in the local live assistant, in Control mode: "เปิด Notepad แล้วพิมพ์ว่าพรุ่งนี้ประชุมสิบโมงเช้า". Notepad must appear before the sentence ends, once, and the text must land in it. `windows-control.log` says "Live order opens ... while it is still being said".
+
+**Left out.** "เปิดเพลง... ใน Spotify" and websites could start early the same way. A wrong word in a preview can open an app that was not meant; it stays open.
+
 ## Translating text through the camera (2026-12-25, Claude Code)
 
 **What the user asked.** Asked what to do with AR, the user chose "แปลผ่านกล้อง": hold a thing with words up to the camera and see Thai on it.

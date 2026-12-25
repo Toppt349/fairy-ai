@@ -537,6 +537,20 @@ def _first_launch(text, apps):
     return plan if plan and (plan.action == "launch" or verb and (verb["thai_app"] or verb["app"])) else None
 
 
+# What to do in the app has begun, so its name is whole. "เปิด Chrome แล้วไม่ขึ้น" is a complaint, not an order
+JOB_BEGUN = re.compile(
+    rf"(?:แล้ว(?:ก็)?|จากนั้น|\b(?:and|then)\b)\s*(?!ไม่|ยัง|มัน|หรือ|นะ|ครับ|คับ|ค่ะ|คะ)[^\s.,!?]|{APP_JOB.pattern}", re.I
+)
+
+
+def early_launch(text, apps=None):
+    """The app that an order still being spoken opens first, or None while that is not certain."""
+    if not JOB_BEGUN.search(text) or QUESTION.search(text):
+        return None
+    plan = first_launch(text, apps)
+    return plan if plan and plan.action == "launch" else None
+
+
 def taught_phrase(text: str, aliases) -> str:
     """Expand a taught command only when the whole phrase or its polite form matches."""
     if not aliases:

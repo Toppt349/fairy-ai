@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import sys
 from array import array
 from collections import deque
@@ -25,6 +26,10 @@ from .voice_audio import (
 )
 from .wake_judge import WakeJudge, level
 from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
+
+# An order that opens something, with no job heard after the name yet ("แล้วคำ" is first heard as "แล้วค่ะ").
+# shortcut: past 24 characters a job without "แล้ว" is taken to have begun, use early_launch's words if that is too coarse
+JUST_OPENS = re.compile(r"(?:แฟรี่|fairy)?[\s,]*(?:ช่วย)?\s*(?:เปิด|open\b)(?!เพลง|.*แล้ว(?!ค่ะ|ครับ|$)).{0,24}$", re.I)
 
 
 def emit(event, value=""):
@@ -63,6 +68,7 @@ class Conversation:
         self.duplex = bool(options.get("duplex", False))
         self.live_session = bool(options.get("live_session"))
         self.fast_endpoint = self.live_session and bool(options.get("fast_endpoint", True))
+        self.orders = self.fast_endpoint and bool(options.get("orders"))
         self.barge = BargeInDetector()
         self.speaking_since = 0.0
         self.used_stt = False
@@ -193,6 +199,8 @@ class Conversation:
             epoch, value = self.heard(preview)
             if epoch == self.generation and value and not junk_transcript(value):
                 self.notify("partial", value)
+                if self.orders and JUST_OPENS.match(value):
+                    self.part_at = 0  # The app can open as soon as its name is known to be whole
         if self.job and self.job.done():
             job, self.job = self.job, None
             epoch, value = self.heard(job)
@@ -358,7 +366,7 @@ class Conversation:
             # Only finish() may publish the result; resumed speech discards it.
             if (
                 self.live_session and self.quiet_frames == 2 and self.early_job is None
-                and self.partial_job is None and len(self.audio) >= 3840
+                and len(self.audio) >= 3840
                 and not mostly_rumble(self.audio)
                 and (not self.armed or plausible_speech(self.audio, self.ambient))
             ):

@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 import winreg
+from contextlib import suppress
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -565,8 +566,27 @@ async def set_window(hwnd, state):
     return False
 
 
+_ahead = {}  # app_id: the thread that opens it while its order is still being spoken
+
+
+def open_ahead(app):
+    """Open an app on a thread of its own. launch() waits for that, so the order itself starts no second copy."""
+
+    def work():
+        with suppress(OSError, LookupError):  # The order tries again, and tells
+            asyncio.run(launch(app))
+
+    if (thread := _ahead.get(app.app_id)) and thread.is_alive():
+        return
+    _ahead[app.app_id] = thread = threading.Thread(target=work, name="fairy-open-ahead", daemon=True)
+    thread.start()
+
+
 async def launch(app, *, url=None, query=None, timeout=20.0):
     """Show an app, reusing its open window, and return that window's title. None if no window appeared."""
+    ahead = _ahead.get(app.app_id)
+    while ahead and ahead is not threading.current_thread() and ahead.is_alive():
+        await asyncio.sleep(0.05)
     before, front = app_windows(), foreground()
     if url is None and query is None and (hwnd := program_window(app)) and await bring_front(hwnd):
         return window_title(hwnd) or app.name

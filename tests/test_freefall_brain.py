@@ -483,6 +483,38 @@ class BrainTests(unittest.TestCase):
             opened.assert_awaited_once()
         self.assertFalse(self.calls or self.events)
 
+    def test_an_app_opened_while_the_order_was_being_said_is_not_started_again(self):
+        from threading import Event, Timer
+
+        from fairy.apps import App
+        from fairy.window_tools import toggle_live_session
+
+        window = self.window()
+        toggle_live_session(window, start_mic=False)
+        calc = App("Calculator", "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")
+        windows, begun = {}, Event()
+
+        def start(app, url=None):
+            begun.set()
+            Timer(0.5, windows.update, ({123: ("Calculator", r"C:\\Windows\\CalculatorApp.exe")},)).start()
+
+        with (
+            patch.object(d.apps.installed, "get", return_value=[calc]),
+            patch.object(d.apps, "app_windows", side_effect=lambda: dict(windows)),
+            patch.object(d.apps, "start", side_effect=start) as started,
+            patch.object(d.calculator, "foreground_calculator", side_effect=lambda: 123 if windows else None),
+            patch.object(d.calculator, "execute", AsyncMock(return_value=200)) as calculate,
+        ):
+            window.voice.handle_event("begin", "")
+            window.voice.handle_event("partial", "เปิดเครื่องคิดเลขแล้วกด")
+            self.assertTrue(begun.wait(2))  # Before the order is finished
+            self.assertIsNone(window.worker)
+            window.voice.handle_event("final", "เปิดเครื่องคิดเลขแล้วกด 25 คูณ 8")
+            desktop.until(lambda: window.worker is None)
+            started.assert_called_once()
+            calculate.assert_awaited_once()
+        self.assertIn("200", self.store.messages(window.conversation)[-1].content)
+
     def test_compound_thai_launch_identifies_app_before_typing(self):
         from fairy.apps import App
 
