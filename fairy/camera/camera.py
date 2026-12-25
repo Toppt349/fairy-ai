@@ -193,6 +193,9 @@ class CameraWorker(QThread):
         self.preview_free = (
             True  # The window takes one preview at a time; more are dropped, not queued
         )
+        self.quick = (
+            False  # Hand control: take every picture the camera has, not only `fps` of them
+        )
         self.counted = 0
         self.dropped = 0
         self.began = 0.0
@@ -268,9 +271,9 @@ class CameraWorker(QThread):
         announced = False
         failures = 0
         last_preview = 0.0
-        interval = 1.0 / max(1, self.fps)
         try:
             while not self.stop_flag.is_set():
+                interval = 1.0 / max(1, FRAME_RATES[-1] if self.quick else self.fps)
                 started = time.monotonic()
                 ok, image = capture.read()
                 if not ok or image is None:

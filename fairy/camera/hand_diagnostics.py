@@ -1,9 +1,9 @@
 """On-demand hand measurements for the local rehearsal, independent of Qt and mouse input."""
 
 from dataclasses import dataclass
-from math import atan2, degrees, dist, hypot
+from math import atan2, degrees, hypot
 
-from .geometry import FINGERS, hand_size, palm_faces_camera
+from .geometry import FINGERS, palm_faces_camera, tip_gap
 from .handcontrol import LOST_AFTER, gesture_landmarks
 
 UPDATE_INTERVAL = 0.12
@@ -70,9 +70,8 @@ class HandDiagnostics:
         visible = self.visible_hands if fresh else 0
         if hand is not None:
             points = gesture_landmarks(hand)
-            size = hand_size(points)
             gaps = tuple(
-                round(dist(points[4], points[FINGERS[finger][-1]]) / size, 2)
+                round(tip_gap(points, FINGERS[finger][-1]), 2)
                 for finger in ("index", "middle", "ring", "pinky")
             )
             tilt = palm_tilt(getattr(hand, "world_points", ()))

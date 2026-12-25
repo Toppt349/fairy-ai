@@ -71,6 +71,14 @@ class Service(unittest.TestCase):
 
         hands.controller.update = update
 
+    def test_speeds_are_reckoned_from_when_the_picture_was_taken(self):
+        _window, hands = self.armed()
+        times = []
+        hands.controller.update = lambda found, now: times.append(now) or []
+        taken = time.monotonic() - 0.08
+        hands.on_result(SimpleNamespace(stamp=taken, hands=[shape(POINT)]))
+        self.assertEqual(times, [taken])
+
     def test_it_will_not_start_without_a_live_camera_and_says_why(self):
         window = self.window()
         hands = window.camera.hands

@@ -498,6 +498,16 @@ class FrameTests(ServiceCase):
         self.assertEqual(len(previews), 1)
         self.assertGreater(worker.dropped, 5)
 
+    def test_hand_control_gets_every_picture_the_camera_has(self):
+        worker = CameraWorker(0, 640, 480, 5, factory=FakeCameras())
+        worker.quick = True
+        self.addCleanup(worker.stop)
+        worker.start()
+        self.assertTrue(until(lambda: worker.counted > 0))
+        first, began = worker.counted, time.monotonic()
+        self.assertTrue(until(lambda: worker.counted >= first + 15))
+        self.assertLess(time.monotonic() - began, 1.5)  # 3 s at five a second
+
     def test_the_latest_frame_is_one_slot_and_an_old_one_is_not_used_as_live(self):
         service = self.service()
         self.go_live(service)

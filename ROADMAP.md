@@ -240,7 +240,7 @@ For continuous confirmations, try “ให้เปิด Chrome ใช่ไ�
 
 Next for the Island header, test the model link, hand pause/resume and push-to-talk while moving between physical monitors at different DPI settings.
 
-Next for live hand diagnostics, rehearse angled index pinch, ring right-click and fist drag on the physical webcam at 15 and 30 fps, with brief occlusion. Use the observed losses and unintended actions to decide which gesture thresholds need tuning.
+Next for hand control, repeat the movements of `tools/hand_bench.py` with a real hand: rehearsal mode on the physical webcam at 15 and 30 fps, with still hand, quick and slow pinches straight and turned, double pinch, right click, fist drag upright and turned, brief occlusion, near and far (the exact list is in PROJECT_STATE.md). Compare losses and unintended actions with its table before changing any threshold.
 
 Next for the portable launcher, run first and second launch on a clean Windows x64 machine with no Python, including the WinGet prompt, then make and verify one edit in the copied checkout.
 

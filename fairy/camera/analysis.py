@@ -8,7 +8,7 @@ service talk to: which layers are on, which performance profile, loading the mod
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from PySide6.QtCore import QObject, QThread, Signal
 
@@ -19,6 +19,7 @@ from .geometry import (
     Hysteresis,
     Smoother,
     direction,
+    dist,
     fingers,
     palm_faces_camera,
     pinch_ratio,
@@ -64,6 +65,8 @@ CHOOSABLE = ("eco", "balanced", "premium")
 DEFAULT_PROFILE = "balanced"
 FACING_LIMIT = 20.0  # Degrees of turn up to which a face counts as looking at the camera
 WAVE_HOLD = 1.0  # Seconds a wave keeps being reported, so the stability check can see it
+SAME_HAND = 0.2  # Hand control: a wrist this near to where one just was is the same hand, whatever side it is called
+HAND_GAP = 0.35  # Hand control: seconds without a hand before its smoothing is forgotten
 
 
 @dataclass
@@ -153,6 +156,7 @@ class Analyzer:
         self.waves: dict[str, WaveDetector] = {}
         self.wave_until: dict[str, float] = {}
         self.previous: dict[str, tuple] = {}
+        self.seen_at: dict[str, float] = {}
         self.gesture_filter = GestureFilter()
         self.pose_filter = PoseFilter()
         self.object_tracker = ObjectTracker()
@@ -243,14 +247,27 @@ class Analyzer:
         result.objects, events = self.object_tracker.update(raw_objects, now)
         result.events.extend(events)
 
+    def name_hands(self, raw_hands) -> list[tuple]:
+        """[(key, hand)]. While a hand drives the mouse it keeps the side it was first given: the model mixes up left
+        and right when a hand closes, and every change would start the smoothing (and end a drag) anew."""
+        named, last = [], dict(self.previous) if self.light else {}
+        for raw in raw_hands:
+            near = min(last, key=lambda key: dist(last[key], raw.points[0]), default=None)
+            if near is not None and dist(last[near], raw.points[0]) < SAME_HAND:
+                del last[near]
+                named.append((near, replace(raw, label=near.rstrip("23456789"))))
+                continue
+            used = [key for key, _ in named] + list(last)
+            number = 1
+            while (key := raw.label if number == 1 else f"{raw.label}{number}") in used:
+                number += 1
+            named.append((key, raw))
+        return named
+
     def read_hands(self, result: Analysis, raw_hands, now: float) -> None:
         seen: dict[str, tuple] = {}
         looks: dict[str, tuple] = {}
-        taken: dict[str, int] = {}
-        for raw in raw_hands:
-            number = taken.get(raw.label, 0)
-            taken[raw.label] = number + 1
-            key = raw.label if number == 0 else f"{raw.label}{number + 1}"
+        for key, raw in self.name_hands(raw_hands):
             smoother = self.smoothers.setdefault(
                 key, Smoother(min_cutoff=6.0, beta=12.0) if self.light else Smoother()
             )
@@ -262,7 +279,7 @@ class Analyzer:
             )
             wrist = points[0]
             moving = direction(self.previous[key], wrist) if key in self.previous else "still"
-            self.previous[key] = wrist
+            self.previous[key], self.seen_at[key] = wrist, now
             open_palm = count >= 4
             waved = self.waves.setdefault(key, WaveDetector()).update(wrist[0], now, open_palm)
             if waved:
@@ -275,7 +292,9 @@ class Analyzer:
             looks[key] = (label, score)
             seen[key] = (raw, points, shape, count, pinching, moving, label, score)
         for key in list(self.smoothers):
-            if key not in seen:  # The hand left: forget how it was moving
+            gone = now - self.seen_at.get(key, 0.0)
+            if key not in seen and not (self.light and gone < HAND_GAP):
+                # The hand left: forget how it was moving
                 del self.smoothers[key]
                 self.previous.pop(key, None)
                 self.pinch.pop(key, None)
@@ -514,6 +533,9 @@ class VisionAnalysis(QObject):
 
     def refresh(self) -> None:
         self.current = self.settings()
+        camera = self.service.worker
+        if camera is not None:
+            camera.quick = self.override in PROFILES
         wanted = bool(self.layers()) and self.service.state == "live"
         if wanted and self.worker is None:
             self.worker = AnalysisWorker(

@@ -1,5 +1,47 @@
 # Project state
 
+## Hand control that is steadier and grabs surely (2026-12-25, Claude Code)
+
+**What the user asked.** "ทำให้สเถียรกว่านี้ ระบบควบคุมด้วยมือจับได้แม่นขึ้น": steadier, and surer at seeing the hand, clicking and holding.
+
+**How it was measured.** `tools/hand_bench.py` moves made-up 3D hands in front of a made-up camera and runs them through Fairy's own analyser, controller, glide and a mouse that only remembers. Its noise, its misread depth and its left/right mix-ups were taken from the real MediaPipe model looking at drawn hands, times 1.5. **No real camera and no real hand were used.** 24 trials for each number, before → now, screen 1920 x 1080. "Palm + fist" is the user's own setting (aim with the palm, a fist drags), "index + pinch" the default.
+
+| | Palm + fist, 15 fps | Palm + fist, 30 fps | Index + pinch, 15 fps | Index + pinch, 30 fps |
+|---|---|---|---|---|
+| Hand held still: cursor strays (px) | 10.0 → 8.5 | 9.2 → 8.0 | 19.4 → 13.0 | 18.3 → 13.6 |
+| ... and wanders (px a second) | 14 → 11 | 12 → 12 | 81 → 25 | 79 → 23 |
+| Lag halfway through a move (ms) | 117 → 117 | 99 → 96 | 117 → 123 | 99 → 101 |
+| Arrives after the hand (ms) | 75 → 78 | 42 → 46 | 72 → 86 | 42 → 53 |
+| Seconds to settle on a 24 px target | 2.35 → 2.41 | 2.22 → 2.23 | 4.12 → 3.26 | 2.92 → 2.69 |
+| Quick click | 96 → 100% | 96 → 100% | 83 → 100% | 83 → 100% |
+| Slow click | 100 → 100% | 83 → 100% | 21 → 100% | 21 → 100% |
+| ... lands beside the target (px) | 5 → 3 | 0 → 2 | 204 → 5 | 116 → 5 |
+| Click whose depth the model misreads | 0 → 100% | 0 → 100% | 0 → 100% | 0 → 100% |
+| Double click | 92 → 100% | 92 → 100% | 71 → 96% | 58 → 100% |
+| Drag from grab to drop | **0 → 100%** | **0 → 100%** | 75 → 100% | 58 → 100% |
+| What is grabbed jumps (px) | - → 6 | - → 5 | 302 → 3 | 304 → 4 |
+| A closing fist clicks by itself | 88 → 0% | 96 → 0% | 38 → 0% | 71 → 0% |
+
+At 10 pictures a second (what the user's only saved trial really got) a drag is 96 to 100%, a click 96 to 100%, a double click 88 to 96%. In 40 minutes of made-up movement without a pinch 2 actions came by themselves, before 0: that is the price of taking touches the model misreads. The fingertip aim arrives 11 to 14 ms later than before.
+
+Second look, with the real model's own readings of drawn hands from several sides (`HandLandmarker`, no camera): pinches that became a click 6 → 24 of 30 with the user's setting, right clicks 0 → 4 of 6 (one became a left click).
+
+**Causes found, each with a test that fails on the old code unless noted.**
+- A closing fist: the thumb passes the index and middle fingertips, which clicked, and a thumb laid over the fingers counted as held out, so nothing was ever grabbed. A closed hand is now known by its fingertips lying near the wrist (`geometry.shut`); a pinch in it is a click only if the hand opens again.
+- What a pinch takes hold of jumped by the bend of the finger, and a slow pinch left its target. The aim is now the palm plus the fingertip's reach, and the reach is kept while the fingers close (`HandController.follow`).
+- The model reads touching fingertips as up to 0.7 hand sizes apart in depth; the limit was 0.24. Depth counts half, and a gap that shrinks to well under what it just was, for two pictures, is a touch (`geometry.Contact`).
+- A pinch let go just after 0.35 s, between two pictures, did nothing at all.
+- One picture with a small gap split a pinch in two clicks.
+- The model calls a closing hand left, then right. That started the smoothing anew and could end a drag. The side a hand was given first is kept while it is in view (`Analyzer.name_hands`), and a held drag follows the nearest hand.
+- The dead zone let the cursor go in steps of 10 px; now it is drawn along like on a string.
+- Speeds were reckoned from when a picture was ready, not from when it was taken. While hand control is on the camera is read as fast as it goes, not at the chosen 15 a second.
+
+**Checked.** Ten new controller tests fail on the old code, as do one each for the analyser, the camera and the service; two more guard steps of this change itself. Whole suite: 247 modules, 3066 tests, 18 skipped, none failed. The limits in `Contact` were set a little wider while it ran; the six modules that use them passed again after that. Ruff is clean. The real mouse was never moved and the camera never opened.
+
+**Not checked.** A real camera and a real hand. The model reads pinches at two of the nine angles tried too badly for any rule here, and it does not see a fist held upright and straight at the camera as closed on drawn hands. Both may differ with a real hand.
+
+**Next exact task.** Start Fairy from this folder with `Start Fairy.cmd`, Fairy Vision, hand control, rehearsal mode ("ทดสอบท่าทางทีละท่า"; the real mouse does not move). At 15 and then 30 pictures a second: hand still for 5 s; 5 quick and 5 slow pinches, straight and turned; 3 double pinches; 3 right clicks; 5 times fist, move, open, upright and turned; cover the hand for a moment while dragging; the same from near and far. Compare the losses and stray actions with the table.
+
 ## The first order after a rest, and the RAM a local model holds (2026-12-25, Claude Code)
 
 **What the user asked.** What to optimize next, then to start with the slow first order of screen control, the control log that tests overwrote, and the memory NumPy reserves.

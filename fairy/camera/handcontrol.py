@@ -22,9 +22,19 @@ paused, or it is stopped; the cursor never moves while a click is being made.
 
 from dataclasses import dataclass, field
 from math import copysign
-from math import dist as landmark_dist
 
-from .geometry import Hysteresis, OneEuro, dist, finger_out, fingers, hand_size, pinch_ratio
+from .geometry import (
+    FOLDED,
+    Contact,
+    OneEuro,
+    dist,
+    finger_out,
+    fingers,
+    pinch_ratio,
+    reach,
+    shut,
+    tip_gap,
+)
 
 # The mapping of gestures to what they do. Only these choices are accepted for each.
 AIM_TIPS = {"thumb": 4, "index": 8, "middle": 12, "ring": 16, "pinky": 20}
@@ -67,8 +77,16 @@ PINCH_ON, PINCH_OFF = (
 )  # Fingertip gap in hand sizes (wider off than on, so it does not flicker)
 HOLD_TO_DRAG = 0.35  # Seconds a pinch is held before it becomes a drag
 FIST_TO_DRAG = 0.28
+GRIP_SLACK = (
+    0.2  # Once it holds something, a fist may open this much (hand sizes) before it lets go
+)
 DRAG_RELEASE_CONFIRM = 0.105  # One blurry frame must not let go of a drag
 DRAG_RELABEL_NEAR = 0.08  # Accept a handedness flip only near the same palm
+DRAG_RELABEL_SPEED = (
+    0.8  # ... and this much farther (picture widths) for every second since it was seen
+)
+DRAG_START = 0.006  # Screen share a pressed thing must be drawn before it moves: a pinch held a little long is a click
+FIST_GAP = 0.21  # Seconds of other shapes (or no hand) that do not end a closing fist
 DOUBLE_WINDOW = 0.45  # A second short pinch within this is the second click of a double click
 DOUBLE_NEAR = 0.04  # ... and must be this close to the first (screen share)
 FAST_MOVE = 0.9  # Screens a second: a pinch begun while the hand sweeps faster than this is not taken as a click
@@ -76,11 +94,18 @@ REGAIN_HOLD = 0.3  # Seconds after the hand comes back before it may click
 EDGE = 0.05  # Share of the zone at each side that already counts as the edge of the screen
 SPIKE = 0.3  # Screens: a single-picture jump this big waits for the next picture to confirm it
 LONG_CLICK = 1.5  # With dragging off, a pinch held up to this long is still one click
+PALM = (0, 5, 9, 13, 17)  # The wrist and the four knuckles: what bending a finger does not move
+CLOSING = 0.6  # Seconds in which thumb and finger may take to meet
+CLOSING_SHARE = (
+    0.78  # They are closing when their gap is less than this share of its widest in that time
+)
+KEEP_REACH = 0.3  # Seconds the fingertip's reach is still kept after they have parted or stopped
 LOST_AFTER = 0.35  # Seconds without a hand before a held button is let go
 PAUSE_HOLD = 0.5  # Seconds a fist is held to pause
 RESUME_HOLD = 0.7  # Seconds an open palm is held to resume
 POSTURE_HOLD = 0.1  # Seconds a hand shape must stay before it counts
 RIGHT_COOLDOWN = 0.6
+FOLDED_RIGHT = 0.15  # Seconds a right-click pinch must last in a closed hand
 CURLED_SECONDARY_LIMIT = 0.12
 SCROLL_GAIN = 44.0  # Base wheel gain per picture height
 SCROLL_DEAD_ZONE = 0.012  # Ignore small vertical palm movement
@@ -168,10 +193,10 @@ def gesture_landmarks(hand):
 
 def posture(points) -> str:
     """What the hand's fingers say, without the thumb: "fist", "palm", "point", "two" or "other"."""
+    if shut(points):
+        return "fist"
     shape = fingers(points)
     out = [shape[name] for name in ("index", "middle", "ring", "pinky")]
-    if not any(out):
-        return "fist"
     if all(out):
         return "palm"
     if out == [True, False, False, False]:
@@ -200,16 +225,25 @@ class HandController:
         cutoff = self.settings.cutoff()
         self.filter_x, self.filter_y = OneEuro(cutoff, 40.0), OneEuro(cutoff, 40.0)
         ease = max(0.5, min(1.6, self.settings.pinch_ease))
-        self.pinch_index = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
-        self.pinch_middle = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
+        self.pinch_index = Contact(PINCH_ON * ease, PINCH_OFF * ease, ease)
+        self.pinch_middle = Contact(PINCH_ON * ease, PINCH_OFF * ease, ease)
         self.motion = []  # (time, fingertip on the screen) of the last moments, for the sweep check
+        self.point = None  # Where in the picture the hand aims (see `follow`)
+        self.reach_x, self.reach_y = OneEuro(1.5, 15.0), OneEuro(1.5, 15.0)
+        self.reaches = []  # (time, gap to the thumb, reach) of the last moments
+        self.kept_reach, self.kept_gap, self.keep_until = None, 0.0, 0.0
+        self.grip = (0.0, 0.0)  # From where the hand points to what it drags (screen shares)
         self.spike_seen = False
         self.followed = None  # Palm position used to keep following the same hand
         self.followed_label = ""
         self.drag_label = ""
         self.drag_release_since = None
         self.fist_since = None
+        self.fist_seen = 0.0
         self.fist_offset = None
+        self.middle_since = None  # Since when the thumb touches the right-click finger
+        self.closing_since = None  # Since when a pinch has turned into a fist
+        self.carried = False  # The dragged thing has left its place
         self.aim_palm = None
         self.aim_label = ""
         self.last_out = None  # The cursor position last handed out, for the dead zone
@@ -228,7 +262,7 @@ class HandController:
         self.zoom_from = None
         self.last_zoom = -9.0
         self.middle_down = False
-        self.alt_pinch = Hysteresis(PINCH_ON * ease, PINCH_OFF * ease)
+        self.alt_pinch = Contact(PINCH_ON * ease, PINCH_OFF * ease, ease)
         self.reset_click_gesture()
         self.dwell_clicked = None
         self.dwell_focus = None
@@ -312,6 +346,41 @@ class HandController:
             return tuple((wrist + middle) / 2 for wrist, middle in zip(points[0], points[9]))
         return points[AIM_TIPS[target]]
 
+    def follow(self, points, pose, now: float) -> None:
+        """Sets `self.point`, where in the picture the hand aims.
+
+        A fingertip is read less surely than the palm, and it leaves the target when it goes to meet the thumb. So it is
+        taken as the palm plus the fingertip's reach from it: the reach is smoothed on its own, and while thumb and
+        finger close (and as long as they are together) it stays what it was before they began."""
+        target = self.settings.action_for("aim_point")
+        self.point = self.aim_point(points)
+        if target == "palm":
+            return
+        palm = tuple(sum(points[i][axis] for i in PALM) / len(PALM) for axis in (0, 1))
+        ahead = (self.point[0] - palm[0], self.point[1] - palm[1])
+        gap = tip_gap(pose, 8 if target == "thumb" else AIM_TIPS[target])
+        self.reaches = [r for r in self.reaches if now - r[0] <= CLOSING] + [(now, gap, ahead)]
+        widest = max(r[1] for r in self.reaches)
+        closing = gap < CLOSING_SHARE * widest
+        if closing and self.kept_reach is None:
+            before = [r[2] for r in self.reaches if r[1] >= 0.9 * widest]
+            self.kept_reach = tuple(sum(r[axis] for r in before) / len(before) for axis in (0, 1))
+            self.kept_gap = widest
+        if closing or self.pinch_since is not None or self.held or self.middle_down:
+            self.keep_until = now + KEEP_REACH
+        if self.kept_reach is not None:
+            if now < self.keep_until and gap < CLOSING_SHARE * self.kept_gap:
+                ahead = self.kept_reach
+            else:
+                self.kept_reach = None
+        filters = self.reach_x, self.reach_y
+        if self.kept_reach is not None:
+            for smooth, value in zip(filters, ahead):
+                smooth.value, smooth.slope, smooth.stamp = value, 0.0, now
+        else:
+            ahead = tuple(smooth(value, now) for smooth, value in zip(filters, ahead))
+        self.point = (palm[0] + ahead[0], palm[1] + ahead[1])
+
     def aim_posture(self, points, kind) -> bool:
         target = self.settings.action_for("aim_point")
         if target == "palm":
@@ -332,14 +401,19 @@ class HandController:
                 return self.last_out
         self.spike_seen = False
         point = (self.filter_x(nx, now), self.filter_y(ny, now))
-        if self.last_out is not None and dist(point, self.last_out) < self.settings.dead_zone():
-            point = self.last_out  # Only trembling: the cursor stays
-        else:
-            self.last_out = point
+        if self.last_out is not None:
+            # The cursor hangs on a string half as long as the dead zone: trembling leaves it where it is, a small
+            # move draws it along by just as much. (A jump of the whole dead zone would step over small targets.)
+            gap = dist(point, self.last_out)
+            pull = 1.0 - 0.5 * self.settings.dead_zone() / gap if gap else 0.0
+            if pull * gap < 2e-4:  # Less than half a pixel
+                pull = 0.0
+            point = tuple(old + (new - old) * pull for old, new in zip(self.last_out, point))
+        self.last_out = point
         self.trail = [t for t in self.trail if now - t[0] < 0.4] + [(now, point)]
         return point
 
-    def pick(self, hands):
+    def pick(self, hands, now: float):
         """The hand to follow: the one nearest to where the followed hand just was (the left/right label can flip
         between pictures), else the right hand when seen, else the first."""
         if not hands:
@@ -349,10 +423,9 @@ class HandController:
             nearest = min(
                 matches or hands, key=lambda candidate: dist(candidate.points[9], self.followed)
             )
-            if matches or (
-                dist(nearest.points[9], self.followed) < DRAG_RELABEL_NEAR
-                and pinch_ratio(gesture_landmarks(nearest)) < self.pinch_index.off
-            ):
+            # The model may call a closed hand left and then right; how far it can have come depends on the time.
+            near = DRAG_RELABEL_NEAR + DRAG_RELABEL_SPEED * max(0.0, now - (self.last_seen or now))
+            if matches or dist(nearest.points[9], self.followed) < near:
                 return nearest
             return None
         if self.followed is not None and len(hands) > 1:
@@ -363,7 +436,7 @@ class HandController:
     def update(self, hands, now: float) -> list[Action]:
         self.active_hand = None
         mode = self.settings.action_for("left_click")
-        hand = self.pick(hands)
+        hand = self.pick(hands, now)
         if hand is None:
             return self.no_hand(now)
         if mode != "pinch" and self.last_seen is not None and now - self.last_seen > ALT_FRAME_GAP:
@@ -419,6 +492,7 @@ class HandController:
         ]
         if self.paused:
             return self.while_paused(kind, held_for)
+        self.follow(points, pose, now)
         if self.settings.action_for("drag") == "fist":
             drag = self.fist_drag(points, pose, kind, now)
             if drag is not None:
@@ -467,7 +541,6 @@ class HandController:
             if not self.held:
                 self.pinch_since = None
         self.bend_ready = self.bend_started = None
-        self.fist_since = None
         self.shape = "none"
         self.scroll_from = None
         self.reset_swipe()
@@ -521,59 +594,68 @@ class HandController:
             return [Action("zoom", *self.cursor, amount=1.0 if change > 0 else -1.0)]
         return []
 
-    def secondary_gap(self, points, size, ratio_index) -> float:
-        ratio_middle = landmark_dist(points[4], points[12]) / size
+    def secondary_gap(self, points, ratio_index) -> float:
+        ratio_middle = tip_gap(points, 12)
         button = self.settings.action_for("pinch_middle")
         if button == "none":
-            return 9.0
+            return 1.0
         if button == "ring_right":
             finger = "ring"
-            contact = landmark_dist(points[4], points[16]) / size
-            adjacent = min(ratio_middle, landmark_dist(points[4], points[20]) / size)
+            contact = tip_gap(points, 16)
+            adjacent = min(ratio_middle, tip_gap(points, 20))
         else:
             finger = "middle"
             contact = ratio_middle
-            adjacent = landmark_dist(points[4], points[16]) / size
+            adjacent = tip_gap(points, 16)
         if contact < ratio_index and (finger == "middle" or contact < adjacent):
-            if finger_out(points, finger):
+            if finger_out(points, finger) or reach(points, AIM_TIPS[finger]) >= FOLDED:
                 return contact
             if contact <= CURLED_SECONDARY_LIMIT and contact < 0.8 * adjacent:
                 # A relaxed thumb naturally lies near other folded fingers.
                 return 2.1 * contact
-        return 9.0
+        return 1.0  # Apart
+
+    def secondary_contact(self, pose, kind, now) -> bool:
+        """The thumb and the right-click finger have met. In a closed hand they must stay so: closing brings them near."""
+        gap = self.secondary_gap(pose, tip_gap(pose, 8))
+        ring = self.settings.action_for("pinch_middle") == "ring_right"
+        if not self.pinch_middle.meet(gap, now, seen=tip_gap(pose, 16 if ring else 12)):
+            self.middle_since, self.middle_down = None, False
+            return False
+        if self.middle_since is None:
+            self.middle_since = now
+        return kind != "fist" or self.middle_down or now - self.middle_since >= FOLDED_RIGHT
+
+    def secondary_click(self, now) -> list[Action]:
+        if self.middle_down or now < self.settle_until or now - self.last_right < RIGHT_COOLDOWN:
+            return []
+        self.middle_down = True
+        self.last_right = now
+        self.last_click = None
+        if self.settings.action_for("pinch_middle") == "left":
+            return self.left_click(self.aimed(now))
+        self.cursor = self.aimed(now)
+        self.state, self.label = "right", "คลิกขวา"
+        return [Action("right", *self.cursor)]
 
     def use_hand(self, points, pose, kind, held_for, now) -> list[Action]:
         out: list[Action] = []
-        size = hand_size(pose)
-        ratio_index = landmark_dist(pose[4], pose[8]) / size
-        ratio_middle = landmark_dist(pose[4], pose[12]) / size
+        ratio_index = tip_gap(pose, 8)
+        ratio_middle = tip_gap(pose, 12)
         ease = max(0.5, min(1.6, self.settings.pinch_ease))
         target = self.settings.action_for("aim_point")
         button = self.settings.action_for("pinch_middle")
-        secondary = self.pinch_middle.update(self.secondary_gap(pose, size, ratio_index))
+        secondary = self.secondary_contact(pose, kind, now)
         if secondary and button != "none" and not self.held:
             self.pinch_index.state = False
             self.pinch_since = None
             self.reset_click_gesture()
-            if (
-                not self.middle_down
-                and now >= self.settle_until
-                and now - self.last_right >= RIGHT_COOLDOWN
-            ):
-                self.middle_down = True
-                self.last_right = now
-                self.last_click = None
-                if button == "left":
-                    return self.left_click(self.aimed(now))
-                self.cursor = self.aimed(now)
-                self.state, self.label = "right", "คลิกขวา"
-                return [Action("right", *self.cursor)]
-            return []
-        self.middle_down = False
-        # Curled fingers lie close to the thumb even while open. Require closer, clearly index contact.
-        if not finger_out(pose, "index"):
-            ratio_index = ratio_index * 1.30 if ratio_index < ratio_middle else 9.0
-        pinching = self.pinch_index.update(ratio_index) and (
+            return self.secondary_click(now)
+        # Folded fingers lie close to the thumb even while open. Require closer, clearly index contact.
+        folded = reach(pose, 8) < FOLDED
+        if folded:
+            ratio_index = ratio_index * 1.30 if ratio_index < ratio_middle else 1.0
+        pinching = self.pinch_index.meet(ratio_index, now, folded) and (
             self.pinch_button() != "none" or self.drag_on()
         )
         self.pinch_amount = max(
@@ -589,6 +671,19 @@ class HandController:
             if now - self.drag_release_since < DRAG_RELEASE_CONFIRM:
                 return []
         self.drag_release_since = None
+        if (
+            self.pinch_since is not None
+            and not (pinching or self.held)
+            and kind == "fist"
+            and self.settings.action_for("fist") == "pause"
+        ):
+            # Thumb and finger also meet on the way to a fist: it was a click only if the hand opens again.
+            if self.closing_since is None:
+                self.closing_since = now
+            if now - self.closing_since >= POSTURE_HOLD:
+                self.pinch_since = None
+            return []
+        self.closing_since = None
         # Pinch (left button): short is a click, held is a drag.
         if pinching:
             self.reset_click_gesture()
@@ -630,7 +725,7 @@ class HandController:
         return out
 
     def move(self, points, kind, now) -> Action:
-        self.cursor = self.screen_point(self.aim_point(points), now)
+        self.cursor = self.screen_point(self.point, now)
         self.state, self.label = "point", "ชี้" if kind == "point" else "ตามมือ"
         return Action("move", *self.cursor)
 
@@ -659,7 +754,7 @@ class HandController:
             self.dwell_at = None
             self.dwell_focus = None
         elif mode == "bend":
-            return self.bend_click(kind, held_for, now)
+            return self.bend_click(kind, finger_out(pose, "index"), held_for, now)
         elif mode == "pinky" and kind == "point":
             return self.pinky_click(pose, now)
         elif mode == "pinky":
@@ -667,11 +762,10 @@ class HandController:
         return None
 
     def pinky_click(self, points, now, *, double=False) -> list[Action] | None:
-        gap = landmark_dist(points[4], points[20])
-        ratio = gap / hand_size(points)
-        if gap < min(landmark_dist(points[4], points[8]), landmark_dist(points[4], points[12])):
+        ratio = tip_gap(points, 20)
+        if ratio < min(tip_gap(points, 8), tip_gap(points, 12)):
             if double and self.dwell_clicked is not None:
-                return [] if self.alt_pinch.update(ratio) else None
+                return [] if self.alt_pinch.meet(ratio, now) else None
             return self.confirm_pinch(ratio, now, self.aimed(now), double=double)
         self.reset_alt_pinch()
         # A thumb that moved clearly toward another finger has released the pinky.
@@ -679,7 +773,7 @@ class HandController:
         return None
 
     def confirm_pinch(self, ratio, now, target, *, double=False) -> list[Action] | None:
-        if not self.alt_pinch.update(ratio):
+        if not self.alt_pinch.meet(ratio, now):
             self.alt_started = None
             if ratio >= self.alt_pinch.off:
                 self.alt_armed = True
@@ -730,7 +824,7 @@ class HandController:
         self.label = f"ชี้ค้างเพื่อคลิก {int(elapsed / DWELL_HOLD * 10) * 10}%"
         return [move]
 
-    def bend_click(self, kind, held_for, now) -> list[Action] | None:
+    def bend_click(self, kind, straight, held_for, now) -> list[Action] | None:
         if not self.click_ready(now):
             self.bend_started = self.bend_ready = None
             return None
@@ -742,13 +836,13 @@ class HandController:
             if held_for >= POSTURE_HOLD:
                 self.bend_ready = now
                 self.alt_target = self.cursor
-        elif kind == "fist" and self.bend_ready is not None:
+        elif not straight and self.bend_ready is not None:
             if self.bend_started is None and now - self.bend_ready <= REGAIN_HOLD:
                 self.bend_started = now
             self.bend_ready = None
         else:
             self.bend_ready = None
-            if kind != "fist":
+            if straight:
                 self.bend_started = None
         return None
 
@@ -760,17 +854,21 @@ class HandController:
             self.state, self.label = "pinch", "จีบ"
             return out
         if self.held:
-            x, y = self.screen_point(self.aim_point(points), now)
-            self.cursor = (x, y)
+            x, y = self.screen_point(self.point, now, self.grip)
             self.state, self.label = "drag", "ลาก"
+            if not self.carried and dist((x, y), self.pinch_at) < DRAG_START:
+                return out
+            self.carried = True
+            self.cursor = (x, y)
             out.append(Action("move", x, y))
         elif now - self.pinch_since >= HOLD_TO_DRAG and self.drag_on():
             self.last_click = None
-            self.held = True
+            self.held, self.carried = True, False
+            self.cursor = self.pinch_at
             self.drag_label = self.followed_label
-            self.filter_x.value = self.filter_y.value = (
-                None  # Follow the fingertip freshly from here
-            )
+            # What is dragged stays where it was taken: only moves of the hand from here on count.
+            self.grip = tuple(a - b for a, b in zip(self.pinch_at, self.mapped_point(self.point)))
+            self.filter_x.value = self.filter_y.value = self.last_out = None
             out.append(Action("down", *self.pinch_at))
             self.state, self.label = "drag", "จับลาก"
         return out
@@ -778,7 +876,7 @@ class HandController:
     def fist_drag(self, points, pose, kind, now) -> list[Action] | None:
         palm = tuple((a + b) / 2 for a, b in zip(points[0], points[9]))
         if self.fist_offset is not None:
-            if kind == "fist":
+            if kind == "fist" or shut(pose, GRIP_SLACK):
                 self.drag_release_since = None
                 self.cursor = self.screen_point(palm, now, self.fist_offset)
                 self.state, self.label = "drag", "ลาก · คลายมือเพื่อวาง"
@@ -792,30 +890,38 @@ class HandController:
             self.trail.clear()
             self.settle_until = now + DRAG_RELEASE_CONFIRM
             return self.release()
-        if kind != "fist" or finger_out(pose, "thumb"):
-            self.fist_since = None
+        if kind != "fist":
+            if self.fist_since is not None:
+                if self.pinch_since is not None or now - self.fist_seen > FIST_GAP:
+                    self.fist_since = None  # It was a pinch, or the hand has opened
+                else:  # The thumb passes the fingers again on the way out
+                    self.settle_until = max(self.settle_until, now + DRAG_RELEASE_CONFIRM)
             return None
-        size = hand_size(pose)
-        index = landmark_dist(pose[4], pose[8]) / size
-        middle = landmark_dist(pose[4], pose[12]) / size
-        if (1.30 * index < self.pinch_index.on and index < middle) or (
-            self.secondary_gap(pose, size, index) < self.pinch_middle.on
-        ):
-            self.fist_since = None
-            return None
-        if self.pinch_since is not None:
-            return None
+        self.fist_seen = now
+        # A closing hand and a pinch with folded fingers look the same at first: thumb and fingertip meet in both.
+        # What it was shows in what follows. The hand opens again: a click. It stays shut: a grab.
+        index = tip_gap(pose, 8)
+        index_gap = 1.30 * index if index < tip_gap(pose, 12) else 1.0
+        contact = self.pinch_index.meet(index_gap, now, True)
+        if self.secondary_contact(pose, kind, now):
+            self.pinch_since, self.fist_since = None, now
+            return self.secondary_click(now)
         if self.fist_since is None:
-            if self.click_ready(now):
-                self.fist_since = now
-                self.reset_click_gesture()
-                self.dwell_focus = None
-                self.state, self.label = "idle", "กำมือค้างเพื่อจับ"
-            return []
+            if not self.click_ready(now):
+                return []
+            self.fist_since = now
+            self.reset_click_gesture()
+            self.dwell_focus = None
+            self.cursor = self.aimed(now)
+            self.state, self.label = "idle", "กำมือค้างเพื่อจับ"
+        if not contact:
+            self.pinch_since = None
+        elif self.pinch_since is None and now - self.fist_since < POSTURE_HOLD:
+            self.pinching(points, now)
         if now - self.fist_since < FIST_TO_DRAG:
             return []
         self.reset_click_gesture()
-        self.last_click = None
+        self.last_click = self.pinch_since = None
         self.held = True
         self.drag_label = self.followed_label
         self.fist_offset = tuple(a - b for a, b in zip(self.cursor, self.mapped_point(palm)))
@@ -856,7 +962,8 @@ class HandController:
             self.state, self.label = "idle", "วาง"
         elif self.pinch_button() == "none":
             pass  # The click is switched off: a short pinch does nothing
-        elif now - began < HOLD_TO_DRAG or (not self.drag_on() and now - began < LONG_CLICK):
+        elif self.drag_on() or now - began < LONG_CLICK:
+            # (With dragging on, a pinch that lasted would have been pressed by now: this one ended between pictures.)
             second = (
                 self.last_click is not None
                 and now - self.last_click[0] <= DOUBLE_WINDOW

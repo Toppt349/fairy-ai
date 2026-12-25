@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- Hand control is steadier: the cursor wanders less while the hand is still, a slow pinch clicks where it aimed, and what you take hold of no longer jumps.
+- Fixed: with "กำมือลาก" a closing fist clicked and then did not grab. Pinches at an angle, or let go just after a third of a second, were missed.
+- While hand control is on, Fairy takes every picture the camera has instead of the chosen number a second.
 - Screen control and the local chat answer sooner after a rest: the model starts loading when you begin to type or speak, not when the order is sent. While it loads, Fairy says so.
 - The models on this PC hold much less RAM: the one for screen control 1.0 GB instead of 3.8, the chat model 0.8 GB instead of 4.5.
 - Fairy and her voice process each reserve about 480 MB less memory on a PC with 16 processor threads.

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from fairy.camera import handcontrol as hc
+from fairy.camera.geometry import hand_size
 from fairy.camera.handcontrol import Action, ControlSettings, HandController
 from fairy.camera.mouse import DesktopArea, DryRunMouse, InputCoordinator, WindowsMouse
 from fairy.displays import Display
@@ -360,7 +361,9 @@ class ClickTests(unittest.TestCase):
         run = active()
         lookalike = shape(POINT, pinch="index")
         lookalike.world_points = [
-            (x, y, 0.15 if i == 4 else 0) for i, (x, y) in enumerate(lookalike.points)
+            # A whole hand apart. (Half a hand is what the model reads for fingertips that do touch.)
+            (x, y, 0.25 if i == 4 else 0)
+            for i, (x, y) in enumerate(lookalike.points)
         ]
         run.feed([shape(POINT)], 0.5)
         run.feed([lookalike], 0.2)
@@ -522,7 +525,8 @@ class ClickTests(unittest.TestCase):
         run.feed([shape((), pinch="middle")], 0.2)
         run.feed([shape((), pinch="ring")], 0.8)
         run.feed([shape(())], 0.2)
-        self.assertEqual([a for a in run.actions if a.kind == "right"], [Action("right", *target)])
+        (right,) = [a for a in run.actions if a.kind == "right"]
+        self.assertLess(math.dist((right.x, right.y), target), 0.001)
         self.assertNotIn("click", run.kinds())
 
 
@@ -635,6 +639,156 @@ class DragTests(unittest.TestCase):
         self.assertTrue(run.c.paused)
         self.assertFalse(run.c.held)
         self.assertEqual(run.c.update([shape(POINT)], run.now), [])  # Paused: nothing happens
+
+
+class ClosingHandTests(unittest.TestCase):
+    """Hands that close the way real ones do: the fingertip comes to the thumb, and the thumb passes the fingers."""
+
+    @staticmethod
+    def pinched(share, at=(0.5, 0.4)):
+        """A pointing hand whose index finger (which moves 0.05 of the picture) and thumb are this much closed."""
+        found = shape(("index", "thumb"), at=at)
+        x, y = at
+        ends = {7: (x - 0.01, y + 0.08), 8: (x - 0.01, y + 0.05), 4: (x, y + 0.055)}
+        for joint, end in ends.items():
+            found.points[joint] = tuple(
+                a + share * (b - a) for a, b in zip(found.points[joint], end)
+            )
+        return found
+
+    def close(self, run, seconds, at=(0.5, 0.4), back=False):
+        count = round(seconds / STEP)
+        for i in range(1, count + 1):
+            run.feed([self.pinched(1 - i / count if back else i / count, at)], STEP)
+
+    @staticmethod
+    def with_thumb(gap):
+        """A pointing hand with its thumb this many hand sizes from the index fingertip."""
+        found = shape(POINT)
+        x, y = found.points[8]
+        found.points[4] = (x, y + gap * hand_size(found.points))
+        return found
+
+    @staticmethod
+    def fist(at=(0.52, 0.65), label="Right"):
+        """The hand of `shape(POINT)` closed where it was, the thumb across the fingers, its tip by the ring finger."""
+        found = shape((), at=at, label=label)
+        found.points[4] = (at[0] + 0.125, at[1] + 0.02)
+        return found
+
+    def test_what_a_pinch_takes_hold_of_does_not_jump(self):
+        run = active()
+        run.feed([shape(POINT)], 0.6)
+        aimed = run.c.cursor
+        self.close(run, 0.2)
+        run.feed([self.pinched(1.0)], 1.0)
+        self.assertEqual(run.kinds().count("down"), 1)
+        for action in run.actions[run.kinds().index("down") :]:
+            self.assertLess(math.dist((action.x, action.y), aimed), 0.005)
+
+    def test_a_slow_pinch_clicks_where_it_was_aimed(self):
+        run = active()
+        run.feed([shape(POINT)], 0.6)
+        aimed = run.c.cursor
+        self.close(run, 0.45)
+        self.close(run, 0.3, back=True)
+        (click,) = [a for a in run.actions if a.kind != "move"]
+        self.assertEqual(click.kind, "click")
+        self.assertLess(math.dist((click.x, click.y), aimed), 0.005)
+
+    def test_a_pinch_let_go_between_two_pictures_at_the_drag_limit_still_clicks(self):
+        run = active()
+        run.feed([shape(POINT)], 0.6)
+        for late in (0.0, 0.17, 0.33):
+            run.c.update([shape(POINT, pinch="index")], run.now + late)
+        run.now += 0.41
+        run.feed([shape(POINT)], 0.1)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["click"])
+
+    def test_a_closing_fist_grabs_without_a_click(self):
+        run = active(HandController(ControlSettings(mapping={"drag": "fist", "fist": "none"})))
+        run.feed([shape(POINT)], 0.6)
+        for finger in ("index", "middle"):  # The thumb passes them
+            run.feed([shape((), at=(0.52, 0.65), pinch=finger)], 2 * STEP)
+        run.feed([self.fist()], 0.8)
+        run.feed([shape(POINT)], 0.4)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["down", "up"])
+
+    def test_a_closing_fist_pauses_without_a_click(self):
+        run = active()
+        run.feed([shape(POINT)], 0.6)
+        for finger in ("index", "middle"):  # The thumb passes them
+            run.feed([shape((), at=(0.52, 0.65), pinch=finger)], 2 * STEP)
+        run.feed([self.fist()], 1.0)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["pause"])
+
+    def test_a_dragging_fist_may_be_called_the_other_hand(self):
+        run = active(HandController(ControlSettings(mapping={"drag": "fist", "fist": "none"})))
+        run.feed([shape(POINT)], 0.6)
+        run.feed([self.fist()], 0.5)
+        self.assertTrue(run.c.held)
+        for i in range(1, 16):
+            left = SimpleNamespace(points=self.fist((0.52 + 0.01 * i, 0.65)).points, label="Left")
+            run.feed([left], STEP)
+        self.assertTrue(run.c.held)
+        self.assertGreater(run.c.cursor[0], 0.75)
+
+    def test_a_touch_the_model_reads_as_a_gap_clicks_but_a_resting_thumb_does_not(self):
+        run = active()
+        run.feed([self.with_thumb(1.0)], 0.5)
+        run.feed([self.with_thumb(0.40)], 0.15)
+        run.feed([self.with_thumb(1.0)], 0.3)
+        self.assertEqual(run.kinds().count("click"), 1)
+        run.feed([self.with_thumb(0.53)], 1.0)
+        run.feed([self.with_thumb(0.40)], STEP)  # One bad picture
+        run.feed([self.with_thumb(0.53)], 1.0)
+        self.assertEqual(run.kinds().count("click"), 1)
+        self.assertNotIn("down", run.kinds())
+
+    def test_a_thumb_that_rests_by_the_middle_finger_after_a_click_is_no_right_click(self):
+        def resting(gap):
+            found = shape(TWO)
+            x, y = found.points[12]
+            found.points[4] = (x + gap * hand_size(found.points), y)
+            return found
+
+        run = active()
+        run.feed([resting(0.55)], 0.8)
+        run.feed([shape(TWO, pinch="index")], 0.15)
+        run.feed([resting(0.42)], 0.6)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["click"])
+
+    def test_fingers_that_part_slowly_do_not_click_twice(self):
+        run = active()
+        run.feed([self.with_thumb(1.0)], 0.5)
+        for gap in (0.3, 0.2, 0.1, 0.1, 0.3, 0.37, 0.38, 0.4, 0.41, 0.39, 0.5, 0.7):
+            run.feed([self.with_thumb(gap)], STEP)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["click"])
+
+    def test_one_picture_that_shows_a_small_gap_does_not_split_a_pinch(self):
+        run = active()
+        run.feed([self.with_thumb(1.0)], 0.5)
+        for gap in (0.2, 0.1, 0.1, 0.4, 0.1, 0.1, 0.7):
+            run.feed([self.with_thumb(gap)], STEP)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["click"])
+
+    def test_a_pinch_survives_a_camera_that_stalls(self):
+        run = active()
+        run.feed([self.with_thumb(0.1)], 0.1)
+        run.now += 1.0  # No pictures at all, so nothing was let go either
+        run.feed([self.with_thumb(0.4)], STEP)
+        self.assertEqual([k for k in run.kinds() if k != "move"], ["click"])
+
+    def test_a_small_move_draws_the_cursor_along_without_steps(self):
+        run = active()
+        run.feed([shape(POINT)], 0.6)
+        start = run.c.cursor[0]
+        run.clear()
+        for i in range(1, 61):
+            run.feed([shape(POINT, at=(0.5 + 0.00015 * i, 0.4))], STEP)
+        moves = [start] + [a.x for a in run.actions]
+        self.assertGreater(moves[-1] - start, 0.015)
+        self.assertLess(max(b - a for a, b in zip(moves, moves[1:])), 0.002)
 
 
 class ScrollAndZoomTests(unittest.TestCase):
@@ -931,7 +1085,7 @@ class SteadinessTests(unittest.TestCase):
             ratio_gap = (
                 0.30  # Fingertips 0.3 hand sizes apart: between the strict and the easy limit
             )
-            size = hc.hand_size(wide.points)
+            size = hand_size(wide.points)
             wide.points[4] = (wide.points[8][0] + ratio_gap * size, wide.points[8][1])
             run.feed([wide], 0.15)
             run.feed([shape(POINT)], 0.2)

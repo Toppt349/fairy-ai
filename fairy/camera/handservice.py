@@ -562,7 +562,8 @@ class HandControl(QObject):
             ):
                 tracked = hands
         self.view = list(hands[0].points) if hands else None
-        actions = self.controller.update(tracked, now)
+        # Speeds are reckoned from when the picture was taken: how long it took to look at varies from one to the next.
+        actions = self.controller.update(tracked, min(now, getattr(analysis, "stamp", now)))
         if self.inspection is not None:
             selected = self.controller.active_hand
             self.inspection.observe(

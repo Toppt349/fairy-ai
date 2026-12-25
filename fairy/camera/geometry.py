@@ -23,6 +23,14 @@ THUMB_REACH = (
 )
 PINCH_ON = 0.28  # Thumb tip to index tip, in hand sizes
 PINCH_OFF = 0.38
+FOLDED = 1.25  # A fingertip nearer to the wrist than this (hand sizes) lies in the palm
+TOUCH = 0.46  # The widest gap that can still be a touch; a thumb resting beside the finger reads 0.5 and more
+SHRUNK = 0.5  # ... if it is at most this share of the widest gap
+SHRINK_TIME = 0.6  # ... of the last this many seconds
+PARTED = 0.13  # Fingers that touched have parted when their gap has grown by this
+DEPTH_TRUST = (
+    0.5  # The model guesses depth: it saw fingertips that touch as half a hand apart (2026-12-25)
+)
 
 
 def dist(a, b) -> float:
@@ -40,6 +48,21 @@ def aligned(a, b, c) -> float:
     second = tuple(v - u for u, v in zip(b, c))
     length = hypot(*first) * hypot(*second)
     return sum(u * v for u, v in zip(first, second)) / length if length > 1e-9 else 1.0
+
+
+def reach(points, tip: int) -> float:
+    """From the wrist to a fingertip in hand sizes: about 1.8 held out, 1.3 and more in a pinch, 1 and less folded."""
+    return landmark_dist(points[tip], points[WRIST]) / hand_size(points)
+
+
+def shut(points, slack: float = 0.0) -> bool:
+    """A closed hand: all fingertips lie near the wrist, the index finger's (which may be pinching) surely."""
+    tips = [reach(points, tip) for tip in (8, 12, 16, 20)]
+    return (
+        tips[0] < FOLDED + slack
+        and sum(tips) / 4 < FOLDED + 0.05 + slack
+        and max(tips) < FOLDED + 0.3 + slack
+    )
 
 
 def finger_out(points, name: str) -> bool:
@@ -80,8 +103,14 @@ def palm_faces_camera(points, label: str) -> bool:
     return cross > 0 if label == "Right" else cross < 0
 
 
+def tip_gap(points, tip: int) -> float:
+    """From the thumb's tip to another fingertip, in hand sizes. Depth (when there is any) counts for less."""
+    across, down, *depth = (b - a for a, b in zip(points[4], points[tip]))
+    return hypot(across, down, *(DEPTH_TRUST * d for d in depth)) / hand_size(points)
+
+
 def pinch_ratio(points) -> float:
-    return landmark_dist(points[4], points[8]) / hand_size(points)
+    return tip_gap(points, 8)
 
 
 class Hysteresis:
@@ -95,6 +124,39 @@ class Hysteresis:
             self.state = value < self.off
         else:
             self.state = value < self.on
+        return self.state
+
+
+class Contact(Hysteresis):
+    """Two fingertips meeting. The hand model reads the same touch as 0.2 hand sizes from one side and as 0.45 from
+    another, so besides the fixed limits a touch is also a gap that has shrunk to well under what it just was and
+    stays so for two pictures (in one picture a resting thumb can look like that too).
+    (Not for a finger folded into the palm: the thumb rests near those.)"""
+
+    def __init__(self, on: float, off: float, ease: float = 1.0):
+        super().__init__(on, off)
+        self.strict = min(1.0, ease) ** 2  # Who sets a strict pinch wants the fingers to meet
+        self.past: list[tuple[float, float]] = []
+        self.low = 0.0
+
+    def meet(self, gap: float, now: float, folded: bool = False, seen: float | None = None) -> bool:
+        """`seen` is the gap itself where `gap` is one that was judged (put apart because another finger is nearer)."""
+        self.past = [(t, g) for t, g in self.past if now - t <= SHRINK_TIME]
+        self.past.append((now, gap if seen is None else seen))
+        if self.state:
+            self.low = min(self.low, gap)
+            parted = max(self.off, self.low + PARTED)
+            # A small gap must last two pictures too; a clear one lets go at once.
+            self.state = gap < parted or (gap < parted + PARTED and self.past[-2:][0][1] < parted)
+            if not self.state:
+                # A new touch must shrink from here, not from before this one.
+                self.past = self.past[-1:]
+        else:
+            widest = max(g for _, g in self.past)
+            shrunk = self.strict * min(TOUCH, SHRUNK * widest)
+            twice = not folded and gap < shrunk and all(g < shrunk for _, g in self.past[-2:])
+            self.state = gap < self.on or twice
+            self.low = gap
         return self.state
 
 

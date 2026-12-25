@@ -183,3 +183,11 @@ hand control can never move the mouse together, a held button is released whenev
 open palm (or the page/Island button) gives the mouse back to the hand. `camera/handservice.py` is the opt-in switch: it
 starts paused, listens to `vision.result`, asks the analyser for a quick profile while on, registers the global stop key,
 and switches off with the camera. `camera/hud.py` is a click-through overlay that paints only what the controller knows.
+
+What makes it steady, and where: `Analyzer.name_hands` keeps the side a hand was first given and its smoothing through a
+missed picture. `HandController.follow` aims with the palm plus the fingertip's reach from it, and keeps the reach while thumb
+and finger close, so a pinch does not move the cursor. `geometry.Contact` decides that two fingertips touch: a fixed limit,
+or a gap that has shrunk to well under what it just was for two pictures, because the model guesses depth badly. `shut`
+knows a closed hand by its fingertips near the wrist. A closing fist passes through a pinch, so with "fist = drag" what it
+was is decided by what follows. The dead zone is a string that draws the cursor along. `tools/hand_bench.py` measures all of
+it with made-up hands (rest, lag, aim, clicks, idle, fists, drags): run it before and after changing any number here.

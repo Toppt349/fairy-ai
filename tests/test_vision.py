@@ -363,6 +363,22 @@ class AnalyzerTests(unittest.TestCase):
         self.assertEqual(result.hands[0].world_points, world_points)
         self.assertEqual(result.hands[0].points, points)
 
+    def test_hand_control_keeps_a_hand_through_a_missed_picture_and_a_wrong_side(self):
+        def seen(x, label="Right"):
+            return [RawHand(label, 0.9, [(a + x, b) for a, b in hand(("index",))])]
+
+        pictures = [seen(0.0)] * 4 + [seen(0.02, "Left"), [], seen(0.02, "Left")]
+        analyzer = Analyzer(Factory(hands=FakeTracker(pictures)), self.clock)
+        results = self.run_pictures(
+            analyzer, Settings(frozenset({"hands"}), "control"), len(pictures), 1 / 30
+        )
+        rest = results[0].hands[0].points[8][0]
+        for result in (results[4], results[6]):
+            (found,) = result.hands
+            self.assertEqual(found.label, "Right")
+            self.assertLess(found.points[8][0], rest + 0.0199)  # Still smoothed
+        self.assertEqual(results[5].hands, [])
+
     def test_times_given_to_the_models_always_rise_even_if_the_clock_stands_still(self):
         hands = FakeTracker([[]])
         analyzer = Analyzer(Factory(hands=hands), self.clock)
