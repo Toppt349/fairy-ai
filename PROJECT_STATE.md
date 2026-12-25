@@ -8,9 +8,9 @@
 
 **The change.** `Fairy.exe` runs `fairy/start.py` (standard library only). It shows the reason and notes the kind of error in `errors.log`. `packaging/launcher.cs` watches the first 20 s and tells an exit code that nobody has explained.
 
-**Checked.** `test_start.py` (5). The staged program with the real `Fairy.exe` on a hidden desktop: a missing file and a crash are told, a good start works, a second start ends quietly. The whole suite: 3,038 tests in 260 parts, all passed.
+**Checked.** `test_start.py` (5). The staged program with the real `Fairy.exe` on a hidden desktop: a missing file and a crash are told, a good start works, a second start ends quietly. The whole suite: 3,038 tests in 260 parts, all passed. `dist/FairyAI-Setup-0.5.0.exe` is 310 MB (324,840,989 bytes). The same files under a test name were installed on a hidden desktop without AI (6,965 files, 49 s), opened by their `Fairy.exe`, stayed open with an empty `errors.log`, and were uninstalled with only the test data left.
 
-**Not checked.** Another PC, Windows 10, a PC with Smart App Control on, a real antivirus. A frozen first copy still makes a second start end in silence (`single.ask_to_show` only needs the connection).
+**Not checked.** The 0.5.0 file itself was not opened: it would replace the user's own copy. Another PC, Windows 10, a PC with Smart App Control on, a real antivirus. A frozen first copy still makes a second start end in silence (`single.ask_to_show` only needs the connection).
 
 **Next exact task.** Install 0.5.0 on a PC where 0.4.0 did not open, and read the message.
 
