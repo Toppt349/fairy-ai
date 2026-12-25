@@ -1,5 +1,6 @@
 """Fairy.exe says why Fairy did not start."""
 
+import os
 import subprocess
 import sys
 import tempfile
@@ -62,6 +63,21 @@ class Start(unittest.TestCase):
         )
         self.assertIn('"-s -m fairy.start"', text)
         self.assertIn(f"ExitCode != {start.TOLD})", text)
+
+    def test_numpy_reserves_little_memory(self):
+        """It took 480 MB for its 16 threads, in Fairy and again in the voice process."""
+        code = """
+import ctypes, fairy, numpy
+size = (ctypes.c_size_t * 10)(80)  # PROCESS_MEMORY_COUNTERS_EX; the last is what this process alone reserved
+api = ctypes.WinDLL("kernel32")
+api.K32GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_ulong]
+assert api.K32GetProcessMemoryInfo(ctypes.c_void_p(-1), size, 80)
+print(size[9] >> 20)
+"""
+        env = {k: v for k, v in os.environ.items() if k != "OPENBLAS_NUM_THREADS"}
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertLess(int(done.stdout), 150)
 
 
 if __name__ == "__main__":

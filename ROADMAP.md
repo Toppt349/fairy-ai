@@ -1,5 +1,6 @@
 # Roadmap
 
+Next for the first order of screen control (a resting model wakes at the first key or word, and holds less RAM, since 2026-12-25): one order in the running program after eleven minutes of rest. Then the answers that need the web (11 to 25 s to the first word): measure the search, the reading of pages and the model apart.
 Next for the installer (new window with recommended models, built and tried with stand-in downloads since 2026-12-25): the user opens it once on the real screen and lets it fetch the models for real. The new version number is 0.5.0.
 
 Next for PCs where Fairy does not open (she says why since 0.5.0): install 0.5.0 on one of them and read the message. If Windows blocks her because she is not signed, decide about a code signing certificate.
@@ -24,7 +25,7 @@ Next for the look (design A, `UI_REDESIGN.md`; stages 1 to 5 are built): 6. the 
 
 Next decide what saved routines ("ทำขั้นตอน ...") should do now that there are two modes: they can be started in neither. Then try in the real window: a question about the screen in Chat mode, "เปิดดครม" and "ใช่" in Control mode, and one order from a paired phone while the PC is in Chat mode.
 
-Next, with no game running, measure Holo's first and second answer right after loading (the first once took 50 s, the next 3.5 s), then decide whether to ask it something small while loading. After that, choose "the first video" by position.
+Next for screen control: choose "the first video" by position.
 
 Next, with Fairy restarted and the local live mode on, press Chrome's Back and a bookmark on real sites by voice (test pages passed with made-up speech), then count 20 real requests as right, wrong or withheld. `Freefall refused` in the log gives the reason for each one withheld.
 

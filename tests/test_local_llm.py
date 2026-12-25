@@ -226,6 +226,94 @@ class EngineTests(unittest.TestCase):
             threading.Event().wait(0.02)
         self.fail("waited 2 s")
 
+    def test_a_loaded_model_gives_back_the_ram_it_does_not_use(self):
+        """Holo held 3.8 GB of RAM with 30 of its 33 layers on the card, and 1.0 GB after this."""
+        with unittest.mock.patch("fairy.local_llm.release_unused") as release:
+            self.dead = 1
+            self.engine.ensure("one")
+            self.engine.ensure("one")
+            release.assert_called_once_with(self.started[1])  # Not the one that failed, and once
+            self.tells("I srv  handle_sleep: server is entering sleeping state")
+            self.engine.wake().join(5)
+            self.assertEqual(release.call_count, 2)
+
+    def test_the_ram_of_a_real_process_is_given_back(self):
+        import subprocess
+        import sys
+
+        from fairy.local_llm import release_unused
+
+        code = "import sys; held = bytearray(200 << 20); print(1, flush=True); sys.stdin.read()"
+        held = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        self.addCleanup(held.stdout.close)
+        self.addCleanup(held.communicate)
+        held.stdout.readline()
+        with unittest.mock.patch("fairy.local_llm.ctypes.WinDLL") as library:
+            library.return_value.K32EmptyWorkingSet = give = unittest.mock.Mock()
+            release_unused(held)
+        self.assertEqual(give.call_args.args[0].value, int(held._handle))
+        release_unused(held)
+        self.assertIsNone(held.poll())  # It goes on
+
+    def tells(self, *lines):
+        """The engine writes these lines."""
+        self.started[-1].stdout = output = [line.encode() for line in lines]
+        self.engine._watch(output)
+
+    def test_a_resting_model_is_woken_once(self):
+        """After ten minutes of rest the next order took 8.6 s instead of 2.7: the engine loaded the model again."""
+        asked, loaded = [], threading.Event()
+        self.addCleanup(loaded.set)
+
+        def answer(request):
+            if request.url.path == "/health":
+                return httpx.Response(200)
+            asked.append((request.url.path, request.headers["Authorization"]))
+            loaded.wait(5)
+            return httpx.Response(200, json={"tokens": [1]})
+
+        self.engine.transport = httpx.MockTransport(answer)
+        self.engine.wake()  # Nothing runs yet
+        running = self.engine.ensure("one")
+        self.engine.wake()  # Awake
+        self.assertEqual((self.engine.asleep, asked), (False, []))
+        self.tells("I srv  handle_sleep: server is entering sleeping state")
+        self.assertTrue(self.engine.asleep)
+        self.engine.wake()
+        self.engine.wake()  # Every key pressed asks
+        self.wait_for(lambda: asked)
+        self.assertEqual(asked, [("/tokenize", f"Bearer {running.key}")])
+        self.tells("I srv  handle_sleep: server is exiting sleeping state")
+        self.assertTrue(self.engine.asleep)  # Still loading
+        self.tells("I load_tensors: offloaded 30/33 layers to GPU")
+        self.assertFalse(self.engine.asleep)
+
+    def test_a_new_engine_does_not_rest(self):
+        self.engine.ensure("one")
+        self.tells("I srv  handle_sleep: server is entering sleeping state")
+        self.engine.ensure("two")
+        self.assertFalse(self.engine.asleep)
+
+    def test_asking_for_a_resting_model_wakes_it(self):
+        self.engine.ensure("one")
+        with unittest.mock.patch.object(self.engine, "wake") as wake:
+            self.engine.ensure("one")
+        wake.assert_called_once_with()
+
+    def test_one_model_wakes_after_the_other(self):
+        self.engine.ensure("one")
+        self.tells("I srv  handle_sleep: server is entering sleeping state")
+        order, loaded = [], threading.Event()
+        self.engine.transport = httpx.MockTransport(lambda _: order.append("second") or httpx.Response(200))
+        first = threading.Thread(target=lambda: loaded.wait(5) and order.append("first"), daemon=True)
+        first.start()
+        second = self.engine.wake(first)
+        second.join(0.2)
+        self.assertEqual(order, [])
+        loaded.set()
+        second.join(5)
+        self.assertEqual(order, ["first", "second"])
+
     def test_missing_engine_and_missing_model(self):
         self.path.unlink()  # The user's own file was moved
         self.fails("model", "one")

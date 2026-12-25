@@ -1,5 +1,44 @@
 # Project state
 
+## The first order after a rest, and the RAM a local model holds (2026-12-25, Claude Code)
+
+**What the user asked.** What to optimize next, then to start with the slow first order of screen control, the control log that tests overwrote, and the memory NumPy reserves.
+
+**The 56 s of 2026-12-23.** Measured with the real models, planner and engine, drawn screens, no mouse, keys or capture, no game running. Seconds of the first order that needs Holo; the ones after it took 2.3 to 2.9 s, but for the crowded card:
+
+| Before the order | First order |
+|---|---|
+| Just loaded | 2.7 |
+| Only 0.2 GB of RAM free | 2.9 |
+| The small model still loading | 2.7 |
+| The speech engine busy all the time | 3.5 |
+| **Another program took the card after Holo was loaded** | **9.3, and 8.7 and 8.8 after it** |
+| **Rested for the set time (10 minutes in "สมดุล")** | **8.6** |
+
+Only the crowded card slows every answer. A game was starting on that evening, so it is the likely cause of the 56 s; not proven, because the stand-in was a second model of 2 GB, not a game. Nothing was changed for it: with the card taken, no setting makes Holo quick.
+
+**Changed.**
+- `LocalEngine.asleep` is read from the engine's own log lines. `wake()` loads a resting model again with the smallest request (`/tokenize`), without anyone waiting. `window.wake_local_model` calls it when the user begins to type (chat or Island) or to speak, first for the pointing model, then for the small one. Not for an online model, and not while something fills the screen. `ensure` wakes too. While it loads, the note says so instead of "กำลังคิด".
+- `release_unused` gives Windows the RAM of a loaded model's file back (`K32EmptyWorkingSet`). The file is mapped, and Windows counted all of it although the layers were on the card. `--load-mode none` was tried and dropped: about 1.5 s slower to load, and 3 GB more reserved for the chat model.
+- `fairy/__init__.py` sets `OPENBLAS_NUM_THREADS=1` before NumPy loads: 17 MB reserved instead of 499, in Fairy and in the voice process. The user's own programs in Code mode do not get this setting.
+- `tests/__init__.py` gives every test run its own `LOCALAPPDATA`. Before, `python -m unittest` and `tools/run_tests.py` wrote into the user's `windows-control.log` and `browser-profile`. The real jobs that were in that log are gone. Tests of real models find them through `tests.OWN_DATA`.
+
+**Measured after it.**
+
+| | Before | Now |
+|---|---|---|
+| First order after a rest, 4 s of typing before it | 8.6 s | 4.4 s |
+| RAM held by Holo | 3.8 GB | 1.0 GB |
+| RAM held by the small model | 2.7 GB | 1.3 GB |
+| RAM held by the chat model E4B | 4.5 GB | 0.8 GB |
+
+Holo loads and answers as quickly as before. The first answer of E4B about a picture took 8.7 s instead of 7.7 (once each).
+
+The real window off screen with the real models, told to rest after 4 s: one key pressed, no order sent, and Holo was back 4.4 s later, the small model 5.5 s after it. The whole suite ran on a separate checkout with only this change, because another session was changing the drawing files in this folder: 3,051 tests in 261 parts, one failure (`test_the_window_hears_of_the_bytes_a_few_times_a_second`, "the job did not finish"). That one is not from this change and not from load, as was written here before: alone, eight times each, it failed three times without this change and never with it. The user's `windows-control.log` was not touched.
+
+**Not checked.** The running program with the real microphone, a rest of ten real minutes (the engine was told 4 s), a real game, and a text question to E4B. The installed copy does not have this yet.
+
+**Next exact task.** Restart Fairy from this folder, turn on Control mode, give one order, leave it for eleven minutes, then type the next one. `windows-control.log` must say "loads again after a rest" at the first key, not at the sending.
 ## Version 0.5.1: Fairy opens on Windows 10 (2026-12-25, Claude Code)
 
 **What happened.** The user installed 0.5.0 on the PC where Fairy did not open and sent a photo of the new message: `AttributeError: 'NoneType' object has no attribute 'screenChanged'`.

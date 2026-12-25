@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- Screen control and the local chat answer sooner after a rest: the model starts loading when you begin to type or speak, not when the order is sent. While it loads, Fairy says so.
+- The models on this PC hold much less RAM: the one for screen control 1.0 GB instead of 3.8, the chat model 0.8 GB instead of 4.5.
+- Fairy and her voice process each reserve about 480 MB less memory on a PC with 16 processor threads.
 ## 2026-12-25: Version 0.5.1
 
 - Fixed: Fairy did not open at all on Windows 10 and on the first Windows 11 (21H2). It was so in every version before this one.

@@ -319,6 +319,10 @@ class CommandTests(WorkspaceCase):
             "python -c \"import os; print(os.environ.get('FAIRY_TEST_API_KEY', 'absent'))\""
         )
         self.assertEqual(output, "absent")
+        # Fairy keeps NumPy small for herself; the user's program may use every thread
+        self.assertIn("OPENBLAS_NUM_THREADS", os.environ)
+        code, output = self.work.run("python -c \"import os; print('OPENBLAS_NUM_THREADS' in os.environ)\"")
+        self.assertEqual(output, "False")
 
     def test_failures_timeouts_missing_programs_and_long_output_are_reported(self):
         code, output = self.work.run('python -c "import sys; sys.exit(3)"')

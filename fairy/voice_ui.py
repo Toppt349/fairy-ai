@@ -560,6 +560,8 @@ class Voice(QObject):
     def handle_event(self, event, value):
         if event in ("begin", "wake", "error", "standby", "barge_in"):
             self.clear_pointed_frame()
+        if event in ("begin", "wake"):
+            self.main.wake_local_model()
         try:
             return self._handle_event(event, value)
         finally:

@@ -181,6 +181,7 @@ from .desktop_control import (
 from .desktop_control import command as desktop_command
 from .desktop_control import shared as desktop_host
 from .displays import choice as display_choice
+from .fullscreen import screen_covered
 from .habits import Habits
 from .hotkey import DEFAULT as DEFAULT_HOTKEY
 from .hotkey import QUICK_DEFAULT, QUICK_ID, SCREEN_DEFAULT, SCREEN_ID, StopHotkey
@@ -1585,6 +1586,7 @@ class MainWindow(QWidget):
         self.input.setTabChangesFocus(True)
         self.input.setFixedHeight(58)
         self.input.textChanged.connect(self.refresh_controls)
+        self.input.textChanged.connect(self.wake_local_model)
         compose.addWidget(self.input)
         actions = QHBoxLayout()
         actions.setSpacing(6)
@@ -4278,7 +4280,7 @@ class MainWindow(QWidget):
         loading = (
             local is None
             and self.profile.provider is Provider.FAIRY
-            and not shared().running(self.profile.model)
+            and (shared().asleep or not shared().running(self.profile.model))
         )
         self.status.setText(self.t("local_loading" if loading else "waiting"))
         self.refresh_history()
@@ -4991,6 +4993,21 @@ class MainWindow(QWidget):
             self.preload_cancel.set()
             engine.close()
             self.preload_cancel = threading.Event()
+
+    def wake_local_model(self) -> None:
+        """The user begins to type or speak: a resting model starts loading now, not when the question is sent."""
+        if self.profile.provider is not Provider.FAIRY:
+            return
+        engines = [shared()]
+        if self.control_only:
+            from .freefall import picker
+
+            engines.append(picker.engine())
+        resting = [engine for engine in engines if engine.asleep]
+        if resting and not screen_covered():  # A game needs the graphics card
+            loading = None
+            for engine in resting:
+                loading = engine.wake(loading)  # Both at once fight for the disk and the memory
 
     def load_local_model(self) -> None:
         """Load Fairy's own model ahead of the first question, when the user switched that on."""

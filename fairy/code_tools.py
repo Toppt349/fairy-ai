@@ -448,6 +448,7 @@ class Workspace:
             for k, v in os.environ.items()
             if not re.search(r"KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL", k, re.I)
         }
+        env.pop("OPENBLAS_NUM_THREADS", None)  # Set for Fairy herself, in fairy/__init__.py
         env["PYTHONIOENCODING"] = "utf-8"
         try:
             done = subprocess.run(

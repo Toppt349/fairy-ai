@@ -1328,6 +1328,7 @@ class FairyIsland(QWidget):
             self.place(self.phase)
 
     def typed(self, text):
+        self.main.wake_local_model()
         self.send.setVisible(bool(text.strip()))
         self.mic.setVisible(not text.strip())
         if self.shown == "listen":

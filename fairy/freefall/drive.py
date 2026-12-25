@@ -360,7 +360,7 @@ class Planner:
         known = steps.translated(self.goal, self.mark_elements, THAI_UI_MAP)
         if not known and not self.picker:
             return None
-        if not known and not picker.engine().running(self.picker):
+        if not known and (picker.engine().asleep or not picker.engine().running(self.picker)):
             self.agent.notify("desktop_model_loading")
         answer = (known, 1.0) if known else await picker.pick(self.picker, self.goal, self.done, self.mark_elements, self.app_name())
         self.session.check()
@@ -646,7 +646,8 @@ class Planner:
             pending = ""
             turn_marks = dict(self.marks)
             profile = getattr(self.provider, "profile", None)
-            cold = profile and profile.provider is Provider.FAIRY and not self.provider.local_engine.running(profile.model)
+            engine = self.provider.local_engine if profile and profile.provider is Provider.FAIRY else None
+            cold = engine and (engine.asleep or not engine.running(profile.model))
             self.agent.notify("desktop_model_loading" if cold else "desktop_agent_thinking")
             slow = asyncio.get_running_loop().call_later(SLOW_AFTER, self.agent.notify, "desktop_agent_slow")
             requested = time.perf_counter()

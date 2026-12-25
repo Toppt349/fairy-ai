@@ -1,6 +1,7 @@
 """Run the downloaded llama-server for local chat: loopback only, a new key each start."""
 
 import atexit
+import ctypes
 import logging
 import os
 import re
@@ -8,6 +9,7 @@ import secrets
 import socket
 import subprocess
 import threading
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import monotonic
@@ -158,6 +160,15 @@ def server_args(
     return args
 
 
+def release_unused(process) -> None:
+    """Give Windows back the RAM of a loaded model's file, whose layers are on the card now: Holo held 3.8 GB, then 1.0.
+
+    What the model does use comes back with its next answer, which took no longer (2.7 s, RTX 3050).
+    """
+    with suppress(AttributeError, OSError):  # Not on Windows
+        ctypes.WinDLL("kernel32").K32EmptyWorkingSet(ctypes.c_void_p(int(process._handle)))
+
+
 class LocalEngine:
     def __init__(
         self,
@@ -180,6 +191,8 @@ class LocalEngine:
         self.load_seconds = 0.0
         self.exe: Path | None = None
         self.layers = self.read_speed = self.write_speed = None
+        self.asleep = False  # Resting: the engine runs, but its model has to load again
+        self.waker: threading.Thread | None = None
 
     def card_memory(self) -> int | None:
         """Bytes of memory on the NVIDIA card, when an installed engine can tell."""
@@ -209,6 +222,31 @@ class LocalEngine:
             if isinstance(value, int | float):
                 setattr(self, name, float(value))
 
+    def wake(self, after: threading.Thread | None = None) -> threading.Thread | None:
+        """A question is coming: load again now what rests. Holo needs about 6 s, so nobody waits for it here.
+        after: a loading that goes first."""
+        process, current = self.process, self.status()
+        if not self.asleep or current is None or (self.waker and self.waker.is_alive()):
+            return self.waker
+
+        def work():
+            if after:
+                after.join()
+            with (
+                suppress(httpx.HTTPError),  # The question itself reports what is wrong
+                httpx.Client(trust_env=False, timeout=LOAD_SECONDS, transport=self.transport) as client,
+            ):
+                client.post(
+                    current.url.removesuffix("/v1") + "/tokenize",  # The smallest request that wakes the engine
+                    json={"content": "."},
+                    headers={"Authorization": f"Bearer {current.key}"},
+                )
+                release_unused(process)
+
+        self.waker = threading.Thread(target=work, name="fairy-wake", daemon=True)
+        self.waker.start()
+        return self.waker
+
     def running(self, name: str) -> bool:
         return self.status() is not None and self.model is not None and self.model.name == name
 
@@ -230,6 +268,7 @@ class LocalEngine:
             same = model is not None and model == self.model and settings == self.settings
             same = same and exe == self.exe  # Another engine build means a fresh start
             if same and self.status():
+                self.wake()
                 return self.current
             self._stop()
             if exe is None:
@@ -319,6 +358,7 @@ class LocalEngine:
         env["LLAMA_API_KEY"] = key
         ready, began = False, monotonic()
         self.layers = self.read_speed = self.write_speed = None
+        self.asleep = False
         try:
             self.job = self.make_job()
             self.process = self.spawn(
@@ -362,6 +402,7 @@ class LocalEngine:
                             # A dead process means something else answered on that port.
                             if self.process.poll() is None:
                                 ready = True
+                                release_unused(self.process)
                                 break
                     except httpx.TransportError:
                         pass
@@ -379,12 +420,18 @@ class LocalEngine:
         return self.current
 
     def _watch(self, output) -> None:
-        """Drain the engine's log, keeping only the layer count. Nothing is stored."""
+        """Drain the engine's log, keeping only the layer count and whether it rests. Nothing is stored."""
         try:
             for line in output:
                 found = OFFLOADED.search(line)
-                if found and self.process is not None and self.process.stdout is output:
-                    self.layers = (int(found[1]), int(found[2]))
+                if self.process is None or self.process.stdout is not output:
+                    continue
+                if found:
+                    self.layers, self.asleep = (int(found[1]), int(found[2])), False
+                elif b"server is entering sleeping state" in line:
+                    self.asleep = True
+                elif b"server is exiting sleeping state" in line and self.model:
+                    LOG.info("Local engine %s loads again after a rest", self.model.name)
         except (OSError, ValueError):
             pass  # The pipe closed with the engine
 

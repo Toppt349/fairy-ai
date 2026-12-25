@@ -25,6 +25,7 @@ from fairy.camera.objects import (
     thai_name,
 )
 from fairy.camera.trackers import ModelMissing
+from tests import OWN_DATA
 from tests.test_vision import BLANK, Factory, FakeTracker, raw_hand
 
 HAS_OPENCV = importlib.util.find_spec("cv2") is not None
@@ -300,7 +301,7 @@ def real_yolox() -> ModelStore | None:
         store = ModelStore(Path(given).parent)
         store.path = lambda key, _p=Path(given): _p  # type: ignore[method-assign]
         return store
-    store = ModelStore(Path(os.environ.get("LOCALAPPDATA", "")) / "Fairy AI" / "vision" / "models")
+    store = ModelStore(OWN_DATA / "vision" / "models")
     return store if store.has("objects") else None
 
 

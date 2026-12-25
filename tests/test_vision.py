@@ -29,6 +29,7 @@ from fairy.core import Profile, Provider
 from fairy.credentials import Credentials
 from fairy.storage import Storage
 from fairy.window import MainWindow
+from tests import OWN_DATA
 
 # --- synthetic hands ---------------------------------------------------------------------------------------
 
@@ -1145,7 +1146,7 @@ class VisionPageTests(WindowCase):
 def real_models() -> ModelStore | None:
     if importlib.util.find_spec("mediapipe") is None:
         return None
-    store = ModelStore(Path(os.environ.get("LOCALAPPDATA", "")) / "Fairy AI" / "vision" / "models")
+    store = ModelStore(OWN_DATA / "vision" / "models")
     return store if not store.missing(["gestures", "pose", "face"]) else None
 
 

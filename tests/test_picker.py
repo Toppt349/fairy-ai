@@ -154,12 +154,14 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
         return [call.args[0] for call in planner.agent.notify.call_args_list]
 
     async def test_it_says_that_a_model_is_loading(self):
-        for running, note in ((False, "desktop_model_loading"), (True, "desktop_agent_thinking")):
+        for running, asleep, note in (
+            (False, False, "desktop_model_loading"), (True, True, "desktop_model_loading"), (True, False, "desktop_agent_thinking"),
+        ):  # fmt: skip
             planner = self.planner((2, 0.9))
             planner.agent.goal = "กดรูปซ้าย"  # Needs the pointing model
             planner.provider.profile = SimpleNamespace(provider=Provider.FAIRY, model="Holo", local=True)
-            planner.provider.local_engine = SimpleNamespace(running=lambda name, on=running: on)
-            with patch.object(picker, "engine", return_value=SimpleNamespace(running=lambda name: True)):
+            planner.provider.local_engine = SimpleNamespace(running=lambda name, on=running: on, asleep=asleep)
+            with patch.object(picker, "engine", return_value=SimpleNamespace(running=lambda name: True, asleep=False)):
                 await self.line(planner)
             self.assertEqual(self.notes(planner)[0], note)
 
