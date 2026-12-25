@@ -879,6 +879,32 @@ STRINGS = {
     "ar_view_thinking": ("กำลังดูภาพ…", "Looking…"),
     "ar_view_guess": ("เดาว่า: {text}", "My guess: {text}"),
     "ar_view_nodesc": ("อธิบายภาพไม่ได้ตอนนี้ค่ะ", "I cannot describe the picture right now."),
+    "ar_text": ("แปลข้อความ", "Translate text"),
+    "ar_text_stop": ("หยุด", "Stop"),
+    "ar_text_live": ("กลับไปภาพสด", "Back to live"),
+    "ar_text_original": ("ดูต้นฉบับ", "Show the original"),
+    "ar_text_looking": (
+        "ยกข้อความให้กล้องเห็นใกล้ ๆ แล้วถือนิ่งสักครู่ค่ะ พออ่านออกจะหยุดภาพและแปลให้เอง",
+        "Hold the text close to the camera and keep it still. Fairy stops the picture and translates it once it can read it.",
+    ),
+    "ar_text_working": ("อ่านได้ {n} ข้อความ กำลังแปล…", "Read {n} texts. Translating…"),
+    "ar_text_done": ("แปลแล้ว {n} จาก {m} ข้อความค่ะ", "Translated {n} of {m} texts."),
+    "ar_text_none": (
+        "ยังอ่านข้อความในภาพไม่ออกค่ะ ลองยกให้ใกล้ขึ้น เพิ่มแสง แล้วกด “แปลข้อความ” อีกครั้ง (ตัวอ่านของ Windows เครื่องนี้อ่านได้: {languages})",
+        "I could not read any text in the picture. Hold it closer, add light and press “Translate text” again (Windows on this PC can read: {languages}).",
+    ),
+    "ar_text_refused": (
+        "ไม่ได้แปลค่ะ เพราะไม่อนุญาตให้ส่งข้อความที่อ่านจากกล้องไปยังโมเดลออนไลน์",
+        "Not translated: you did not allow the text read from the camera to go to the online model.",
+    ),
+    "ar_text_cloud_title": (
+        "ส่งข้อความที่อ่านจากกล้องให้โมเดลออนไลน์",
+        "Send the text read from the camera to an online model",
+    ),
+    "ar_text_cloud_body": (
+        "Fairy จะอ่านข้อความจากภาพกล้องในเครื่องนี้ แล้วส่งเฉพาะตัวข้อความไปที่ {host} เพื่อแปล ตัวภาพไม่ถูกส่ง Fairy จะถามครั้งเดียวต่อการเปิดโปรแกรม ถ้าไม่ต้องการ ใช้โมเดลในเครื่องได้",
+        "Fairy reads the text in the camera picture on this PC and sends only the words to {host} to be translated. The picture is not sent. Fairy asks once per run; a local model keeps the words on this PC too.",
+    ),
     "quick_none": (
         "ยังไม่มีข้อความที่เลือกหรือคัดลอกไว้ค่ะ เลือกข้อความหรือกดคัดลอกก่อน แล้วสั่งอีกครั้ง",
         "No selected or copied text yet. Select or copy some text, then ask again.",

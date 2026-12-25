@@ -161,7 +161,7 @@ The in-process input port is active. 28/28 selected modules and 8/8 scripted des
 ### Hologram mode (2026-12-06)
 
 Done: full-screen projection look, glowing hands, tags, four movable cards, floating real windows (move, scale, close, press named buttons). Next, in this order:
-typing into a card (needs a clear focus and consent design), file and folder cards with confirm and undo, translated text over camera text, AR notes, rotating 3D-looking object cards, sound cues.
+typing into a card (needs a clear focus and consent design), file and folder cards with confirm and undo, AR notes, rotating 3D-looking object cards, sound cues.
 Left on purpose: true depth (a webcam has none) and any deleting by hand.
 
 ### Hand magnet (2026-12-06)
@@ -173,7 +173,7 @@ locked control, desktop icons (they are not in the top window's tree), full-scre
 
 Done: ring and label over a control or text on another window; AR window over the camera with Thai labels and "point at the cup".
 Left on purpose: AR glasses or a phone camera, 3D anchoring, arrows that follow a moving window (the ring is a snapshot), reading text inside the camera
-picture. Next: real-hardware pass (see PROJECT_STATE), then maybe pick the monitor holding the target window for the OCR fallback.
+picture other than to translate it (2026-12-25). Next: real-hardware pass, with a real box, page and phone screen for the translation (see PROJECT_STATE), then maybe pick the monitor holding the target window for the OCR fallback.
 
 ### Synthetic mind (2026-12-06)
 

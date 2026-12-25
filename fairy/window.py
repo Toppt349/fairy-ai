@@ -2319,6 +2319,19 @@ class MainWindow(QWidget):
         )
         return True
 
+    def translator(self) -> ChatProvider:
+        """The model that translates: the chosen one, but the small Gemma beside it when that is Holo, which points well
+        and writes Thai mixed with five other languages (measured 2026-12-25)."""
+        from .freefall import picker
+
+        model, engine = self.profile.model, None
+        if self.profile.provider is Provider.FAIRY and control_model.HOLO.search(model) and (small := picker.installed()):
+            model, engine = small, picker.engine()
+        profile = Profile.checked(self.profile.provider, self.profile.endpoint, model)
+        api = ChatProvider(profile, self.credentials.read(profile), engine=engine)
+        api.kind = "translate"
+        return api
+
     def after_translate_capture(self, hidden, prompt, quick_prompt, target) -> None:
         screen = screen_ask.screen_under_cursor()
         image = screen_ask.grab(screen)
@@ -2327,9 +2340,7 @@ class MainWindow(QWidget):
         if image is None:
             self.finish_translation(prompt, quick_prompt, self.t("screen_failed"))
             return
-        profile = Profile.checked(self.profile.provider, self.profile.endpoint, self.profile.model)
-        api = ChatProvider(profile, self.credentials.read(profile))
-        api.kind = "translate"
+        api = self.translator()
 
         async def work():
             try:
@@ -3460,6 +3471,9 @@ class MainWindow(QWidget):
                 else:
                     text = self.t("holo_opened" if opened else "holo_failed")
                 return ("local", text)
+            if kind == "translate":
+                self.open_ar_view()
+                return ("local", self.ar_view.translate(query))
             if kind in ("camera", "view"):
                 self.open_ar_view(query)
                 return ("local", self.t("ar_view_opened"))

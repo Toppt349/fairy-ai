@@ -39,7 +39,7 @@ def safe_errors():
 # Sampling for Fairy's own small models, by what the request is for: (temperature, top_p).
 SAMPLING = {
     **dict.fromkeys(
-        ("code", "control", "other"), (0.15, 0.85)
+        ("code", "control", "translate", "other"), (0.15, 0.85)
     ),  # Exact work; "other" is a one-word routing answer
     **dict.fromkeys(("search", "files"), (0.25, 0.90)),  # Answers kept to the sources
 }

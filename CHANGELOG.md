@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- New: "แปลผ่านกล้อง" or the button "แปลข้อความ" in the AR window. Hold a box, a menu or a page up to the camera; Fairy takes the picture when she can read it and writes the Thai over the print. It reads English, on this PC.
+- Fixed: translating the screen with Holo as the chosen model gave Thai mixed with other languages. The small Gemma model translates instead when it is installed.
+- Fixed: translations by the small Gemma model were thrown away. Reading the text on the screen is also about ten times faster.
 - Hand control is steadier: the cursor wanders less while the hand is still, a slow pinch clicks where it aimed, and what you take hold of no longer jumps.
 - Fixed: with "กำมือลาก" a closing fist clicked and then did not grab. Pinches at an angle, or let go just after a third of a second, were missed.
 - While hand control is on, Fairy takes every picture the camera has instead of the chosen number a second.

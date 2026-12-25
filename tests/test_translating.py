@@ -104,6 +104,7 @@ class PhraseTests(unittest.TestCase):
             translating.parse("5\tสวัสดี", 2, 5), ["สวัสดี", None]
         )  # A missing line is None
         self.assertEqual(translating.parse("", 1), [None])
+        self.assertEqual(translating.parse("1<TAB>ชาขิง\n2<TAB>วิธีชง", 2), ["ชาขิง", "วิธีชง"])
         self.assertIn("exactly the same numbers", translating.SYSTEM)
 
     def test_batches_stay_small_and_keep_their_numbering(self):

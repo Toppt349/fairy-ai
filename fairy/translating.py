@@ -40,6 +40,12 @@ def wants_translation(text: str) -> str | None:
     seen = tolerant.clean(text).casefold().translate(TONES)
     if not any(rule.search(seen) for rule in RULES):
         return None
+    return target_language(text)
+
+
+def target_language(text: str) -> str:
+    """The language the words ask to translate into; Thai when they name none."""
+    seen = tolerant.clean(text).casefold().translate(TONES)
     for code, (_, _, names) in LANGUAGES.items():
         for name in names:
             if re.search(
@@ -71,6 +77,15 @@ SYSTEM = (
     "code, file names, numbers and units as they are. Never merge, split, skip or add lines."
 )
 
+CAMERA_SYSTEM = (
+    "You translate text that a camera read from a real thing, such as a package, a sign, a menu or a book. "
+    "Each input line is numbered like `3<TAB>text`. "
+    "Reply with exactly the same numbers, one line each, like `3<TAB>translated text`, and nothing else. "
+    "The reading can hold small mistakes: translate what was most likely printed. Keep it natural and about as "
+    "short as the original. Keep names of products and people, numbers and units as they are. "
+    "Never merge, split, skip or add lines."
+)
+
 
 def request(lines: list[str], target: str, start: int = 1) -> str:
     """The text to send for a batch of lines, numbered from `start`."""
@@ -83,7 +98,8 @@ def parse(reply: str, count: int, start: int = 1) -> list[str | None]:
     """The translations by line, with None for any line the model left out or mangled."""
     found: dict[int, str] = {}
     for row in reply.splitlines():
-        match = re.match(r"\s*(\d{1,4})\s*[\t:.)\]|-]+\s*(.+?)\s*$", row)
+        # A small model writes the "<TAB>" of the instructions as it stands there
+        match = re.match(r"\s*(\d{1,4})\s*(?:<TAB>|[\t:.)\]|-]+)\s*(.+?)\s*$", row)
         if match:
             found.setdefault(int(match.group(1)), match.group(2))
     return [found.get(start + index) for index in range(count)]

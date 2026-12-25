@@ -92,6 +92,7 @@ class SamplingTests(unittest.IsolatedAsyncioTestCase):
         for kind, expected in (
             ("control", (0.15, 0.85)),
             ("code", (0.15, 0.85)),
+            ("translate", (0.15, 0.85)),
             ("search", (0.25, 0.90)),
             ("files", (0.25, 0.90)),
             ("chat", (0.65, 0.95)),

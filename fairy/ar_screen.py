@@ -21,6 +21,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from .memory import grams
+from .translating import target_language
 
 SECONDS = 10  # The rings go away by themselves after this long
 THRESHOLD = 0.6  # Below this a match is not drawn
@@ -72,6 +73,14 @@ VIEW = re.compile(
     r"|^\s*(?:open |start )?(?:the )?ar (?:view|mode)\s*$",
     re.I,
 )
+# "แปลผ่านกล้อง", "เปิดกล้องแปลให้หน่อย", but not "เปิดกล้องแปลก ๆ" (strange) or a question about it
+TRANSLATE = re.compile(
+    r"^\s*(?:ช่วย|ขอ)?\s*(?:(?:เปิด|ใช้|เอา)?\s*(?:โหมด)?\s*แปล(?!ก(?:\s|ๆ|$|ดี|มาก|จัง))[^\"“”']{0,40}?(?:ผ่าน|ใน|จาก|ด้วย|หน้า|ที่)\s*(?:ภาพ|จอ)?(?:กล้อง|เว็บแคม)"
+    r"|(?:เปิด|ใช้|เอา)\s*(?:กล้อง|เว็บแคม)\s*(?:มา|ช่วย)?\s*แปล(?!ก(?:\s|ๆ|$|ดี|มาก|จัง)))"
+    r"|^\s*(?:please )?translate\b[^\"“”']{0,40}\b(?:through|with|from|in|using|on) (?:the |my )?(?:camera|webcam)\b",
+    re.I,
+)
+HOW = re.compile(r"ยังไง|อย่างไร|ทำไม|คืออะไร|\b(?:how|why)\b", re.I)
 ON_CAMERA = re.compile(
     r"\s*(?:ใน|ผ่าน|จาก|บน)\s*(?:ภาพ)?(?:กล้อง|เว็บแคม)|\s*ในห้อง|\s*in (?:the )?camera|\s*on (?:the )?camera",
     re.I,
@@ -96,10 +105,13 @@ def clean_name(text: str) -> str:
 
 
 def command(text: str) -> tuple[str, str] | None:
-    """("screen" | "camera" | "clear" | "view", what) for a request to point, else None."""
+    """("screen" | "camera" | "clear" | "view" | "translate", what) for a request to point or to translate what the
+    camera sees (`what` is then the language), else None."""
     text = (text or "").strip()
     if len(text) > 120:
         return None
+    if TRANSLATE.search(text) and not HOW.search(text):
+        return "translate", target_language(text)
     if CLEAR.match(text):
         return "clear", ""
     if OFF.match(text):

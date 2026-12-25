@@ -173,6 +173,14 @@ Only state and recognized text cross the local pipe. The UI protects edited draf
 
 `persona.py` defines the shared identity, communication, humor, and verified status reporting rules. SQLite stores the three explicit style preferences separately from chat history. Each new chat request reads the current personality through the same ChatProvider entry point. The adapters use a system message for compatible chat and Ollama and the top-level system field for Anthropic Messages. Voice uses the same conversation path and applies the preferred form of address to the local wake greeting.
 
+## Translating through the camera
+
+`camera/ar_text.py` watches the camera (`find`) until two readings share half of their words, or takes the best one after 25 s. Each reading is the
+sharpest of four pictures, enlarged and sharpened, read by Windows' OCR (`screen_ocr.recognize`, which also says how far the text is turned). The picture
+is turned straight, read again, cut to the text, and lines of one sentence are joined into a `Block`. `draw` covers each block with the colour around it
+and writes the translation there, larger than 12 px always. `ArView` holds the still and runs it in a `RequestWorker`; closing the window or the camera
+cancels it. `MainWindow.translator` picks the model for this and for the screen: the chosen one, but the small Gemma of `freefall/picker.py` for Holo.
+
 ## Hand control
 
 `camera/handcontrol.py` turns the hands that Fairy Vision already tracks into mouse `Action`s (a pure state machine: One-Euro

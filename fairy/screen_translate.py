@@ -29,12 +29,12 @@ def source_language(target: str) -> str:
     return others[0]
 
 
-async def ask(provider, lines: list[str], target: str, start: int) -> list[str | None]:
+async def ask(
+    provider, lines: list[str], target: str, start: int, system: str = translating.SYSTEM
+) -> list[str | None]:
     reply = ""
     async with aclosing(
-        provider.stream(
-            [Message("user", translating.request(lines, target, start))], system=translating.SYSTEM
-        )
+        provider.stream([Message("user", translating.request(lines, target, start))], system=system)
     ) as stream:
         async for part in stream:
             reply += part
@@ -53,20 +53,26 @@ async def run(provider, image: QImage, target: str, progress=None):
     lines = lines[:MAX_LINES]  # Top to bottom: a full screen is more than a small model can do well
     if not lines:
         raise TranslateError("nothing")
-    texts = [line.text for line in lines]
+    return lines, await translate(provider, [line.text for line in lines], target, progress)
+
+
+async def translate(
+    provider, texts: list[str], target: str, progress=None, system: str = translating.SYSTEM
+) -> list[str | None]:
+    """The translation of each text, or None for one the model left out twice."""
     results: list[str | None] = [None] * len(texts)
     groups = translating.batches(texts)
     for done, (first, chunk) in enumerate(groups):
         if progress:
             progress(done, len(groups))
-        for index, value in enumerate(await ask(provider, chunk, target, first)):
+        for index, value in enumerate(await ask(provider, chunk, target, first, system)):
             results[first - 1 + index] = value
     # One more try for lines the model left out, in a small group of their own.
     missing = [index for index, value in enumerate(results) if value is None]
     if missing and len(missing) < len(texts):
-        again = await ask(provider, [texts[i] for i in missing], target, 1)
+        again = await ask(provider, [texts[i] for i in missing], target, 1, system)
         for index, value in zip(missing, again, strict=True):
             results[index] = value
     if progress:
         progress(len(groups), len(groups))
-    return lines, results
+    return results

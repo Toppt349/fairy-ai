@@ -98,7 +98,7 @@ def guide_markdown(store=None, language: str = "th") -> str:
                 "",
                 "### 6. Voice, Vision, Phone, Smart Home & MCP",
                 f"- **Voice & Live Full-Duplex** (`{_status_tag(duplex_on, True)}`): wake word (`Fairy`), fast local dictation (Qwen3-ASR / Whisper), continuous talk, instant barge-in over AI speech, streaming sentence-by-sentence TTS, and hands-free Co-Pilot voice steering.",
-                "- **Camera, Hand Control, AR & Hologram**: object/hand detection, webcam mouse control, AR control pointing, and hologram window cards.",
+                "- **Camera, Hand Control, AR & Hologram**: object/hand detection, webcam mouse control, AR control pointing, translating text held up to the camera (`translate through the camera`), and hologram window cards.",
                 "- **Phone chat & remote** over home Wi-Fi (HTTPS + QR), **Home Assistant** sensor/light status, **Minecraft** bot/mod, and **External MCP Servers** (`+` → Manage external MCP servers).",
             )
         )
@@ -138,7 +138,7 @@ def guide_markdown(store=None, language: str = "th") -> str:
             "",
             "### 6. เสียง กล้อง AR/โฮโลแกรม มือถือ สมาร์ตโฮม และ MCP",
             f"- **เสียง & คุยสดพูดแทรกทันที Full-Duplex** (`{_status_tag(duplex_on, False)}`): เรียกคำปลุก `แฟรี่` / `Fairy`, แปลงเสียงเป็นข้อความไวในเครื่อง (Qwen3-ASR / Whisper), คุยต่อเนื่อง, พูดสวนทับเสียง AI ได้ทันที, พูดไปพร้อมคิดตั้งแต่ประโยคแรก และสั่งเปลี่ยนใจกลางงาน Co-Pilot ด้วยเสียง",
-            "- **กล้องและการมองเห็น:** ตรวจจับมือ/วัตถุ/มองภาพในเครื่อง, คุมเมาส์ด้วยมือ, ชี้ปุ่ม AR บนจอ และโหมดโฮโลแกรม",
+            "- **กล้องและการมองเห็น:** ตรวจจับมือ/วัตถุ/มองภาพในเครื่อง, คุมเมาส์ด้วยมือ, ชี้ปุ่ม AR บนจอ, แปลข้อความที่ยกให้กล้องดู (`แปลผ่านกล้อง`) และโหมดโฮโลแกรม",
             "- **เชื่อมต่อภายนอก:** แชต/คุมคอมจากมือถือผ่าน Wi-Fi (HTTPS + QR), อ่านสถานะ Home Assistant, บอท/ม็อด Minecraft และ **MCP Server ภายนอก** (`+` → จัดการ MCP Server ภายนอก)",
         )
     )

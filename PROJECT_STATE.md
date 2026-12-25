@@ -1,5 +1,27 @@
 # Project state
 
+## Translating text through the camera (2026-12-25, Claude Code)
+
+**What the user asked.** Asked what to do with AR, the user chose "แปลผ่านกล้อง": hold a thing with words up to the camera and see Thai on it.
+
+**What it does.** "แปลผ่านกล้อง" (also "เปิดกล้องแปลให้หน่อย", "translate through the camera") or the button "แปลข้อความ" in the AR window. Fairy watches the camera until some words read the same twice, so no button has to be pressed while holding the thing up. She keeps that picture, turns it straight, cuts it to the text and writes the Thai over each sentence in the colours of the print. "ดูต้นฉบับ" takes the Thai away, "กลับไปภาพสด" goes back. The reading and drawing are in `camera/ar_text.py`, the window in `camera/ar_view.py`.
+
+**What was measured (drawn pages, warped, blurred and with noise like a webcam's; no real camera).**
+- Windows' own reader takes turned pages without trouble (30 degrees tried), but reads nothing in a mirrored picture, which is what the live view shows. The still is therefore not mirrored.
+- Enlarging twice and sharpening a little: share of the text read right on a soft picture 0.42 → 0.97, at 12 px letters 0.11 → 0.95. Below about 14 px of letter size in the camera picture, or badly out of focus, it still fails.
+- Handing the picture to Windows as BMP instead of PNG: 1450 → 130 ms for the same picture. That also speeds up translating the screen.
+- **Holo 3.1 4B, the user's chosen model, cannot translate into Thai**: it mixes in Chinese, Arabic and Russian and can repeat one word without end, at every temperature tried. This was so for "แปลหน้าจอนี้" as well. Both now use the small Gemma 4 that already waits beside it on the processor (`MainWindow.translator`, `freefall/picker.py`): a label of 8 sentences in 8 s, no graphics card, Holo stays loaded. Gemma 4 E4B on the card does it in 3.5 s when it is the chosen model.
+- That small Gemma writes the "<TAB>" of the instructions as it stands there, so every line of its answer was thrown away. It is now read.
+- The whole path in Fairy's own window, with a made-up label and a menu that come closer and shake, the real reader and the real model: 8 of 8 and 5 of 5 texts, picture taken about 2 s after the thing was held still, Thai on it 11 s later the first time (the model loads) and 5.5 s the second.
+
+**Privacy.** The picture stays on this PC and is not saved. Only the words go to an online model, after a question of its own (a yes for the screen does not count). The camera's log says each time what was read and where the words went.
+
+**Checked.** 21 tests in `tests/test_ar_text.py`; eleven deliberate faults in a copy were all caught (the last one after a test for small print was added). Whole suite: 248 modules, 3090 tests, 18 skipped, none failed (it ran in parts, and the modules of this change ran again after the last edit). Ruff is clean on the changed files. The camera was never opened.
+
+**Not checked, next.** A real thing before the real webcam: a food box, a printed page and a phone screen, at 20 to 40 cm, by day and by lamp. Most webcams are out of focus nearer than 30 cm; if small print fails there, try the camera at 1920 x 1080 before touching the reader. A full screen of text takes the small Gemma on the processor a minute or more.
+
+**Left out.** Translating the moving picture, copying the text, and languages other than English: Windows here can only read English. Japanese and Chinese need their OCR pack from Windows' settings, and `source_language` then has to try them.
+
 ## Hand control that is steadier and grabs surely (2026-12-25, Claude Code)
 
 **What the user asked.** "ทำให้สเถียรกว่านี้ ระบบควบคุมด้วยมือจับได้แม่นขึ้น": steadier, and surer at seeing the hand, clicking and holding.

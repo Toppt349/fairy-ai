@@ -44,15 +44,20 @@ def make_engine(language: str):
     return None
 
 
-def png_bytes(image: QImage) -> bytes:
+def picture_bytes(image: QImage) -> bytes:
     buffer = QBuffer()
     buffer.open(QIODevice.OpenModeFlag.WriteOnly)
-    image.save(buffer, "PNG")
+    image.save(buffer, "BMP")  # Packing it as a PNG took ten times as long as reading the text
     return bytes(buffer.data())
 
 
 async def read_lines(image: QImage, language: str = "en-US") -> list[Line]:
     """The lines of text in an image, top to bottom. Raises OcrUnavailable when Windows cannot read it."""
+    return (await recognize(image, language))[0]
+
+
+async def recognize(image: QImage, language: str = "en-US") -> tuple[list[Line], float]:
+    """(lines, how far the text is turned clockwise in degrees). The boxes are those of the text turned straight."""
     try:
         from winrt.windows.graphics.imaging import BitmapDecoder
         from winrt.windows.media.ocr import OcrEngine
@@ -69,7 +74,7 @@ async def read_lines(image: QImage, language: str = "en-US") -> list[Line]:
         scale = 1.0
     stream = InMemoryRandomAccessStream()
     writer = DataWriter(stream)
-    writer.write_bytes(png_bytes(image))
+    writer.write_bytes(picture_bytes(image))
     await writer.store_async()
     await writer.flush_async()
     writer.detach_stream()
@@ -97,7 +102,7 @@ async def read_lines(image: QImage, language: str = "en-US") -> list[Line]:
                     round((bottom - top) / scale),
                 )
             )
-    return lines
+    return lines, result.text_angle or 0.0
 
 
 def read(image: QImage, language: str = "en-US") -> list[Line]:

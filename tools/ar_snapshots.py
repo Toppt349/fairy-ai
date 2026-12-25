@@ -122,6 +122,22 @@ def main() -> int:
             path = out / f"camera-{theme}-{options.scale:g}x.png"
             view.grab().save(str(path))
             taken.append(str(path))
+
+            # The same window with a translated text on the still
+            from fairy.camera.ar_text import Block, Seen
+            from fairy.translate_overlay import boxes_for
+
+            said = {80: "บันทึก", 180: "ยกเลิก", 280: "ส่งออกไฟล์"}
+            blocks = [Block("x", x + 38, 82, 52, 24, 20) for x in said]
+            view.still = Seen(fake_screen(), blocks)
+            pairs = list(zip(blocks, said.values(), strict=True))
+            view.written = [(block, box) for block, box in zip(blocks, boxes_for(view.still.image, pairs), strict=True)]
+            view.note = window.t("ar_text_done", n=3, m=3)
+            view.refresh()
+            settle(app)
+            path = out / f"translated-{theme}-{options.scale:g}x.png"
+            view.grab().save(str(path))
+            taken.append(str(path))
             view.close()
 
             # 3. Hologram mode (a hand with a pinching thumb and index over the "this PC" card)
