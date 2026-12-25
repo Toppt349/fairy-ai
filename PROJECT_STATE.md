@@ -8,6 +8,8 @@
 
 **Checked.** The published 0.5.0 files, told that Windows is build 19045, gave the very same message; the fixed code opens the Island and the big window there. `test_the_window_opens_on_windows_10` failed before the fix. The whole suite: 3,039 tests in 260 parts, one failure under load (`test_the_window_hears_of_the_bytes_a_few_times_a_second`; its module passed three times alone). The 74 test modules with the real window ran once more as build 19045: 1,075 tests, the same one failure. The files packed for `dist/FairyAI-Setup-0.5.1.exe` start there too.
 
+**Published** on 2026-12-25 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.1. Raise `__version__` before the next build.
+
 **Not checked.** A real Windows 10. Only the version number was imitated on this Windows 11, so a part of Windows that is really missing there would not show.
 
 **Next exact task.** Install 0.5.1 on that PC: the Island must appear, a second press on the icon must open the chat, and one question must be answered.
