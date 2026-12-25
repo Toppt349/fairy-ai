@@ -17,6 +17,8 @@ The project installs Python packages from upstream wheels. It does not vendor th
 | pywebview and LangGraph | Evaluated for the webview shell and a later agent runtime. Neither is installed as a project dependency. | [pywebview](https://github.com/r0x0r/pywebview) · [LangGraph MIT license](https://github.com/langchain-ai/langgraph/blob/main/LICENSE) |
 | Freefall 0.3.0 | Adapted Windows components, MIT license reproduced below. |
 | Pillow | Screen capture and compression. HPND. |
+| Blender 4.5.18 LTS | Builds the 3D model in `fairy-3d`, as a separate program in that folder. Not redistributed. | [GPL-3.0-or-later](https://www.blender.org/about/license/) |
+| Human Base Meshes 1.4.1 (Blender Studio) | One hand and one ear, reshaped for the 3D model; kept in `fairy-3d/reference/base_parts.npz`. | CC0 1.0 |
 | Mineflayer 4.39.0 and mineflayer-pathfinder 2.4.5 | Used by the optional Minecraft trial in `plugins/minecraft`, installed from npm and locked in `package-lock.json`, not vendored. Their 92-package tree reports MIT, ISC, BSD, 0BSD, Apache-2.0 and CC0-1.0 licences. | [Mineflayer MIT](https://github.com/PrismarineJS/mineflayer/blob/master/LICENSE) · [pathfinder MIT](https://github.com/PrismarineJS/mineflayer-pathfinder) |
 
 ## Bundled font

@@ -1,0 +1,9 @@
+# Blender itself, downloads and everything the scripts can make again
+/blender/
+/downloads/
+/work/
+/textures/
+/export/
+*.blend1
+# the user's own artwork: whether it is published is the user's decision
+/reference/reference.webp

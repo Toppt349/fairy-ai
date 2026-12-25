@@ -1,5 +1,7 @@
 # Roadmap
 
+Next for the 3D model (`fairy-3d`, built since 2026-12-25): the user looks at it in Blender and says what should differ. Then, if wanted, facial expressions and a VRM file with springs for hair and skirt.
+
 Next for spoken orders (an app opens while its order is still being said, since 2026-12-25): say "เปิด Notepad แล้วพิมพ์ว่าพรุ่งนี้ประชุมสิบโมงเช้า" to the running program with the real microphone. If that is right, let "เปิดเพลง... ใน Spotify" start Spotify early too.
 
 Next for the first order of screen control (a resting model wakes at the first key or word, and holds less RAM, since 2026-12-25): one order in the running program after eleven minutes of rest. Then the answers that need the web (11 to 25 s to the first word): measure the search, the reading of pages and the model apart.

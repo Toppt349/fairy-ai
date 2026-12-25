@@ -46,7 +46,7 @@ dev = ["ruff>=0.15,<0.16"]
 
 # `plugins/` holds the Minecraft bot (JavaScript), not Python: without this, pip refuses to install ("multiple top-level packages")
 [tool.setuptools.packages.find]
-include = ["fairy*"]
+include = ["fairy", "fairy.*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "fairy.__version__" }

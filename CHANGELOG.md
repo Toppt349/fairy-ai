@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- New folder `fairy-3d`: a 3D model with bones of the character on the user's turnaround sheet, for Blender, Unity and others. It is not part of the program.
 - Faster spoken orders in the local live assistant: in "เปิด Notepad แล้วพิมพ์...", Notepad opens while you are still speaking, about a second sooner. Only installed programs are opened before the sentence ends.
 - New: "แปลผ่านกล้อง" or the button "แปลข้อความ" in the AR window. Hold a box, a menu or a page up to the camera; Fairy takes the picture when she can read it and writes the Thai over the print. It reads English, on this PC.
 - Fixed: translating the screen with Holo as the chosen model gave Thai mixed with other languages. The small Gemma model translates instead when it is installed.

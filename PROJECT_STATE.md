@@ -1,5 +1,21 @@
 # Project state
 
+## A 3D model of the character, in a folder of its own (2026-12-25, Claude Code)
+
+**What the user asked.** A 3D model of the character on their turnaround sheet, as close to the picture as possible, that can take bones, in a separate folder only for 3D.
+
+**What there is.** `fairy-3d/export/` holds `fairy.blend`, `fairy.glb` and `fairy.fbx`: 1.73 m tall, 5 meshes with 334,285 triangles (nearly half are the drawn outlines), 4 painted textures and 150 bones. The body has the bone names of Unity's humanoid; hair and skirt have chains of their own. In Blender the skirt goes along with the legs. Scripts make all of it from the sheet; `fairy-3d/README.md` tells the order. Fairy herself does not use the model.
+
+**What the user said first, and the fix.** The face looked strange: eyes too far apart, odd eyeballs, an odd forehead and face shape. The flat views had hidden it. Through a normal camera the strongly rounded face turned the eyes to the sides. The face is flatter in front now, and the irises, ears, nose line, parting and temple strands follow the sheet more closely. Judge the face with `look.py --near 0.5`, never only with the flat views.
+
+**Not in git.** Blender, the downloads, the textures, the exported files, and the user's picture.
+
+**Checked.** Each of the three files was opened in an empty Blender: meshes, bones, at most four bones for every point, textures, height, and a picture of one pose. `fairy.blend` was also opened in a real Blender window, without and with its bones. T-pose, walking, sitting, waving and a fist were looked at from several sides. Outline beside the sheet: front 0.83, left 0.91, back 0.77, right 0.91. The sheet draws the hair about a tenth wider from the front than from behind, so the model lies between the two.
+
+**Not checked.** Unity, Unreal, Godot and web viewers. There are no facial expressions, no VRM file and no springs for hair and cloth.
+
+**Next exact task.** The user opens `fairy-3d/export/fairy.blend`, turns the model round, moves some bones, and says what should look different.
+
 ## An app opens while its order is still being said (2026-12-25, Claude Code)
 
 **What the user asked.** After a comparison with NUS Companion: make Fairy feel faster by starting simple, safe spoken orders before the sentence ends.
