@@ -39,12 +39,12 @@ NECK = [(0, 14, 290), (12, 12, 291), (21, 4, 295.5), (25.6, -10, 303.5), (25.6, 
 SUPPORT = [(0, 14, 290), (12, 12, 291), (21, 4, 295.5), (23, -11, 302), (20, -27, 311), (11, -44, 324), (0, -51.5, 334)]
 SHOULDER_1 = [(0, 20, 300), (22, 19, 303), (38, 12, 309.5), (47, -2, 315), (42, -25, 325.5), (24, -46.5, 342), (0, -68, 361)]
 SHOULDER_2 = [(0, 25, 316), (34, 25, 318), (58, 18, 322), (74, 5, 327), (62, -20, 338), (36, -48, 352), (0, -75, 366.5)]
-CHEST = [(0, 26, 340), (34, 26, 341), (54, 17, 345), (66, -4, 351), (64, -28, 357), (38, -57, 366), (0, -80.5, 374)]
+CHEST = [(0, 26, 340), (34, 26, 341), (54, 17, 345), (66, -4, 351), (64, -28, 357), (38, -60.5, 366), (0, -79.5, 374)]
 
 # row, half width, front (left view px), back (left view px), widest at y, squareness of the front
 BODY = np.array([
-    [386, 68.4, 536.6, 642, -20, 1.72], [398, 66.0, 540.0, 640, -21, 1.74], [410, 57.6, 547.0, 637, -23, 1.8],
-    [417, 52.0, 551.4, 635, -25, 1.86], [428, 48.6, 552.6, 633, -27, 1.9], [437, 45.8, 553.0, 631.5, -28, 1.95],
+    [386, 68.4, 537.6, 642, -20, 2.3], [398, 66.0, 541.0, 640, -21, 2.35], [410, 57.6, 547.6, 637, -23, 2.25],
+    [417, 52.0, 551.4, 635, -25, 2.15], [428, 48.6, 552.6, 633, -27, 2.05], [437, 45.8, 553.0, 631.5, -28, 1.97],
     [444, 44.4, 554.2, 631, -28, 2.0], [453, 43.6, 555.4, 630.5, -28, 2.0], [462, 45.4, 554.2, 632, -27, 1.96]])
 SKIRT = np.array([
     [468, 50.0, 553.6, 635.5, -25, 1.92], [480, 57.2, 552.2, 641, -22, 1.86], [495, 66.2, 549.6, 647.5, -19, 1.82],
@@ -61,6 +61,9 @@ def body_grid(neck=NECK):
     keys = [keyed_ring(k, N) for k in (neck, SHOULDER_1, SHOULDER_2, CHEST)]
     keys += [flat_ring(r) for r in np.concatenate([BODY, SKIRT])]
     G = skin(keys, rows=92)
+    # two soft forms under the cloth, fuller below than above; it spans the gap between them
+    x, low = np.abs(G[..., 0]), 1070 - G[..., 2] - 389
+    G[..., 1] -= 3.4 * np.exp(-((x - 27) / 15) ** 2 - (low / np.where(low < 0, 17, 10)) ** 2) * (G[..., 1] < -30)
     a = angles(N)
     half = np.degrees(np.minimum(a, 2 * np.pi - a))  # 0 behind, 90 at the side, 180 in front
     hem = Z(curve([0, 25, 45, 65, 90, 110, 130, 150, 180], [620, 621.4, 623, 623.6, 621.6, 621.6, 623.6, 626.2, 628], half))
@@ -236,10 +239,6 @@ def build():
     made.append(slab("panel.top", on_front(cast, X, R, 2.1), "coat", 1.0, away=(0, -1, 0)))
     X, R = panel(PANEL_LOW, 34, bottom=2.2)
     made.append(slab("panel.low", on_front(cast, X, R, 2.1), "coat", 1.0, away=(0, -1, 0)))
-    # the crease under the bust, where the coat turns towards the waist
-    for side, pts in (("R", [(206.5, 412.4), (212, 416), (218, 418.4)]), ("L", [(318.3, 412.2), (313.6, 415.4), (309, 417.6)])):
-        p = np.array([cast.front(float(fx(x)), r) for x, r in path(pts, 9)[0]])
-        made.append(ribbon(f"crease.{side}", p[:, 0], p[:, 1], "line", width=0.55, lift=0.2))
     made += lapels(Caster(body_grid(SUPPORT)))
     made.append(collar())
 

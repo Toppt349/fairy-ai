@@ -193,6 +193,8 @@ def main():
             o["uv0"] = [u0, v0, uw, vh]
             info[o.name] = dict(id=index[o.name], tex=tex, kind=kind(o.name)[0], box=[x, y, w, h], grid=list(o.get("grid", [])),
                                 scale=scale * kind(o.name)[1])
+            if "palm" in o:  # the painter puts nails and lines where the bones are
+                info[o.name]["hand"] = dict(palm=[list(p) for p in o["palm"]], fingers=[[[c / S for c in p] for p in J] for J in o["joints"].values()])
     swatch = sorted(FLAT)
     for o in obs:  # plain parts all point at one patch of colour per material
         if texture_of(o.name) == "flat":

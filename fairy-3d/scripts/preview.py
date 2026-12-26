@@ -127,8 +127,9 @@ def shot(path, **kw):
 
 
 AZIMUTH = {"front": 0, "left": 90, "back": 180, "right": 270}
+TURNED = {"turned": 40, "behind": 220}  # the two further views of the second sheet
 
 
 def some_views(folder, names):
     for name in names:
-        shot(os.path.join(folder, f"{name}.png"), azimuth=AZIMUTH[name])
+        shot(os.path.join(folder, f"{name}.png"), azimuth={**AZIMUTH, **TURNED}[name])

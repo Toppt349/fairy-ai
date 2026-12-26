@@ -43,6 +43,13 @@ def leg_rings(rows, grow=0.0):
     return np.array(out)
 
 
+def squeeze(rows, strap=False):
+    """How far the flesh gives way: it swells over the top of the stocking, which presses it in, and so does the strap."""
+    r = np.asarray(rows, float)
+    out = 2.2 * smooth(612, 638, r) * np.sqrt(np.clip(1 - ((r - 638) / 7) ** 2, 0, 1)) ** (r > 638) - 0.9 * smooth(642, 645, r) * smooth(664, 652, r)
+    return out + 0.5 * np.exp(-((r - 662) / 8) ** 2) * (not strap) + (0.7 * np.exp(-((r - 652.5) / 2) ** 2) + 0.9 * np.exp(-((r - 671) / 5) ** 2) - 0.6 * smooth(653, 656, r) * smooth(669, 666, r)) * strap
+
+
 # front/top point (y, row), back/bottom point (y, row), half width, squareness of the bottom
 BOOT = np.array([
     [605.0, 963.5, 650.0, 962.5, 13.2, 2.0], [606.0, 978, 649.0, 978, 12.7, 2.0], [606.0, 991, 648.5, 991.5, 12.4, 2.0],
@@ -140,7 +147,7 @@ def garter():
     dip = 2.0 * np.maximum(-np.cos(a), 0) ** 2  # hangs a little lower in front
     rows, G = np.linspace(655.2, 666.8, 5), []
     for r, grow in zip(np.r_[rows[0], rows, rows[-1]], (0.6, 1.9, 2.1, 2.1, 2.1, 1.9, 0.6)):
-        g = leg_rings([r], grow=grow)[0]
+        g = leg_rings([r], grow=grow - 0.6)[0]
         g[:, 2] -= dip
         G.append(g)
     G = mirror_x(np.array(G))
@@ -160,11 +167,11 @@ def garter():
 
 def build():
     made = []
-    thigh = np.concatenate([leg_rings([r], grow=-17 * (1 - smooth(566, 600, r))) for r in np.linspace(572, 650, 16)])  # slim where the skirt is tight
-    sock_rows = np.r_[np.linspace(645, 700, 12), np.linspace(706, 972, 40)]
-    sock = leg_rings(sock_rows, grow=0.7)
-    hem = np.concatenate([leg_rings([r], grow=g) for r, g in ((646.5, -0.6), (644.6, -0.3), (644.3, 0.4))])
-    sock = np.concatenate([hem, sock])
+    thigh = np.concatenate([leg_rings([r], grow=squeeze(r) - 17 * (1 - smooth(566, 600, r))) for r in np.r_[np.linspace(572, 612, 8), np.linspace(616, 650, 24)]])  # slim where the skirt is tight
+    sock = {}
+    for side in "LR":
+        rows = [(646.5, -0.6), (644.6, -0.3), (644.3, 0.4), *((r, 0.7) for r in np.r_[np.linspace(645, 680, 25), np.linspace(684, 972, 46)])]
+        sock[side] = np.concatenate([leg_rings([r], grow=g + squeeze(r, side == "R")) for r, g in rows])
     boot = boot_grid()
     a = angles(N)
     inward = -np.stack([np.sin(a), np.cos(a), np.zeros(N)], -1)
@@ -175,9 +182,9 @@ def build():
     boot_t, heel_t, sole_t = turn_out(boot), turn_out(heel_grid()), turn_out(sole_grid())
     for side, f in (("L", lambda g: g), ("R", mirror_x)):
         made.append(tube(f"thigh.{side}", f(thigh), "skin"))
-        made.append(tube(f"stocking.{side}", f(sock), "stocking"))
+        made.append(tube(f"stocking.{side}", f(sock[side]), "stocking"))
         line = made[-1].vertex_groups.new(name="line")  # no outline over the skin at the hem
-        line.add(list(range(3 * N, len(sock) * N)), 1.0, "REPLACE")
+        line.add(list(range(3 * N, len(sock[side]) * N)), 1.0, "REPLACE")
         made.append(tube(f"boot.{side}", f(boot_t), "boot", cap=(False, True)))
         made.append(tube(f"heel.{side}", f(heel_t), "boot", cap=(False, True)))
         made.append(tube(f"sole.{side}", f(sole_t), "sole", cap=(True, True)))

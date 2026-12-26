@@ -85,7 +85,7 @@ if __name__ == "__main__":
     preview.setup(k)
     views = opt("--views", "front,left,back,right")
     os.makedirs(os.path.join(ROOT, "work", "views"), exist_ok=True)
-    preview.some_views(os.path.join(ROOT, "work", "views"), [v for v in views.split(",") if v in preview.AZIMUTH])
+    preview.some_views(os.path.join(ROOT, "work", "views"), [v for v in views.split(",") if v in {**preview.AZIMUTH, **preview.TURNED}])
     i = 0
     while "--shot" in args[i:]:
         i = args.index("--shot", i) + 1

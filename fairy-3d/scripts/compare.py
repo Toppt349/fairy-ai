@@ -1,4 +1,4 @@
-"""Put the rendered views next to the sheet.  compare.py out.png [y0 y1] [view ...] [--overlay]"""
+"""Put the rendered views next to the sheets.  compare.py out.png [y0 y1] [view ...] [--overlay]     views: front left back right; front2 ... turned2 behind2 for the second sheet"""
 import sys
 
 import numpy as np
@@ -15,7 +15,7 @@ K = 2
 tiles = []
 for v in views:
     r = ref.view(v, K)
-    m = Image.open(ref.ROOT / "work" / "views" / f"{v}.png").convert("RGBA")
+    m = Image.open(ref.ROOT / "work" / "views" / f"{v.rstrip('2')}.png").convert("RGBA")
     if m.size != r.size:
         m = m.resize(r.size, Image.LANCZOS)
     a, b = np.array(r)[..., 3] > 128, np.array(m)[..., 3] > 128

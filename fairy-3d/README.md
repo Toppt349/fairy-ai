@@ -1,6 +1,6 @@
 # Fairy 3D
 
-โมเดล 3D ของตัวละครในภาพ `reference/reference.webp` (ภาพหมุนรอบตัว 6 มุม) ปั้นด้วยสคริปต์ใน Blender ทั้งตัว ใส่กระดูกแล้ว โฟลเดอร์นี้แยกจากโปรแกรม Fairy และโปรแกรมไม่ได้เรียกใช้
+โมเดล 3D ของตัวละครในภาพ `reference/reference.webp` (ภาพหมุนรอบตัว 6 มุม) กับ `reference/sheet2.jpg` (ภาพที่สอง มีหลายมุมกว่า ใช้ดูด้านข้าง ด้านหลัง และมือ) ปั้นด้วยสคริปต์ใน Blender ทั้งตัว ใส่กระดูกแล้ว โฟลเดอร์นี้แยกจากโปรแกรม Fairy และโปรแกรมไม่ได้เรียกใช้
 
 ## ไฟล์ที่เอาไปใช้
 
@@ -25,7 +25,7 @@
 
 ## สร้างใหม่จากสคริปต์
 
-ต้องมี Blender 4.5 แบบ portable ใน `blender/`, ภาพต้นฉบับที่ `reference/reference.webp` และ Python ของโปรเจกต์ (`.venv` ในโฟลเดอร์แม่ มี numpy, OpenCV, Pillow) สองอย่างแรกกับ `work/`, `textures/`, `export/` ไม่ได้อยู่ใน git สั่งจากโฟลเดอร์นี้ตามลำดับ:
+ต้องมี Blender 4.5 แบบ portable ใน `blender/`, ภาพต้นฉบับทั้งสองภาพใน `reference/` และ Python ของโปรเจกต์ (`.venv` ในโฟลเดอร์แม่ มี numpy, OpenCV, Pillow) สองอย่างแรกกับ `work/`, `textures/`, `export/` ไม่ได้อยู่ใน git สั่งจากโฟลเดอร์นี้ตามลำดับ:
 
 ```powershell
 .\blender\blender.exe --background --factory-startup --python scripts\bake.py
@@ -47,10 +47,8 @@
 
 | สคริปต์ | หน้าที่ |
 | --- | --- |
-| `build.py` กับ `head.py`, `hair.py`, `coat.py`, `neck.py`, `hands.py`, `legs.py` | รูปทรง หน่วยเป็นพิกเซลของภาพอ้างอิง |
+| `build.py` กับ `head.py`, `ear.py`, `hair.py`, `coat.py`, `neck.py`, `hands.py`, `legs.py` | รูปทรง หน่วยเป็นพิกเซลของภาพอ้างอิง |
 | `bake.py` → `paint.py` | คลี่ผิว แล้ววาดเทกซ์เจอร์ |
 | `look.py`, `compare.py` | ถ่ายภาพโมเดล และวัดเส้นรอบตัวเทียบกับภาพ ตรวจหน้าให้ใช้ `look.py --near 0.5` (กล้องมีระยะใกล้ไกล) เพราะภาพแบนมองไม่เห็นว่าตาหันออกข้าง |
 | `rig.py`, `pose.py` | กระดูกกับน้ำหนัก และท่าทดสอบ |
 | `export.py`, `check.py` | ส่งออก แล้วเปิดไฟล์ที่ส่งออกมาตรวจ |
-
-มือกับใบหูเริ่มจาก Human Base Meshes ของ Blender Studio (CC0)

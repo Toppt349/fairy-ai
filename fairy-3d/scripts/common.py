@@ -3,7 +3,6 @@
 Shapes are described in reference pixels, see ref.py: x = her left, y = to her back, z = up.
 S turns them into metres when the mesh is made.
 """
-import math
 
 import bmesh
 import bpy
@@ -186,15 +185,6 @@ def mirror_x(G):
     H = np.asarray(G, float).copy()
     H[..., 0] *= -1
     return H[:, ::-1]
-
-
-def rot(axis, deg):
-    a = math.radians(deg)
-    c, s = math.cos(a), math.sin(a)
-    x, y, z = np.asarray(axis, float) / np.linalg.norm(axis)
-    return np.array([[c + x * x * (1 - c), x * y * (1 - c) - z * s, x * z * (1 - c) + y * s],
-                     [y * x * (1 - c) + z * s, c + y * y * (1 - c), y * z * (1 - c) - x * s],
-                     [z * x * (1 - c) - y * s, z * y * (1 - c) + x * s, c + z * z * (1 - c)]])
 
 
 def unit(v):
