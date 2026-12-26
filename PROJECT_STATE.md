@@ -1,5 +1,17 @@
 # Project state
 
+## Smart App Control blocks the installer on another PC (2026-12-27, Claude Code)
+
+**What the user saw.** A picture of the Windows message for `D:\Downloads\FairyAI-Setup-0.5.2.exe`: blocked, the publisher could not be verified. It is not this PC: Smart App Control is off here and that folder does not exist.
+
+**Why.** Windows asks Microsoft's cloud service about the program first, and when that does not know it, only a valid signature from a trusted provider lets it run. The installer and `Fairy.exe` have none. In the installed 0.5.1, 156 of 522 program files (.exe, .dll, .pyd) are not signed. There is no exception for one app. No code was changed.
+
+**Ways to a signature** (Microsoft's pages, read on 2026-12-27). Microsoft Store as an MSIX package: free, Microsoft signs it. A bought OV certificate: about 150 to 300 USD a year. Azure Artifact Signing: about 10 USD a month, but individuals only from the USA and Canada. SignPath Foundation: free, but every part must be open source, and this repository has no license.
+
+**Not checked.** Whether a signature on the installer and `Fairy.exe` alone is enough, or the libraries need one too; Microsoft's pages do not say. Whether the Store takes a program that controls the screen, and the character and her eye picture.
+
+**Next exact task.** The user chooses a way. Then sign a test build and open it on a PC with Smart App Control on.
+
 ## Version 0.5.2 (2026-12-26, Claude Code)
 
 **What the user asked.** With the work of all sessions on GitHub, to give out 0.5.2.

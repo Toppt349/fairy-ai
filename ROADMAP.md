@@ -13,7 +13,7 @@ Next for what floats over the screen (in the look of the Island since 2026-12-25
 Next for the first order of screen control (a resting model wakes at the first key or word, and holds less RAM, since 2026-12-25): one order in the running program after eleven minutes of rest. Then the answers that need the web (11 to 25 s to the first word): measure the search, the reading of pages and the model apart.
 Next for the installer (new window with recommended models, built and tried with stand-in downloads since 2026-12-25): the user opens it once on the real screen and lets it fetch the models for real. The new version number is 0.5.0.
 
-Next for PCs where Fairy does not open (she says why since 0.5.0): install 0.5.0 on one of them and read the message. If Windows blocks her because she is not signed, decide about a code signing certificate.
+Next for PCs where Fairy does not open: Smart App Control blocked the 0.5.2 installer on another PC on 2026-12-27, because it is not signed. The user decides how Fairy gets a signature (see "Smart App Control" in PROJECT_STATE.md). On a PC without it, she says herself why she cannot start.
 
 Next for sums, search, files and spoken words (built and measured with the local model since 2026-12-25): the user's own trial in the running program with a real folder, a real video and an Excel file. Then, with the user's yes to spend the requests, the same new questions with Gemini.
 
