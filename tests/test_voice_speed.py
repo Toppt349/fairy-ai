@@ -43,6 +43,21 @@ class VoiceSpeedAndAccuracyTests(unittest.TestCase):
         job.result.return_value = (3, "เลือกหน้าจอลง")
         self.assertEqual(Conversation.heard(MagicMock(), job), (3, "เลื่อนหน้าจอลง"))
 
+    def test_more_words_than_the_sound_can_hold_are_nothing_said(self):
+        """Half a second of breath once became 394 characters and kept the next sentence waiting for 20 s."""
+        asr = local_asr.LocalASR(None, None, None)
+        answer = {"choices": [{"finish_reason": "length", "message": {"content": "language Thai<asr_text>แฟรี่ หยุด"}}]}
+        asr.client = MagicMock()
+        asr.client.post.return_value.json.return_value = answer
+        with patch.object(asr, "start"):
+            for sound, limit in ((bytes(16000), 44), (bytes(96000), 144)):
+                self.assertEqual(asr.transcribe(sound), "")
+                self.assertEqual(asr.client.post.call_args.kwargs["json"]["max_tokens"], limit)
+            for sound, partial, limit in ((bytes(96000), True, 128), (bytes(640000), False, 384)):
+                with self.assertRaises(ValueError):  # Speech that did not fit is no proof of noise
+                    asr.transcribe(sound, partial)
+                self.assertEqual(asr.client.post.call_args.kwargs["json"]["max_tokens"], limit)
+
     def test_local_asr_transcribe_enables_cache_prompt(self):
         asr = local_asr.LocalASR(None, None, None)
         fake_resp = MagicMock()

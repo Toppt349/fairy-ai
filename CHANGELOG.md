@@ -5,6 +5,9 @@
 - Fixed: the install window did not have the model that turns speech into text chosen, so many PCs were left without it. It is now chosen whenever there is room for it.
 - New: on a PC without that model, the microphone button asks whether to download it (Whisper turbo, 1.62 GB) and fetches it. Before, Fairy listened first and then pointed to the README. This also helps PCs that get Fairy as an update, where the install window does not ask about AI.
 - Fixed: two pictures of the screen taken within one second had the same file name, so Fairy could answer that her own picture was damaged.
+- Fixed: words said with the mouth close to the microphone were thrown away as wind. Whatever has a voice in it is now kept; wind, bumps and breath are still passed over.
+- Fixed: a breath or a bump before the first word closed the microphone, or was turned into a page of made-up words that kept the sentence waiting for up to 20 seconds.
+- Fixed: the beginning of the user's own words was learned as the noise of the room, so that the words after it could be dropped as too quiet.
 
 ## 2026-12-26: Version 0.5.2
 

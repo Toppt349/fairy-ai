@@ -219,6 +219,7 @@ class LocalASR:
             return ""
         self.start()
         audio = {"data": wav_payload(pcm), "format": "wav"}
+        room, sayable = 128 if partial else 384, 24 + 40 * len(pcm) // (RATE * 2)  # People need about 10 a second
         response = self.client.post(
             "/v1/chat/completions",
             json={
@@ -227,7 +228,7 @@ class LocalASR:
                     {"role": "system", "content": VOCABULARY},
                     {"role": "user", "content": [{"type": "input_audio", "input_audio": audio}]},
                 ],
-                "max_tokens": 128 if partial else 384,
+                "max_tokens": min(room, sayable),
                 "temperature": 0,
                 "cache_prompt": True,
                 "stream": False,
@@ -237,6 +238,8 @@ class LocalASR:
         try:
             choice = response.json()["choices"][0]
             if choice["finish_reason"] == "length":
+                if sayable < room:
+                    return ""  # Noise: the engine makes up words without end
                 raise ValueError("transcription truncated")
             return transcript_text(choice["message"]["content"])
         except (KeyError, IndexError, TypeError) as exc:

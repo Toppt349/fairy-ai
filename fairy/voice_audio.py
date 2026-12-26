@@ -475,7 +475,8 @@ JUNK_TRANSCRIPTS = {
 def mostly_rumble(pcm, share=0.6):
     """True for wind, handling noise or a breath on the microphone.
 
-    Speech keeps under about a fifth of its energy below 180 Hz; wind keeps nearly all of it.
+    Speech keeps under about a fifth of its energy below 180 Hz; wind keeps nearly all of it. A mouth close to the
+    microphone booms and blows as well, so what has a voice in it is never rumble.
     """
     import numpy as np
 
@@ -484,7 +485,36 @@ def mostly_rumble(pcm, share=0.6):
         return False
     spectrum = np.abs(np.fft.rfft(samples * np.hanning(len(samples)))) ** 2
     frequencies = np.fft.rfftfreq(len(samples), 1 / RATE)
-    return bool(spectrum[frequencies < 180].sum() / (spectrum.sum() + 1e-9) > share)
+    return bool(
+        spectrum[frequencies < 180].sum() / (spectrum.sum() + 1e-9) > share
+        and voiced_seconds(samples, 500) < 0.12  # Of 336 winds and bumps the most was 0.04
+    )
+
+
+def only_noise(pcm):
+    """Rumble, or a sound under 0.6 s without a voice in it: a breath, a bump, a click. Whispered words last longer."""
+    import numpy as np
+
+    return mostly_rumble(pcm) or (
+        len(pcm) < 0.6 * RATE * 2 and not voiced_seconds(np.frombuffer(pcm, dtype="<i2").astype(np.float32), 300)
+    )
+
+
+def voiced_seconds(samples, above):
+    """How long something above this many Hz repeats itself 80 to 400 times a second, as a voice does and air does not.
+
+    It may be quiet: a weak microphone is a reason to come close. Only against strong wind must it stand out more."""
+    import numpy as np
+
+    size = RATE // 25  # 40 ms
+    spectrum = np.fft.rfft(samples)
+    frequencies = np.fft.rfftfreq(len(samples), 1 / RATE)
+    spectrum[(frequencies < above) | (frequencies > 4000)] = 0
+    frames = np.fft.irfft(spectrum, len(samples))[: len(samples) // size * size].reshape(-1, size)
+    echo = np.fft.irfft(np.abs(np.fft.rfft(frames, 2 * size)) ** 2)[:, :size] / (size - np.arange(size))
+    floor = max(60**2, float(np.mean(samples**2)) / 50**2)
+    voiced = (echo[:, 0] >= floor) & (echo[:, RATE // 400 : RATE // 80].max(1) > 0.6 * echo[:, 0])
+    return float(voiced.sum()) * size / RATE
 
 
 def plain_text(text):

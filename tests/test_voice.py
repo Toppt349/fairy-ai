@@ -200,6 +200,73 @@ class VoiceTests(unittest.TestCase):
         pushed.finish()
         self.assertIn(("final", ""), self.events)
 
+    @classmethod
+    def close_voice(cls, seconds=1.6, loudness=1500, blowing=1):
+        """A deep voice with the mouth on the microphone: it booms, and breath blows over it."""
+        import numpy as np
+
+        time = np.arange(int(16000 * seconds)) / 16000
+        voice = sum(np.sin(2 * np.pi * 120 * n * time) / n for n in range(1, 25))
+        voice *= np.abs(np.sin(2 * np.pi * 2 * time)) * loudness  # Syllables
+        return (voice + np.frombuffer(cls.wind(seconds), "<i2") * blowing).clip(-32000, 32000).astype("<i2").tobytes()
+
+    def test_a_voice_close_to_the_microphone_is_not_thrown_away_as_wind(self):
+        import numpy as np
+
+        from fairy.voice_audio import mostly_rumble
+
+        close = self.close_voice()
+        power = np.abs(np.fft.rfft(np.frombuffer(close, "<i2").astype(float))) ** 2
+        low = power[np.fft.rfftfreq(len(close) // 2, 1 / 16000) < 180].sum() / power.sum()
+        self.assertGreater(low, 0.6)  # By the low part alone this is wind
+        self.assertFalse(mostly_rumble(close))
+        for seed in range(8):
+            self.assertTrue(mostly_rumble(self.wind(seed=seed)), seed)
+        hum = (6000 * np.sin(2 * np.pi * 50 * np.arange(24000) / 16000)).astype("<i2").tobytes()
+        self.assertTrue(mostly_rumble(hum))
+        for armed in (True, False):
+            session = self.session(armed)
+            session.command("listen")
+            with patch.object(session, "decode", side_effect=lambda pcm, gen, partial: (gen, "เปิดเพลง")):
+                session.audio.extend(close)
+                session.finish()
+                self.settle(session, "transcribing")
+            self.assertIn(("final", "เปิดเพลง"), self.events)
+
+    def test_a_breath_before_the_words_is_passed_over_and_the_microphone_stays_open(self):
+        """Press to talk ended on it; in a live session the speech model made up a page of words from it."""
+        from fairy.voice_audio import only_noise
+
+        breath = self.sound(0.42, 400)
+        self.assertTrue(only_noise(breath))
+        self.assertTrue(only_noise(self.wind()))
+        self.assertFalse(only_noise(self.sound(1.2, 2500)))  # Long enough to be whispered words
+        word = self.close_voice(0.5)
+        self.assertFalse(only_noise(word))
+        self.assertFalse(only_noise(self.close_voice(0.5, 500, 0)))  # A short word said far from the microphone
+        for live in (False, True):
+            events = []
+            session = Conversation(
+                {"armed": False, "sensitivity": "normal", "live_session": live}, lambda *event, heard=events: heard.append(event)
+            )
+            self.addCleanup(session.close)
+            session.local_asr = None
+            with patch.object(session, "decode", side_effect=lambda pcm, gen, partial: (gen, str(len(pcm)))) as decode:
+                for piece in (breath, self.wind(0.6), word):
+                    session.endpoint = Mock(in_speech=False, process=Mock(side_effect=[piece] + [b""] * 20))
+                    for _ in range(16):
+                        session.feed(bytes(960))
+                    if piece is not word:
+                        self.assertEqual(session.mode, "listening", live)
+                        decode.assert_not_called()
+                self.settle(session, "transcribing")
+                decode.assert_called_once()
+            self.assertEqual([e[0] for e in events].count("final"), 1)
+            session.command("listen")
+            session.audio.extend(breath)
+            session.command("release")  # The button is let go: that is the end, whatever was heard
+            self.assertEqual(events[-1], ("final", ""))
+
     @staticmethod
     def sound(seconds, loudness, seed=1, rate=16000):
         """Noise with a speech-like wobble, at about this 16-bit RMS."""
@@ -330,6 +397,29 @@ class VoiceTests(unittest.TestCase):
         from time import monotonic
 
         self.assertGreater(session.mute_until - monotonic(), 0.5)
+
+    def test_the_first_sounds_of_a_word_are_not_learned_as_the_room(self):
+        """The detector needs 0.3 s to be sure. Until then the voice itself raised the bar for the words after it."""
+        session = self.session(True)
+        session.command("listen")
+        quiet, voice = self.sound(0.03, 60), self.sound(0.03, 3000)
+        session.endpoint = Mock(in_speech=False, process=Mock(return_value=b""))
+        for _ in range(40):
+            session.feed(quiet, partial=False)
+        room = session.ambient
+        self.assertTrue(40 < room < 90, room)
+        for _ in range(4):
+            for _ in range(9):  # Heard, but not yet known to be speech
+                session.feed(voice, partial=False)
+            session.endpoint.in_speech = True
+            session.endpoint.process.return_value = voice
+            session.feed(voice, partial=False)
+            session.endpoint.in_speech = False
+            session.endpoint.process.return_value = b""
+        self.assertEqual(session.ambient, room)
+        for _ in range(60):  # Noise that never becomes speech is the room
+            session.feed(self.sound(0.03, 400), partial=False)
+        self.assertGreater(session.ambient, 200)
 
     def test_fillers_and_one_word_said_over_and_over_are_not_typed(self):
         from fairy.voice_audio import junk_transcript

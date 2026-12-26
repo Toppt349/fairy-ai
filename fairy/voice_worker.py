@@ -21,6 +21,7 @@ from .voice_audio import (
     faint_speech,
     junk_transcript,
     mostly_rumble,
+    only_noise,
     plausible_speech,
     prepare_speech_pcm,
 )
@@ -81,6 +82,7 @@ class Conversation:
         self.ambient = (
             0.0  # The room's usual loudness between sounds (16-bit RMS), learned as it listens
         )
+        self.unsure = deque()  # The newest blocks: the room, or the beginning of a word
         self.enter("listening" if self.live_session or not self.armed else "armed")
 
     def enter(self, mode):
@@ -293,8 +295,12 @@ class Conversation:
             return
         self.report_level(block)
         data = self.endpoint.process(block)
-        if not data and not self.endpoint.in_speech and self.mode in ("armed", "listening"):
-            self.learn_room(block)
+        if data or self.endpoint.in_speech:
+            self.unsure.clear()
+        elif self.mode in ("armed", "listening"):
+            self.unsure.append(block)
+            if len(self.unsure) > 10:  # The detector looks at 0.3 s: this block did not become speech
+                self.learn_room(self.unsure.popleft())
         if data:
             self.discard_early()
             self.quiet_frames = 0
@@ -367,13 +373,16 @@ class Conversation:
             if (
                 self.live_session and self.quiet_frames == 2 and self.early_job is None
                 and len(self.audio) >= 3840
-                and not mostly_rumble(self.audio)
+                and not only_noise(self.audio)
                 and (not self.armed or plausible_speech(self.audio, self.ambient))
             ):
                 cleaned = prepare_speech_pcm(bytes(self.audio), self.ambient)
                 self.early_job = self.executor.submit(self.decode, cleaned, self.generation, False)
             if self.quiet_frames >= (8 if self.fast_endpoint else 14):
-                self.finish()
+                if not self.armed and only_noise(self.audio):
+                    self.pass_over()  # A breath or a bump before the words must not close the microphone
+                else:
+                    self.finish()
         elif (
             partial
             and self.local_asr is not None  # A Whisper preview would only make the final text wait
@@ -441,6 +450,12 @@ class Conversation:
             self.notify("calibration", "done")
         self.enter("armed")
 
+    def pass_over(self):
+        """What was heard was nothing: drop it and go on listening."""
+        self.discard_early()
+        self.audio.clear()
+        self.quiet_frames = 0
+
     def finish(self):
         pcm = bytes(self.audio)
         if (
@@ -453,11 +468,9 @@ class Conversation:
             # and keep waiting until the window closes, instead of typing it or giving up.
             if faint_speech(pcm) and not mostly_rumble(pcm):
                 self.notify("notice", "voice_quiet")
-            self.discard_early()
-            self.audio.clear()
-            self.quiet_frames = 0
+            self.pass_over()
             return
-        if len(pcm) < 3840 or mostly_rumble(pcm):
+        if len(pcm) < 3840 or only_noise(pcm):
             # Too short, or noise with no one waiting for a request: nothing to type.
             self.enter("review")
             self.notify("final", "")

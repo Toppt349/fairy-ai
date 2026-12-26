@@ -1,5 +1,24 @@
 # Project state
 
+## Words said close to the microphone were cut away (2026-12-27, Claude Code)
+
+**What the user saw.** With the mouth at the microphone, speech is sometimes not turned into text, as if the noise filter cuts too much.
+
+**Why.** Three faults in Fairy's own listening code, before any speech model:
+1. `mostly_rumble` threw a whole sentence away when more than 60 % of its energy was below 180 Hz. A close mouth booms and blows exactly there.
+2. A breath or bump of 0.3 to 0.4 s before the words went to the speech model. With more bass, Qwen3-ASR made up 394 characters from it in 13 to 20 s, and the sentence waited. With the microphone button, such a sound could also end the listening.
+3. The first 0.3 s of the user's own words, before the detector is sure of speech, were learned as the noise of the room. The room was mostly 0 to 15 (at most 169) and was taken for 200 to 770, so later words were "too quiet".
+
+**What changed.** `voice_audio.voiced_seconds` looks for sound that repeats itself like a voice; what has one above 500 Hz is never rumble. `only_noise` also passes over a sound under 0.6 s without a voice above 300 Hz (short words with "อู" or "อี" have little higher up), and the microphone stays open. A block is learned as the room only when it did not become speech (`Conversation.unsure`). The speech engine may write at most 24 + 40 tokens a second of sound (the user's sentences need up to about 10 a second); more counts as nothing said.
+
+**Checked.** The user's ten recordings, on this PC only, changed as a close microphone changes them (8 ways) and played through the listening code in four modes. Before: up to 7 of 10 sentences lost whole; now none. With Qwen3-ASR 8 or 9 of 10 come out the same as from the normal distance; Whisper turbo also gave words for every close sentence. 336 made-up winds, puffs and bumps, a hum and 864 short breaths: none is taken for speech. Very quiet speech under strong puffs is still lost (2 of 400). Short made-up words with a dark vowel are kept, except some under extreme bass. Speaking over Fairy still stops her. In the live assistant, pieces of a third to half a second after a pause can still count as too quiet (up to 2 in ten recordings). Each new test failed on the old code. The whole suite ran on a copy with only these changes, because another session is working in this folder: 3,133 tests in 264 parts, none failed.
+
+**Not checked.** The real microphone: the closeness was calculated from recordings at a normal distance. Fast speech in English against the token limit.
+
+**Looked at and left alone.** Whisper dropped one normal recording because it was unsure; the words it had were half wrong, so the limit is right. Cutting the bass before the speech model made almost no difference after the fixes.
+
+**Next exact task.** Mouth almost on the microphone: three sentences with the microphone button and three in the live assistant, also after breathing into it first. Every sentence must appear.
+
 ## The model that turns speech into text was missing on some PCs (2026-12-27, Claude Code)
 
 **What the user saw.** Some PCs have no speech-to-text model; pressing install does not put it there.
