@@ -187,6 +187,21 @@ def speech_name() -> str:
     return os.getenv("FAIRY_STT_MODEL") or str(Library().speech(load_catalog().speech) or "turbo")
 
 
+def can_hear() -> bool:
+    """Whether a model that turns speech into text is on this PC: Qwen3-ASR or a Whisper."""
+    from .local_asr import LocalASR, asr_root
+    from .model_files import load_catalog
+
+    root = asr_root()
+    if root and root.lower() != "off" and LocalASR.installed(root):
+        return True
+    if speech_name() != "turbo":  # Fetched by Fairy, or the user's own choice
+        return True
+    from huggingface_hub import try_to_load_from_cache
+
+    return isinstance(try_to_load_from_cache(load_catalog().speech.repo, "model.bin"), str)
+
+
 def speech_model():
     from faster_whisper import WhisperModel
 

@@ -206,8 +206,34 @@ class FairyStartTests(SetupCase):
         self.downloads = mock.Mock(spec=Downloads, worker=None, main=self.main)
         self.downloads.start = lambda *job: self.jobs.append(job)
         self.downloads.say = lambda text, tone="muted": self.said.append(text)
-        for name in ("setup", "setup_ready", "setup_trouble", "model_ready", "trouble"):
+        for name in ("setup", "setup_ready", "setup_trouble", "model_ready", "trouble", "hearing"):
             setattr(self.downloads, name, getattr(Downloads, name).__get__(self.downloads))
+
+    def test_the_model_that_hears_is_fetched_only_after_a_yes(self):
+        self.main.confirm = mock.Mock(return_value=False)
+        self.downloads.hearing()
+        self.assertEqual((self.jobs, setup_ai.saved()), ([], {}))
+        self.main.confirm.return_value = True
+        self.downloads.hearing()
+        self.assertEqual(setup_ai.saved(), {"voice": True})  # Goes on after a restart
+        self.assertEqual((len(self.jobs), self.said), (1, ["local_setup_on"]))
+
+    def test_the_model_that_hears_joins_what_is_left(self):
+        setup_ai.save({"chat": "e4b", "eyes": False, "voice": False})
+        self.main.confirm = lambda *_: True
+        self.downloads.hearing()
+        self.assertEqual(setup_ai.saved(), {"chat": "e4b", "eyes": False, "voice": True})
+
+    def test_offline_or_busy_nobody_is_asked_about_hearing(self):
+        self.main.confirm = mock.Mock()
+        self.mode = "offline"
+        self.downloads.hearing()
+        self.mode, self.downloads.worker = "auto", object()
+        self.downloads.hearing()
+        self.main.confirm.assert_not_called()
+        self.assertEqual(
+            self.said, ["hearing_missing local_offline", "hearing_missing local_busy"]
+        )
 
     def test_without_a_plan_nothing_happens(self):
         self.downloads.setup()
@@ -271,6 +297,24 @@ class CatalogueTests(SetupCase):
         self.assertEqual(voice_audio.speech_name(), "turbo")
         with mock.patch.dict(os.environ, {"FAIRY_STT_MODEL": "small"}):
             self.assertEqual(voice_audio.speech_name(), "small")
+
+    def test_whether_anything_here_hears(self):
+        def hears(cached=None, **env):
+            with (
+                mock.patch.dict(os.environ, {"FAIRY_ASR_ROOT": "off", **env}),
+                mock.patch("fairy.model_files.load_catalog", lambda: self.host.catalog),
+                mock.patch("huggingface_hub.try_to_load_from_cache", lambda *_: cached),
+            ):
+                return voice_audio.can_hear()
+
+        self.assertFalse(hears())
+        self.assertTrue(hears("C:/cache/model.bin"))
+        self.assertTrue(hears(FAIRY_STT_MODEL="small"))
+        with mock.patch("fairy.local_asr.LocalASR.installed", return_value=object()):
+            self.assertTrue(hears(FAIRY_ASR_ROOT="D:/FAIRY"))
+            self.assertFalse(hears())  # Switched off by the user
+        self.run_plan({"voice": True})
+        self.assertTrue(hears())
 
     def test_the_plan_is_plain_json(self):
         setup_ai.save(ALL)

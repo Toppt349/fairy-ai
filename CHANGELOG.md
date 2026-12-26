@@ -1,5 +1,11 @@
 # Changelog
 
+## Not released yet
+
+- Fixed: the install window did not have the model that turns speech into text chosen, so many PCs were left without it. It is now chosen whenever there is room for it.
+- New: on a PC without that model, the microphone button asks whether to download it (Whisper turbo, 1.62 GB) and fetches it. Before, Fairy listened first and then pointed to the README. This also helps PCs that get Fairy as an update, where the install window does not ask about AI.
+- Fixed: two pictures of the screen taken within one second had the same file name, so Fairy could answer that her own picture was damaged.
+
 ## 2026-12-26: Version 0.5.2
 
 - New folder `fairy-3d`: a 3D model with bones of the character on the user's turnaround sheet, for Blender, Unity and others. It is not part of the program.

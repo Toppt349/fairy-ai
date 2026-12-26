@@ -14,6 +14,7 @@ import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
+from uuid import uuid4
 
 from PySide6.QtCore import QBuffer, QIODevice, Qt
 from PySide6.QtGui import QColor, QCursor, QGuiApplication, QImage, QPainter, QPen
@@ -234,7 +235,7 @@ def save(image: QImage) -> Path | None:
     """Write the picture as a JPEG in the temporary folder; None when it cannot be saved."""
     try:
         FOLDER.mkdir(parents=True, exist_ok=True)
-        path = FOLDER / f"{PREFIX}{time.strftime('%H%M%S')}-{time.monotonic_ns() % 10**6}.jpg"
+        path = FOLDER / f"{PREFIX}{uuid4().hex}.jpg"
     except OSError:
         return None
     return (

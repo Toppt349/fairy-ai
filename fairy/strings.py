@@ -2356,12 +2356,25 @@ STRINGS = {
         "The engine ({size}) will be downloaded from {source} into {folder}.",
     ),
     "local_setup_on": (
-        "กำลังโหลด AI ที่เลือกไว้ตอนติดตั้งต่อ ใช้ Fairy ไปก่อนได้เลย",
-        "Going on with the AI chosen at installation. You can use Fairy meanwhile.",
+        "กำลังโหลด AI ที่เลือกไว้ ใช้ Fairy ไปก่อนได้เลย",
+        "Downloading the AI you chose. You can use Fairy meanwhile.",
     ),
     "local_setup_done": (
-        "AI ที่เลือกไว้ตอนติดตั้งครบแล้ว",
-        "The AI chosen at installation is all here.",
+        "โหลด AI ที่เลือกไว้ครบแล้ว ใช้ได้เลย",
+        "The AI you chose is here and ready.",
+    ),
+    "hearing_title": ("โหลดโมเดลแปลงเสียงเป็นข้อความไหม", "Download the model that hears?"),
+    "hearing_missing": (
+        "เครื่องนี้ยังไม่มีโมเดลแปลงเสียงเป็นข้อความ",
+        "This PC has no speech-to-text model yet.",
+    ),
+    "hearing_confirm": (
+        "เครื่องนี้ยังไม่มีโมเดลแปลงเสียงเป็นข้อความ ไมค์จึงยังใช้ไม่ได้\n\n"
+        "ต้องดาวน์โหลด Whisper turbo {size} จาก {source} (สัญญาอนุญาต {licence})\nเก็บที่ {folder}\n\n"
+        "โหลดครั้งเดียว หลังจากนั้นเสียงของคุณถูกแปลงในเครื่องนี้",
+        "This PC has no speech-to-text model yet, so the microphone cannot be used.\n\n"
+        "Whisper turbo ({size}) will be downloaded from {source} (licence {licence})\ninto {folder}.\n\n"
+        "This is needed once. After that your voice is turned into text on this PC.",
     ),
     "local_progress": (
         "ความคืบหน้าการดาวน์โหลด",

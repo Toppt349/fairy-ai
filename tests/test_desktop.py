@@ -1087,6 +1087,30 @@ class DesktopTests(unittest.TestCase):
         self.assertIsNone(window.voice.process)
         self.assertFalse(window.mic_status.isChecked())
 
+    def test_without_a_model_that_hears_the_microphone_stays_shut_and_the_model_is_offered(self):
+        window = self.window()
+        with (
+            patch("fairy.voice_ui.can_hear", return_value=False),
+            patch("fairy.voice_ui.launch") as launch,
+            patch.object(window, "confirm", return_value=False) as confirm,
+        ):
+            window.talk.pressed.emit()
+            until(lambda: confirm.call_count == 1)
+            self.assertIn("1.62 GB", confirm.call_args.args[1])
+            self.assertIn("huggingface.co", confirm.call_args.args[1])
+            window._toggle_live_session()
+            until(lambda: confirm.call_count == 2)
+            self.assertFalse(window._live_session_active)  # It would wait for words nobody hears
+            self.assertFalse(window.live_button.isChecked())
+            self.assertEqual(window.voice.state, "off")
+            launch.assert_not_called()
+            window.voice.start(False, reply=window.voice.speech("สวัสดีค่ะ"))
+            launch.assert_called_once()  # Reading aloud needs no such model
+            window.voice.start(True)
+            window.close()
+            QTest.qWait(30)
+            self.assertEqual(confirm.call_count, 2)  # Nobody is asked while Fairy closes
+
     def test_voice_draft_protects_edits_and_existing_text(self):
         window = self.window()
         voice = window.voice
@@ -2695,6 +2719,15 @@ class DesktopTests(unittest.TestCase):
             return image
 
         return grab
+
+    def test_two_screen_pictures_in_one_second_are_two_files(self):
+        """They had one name: answering the first question deleted the picture of the second."""
+        from fairy import screen_ask
+
+        with patch.object(screen_ask, "FOLDER", Path(self.folder.name)):
+            first, second = screen_ask.save(self.grab_stub()()), screen_ask.save(self.grab_stub()())
+            screen_ask.discard(first)
+            self.assertTrue(second.exists())
 
     def test_words_that_point_at_the_screen_make_fairy_look_by_itself_with_a_local_model(self):
         from fairy import screen_ask

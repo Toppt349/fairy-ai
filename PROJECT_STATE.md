@@ -1,5 +1,21 @@
 # Project state
 
+## The model that turns speech into text was missing on some PCs (2026-12-27, Claude Code)
+
+**What the user saw.** Some PCs have no speech-to-text model; pressing install does not put it there.
+
+**Why.** Three reasons. The card "Whisper turbo" in the install window was not chosen by itself. The page with the AI cards is skipped on a PC where Fairy already has a model, and an update fetches nothing. Fairy herself had no way to download it: she listened first and then pointed to the README.
+
+**What changed.** The install window chooses Whisper turbo whenever it fits on the disk with the other two. In Fairy, the microphone button, the live session and the wake word first look whether anything here can hear (`can_hear` in `fairy/voice_audio.py`). If not, the microphone stays off and Fairy asks, with name, size (1.62 GB), source, licence and folder. After a yes she downloads it with the same code as the installer, and goes on at the next start if it was cut short. Offline mode and another running download give a message instead.
+
+**Checked.** The compiled install window on a hidden desktop, Thai and English: the card is chosen and counted in the total; before the change it was not. The real window off screen, with a stand-in for the download: press the microphone, read the question, say yes. A pretend new PC, with the real model files linked to where the download puts them: before, nothing hears; after, two recordings of the user become Thai text. The tests that use the microphone also ran as on a PC without any speech model, which showed a crash when Fairy closes just after the press; fixed, with a test.
+
+**Found on the way.** One test of the questions about the screen failed in two whole runs and passed alone. The file name of a screen picture had only the time in seconds: the number behind it, from `monotonic_ns`, is always 0 on Windows with Python 3.12. Two pictures in one second were one file, and answering the first question deleted the picture of the second. This was there before. The name is now a random one, and a test that failed before proves it. The whole suite after all changes: 3,129 tests in 264 parts, none failed (392 s).
+
+**Not checked.** The real 1.62 GB download through this button, another PC, and the real microphone. The phone still needs Qwen3-ASR to hear, and the extra Thai reading voice is not in the installer either.
+
+**Next exact task.** On a PC without the model, with a version that has this: press the microphone, say yes, wait for the download, dictate one sentence. The other PCs get it only with a new release.
+
 ## Smart App Control blocks the installer on another PC (2026-12-27, Claude Code)
 
 **What the user saw.** A picture of the Windows message for `D:\Downloads\FairyAI-Setup-0.5.2.exe`: blocked, the publisher could not be verified. It is not this PC: Smart App Control is off here and that folder does not exist.

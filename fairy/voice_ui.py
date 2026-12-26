@@ -28,6 +28,7 @@ from .duplex import SentenceStream
 from .freefall import loose, picker
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
+from .voice_audio import can_hear
 from .widgets import Select, Toggle, button, center_labels, dialog_header, scroll_body
 from .window_tools import live_control, live_muted
 
@@ -220,6 +221,9 @@ class Voice(QObject):
         if getattr(self.main, "_live_session_cloud", False):
             return
         self.stop()
+        if reply is None and not can_hear():
+            QTimer.singleShot(0, self.offer_hearing)  # Later: a live session may be half begun
+            return
         self.armed = armed
         self.read_only = reply is not None
         self.start_queue.clear()
@@ -249,6 +253,14 @@ class Voice(QObject):
         proc.finished.connect(lambda *_: self.ended(proc))
         proc.errorOccurred.connect(lambda _: self.failed(proc))
         launch(proc, *(["--read"] if self.read_only else []))
+
+    def offer_hearing(self):
+        """Instead of a microphone that nothing here understands."""
+        if self.main.closing:
+            return
+        if getattr(self.main, "_live_session_active", False):
+            self.main._toggle_live_session()
+        self.main.downloads.hearing()
 
     def read(self, proc):
         while proc.canReadLine():

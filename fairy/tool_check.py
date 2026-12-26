@@ -84,7 +84,7 @@ def speech_to_text():
         if not os.path.isdir(name := speech_name()):
             download_model(name, local_files_only=True)
     except Exception:  # noqa: BLE001 - not in the cache
-        return WARN, "ไม่พบทั้ง Qwen3-ASR และโมเดล Whisper", "ติดตั้งชุดเสียงตาม README"
+        return WARN, "ไม่พบทั้ง Qwen3-ASR และโมเดล Whisper", "กดปุ่มไมค์ Fairy จะถามก่อนแล้วโหลดให้"
     return OK, f"ใช้ Whisper (ไม่พบ Qwen3-ASR ที่ {root} ตั้ง FAIRY_ASR_ROOT ถ้าย้ายไว้ที่อื่น)"
 
 

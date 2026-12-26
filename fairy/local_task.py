@@ -2,6 +2,7 @@
 
 import threading
 from time import monotonic
+from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QThread, Signal
 
@@ -110,6 +111,25 @@ class Downloads(Job):
             return setup_ai.run(library, catalog, plan, progress, cancelled)
 
         self.start(operation, self.setup_ready, self.setup_trouble)
+
+    def hearing(self) -> None:
+        """The microphone was wanted and nothing here turns speech into text: ask, then fetch the model that does."""
+        t, engine = self.main.t, shared()
+        speech = engine.catalog.speech
+        if self.main.store.preference("web_mode") == "offline":
+            return self.say(t("hearing_missing") + " " + t("local_offline"), "danger")
+        if self.worker is not None:
+            return self.say(t("hearing_missing") + " " + t("local_busy"), "danger")
+        body = t(
+            "hearing_confirm",
+            size=size_words(sum(item.bytes for item in speech.files)),
+            source=urlsplit(speech.files[0].url).hostname,
+            licence=speech.license,
+            folder=engine.library.folder,
+        )
+        if self.main.confirm(t("hearing_title"), body, t("local_download")):
+            setup_ai.save({**setup_ai.saved(), "voice": True})  # Goes on at the next start if it is cut short
+            self.setup()
 
     def setup_ready(self, installed) -> None:
         setup_ai.forget()

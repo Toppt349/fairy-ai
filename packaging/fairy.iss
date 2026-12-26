@@ -690,7 +690,7 @@ begin
   BestEyes := Strong and Fits(BestChat, True, False);
   Chat := BestChat;
   Eyes := BestEyes;
-  Voice := False;
+  Voice := Fits(BestChat, BestEyes, True);  // Without it the microphone button has nothing that hears
   CardNames[0] := BestChat;
   CardNames[1] := 'e4b';
   CardNames[2] := 'none';
