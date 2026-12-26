@@ -8,6 +8,8 @@
 
 **Checked.** The whole suite ran on the same program files with the old number (3,123 tests, none failed), and after the new number the six modules about versions, updates and the start. Every packed file is the one in Git, plus the eye picture. The packed program was started on a hidden desktop with a data folder of its own: `Fairy.exe` starts it, a second start ends quietly, a missing file and a crash give their message, the Island shows, nothing in `errors.log`. All 295 modules load with the packed Python.
 
+**Published** on 2026-12-26 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.2. Raise `__version__` before the next build.
+
 **Not checked.** The installer itself was built but not run, neither new nor over an older copy. No new order was tried on the real screen, with the real microphone or the real camera.
 
 **Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.2 with chats and models. Then "แบ่งจอ Chrome กับ Spotify" and "ย้าย Spotify ไปจอ 2" in Control mode.
