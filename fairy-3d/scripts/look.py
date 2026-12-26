@@ -50,7 +50,7 @@ def ink_of(ob):
 
 
 def dress(outline=True):
-    paint = {t: unlit(t, image=os.path.join(ROOT, "textures", f"{t}.png"), cull=t == "flat") for t in ("body", "hair", "face", "flat")}
+    paint = {t: unlit(t, image=os.path.join(ROOT, "textures", f"{t}.png"), cull=t in ("flat", "hair")) for t in ("body", "hair", "face", "flat")}
     ink = {}
     for ob in [o for o in bpy.data.objects if o.type == "MESH"]:
         me = ob.data

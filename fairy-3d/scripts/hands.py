@@ -13,14 +13,14 @@ FINGERS = {"index": (19, 16, 3), "middle": (18, 15, 4), "ring": (17, 14, 5), "li
 PALM = 24
 BONES = {PALM: "Hand", **{s: name.capitalize() + part for name, chain in FINGERS.items() for s, part in zip(chain, ("Proximal", "Intermediate", "Distal"))}}
 # knuckle, the two finger joints and the tip on the sheet: distance from the body axis, y, row
-TARGET = {"index": [(151.4, -26.4, 624), (152.4, -27, 641), (149.6, -27.4, 654), (145.2, -27.6, 665)],
-          "middle": [(150.6, -19.4, 625), (148.6, -20.2, 643), (143.4, -20.4, 655.5), (136.0, -20.2, 665)],
-          "ring": [(149.4, -12.6, 624), (146.0, -13.2, 640.5), (140.4, -13.4, 651.5), (132.6, -13.4, 658.6)],
-          "little": [(147.6, -5.6, 621), (143.6, -6.8, 633.5), (138.2, -7.8, 641.8), (131.4, -8.4, 648.6)],
-          "thumb": [(128.8, -18.6, 602), (131.8, -27.6, 614.5), (134.0, -32.4, 627), (135.0, -35.0, 639.5)]}
+TARGET = {"index": [(145.0, -26.4, 624), (146.0, -27, 641), (143.2, -27.4, 654), (138.8, -27.6, 665)],
+          "middle": [(144.2, -19.4, 625), (142.2, -20.2, 643), (137.0, -20.4, 655.5), (129.6, -20.2, 665)],
+          "ring": [(143.0, -12.6, 624), (139.6, -13.2, 640.5), (134.0, -13.4, 651.5), (126.2, -13.4, 658.6)],
+          "little": [(141.3, -5.6, 621), (137.2, -6.8, 633.5), (131.8, -7.8, 641.8), (125.0, -8.4, 648.6)],
+          "thumb": [(123.2, -18.6, 602), (125.8, -27.6, 614.5), (127.6, -32.4, 627), (128.6, -35.0, 639.5)]}
 THICK = {"index": (320, 295, 245), "middle": (320, 295, 245), "ring": (318, 292, 242), "little": (320, 295, 245),
          "thumb": (375, 335, 265)}  # pixels per metre across the bone, finer towards the tips
-WRIST = np.array([131.8, -12.6, float(Z(592.5))])  # where the hand meets the sleeve (her left)
+WRIST = np.array([126.6, -12.6, float(Z(592.5))])  # where the hand meets the sleeve (her left)
 WRIST_BASE = np.array([0.002, 0.002, 0.012])  # the same place in the base mesh
 
 
@@ -123,7 +123,7 @@ def right_hand():
     q = out - wrist  # rounded corners: the sleeve is an ellipse
     r = np.hypot(q @ B[:, 1] / 10.9, q @ B[:, 2] / 9.0)
     out = out - (q - np.outer(q @ B[:, 0], B[:, 0])) * ((1 - 1 / np.maximum(r, 1)) * smooth(-10, -3, h))[:, None]
-    sleeve = np.array([4.2, -2.6, 12.0]) / 12.0  # above the wrist the stub follows the sleeve
+    sleeve = np.array([3.5, -2.6, 12.0]) / 12.0  # above the wrist the stub follows the sleeve
     out += np.maximum(h, 0)[:, None] * (sleeve + B[:, 0])
     return out, F, T, h, {BONES[s]: W[:, i] for i, s in enumerate(names)}
 

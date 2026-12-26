@@ -9,13 +9,13 @@ from mathutils import Vector
 HALF_W, TOP, BOTTOM = 270, 135, 1085
 COLORS = {"skin": "F2E2DD", "stocking": "3A3743", "boot": "2B2B47", "sole": "191927", "coat": "E9E8F0", "belt": "2C55A8",
           "hair": "DFDFEE", "band": "3F69D8", "black": "23232F", "white": "FFFFFF", "blue": "4A6BC4", "metal": "C9CAD6",
-          "iris": "4F86DC", "lash": "211B2E", "lining": "B9B7D2", "tile": "8FE6F4", "tile_blue": "7FB0F5", "hair_in": "BAB8DC", "line": "2A2833",
+          "iris": "4F86DC", "lash": "211B2E", "lining": "B9B7D2", "hair_in": "BAB8DC", "line": "2A2833",
           "button": "F1F0F6", "strap": "32313E", "emblem": "F3E3E0", "line_soft": "8F93B5", "edge": "4B5597",
           "sclera": "F4F3FA", "lidrim": "E0C2BE", "faintline": "CFB1AD", "browline": "5A5063", "mouthline": "94706F"}
 
 
 # parts that lie on something else get a finer outline than the silhouette
-SOFT = {"hair", "hair_in", "tile", "tile_blue", "skin", "iris", "sclera", "lidrim"}
+SOFT = {"hair", "hair_in", "skin", "iris", "sclera", "lidrim"}
 FINE = {"panel", "lapel", "collar", "button", "pocket", "pen", "loop", "buckle"}
 
 

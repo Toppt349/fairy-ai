@@ -22,9 +22,9 @@ from mathutils import Vector
 ROOT = os.path.dirname(HERE)
 CENTRE = [("Hips", None, (0, -18, 512), (0, -22, 474)), ("Spine", "Hips", (0, -22, 474), (0, -25, 436)), ("Chest", "Spine", (0, -25, 436), (0, -20, 388)),
           ("UpperChest", "Chest", (0, -20, 388), (0, -9, 304)), ("Neck", "UpperChest", (0, -9, 304), (0, -7, 266)), ("Head", "Neck", (0, -7, 266), (0, -7, 160))]
-SHOULDER, ELBOW, WRIST = (71, 9.5, 338), (82.6, 11.5, 451), (131.8, -12.6, 592.5)
+SHOULDER, ELBOW, WRIST = (71, 9.5, 338), (82.6, 11.5, 451), (126.6, -12.6, 592.5)
 KNEE, ANKLE, BALL = (47.5, -11, 758), (72, 12, 1003), (80.5, -34, 1056)
-SIDE = [("Shoulder", "UpperChest", (12, 2, 322), SHOULDER), ("UpperArm", "Shoulder", SHOULDER, ELBOW), ("LowerArm", "UpperArm", ELBOW, WRIST), ("Hand", "LowerArm", WRIST, (150.6, -19.4, 625)),
+SIDE = [("Shoulder", "UpperChest", (12, 2, 322), SHOULDER), ("UpperArm", "Shoulder", SHOULDER, ELBOW), ("LowerArm", "UpperArm", ELBOW, WRIST), ("Hand", "LowerArm", WRIST, (144.2, -19.4, 625)),
         ("UpperLeg", "Hips", (45, -15, 552), KNEE), ("LowerLeg", "UpperLeg", KNEE, ANKLE), ("Foot", "LowerLeg", ANKLE, BALL), ("Toes", "Foot", BALL, (86, -64, 1064)),
         ("Eye", "Head", (20.3, -26, 236.9), (20.3, -44, 236.9))]
 FINGER = ("Proximal", "Intermediate", "Distal")
@@ -209,16 +209,22 @@ def hair(ob, chains):
 
 
 def tiles(ob, chains):
-    """Each plate stays flat and hangs on the nearest bone."""
+    """Each plate stays flat and hangs on the nearest bone; the locks bend with the nearest chain."""
     P = points(ob)
     first = [min(p.vertices) for p in ob.data.polygons]
     size = [len(p.vertices) for p in ob.data.polygons]
-    names = np.empty(len(P), object)
+    names, W = np.empty(len(P), object), {}
     for a, n in zip(first, size):
         c = P[a:a + n].mean(0)
         k = min((k + ("L" if c[0] > 0 else "R") for k in "ABCDEFG"), key=lambda k: along(chains[k][0], c[None])[0][0])
         line, starts, chain = chains[k]
-        names[a:a + n] = chain[max(np.searchsorted(starts, along(line, c[None])[1][0]) - 1, 0)]
+        if ob.name == "tiles.lock":
+            for b, w in zip(["Head", *chain], shares(along(line, P[a:a + n])[1], starts, 0.32 * np.diff(starts).mean())):
+                W.setdefault(b, np.zeros(len(P)))[a:a + n] = w
+        else:
+            names[a:a + n] = chain[max(np.searchsorted(starts, along(line, c[None])[1][0]) - 1, 0)]
+    if W:
+        return W
     names[np.equal(names, None)] = "Head"
     return {b: (names == b).astype(float) for b in set(names)}
 
@@ -230,7 +236,7 @@ def weigh(ob, chains):
     one = np.ones(len(P))
     if n[0] == "iris":
         return {word + "Eye": one}
-    if n[0] in HEAD or ob.name in ("hair.dome", "hair.within") or (n[0] == "crease" and P[:, 2].mean() > GROUND - 260):
+    if n[0] in HEAD or ob.name in ("hair.dome", "hair.within", "hair.within.front") or (n[0] == "crease" and P[:, 2].mean() > GROUND - 260):
         return {"Head": one}
     if n[0] == "hair":
         w, chain = hair(ob, chains)

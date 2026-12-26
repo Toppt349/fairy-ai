@@ -34,22 +34,22 @@ def ly(px):
 
 # --- body -----------------------------------------------------------------------------------------------------------
 # points of an outline from back centre over her left side to front centre: x, y, row
-NECK = [(0, 14, 290), (12, 12, 291), (21, 4, 295.5), (25.6, -10, 303.5), (25.6, -27, 314), (19.5, -48, 331), (0, -67, 357)]
+NECK = [(0, 14, 290), (12, 12, 291), (21, 4, 295.5), (25.6, -10, 303.5), (25.6, -26, 314), (19.5, -45, 331), (0, -64, 357)]
 # the same edge as if the coat were closed further up: the lapels lie on this, a bit over the real edge
-SUPPORT = [(0, 14, 290), (12, 12, 291), (21, 4, 295.5), (23, -11, 302), (20, -29.5, 311), (11, -48.5, 324), (0, -57, 334)]
-SHOULDER_1 = [(0, 20, 300), (22, 19, 303), (38, 12, 309.5), (47, -2, 315), (42, -26, 325.5), (24, -50, 342), (0, -71, 361)]
-SHOULDER_2 = [(0, 25, 316), (34, 25, 318), (58, 18, 322), (74, 5, 327), (62, -20, 338), (36, -50, 352), (0, -75.4, 366.5)]
+SUPPORT = [(0, 14, 290), (12, 12, 291), (21, 4, 295.5), (23, -11, 302), (20, -27, 311), (11, -44, 324), (0, -51.5, 334)]
+SHOULDER_1 = [(0, 20, 300), (22, 19, 303), (38, 12, 309.5), (47, -2, 315), (42, -25, 325.5), (24, -46.5, 342), (0, -68, 361)]
+SHOULDER_2 = [(0, 25, 316), (34, 25, 318), (58, 18, 322), (74, 5, 327), (62, -20, 338), (36, -48, 352), (0, -75, 366.5)]
 CHEST = [(0, 26, 340), (34, 26, 341), (54, 17, 345), (66, -4, 351), (64, -28, 357), (38, -57, 366), (0, -80.5, 374)]
 
 # row, half width, front (left view px), back (left view px), widest at y, squareness of the front
 BODY = np.array([
-    [386, 68.4, 534.6, 642, -20, 1.72], [398, 66.0, 537.4, 640, -21, 1.74], [410, 57.6, 544.4, 637, -23, 1.8],
-    [417, 52.0, 549.0, 635, -25, 1.86], [428, 48.6, 550.2, 633, -27, 1.9], [437, 45.8, 551.0, 631.5, -28, 1.95],
-    [444, 44.4, 553.2, 631, -28, 2.0], [453, 43.6, 554.6, 630.5, -28, 2.0], [462, 45.4, 553.2, 632, -27, 1.96]])
+    [386, 68.4, 536.6, 642, -20, 1.72], [398, 66.0, 540.0, 640, -21, 1.74], [410, 57.6, 547.0, 637, -23, 1.8],
+    [417, 52.0, 551.4, 635, -25, 1.86], [428, 48.6, 552.6, 633, -27, 1.9], [437, 45.8, 553.0, 631.5, -28, 1.95],
+    [444, 44.4, 554.2, 631, -28, 2.0], [453, 43.6, 555.4, 630.5, -28, 2.0], [462, 45.4, 554.2, 632, -27, 1.96]])
 SKIRT = np.array([
-    [468, 50.0, 552.4, 635.5, -25, 1.92], [480, 57.2, 550.0, 641, -22, 1.86], [495, 66.2, 547.0, 647.5, -19, 1.82],
-    [515, 76.0, 543.2, 657.5, -16, 1.8], [535, 84.0, 540.0, 666, -14, 1.8], [555, 90.2, 537.0, 673, -12, 1.8],
-    [578, 96.2, 534.0, 680, -11, 1.8], [600, 100.8, 531.0, 686, -10, 1.8], [627, 105.0, 528.6, 692, -10, 1.8]])
+    [468, 50.0, 553.6, 635.5, -25, 1.92], [480, 57.2, 552.2, 641, -22, 1.86], [495, 66.2, 549.6, 647.5, -19, 1.82],
+    [515, 76.0, 546.2, 657.5, -16, 1.8], [535, 84.0, 543.0, 666, -14, 1.8], [555, 90.2, 540.0, 673, -12, 1.8],
+    [578, 97.3, 536.8, 680, -11, 1.8], [600, 102.4, 533.6, 686, -10, 1.8], [627, 107.0, 531.0, 692, -10, 1.8]])
 
 
 def flat_ring(r):
@@ -63,7 +63,7 @@ def body_grid(neck=NECK):
     G = skin(keys, rows=92)
     a = angles(N)
     half = np.degrees(np.minimum(a, 2 * np.pi - a))  # 0 behind, 90 at the side, 180 in front
-    hem = Z(curve([0, 25, 45, 65, 90, 110, 130, 150, 180], [617, 619.5, 622.4, 623.6, 621.6, 621.6, 623.6, 626.2, 628], half))
+    hem = Z(curve([0, 25, 45, 65, 90, 110, 130, 150, 180], [620, 621.4, 623, 623.6, 621.6, 621.6, 623.6, 626.2, 628], half))
     waist = Z(470.0)
     k = np.clip((waist - G[:, :, 2]) / (waist - Z(627)), 0, 1)
     G[:, :, 2] += k * (hem - Z(627))
@@ -72,7 +72,7 @@ def body_grid(neck=NECK):
 
 # edges of the front panel in the front view: row, x left edge, x right edge
 PANEL_TOP = np.array([[372.0, 219.8, 306.4], [382, 219.4, 307.2], [392, 219.6, 306.6], [402, 222.0, 304.4], [411, 226.6, 301.4],
-                      [420, 229.6, 298.8], [430, 231.6, 297.0], [445, 234.6, 295.6]])
+                      [420, 229.6, 298.8], [430, 231.6, 297.0], [443.6, 234.4, 295.7]])
 PANEL_LOW = np.array([[462.6, 234.2, 295.6], [470, 233.0, 296.8], [490, 229.8, 300.2], [510, 226.8, 303.4], [530, 223.8, 306.4],
                       [550, 221.4, 309.2], [575, 218.6, 313.0], [600, 216.6, 317.0], [630, 214.6, 321.2]])
 
@@ -130,7 +130,8 @@ def lapels(cast):
     for name, P, lift in (("lapel.L", left, 3.0), ("lapel.R", right, 4.6)):
         X, R = fx(P[..., 0]), P[..., 1]
         s = np.linspace(0, 1, P.shape[1])[None]
-        G = cast.front_many(X, R, lift - 0.7 * np.abs(2 * s - 0.95) ** 3)
+        top = 1.6 * np.exp(-(np.arange(len(P))[:, None] / 2.5) ** 2)  # clear of the collar, or its upper edge has no line
+        G = cast.front_many(X, R, lift + top - 0.7 * np.abs(2 * s - 0.95) ** 3)
         made.append(slab(name, G, "coat", 1.0, away=(0, -1, 0.2)))
     return made
 
@@ -170,10 +171,10 @@ CAP = np.array([
 ARM = np.array([
     [72.0, 387.0, 10.4, 16.2, 21.0], [73.4, 410.0, 11.0, 17.0, 19.7], [76.2, 430.0, 11.7, 16.4, 18.8],
     [80.8, 444.0, 11.8, 17.2, 18.6], [84.6, 459.0, 10.8, 16.4, 19.2], [93.6, 482.0, 9.0, 17.3, 19.5],
-    [100.2, 500.0, 6.4, 17.0, 19.6], [107.4, 520.0, 3.0, 16.0, 19.6], [114.6, 540.0, -0.8, 15.8, 19.4],
-    [118.0, 551.0, -3.2, 15.8, 19.2]])
-CUFF = np.array([[117.6, 549.6, -3.4, 17.9, 20.6], [122.0, 564.0, -6.2, 18.6, 20.9], [127.0, 580.4, -9.6, 19.5, 21.0]])
-WRIST = np.array([[122.0, 566.0, -6.6, 10.6, 12.8], [127.4, 581.0, -9.8, 10.2, 12.4], [132.2, 594.8, -12.8, 10.6, 12.5], [132.5, 595.7, -13.0, 9.3, 11.2]])
+    [100.2, 500.0, 6.4, 17.0, 19.6], [106.6, 520.0, 3.0, 16.0, 19.6], [112.6, 540.0, -0.8, 15.8, 19.4],
+    [115.4, 551.0, -3.2, 15.8, 19.2]])
+CUFF = np.array([[115.0, 549.6, -3.4, 17.9, 20.6], [118.8, 564.0, -6.2, 18.6, 20.9], [123.0, 580.4, -9.6, 19.5, 21.0]])
+WRIST = np.array([[118.8, 566.0, -6.6, 10.6, 12.8], [123.0, 581.0, -9.8, 10.2, 12.4], [127.0, 594.8, -12.8, 10.6, 12.5], [127.3, 595.7, -13.0, 9.3, 11.2]])
 NS = 36
 
 
@@ -277,25 +278,29 @@ def build():
     on_belt = Caster(belt)
     c, n = on_belt.front(0.0, 452.6)
     n = np.array([0, -1, 0.0])
-    made.append(disc("buckle", c, n, 9.3, 1.9, "white", profile=[(1.0, 0.3), (1.0, 0.7), (0.96, 1.0), (0.84, 1.0), (0.80, 0.75)]))
-    made.append(disc("buckle.face", c + n * 1.3, n, 7.6, 0.5, "belt", profile=[(1.0, -0.5), (1.0, 0.6), (0.5, 0.7)]))
+    made.append(disc("buckle", c, n, 8.8, 1.9, "white", profile=[(1.0, 0.3), (1.0, 0.7), (0.96, 1.0), (0.84, 1.0), (0.80, 0.75)]))
+    for name, r, out, mat in (("line", 7.3, 1.35, "line"), ("face", 6.6, 1.55, "belt")):
+        made.append(disc(f"buckle.{name}", c + n * out, n, r, 0.3, mat, profile=[(1.0, -0.8), (1.0, 0.6), (0.5, 0.7)]))
+        made[-1]["no_outline"] = True
     k = np.arange(8) * np.pi / 4
     star = np.stack([np.sin(k), 0 * k, np.cos(k)], -1) * np.where(np.arange(8) % 2, 2.2, 4.3)[:, None]
     made.append(tube("buckle.star", c + n * 1.8 + np.stack([star, star + n * 0.6, star * 0.4 + n * 1.1]), "emblem",
                      cap=(True, True), solid=True))
 
-    def loop(name, look, x, half, top, bottom, away):
-        """A cloth loop over the belt: it bulges out a little and tucks in at both ends. Thin, so its outline stays above the belt."""
-        g = []
-        for r, lift in ((top, 0.2), (top + 1.6, 2.0), (top + 6, 2.1), ((top + bottom) / 2, 2.1), (bottom - 6, 2.1), (bottom - 2.2, 2.0), (bottom, 0.2)):
-            line = np.array([look(x + dx, min(max(r, 445.2), 461.0), lift - 0.25 * abs(dx) / half)[0] for dx in (-half, 0, half)])
-            line[:, 2] = Z(r)
-            g.append(line)
-        made.append(slab(name, np.array(g), "coat", 1.2, normal=unit(away), away=away))
+    def loop(name, look, x, half, top, bottom, out):
+        """A cloth loop over the belt: a small plate with round corners, on a slightly larger dark one that draws its outline."""
+        d = np.array([0, 0.15, 0.5, 1.1])
+        for tag, grow, lift, mat in (("", 0, 2.1, "coat"), (".line", 0.8, 1.4, "line")):
+            r = np.r_[top - grow + d, (top + bottom) / 2, bottom + grow - d[::-1]]
+            w = half + grow - 1.1 * (1 - np.sqrt(1 - (1 - d / 1.1) ** 2))
+            g = np.array([[look(x + k * h, min(max(q, 445.2), 461.0))[0] + np.array(out) * lift for k in (-1, 0, 1)] for q, h in zip(r, np.r_[w, half + grow, w[::-1]])])
+            g[..., 2] = Z(r)[:, None]
+            made.append(slab(name + tag, g, mat, 0.9, normal=np.array(out, float), away=out))
+            made[-1]["no_outline"] = True
 
-    loop("loop.L", on_belt.front, 31.8, 2.0, 441.8, 465.0, (0.4, -1, 0))
-    loop("loop.R", on_belt.front, -31.8, 2.0, 441.8, 465.0, (-0.4, -1, 0))
-    loop("loop.back", on_belt.back, 0.0, 3.6, 442.6, 466.6, (0, 1, 0))
+    loop("loop.L", on_belt.front, 31.8, 2.3, 442.7, 464.2, (0, -1, 0))
+    loop("loop.R", on_belt.front, -31.8, 2.3, 442.7, 464.2, (0, -1, 0))
+    loop("loop.back", on_belt.back, 0.0, 3.2, 443.8, 465.4, (0, 1, 0))
 
     # buttons sit on the panel, so look for them there
     for i, (bx, br, rad) in enumerate(((230, 380, 5.3), (296.5, 379.5, 5.3), (240.2, 424, 4.7), (289, 424, 4.7),
@@ -304,14 +309,14 @@ def build():
         made.append(disc(f"button.{i}", c, n, rad, 2.0, "button", profile=[(1.0, 0.45), (1.0, 0.75), (0.94, 0.95), (0.8, 1.05), (0.4, 1.05)]))
 
     # pocket with a pen
-    q = np.array([[(292, 350), (321, 349.8)], [(292.6, 360.4), (321.6, 360)]], float)
+    q = np.array([[(292, 351.2), (321, 351)], [(292.6, 360.4), (321.6, 360)]], float)
     s, t = np.linspace(0, 1, 5)[:, None, None], np.linspace(0, 1, 9)[None, :, None]
     P = (q[0, 0] * (1 - t) + q[0, 1] * t) * (1 - s) + (q[1, 0] * (1 - t) + q[1, 1] * t) * s
     made.append(slab("pocket", cast.front_many(fx(P[..., 0]), P[..., 1], 2.0), "black", 1.0, away=(0, -1, 0)))
-    P = np.array([[(304, 346), (308.6, 346)], [(304, 350.6), (308.6, 350.6)]], float)
+    P = np.array([[(304, 347.2), (308.6, 347.2)], [(304, 351.6), (308.6, 351.6)]], float)
     made.append(slab("pen", cast.front_many(fx(P[..., 0]), P[..., 1], 1.9), "blue", 1.0, away=(0, -1, 0)))
 
     # centre seam at the back
-    P = [cast.back(0.0, r) for r in np.linspace(300, 616, 40)]
-    made.append(ribbon("seam.back", [p for p, _ in P], [m for _, m in P], "line", width=0.7, lift=0.25))
+    P = [cast.back(0.0, r) for r in np.linspace(300, 619, 40)]
+    made.append(ribbon("seam.back", [p for p, _ in P], [m for _, m in P], "line_soft", width=0.7, lift=0.25))
     return made

@@ -80,7 +80,7 @@ def main():
                 rgb = m.node_tree.nodes.new("ShaderNodeRGB")
                 rgb.outputs[0].default_value = c.default_value
                 m.node_tree.links.new(c.links[0].from_socket if c.links else rgb.outputs[0], out.inputs[0])
-                m.use_backface_culling = m.name == "flat" or m.name[:5] == "line."
+                m.use_backface_culling = m.name in ("flat", "hair") or m.name[:5] == "line."
     for bone, axis, degrees in (("LeftUpperArm", "Y", -55), ("LeftLowerArm", "Y", -50), ("RightUpperArm", "X", -35), ("RightLowerArm", "X", -50), ("Head", "Z", 18),
                                 ("LeftUpperLeg", "X", -8), ("RightLowerLeg", "X", 25), ("Hair_D2_L", "Y", -25), ("Hair_D2_R", "Y", 25)):
         turn(arm, bone, axis, degrees)

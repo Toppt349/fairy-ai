@@ -6,6 +6,7 @@ views are laid on the surfaces that face them.  What no view shows, and the eyes
 """
 import json
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 import cv2
@@ -19,6 +20,7 @@ INFO = json.loads((MAPS / "objects.json").read_text())
 OBJ, RANGE, VK = INFO["objects"], INFO["range"], INFO["view_k"]
 CK = 4  # pixels per sheet pixel of the cleaned views
 H_CANVAS, W_CANVAS = ref.BOTTOM - ref.TOP, 2 * ref.HALF_W
+HAIR_END = (690 - ref.TOP) * CK  # nothing of the hair hangs lower
 NAMES = {v["id"]: k for k, v in OBJ.items()}
 
 
@@ -135,13 +137,13 @@ def bare_picture(view):
 @lru_cache(None)
 def hair_view(view):
     """The view with nothing but hair on it: once with its drawn lines, once without."""
-    c, a = picture(view)
-    plain, gap = bare_picture(view)
-    ids = cv2.resize(seen(view)[1], (c.shape[1], c.shape[0]), interpolation=cv2.INTER_NEAREST)
+    c, a = (k[:HAIR_END] for k in picture(view))
+    plain, gap = unlined(c)
+    ids = cv2.resize(seen(view)[1], (c.shape[1], H_CANVAS * CK), interpolation=cv2.INTER_NEAREST)[:HAIR_END]
     others = (ids > 0) & ~np.isin(ids, [i for i, n in NAMES.items() if n.split(".")[0] in ("hair", "tiles")])
     row = ref.TOP + np.arange(c.shape[0])[:, None] / CK
     r, b = c[..., 0], c[..., 2]
-    bad = spread(a < 0.98, 21) | spread(others, 15) | spread(plates(c), 15) | spread((lum(c) < 0.4) | (r - b > 0.0) | ((b - r > 0.2) & (row < 262)), 9)
+    bad = spread(a < 0.98, 21) | spread(others, 15) | spread(plates(c) & (view != "front"), 15) | spread((lum(c) < 0.4) | (r - b > 0.0) | ((b - r > 0.2) & (row < 262)), 9)
     bare = crisp(cv2.GaussianBlur(fill(plain, (~bad).astype(np.float32)), (0, 0), 1.0), 3)
     return bare * (1 - np.where(bad, 0, np.minimum(gap, 0.24)) / lum(bare).clip(0.1))[..., None], bare
 
@@ -156,7 +158,7 @@ def clean(view, group):
     L, blue = lum(c), c[..., 2] - c[..., 0]
     ok = (a > 0.98) & (cv2.erode(own, round_brush(2 * {"ear": 3, "stocking": 10, "boot": 9}.get(group, 7) + 1)) > 0)
     if group in ("coat", "sleeve"):
-        ok &= ~spread((blue > 0.16) | (L < 0.55), 11) & ~spread(plates(picture(view)[0]), 45) & ~spread(line > 0.1, 13)
+        ok &= ~spread((blue > 0.12) | (L < 0.55), 11) & ~spread(plates(picture(view)[0]), 45) & ~spread(line > 0.1, 13)
     if group in ("stocking", "boot", "sweater"):
         ok &= ~spread((L > 0.42) | (blue > 0.25), 9)
     box = np.argwhere(own)
@@ -214,7 +216,7 @@ def over_width(x, m):
 
 
 def comb(P, N, outer, inner, drawn_in, beside=None):
-    """Colour of a strand from the sheet: its outer face from the view it faces, its inner face from the front.
+    """Colour of a strand from the sheet: each face from the view it faces, the inner one never from the back.
 
     drawn_in: the view its outline was traced from; there the painting fits it exactly, so that view is preferred.
     beside: where only the view from the side counts.
@@ -222,8 +224,8 @@ def comb(P, N, outer, inner, drawn_in, beside=None):
     total, W = np.zeros(P.shape, np.float32), np.zeros(P.shape[:2], np.float32)
     for v in AXIS:
         ax, sign = AXIS[v]
-        face = cv2.blur(over_width(N[..., ax] * sign, outer).astype(np.float32), (1, tx(61))).reshape(-1, 1)
-        w = np.where(inner, float(v == "front"), smooth(0.05, 0.8, face) ** 6 * (40 if v == drawn_in else 1))  # the view that shows it best wins
+        out, back = (cv2.blur(over_width(N[..., ax] * sign, m).astype(np.float32), (1, tx(61))).reshape(-1, 1) for m in (outer, inner))
+        w = np.where(inner, smooth(0.05, 0.8, back) ** 6 * (v != "back"), smooth(0.05, 0.8, out) ** 6 * (40 if v == drawn_in else 1))  # the view that shows it best wins
         if beside is not None:
             w = np.where(beside, float(v == ("left" if P[outer][:, 0].mean() > 0 else "right")), w)
         if w.max() < 1e-4:
@@ -284,12 +286,15 @@ def coat(o, P, N, uv):
     c = np.stack([r, np.clip(g, r - 0.02, r + 0.004), b], -1)
     s, x, row = shade(N), P[..., 0], 1070 - P[..., 2]
     rule = mix(rgb("CBC9DD"), rgb("E3E2EC"), smooth(-0.15, 0.1, s))
-    if o == "coat":  # the back lies in the shade of the hair, deepest in the gap between the strands
-        back = mix(rgb("BDBBD5"), rgb("DFDDE9"), smooth(420, 560, row))
-        back = mix(back, rgb("A5A5C3"), 0.8 * smooth(30, 8, np.abs(x)) * smooth(330, 380, row) * smooth(480, 430, row))
-        for half, top in ((24, 467), (22, 479)):  # two folds under the belt
-            off = np.abs(row - top - 10 * (1 - (x / half) ** 2))
-            back = mix(back, rgb("C3C1D9"), smooth(3.8, 2.2, off) * smooth(half, half - 7, np.abs(x)))
+    if o == "coat":  # the back lies in the shade of the hair; a wedge of light falls through the gap between the strands
+        ax = np.abs(x)
+        back = mix(mix(rgb("BDBBD5"), rgb("DFDDE9"), smooth(420, 560, row)), rgb("E7E7EF"), smooth(574, 600, row))
+        lit = np.where(row < 453, smooth(1, -1, ax - 0.5 * (row - 412).clip(0)) * (row > 412), smooth(1.5, -1.5, ax - 20 - 0.22 * (row - 466)) * smooth(560, 520, row))
+        back = mix(back, rgb("9898B8"), 0.92 * smooth(38, 14, ax) * smooth(330, 370, row) * smooth(462, 450, row))
+        back = mix(back, rgb("B1B2CC"), 0.9 * smooth(455, 463, row) * smooth(530, 500, row) * smooth(52, 38, ax))
+        back = mix(back, mix(mix(rgb("B4B5CD"), rgb("D0D1E0"), smooth(416, 444, row)), rgb("E7E7EE"), smooth(450, 460, row)), lit)
+        for mid, rise, half in ((469, 4.5, 2.4), (486.5, 9.5, 5.5)):  # two folds under the belt
+            back = mix(back, rgb("C1C2D6"), 0.9 * smooth(half + 0.8, half - 0.8, np.abs(row - mid + rise * (x / 22) ** 2)) * smooth(25, 21, ax))
         rule = mix(rule, back, smooth(-0.05, 0.35, N[..., 1]))
         inside = (N[..., 0] * P[..., 0] + N[..., 1] * (P[..., 1] - 8) < -2)
         rule = np.where(inside[..., None], mix(rgb("9C9ABA"), rgb("B4B2CF"), smooth(500, 640, row)), rule)
@@ -302,7 +307,7 @@ def stocking(o, P, N, uv):
     m = w > 0.2
     c = brushed(c, m, uv[..., 0] * 2 - 1, uv[..., 1], float(np.ptp(P[..., 2])), 48)
     row = 1070 - P[..., 2]  # the hem
-    return mix(c, rgb("20202B"), 0.8 * smooth(0.9, 0.4, np.abs(row - 651.5))) + 0.05 * (smooth(1.2, 0.7, np.abs(row - 653.4)))[..., None]
+    return mix(c, rgb("20202B"), 0.55 * smooth(0.9, 0.4, np.abs(row - 651.5))) + 0.03 * (smooth(1.2, 0.7, np.abs(row - 653.4)))[..., None]
 
 
 def sweater(o, P, N, uv):
@@ -335,14 +340,15 @@ def sole(o, P, N, uv):
 
 
 def skin(o, P, N, uv):
-    if o == "neck":  # always in the shade of the chin
-        row = 1070 - P[..., 2]
-        c = mix(rgb("C79C98"), rgb("D4AFAA"), smooth(0.2, 0.6, N[..., 1]))
-        return mix(c, rgb("BD8B88"), 0.6 * smooth(285, 279, row))
-    x, row = np.abs(P[..., 0]), 1070 - P[..., 2]  # in the shade of the coat, deepest between the legs
-    low = np.interp(x, [5, 20, 30, 45, 55, 65, 90], [642, 638.5, 635.5, 632, 629.5, 628.5, 628])
-    low = low + (636.8 - low) * smooth(0.35, 0.75, np.maximum(N[..., 0] * np.sign(P[..., 0]), N[..., 1]))
-    dark = mix(rgb("A5858A"), rgb("C4A3A5"), smooth(0.3, 0.7, np.maximum(N[..., 0] * np.sign(P[..., 0]), N[..., 1])))
+    row = 1070 - P[..., 2]
+    if o == "neck":  # always in the shade of the chin, deepest in front
+        c = mix(rgb("C4A1A5"), rgb("CEACB0"), smooth(0.1, 0.6, N[..., 1]))
+        return mix(c, rgb("AF8B8E"), smooth(0.2, -0.5, N[..., 1]) * smooth(289, 279, row))
+    x, side = np.abs(P[..., 0]), smooth(0.82, 0.98, N[..., 0] * np.sign(P[..., 0]))  # in the shade of the coat, deepest between the legs
+    low = np.interp(x, [8, 18, 30, 45, 55, 75, 87], [642, 638.5, 635.5, 632, 630, 627, 626.5])
+    low = low + (637.5 - low) * side
+    low = low + (np.interp(x, [10, 25, 40, 60, 84], [644, 642, 640, 637, 634]) - low) * smooth(0.2, 0.5, N[..., 1])
+    dark = mix(mix(rgb("A48689"), rgb("BC9A9D"), smooth(25, 60, x)), rgb("C3A1A4"), np.maximum(side, smooth(0.2, 0.5, N[..., 1])))
     return mix(dark, np.broadcast_to(rgb("F0E1DD"), P.shape), smooth(-0.3, 0.3, row - low))
 
 
@@ -371,6 +377,8 @@ def band(o, P, N, uv):
 
 def belt(o, P, N, uv):
     c = mix(rgb("28509F"), rgb("2F5CB4"), smooth(-0.1, 0.45, shade(N, (0, -0.55, 0.75))))
+    back = mix(rgb("2D4990"), rgb("4065B3"), smooth(1, -1, np.abs(P[..., 0]) - 12 - 0.35 * (624 - P[..., 2])))  # the same wedge of light as on the coat
+    c = mix(c, back, 0.95 * smooth(0.2, 0.5, N[..., 1]))
     return mix(c, rgb("3E6FCB"), 0.7 * smooth(441.5, 440.5, 1070 - P[..., 2]))
 
 
@@ -379,7 +387,12 @@ BODY |= {"band": band, "belt": belt}
 
 # ---------------------------------------------------------------- hair
 
-SHADE = np.array([230, 290, 400, 440, 480, 515, 540, 565, 600]), np.array([rgb(h) for h in ("CBC8E3", "BAB7D8", "ADABD0", "A4A4CE", "A8AAD5", "A4AFDB", "A0B2E2", "9DB8EB", "92B7F2")])
+SHADE = np.array([230, 290, 350, 400, 440, 480, 515, 540, 565, 600]), np.array([rgb(h) for h in ("CBC8E3", "B6B3D5", "AAA8CD", "A6A5C9", "A3A5CC", "A2ACD8", "A2B1E0", "9FB3E4", "9DB8EB", "92B7F2")])
+
+
+def shaded(row):
+    """The hair behind the arms, seen from the front."""
+    return np.stack([np.interp(row, SHADE[0], SHADE[1][:, j]) for j in range(3)], -1)
 
 
 def drawn(o, c, P, outer, s, v, row):
@@ -389,7 +402,11 @@ def drawn(o, c, P, outer, s, v, row):
     wide = np.linalg.norm((np.where(own, P, -9e9).max(1) - np.where(own, P, 9e9).min(1)).clip(0), axis=1)[:, None]  # sheet pixels across, for every texture row
     kind = o.split(".")[1]
     round_head = 199 - 15 * np.minimum((P[..., 0] / 50) ** 2, 1)
-    for ring, half, much in {"fringe": [(194.5, 3.3, 0.7)], "back": [(round_head, 3.0, 0.7), (398, 6, 0.65)]}.get(kind, []):
+    if kind == "back":  # the lower ring is made of short streaks
+        across, turn = s * wide / 2, rng.uniform(0, 6)
+        above, below = (np.interp(across, np.arange(-40, 41) * 1.8, rng.uniform(0, 1, 81)) for _ in range(2))
+        c = mix(c, rgb("F7F8FE"), 0.55 * outer * smooth(-0.7, 0.7, row - 397 + 2 + 10 * above) * smooth(0.7, -0.7, row - 397 - 2 - 10 * below) * smooth(-0.6, 0, np.sin(s * 5 + turn)) * smooth(1.0, 0.75, np.abs(s)) * smooth(104, 92, np.abs(P[..., 0])))
+    for ring, half, much in {"fringe": [(194.5, 3.3, 0.7)], "back": [(round_head, 3.0, 0.7)]}.get(kind, []):
         turn = rng.uniform(0, 6)
         if kind == "back":  # broken up, not a closed ring
             much = much * (0.25 + 0.75 * smooth(-0.5, 0.2, np.sin(s * 6 + turn * 3)))
@@ -399,7 +416,7 @@ def drawn(o, c, P, outer, s, v, row):
         x = np.abs(P[..., 0] - 0.8)
         c = c * (1 - 0.17 * smooth(0.6, 0.2, np.abs(row - np.interp(x, [8.9, 14.5, 22.5, 29.9], [217.6, 216.5, 216.2, 217.0]))) * smooth(8, 10, x) * smooth(32, 27, x))[..., None]
     top = float(wide.max())
-    for i in range(min(3 if top > 16 else 2 if top > 9 else 1 if top > 5 else 0, 2 if kind == "back" else 3)):
+    for i in range(min(3 if top > 16 else 2 if top > 9 else 1 if top > 5 else 0, 0 if o[:11] in ("hair.back.J", "hair.back.K") else 2 if kind == "back" else 3)):
         at0, slope, a, b = (i + 0.5) / 3 * 1.5 - 0.75 + rng.uniform(-0.2, 0.2), rng.uniform(-0.25, 0.25), rng.uniform(0.05, 0.4), rng.uniform(0.6, 0.93)
         t = 1 - v  # 0 at the root
         off = np.abs(s - at0 - slope * (t - 0.5)) * wide / 2
@@ -408,26 +425,75 @@ def drawn(o, c, P, outer, s, v, row):
     return c
 
 
+@lru_cache(None)
+def raw(view, least=0.2):
+    """The view as it is on the sheet, floating plates too. Front: only the blue of the shards, which carry on under the arms and the skirt of the model. least: how blue at least."""
+    im = np.array(ref.view(view, 1))[:HAIR_END // CK].astype(np.float32) / 255
+    c, ok = im[..., :3], im[..., 3] > 0.5
+    if view == "front":
+        ok &= ~spread((c[..., 2] - c[..., 0] < least) | (lum(c) < 0.5), 5)
+        ok[:470 - ref.TOP] = False
+    c = cv2.resize(fill(c, ok.astype(np.float32)), None, fx=CK, fy=CK, interpolation=cv2.INTER_CUBIC).clip(0, 1)
+    return unlined(c)[0] if view == "front" else c
+
+
+def plate(P, N):
+    """The little plates are pictures of themselves: each takes the pixels of the view it was traced from."""
+    out = np.zeros(P.shape, np.float32)
+    for v, (ax, sign) in AXIS.items():
+        x, y = place(P, v)
+        if ax == 1:
+            x = x * widen(y + ref.TOP) if v == "front" else x / widen(y + ref.TOP)
+        y = np.where((np.abs(y + ref.TOP - 621.5) < 2.5) & (np.abs(x) > (112 if ax else 60)), 618.8 - ref.TOP, y)  # a guide line of the sheet runs there
+        out = np.where((N[..., ax] * sign > 0.9)[..., None], at(raw(v), x + ref.HALF_W, y, CK), out)
+    return out
+
+
+def flat_lock(P, m):
+    """The flat locks behind the arms: the soft colours of the shaded hair of the front view; a fine line along their sides, none round the shards they end in."""
+    row = 1070 - P[..., 2]
+    x = P[..., 0] * widen(row)
+    c = at(cv2.GaussianBlur(raw("front", 0.12), (0, 0), 3 * CK), x + ref.HALF_W, row - ref.TOP, CK)
+    c = mix(shaded(row), c, np.maximum(smooth(480, 520, row), smooth(118, 134, np.abs(x))))
+    step = np.median(np.linalg.norm(np.diff(P, axis=1), axis=-1)[m[:, 1:] & m[:, :-1]])  # sheet pixels per texture pixel
+    line = smooth(1.2, 0.5, cv2.distanceTransform(m.astype(np.uint8), cv2.DIST_L2, 5) * step) * smooth(472, 505, row) * smooth(592, 574, row)
+    return c * (1 - line[..., None] * np.array([0.2, 0.2, 0.13], np.float32))
+
+
 def hair_all(objects, get):
     """All strands together: where no view shows a strand it takes the mean colour of its height."""
     work, stat = {}, {0: [], 1: []}
     for o in objects:
         P, N, uv, m = get(o)
+        if o.startswith("tiles"):
+            yield o, plate(P, N) if o == "tiles" else flat_lock(P, m), None
+            continue
         grid = OBJ[o]["grid"]
         inner, s = np.zeros(m.shape, bool), None
         row = 1070 - P[..., 2]
-        if o == "hair.within":
+        if o.startswith("hair.within"):
             c, w = np.stack([np.interp(row, [240, 268, 300, 338], [rgb(h)[j] for h in ("9591BC", "9A97C4", "A8A5CB", "B4B2D4")]) for j in range(3)], -1), np.ones(m.shape, np.float32)
         elif grid:
             K1 = (grid[2] - 1) / grid[1]
             inner = uv[..., 0] > K1
             s = np.where(inner, (uv[..., 0] - K1) / (1 - K1), uv[..., 0] / K1) * 2 - 1
-            c, w = comb(P, N, ~inner & m, inner, {"back": "back", "side": "front", "lock": "front", "fringe": "front"}.get(o.split(".")[1]), (row < 300) if o.startswith("hair.side.S1") else None)
+            c, w = comb(P, N, ~inner & m, inner, {"back": "back", "side": "front", "lock": "front", "fringe": "front"}.get(o != "hair.lock.R3" and o.split(".")[1]), (row < 300) if o.startswith("hair.side.S1") else None)
             length = float(np.ptp(row[m]))
             c = np.where(inner[..., None], brushed(c, m & inner & (w > 0.4), s, uv[..., 1], length), brushed(c, m & ~inner & (w > 0.4), s, uv[..., 1], length))
             if o.startswith("hair.side.S1"):
                 c = beside_star(c, P, row)
+            if o.startswith("hair.back"):  # behind the arms and the side strands its inner side lies in the shade
+                far = np.interp(row, [330, 345, 383, 405, 430, 478, 506, 540], [82, 92, 118, 132, 146, 146, 128, 125])
+                c = mix(c, shaded(row), np.maximum(inner, smooth(0.05, -0.15, N[..., 1])) * smooth(far + 6, far - 6, np.abs(P[..., 0])))
+            if o[:11] in ("hair.back.H", "hair.back.K"):  # they start in the colour of what they lie on
+                c = mix(c, rgb("C9C9E1"), smooth(280, 258, row))
+            if o.startswith("hair.back.K"):  # the loose strand turns its shaded side out where it swings back
+                c = mix(c, rgb("ADAED0"), 0.85 * smooth(356, 380, row))
+            if o == "hair.side.S3'":  # too narrow to survive the cleaning of the view
+                c = mix(c, rgb("DEDDEF"), 0.7)
             c = drawn(o, c, P, m & ~inner, s, uv[..., 1], row)
+            if o == "hair.lock.L":  # its lower part has no outline of its own
+                c = mix(c, rgb("615E80"), 0.9 * smooth(0.87, 0.94, np.abs(s)) * smooth(298, 309, row))
         else:
             c, w = crown(P, N)
             c = mix(brushed(c, m & (w > 0.4), uv[..., 0] * 2 - 1, uv[..., 1], 90.0, 72), c, smooth(0.45, 0.8, N[..., 1]))
@@ -435,7 +501,7 @@ def hair_all(objects, get):
             a = uv[..., 0] * 2 * np.pi
             c = mix(c, rgb("F7F8FE"), 0.6 * smooth(3.6, 2.4, np.abs(row - 199 + 15 * np.minimum((P[..., 0] / 50) ** 2, 1) - 1.5 * np.sin(9 * a) - 0.9 * np.sin(23 * a))))
         for k in (0, 1):
-            use = m & (inner == bool(k)) & (w > 0.4) & (o != "hair.within")
+            use = m & (inner == bool(k)) & (w > 0.4) & (not o.startswith("hair.within"))
             stat[k].append(np.concatenate([row[use][::7, None], c[use][::7]], 1))
         work[o] = (P, uv, m, inner, s, c, w, row)
     bins = np.arange(150, 640, 12.0)
@@ -449,7 +515,7 @@ def hair_all(objects, get):
         mean = np.stack([np.interp(bins, bins[good], mean[good, j]) for j in range(3)], 1)
         prof[k] = cv2.GaussianBlur(mean.astype(np.float32), (1, 5), 1.0)
         print("hair", "inner" if k else "outer", [tuple((v * 255).astype(int)) for v in prof[k][::5]])
-    for n, o in enumerate(objects):
+    for n, o in enumerate(list(work)):
         P, uv, m, inner, s, c, w, row = work.pop(o)
         rule = np.stack([np.where(inner, np.interp(row, bins, prof[1][:, j]), np.interp(row, bins, prof[0][:, j])) for j in range(3)], -1)
         if s is not None:
@@ -462,7 +528,7 @@ def hair_all(objects, get):
         rule = (rule * tone[..., None]).clip(0, 1).astype(np.float32)
         c = mix(rule, c, smooth(0.02, 0.35, w))
         if o.startswith("hair.in"):  # the hair behind the arms lies in the shade
-            c = np.stack([np.interp(row, SHADE[0], SHADE[1][:, j]) for j in range(3)], -1) * (tone * (1 + 0.05 * s))[..., None]
+            c = shaded(row) * (tone * (1 + 0.05 * s))[..., None]
             c = drawn(o, c, P, m & ~inner, s, uv[..., 1], row)
             c = mix(rgb("DAD9EA"), c, smooth(0, 0.3, 1 - uv[..., 1]))  # it comes out from under the outer strands without an edge
         yield o, c.astype(np.float32), w
@@ -490,11 +556,6 @@ def face(o, P, N, uv):
     c = mix(c, rgb("CDA5A1"), smooth(-0.5, 1.5, jaw))  # behind it, in the shade like the neck
     c = mix(c, rgb("FFFAF8"), 0.9 * blob(x, row, 0.3, 248.5, 0.85, 2.3, 0.6))
     return mix(c, rgb("E2C6C0"), 0.5 * blob(x, row, 2.0, 248.3, 0.55, 2.0, 0.7))
-
-
-# outline of the ear in the side views: y, row
-EAR = np.array([(1.6, 221.6), (5.4, 224.1), (7.9, 229.1), (8.8, 233.5), (7.3, 239.1), (4.8, 244.1), (2.3, 247.9), (-0.2, 250.7), (-2.7, 251.3), (-4.6, 249.8), (-4.7, 240), (-4.5, 230),
-                (-2.7, 224.8), (-0.2, 222.3)])
 
 
 # the folds of the ear: colour, width (0 = filled) and points (y, row) in the side views, (distance from her middle - 38, row) in the front view
@@ -532,17 +593,10 @@ def ear_drawing(view, k=24):
 
 
 def ear(o, P, N, uv):
-    """The drawn ear, stretched from its middle outwards to the outline of the model's ear."""
-    side = 1 if o.endswith("L") else -1
-    dy, dr = np.maximum(P[..., 1], -4.4) - 1.5, 1070 - P[..., 2] - 238.8
-    a, r = np.arctan2(dr, dy), np.hypot(dy, dr)
-    bins = np.linspace(-np.pi, np.pi, 48, endpoint=False)
-    far = np.zeros(48)
-    np.maximum.at(far, (np.round((a + np.pi) / (2 * np.pi) * 48).astype(int) % 48).ravel(), r.ravel())
-    line = EAR - [1.5, 236.5]
-    q = r / np.interp(a, bins, far, period=2 * np.pi) * np.interp(a, np.arctan2(line[:, 1], line[:, 0]), np.hypot(*line.T), period=2 * np.pi)
-    c = at(ear_drawing("side"), 1.5 + q * np.cos(a) + 14, 236.5 + q * np.sin(a) - 218, 24)
-    ahead = at(ear_drawing("front"), np.abs(P[..., 0]) - 24, 1070 - P[..., 2] - 218, 24)
+    """The drawn ear; head.py gives the model's ear the same outline, one row lower."""
+    side, row = 1 if o.endswith("L") else -1, 1070 - P[..., 2]
+    c = at(ear_drawing("side"), np.maximum(P[..., 1], -4.4) + 14, row - 219, 24)
+    ahead = at(ear_drawing("front"), np.abs(P[..., 0]) - 24, row - 218, 24)
     c = mix(c, ahead, smooth(0.35, 0.65, -N[..., 1]))
     return mix(rgb("E6CDC8"), c, smooth(-0.1, 0.25, N[..., 0] * side))
 
@@ -597,6 +651,8 @@ def paint(tex):
         return fill(P, f), N, i[..., 1:3], m
 
     if tex == "hair":
+        with ThreadPoolExecutor(2) as pool:  # half of the time goes into the four views; four at once would take too much memory
+            list(pool.map(hair_view, AXIS))
         painted = ((o, c) for o, c, _ in hair_all(mine, get))
     else:
         painted = ((o, {**BODY, **FACE}[OBJ[o]["kind"]](o, *get(o)[:3])) for o in mine)
@@ -615,18 +671,13 @@ def save(tex, im):
 
 
 def flat():
-    """One patch of 64 pixels per plain colour; plates get a light frame."""
+    """One patch of 64 pixels per plain colour."""
     im = np.zeros((512, 512, 3), np.float32)
-    v, u = np.mgrid[0:64, 0:64] / 64
+    v = np.mgrid[0:64, 0:64][0] / 64
     for i, name in enumerate(INFO["swatch"]):
         c = np.broadcast_to(rgb(FLAT[name]), (64, 64, 3))
-        d = np.maximum(np.abs(u - 0.5), np.abs(v - 0.5)) / 0.35
-        if name == "tile":
-            c = mix(mix(rgb("9BD9F4"), rgb("B4E9FB"), smooth(0.2, 0.9, u * 0.5 + 0.8 - v)), rgb("C4F8FF"), smooth(0.84, 0.88, d))
-        elif name == "tile_blue":
-            c = mix(rgb("80B0F6"), rgb("94C3FA"), smooth(0.2, 0.9, u * 0.5 + 0.8 - v))
-        elif name == "button":
-            c = mix(rgb("D9D8E6"), rgb("F8F8FC"), smooth(0.35, 0.75, 1 - v))
+        if name == "button":
+            c = mix(rgb("E4E3ED"), rgb("F8F8FC"), smooth(0.35, 0.75, 1 - v))
         im[(i // 8) * 64:(i // 8) * 64 + 64, (i % 8) * 64:(i % 8) * 64 + 64] = c
     save("flat", im)
 

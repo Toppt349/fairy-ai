@@ -1,16 +1,26 @@
 # Project state
 
-## A 3D model of the character, in a folder of its own (2026-12-25, Claude Code)
+## A 3D model of the character, in a folder of its own (2026-12-25 and 2026-12-26, Claude Code)
 
 **What the user asked.** A 3D model of the character on their turnaround sheet, as close to the picture as possible, that can take bones, in a separate folder only for 3D.
 
-**What there is.** `fairy-3d/export/` holds `fairy.blend`, `fairy.glb` and `fairy.fbx`: 1.73 m tall, 5 meshes with 334,285 triangles (nearly half are the drawn outlines), 4 painted textures and 150 bones. The body has the bone names of Unity's humanoid; hair and skirt have chains of their own. In Blender the skirt goes along with the legs. Scripts make all of it from the sheet; `fairy-3d/README.md` tells the order. Fairy herself does not use the model.
+**What there is.** `fairy-3d/export/` holds `fairy.blend`, `fairy.glb` and `fairy.fbx`: 1.73 m tall, 5 meshes with 329,410 triangles (nearly half are the drawn outlines), 4 painted textures and 150 bones. The body has the bone names of Unity's humanoid; hair and skirt have chains of their own. In Blender the skirt goes along with the legs. Scripts make all of it from the sheet; `fairy-3d/README.md` tells the order. Fairy herself does not use the model.
 
 **What the user said first, and the fix.** The face looked strange: eyes too far apart, odd eyeballs, an odd forehead and face shape. The flat views had hidden it. Through a normal camera the strongly rounded face turned the eyes to the sides. The face is flatter in front now, and the irises, ears, nose line, parting and temple strands follow the sheet more closely. Judge the face with `look.py --near 0.5`, never only with the flat views.
 
+**Second round (2026-12-26).** The user chose to bring it closer to the sheet and to add nothing new; they named the hair at the back and the left lock.
+
+- The hair lies on her back and flies outwards at the sides, as in the side views. The loose strands leave it as points.
+- The left lock stands on edge along the collar, so the front view hides its lower end as the sheet does.
+- Neck, parting, stars, belt loops and the light on the back of the coat follow the sheet.
+- The pixels at the ends of the hair are plates traced from the sheet, one set for each view, and carry the sheet's own colours.
+- Nine curved locks ending in shards replace the straight slabs behind her arms. The slabs only showed when the arms were raised, so look at the hair in the T-pose too.
+
+**Still different.** The views of the sheet contradict each other in the width of the hair, the legs and the hem; the front view decides. An arm that swings far back sinks into the hair until the hair bones are moved out of its way.
+
 **Not in git.** Blender, the downloads, the textures, the exported files, and the user's picture.
 
-**Checked.** Each of the three files was opened in an empty Blender: meshes, bones, at most four bones for every point, textures, height, and a picture of one pose. `fairy.blend` was also opened in a real Blender window, without and with its bones. T-pose, walking, sitting, waving and a fist were looked at from several sides. Outline beside the sheet: front 0.83, left 0.91, back 0.77, right 0.91. The sheet draws the hair about a tenth wider from the front than from behind, so the model lies between the two.
+**Checked.** Each of the three files was opened in an empty Blender: meshes, bones, at most four bones for every point, textures, height, and a picture of one pose. `fairy.blend` was also opened in a real Blender window, without and with its bones. T-pose, walking, sitting, waving and a fist were looked at from several sides. Outline beside the sheet: front 0.83, left 0.93, back 0.78, right 0.94. The sheet draws the hair about a tenth wider from the front than from behind, so the model lies between the two.
 
 **Not checked.** Unity, Unreal, Godot and web viewers. There are no facial expressions, no VRM file and no springs for hair and cloth.
 
