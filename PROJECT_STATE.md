@@ -1,16 +1,28 @@
 # Project state
 
+## Version 0.5.2 (2026-12-26, Claude Code)
+
+**What the user asked.** With the work of all sessions on GitHub, to give out 0.5.2.
+
+**What is in it.** Everything after 0.5.1 in the sections below; CHANGELOG.md has the list. The way the installer is made did not change since 0.5.1. `fairy-3d` is not in it.
+
+**Checked.** The whole suite ran on the same program files with the old number (3,123 tests, none failed), and after the new number the six modules about versions, updates and the start. Every packed file is the one in Git, plus the eye picture. The packed program was started on a hidden desktop with a data folder of its own: `Fairy.exe` starts it, a second start ends quietly, a missing file and a crash give their message, the Island shows, nothing in `errors.log`. All 295 modules load with the packed Python.
+
+**Not checked.** The installer itself was built but not run, neither new nor over an older copy. No new order was tried on the real screen, with the real microphone or the real camera.
+
+**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.2 with chats and models. Then "แบ่งจอ Chrome กับ Spotify" and "ย้าย Spotify ไปจอ 2" in Control mode.
+
 ## Everything together, on GitHub before the next small version (2026-12-26, Claude Code)
 
 **What the user asked.** To commit and put everything on GitHub first, before the number of the version goes up.
 
-**What went in.** The work of the sections below that was still uncommitted: windows to the front, to another monitor and side by side; the chat window above the taskbar; what floats over the screen in the look of the Island. The version is still 0.5.1, and there is no new installer.
+**What went in.** The work of the sections below that was still uncommitted: windows to the front, to another monitor and side by side; the chat window above the taskbar; what floats over the screen in the look of the Island. The version was still 0.5.1 then.
 
 **Checked together.** The whole suite on a separate copy of exactly these files: 3,123 tests in 264 parts, none failed (501 s). The simulated screen-control cases all passed. Ruff finds nothing new; the one finding in the changed files was on GitHub before. Everything that became public was searched for keys, e-mail addresses and paths of this PC: none.
 
 **Not checked.** None of it was tried on the real screen in one running program; see "Not checked" in each section.
 
-**Next exact task.** With the user's yes: raise `__version__` to 0.5.2, build the installer, publish it. Before that, one start from this folder with the orders named in the sections below.
+**Next exact task.** Done the same day: see version 0.5.2 above.
 
 ## A 3D model of the character, in a folder of its own (2026-12-25 and 2026-12-26, Claude Code)
 
