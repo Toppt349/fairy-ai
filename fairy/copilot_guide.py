@@ -103,6 +103,8 @@ class Element:
     x: int
     y: int
     window: str = ""
+    width: int = 0
+    height: int = 0
 
 
 def guide_target(prompt: str) -> str:
@@ -225,6 +227,8 @@ def scan_visible_elements(
                                 x=(box.left + box.right) // 2,
                                 y=(box.top + box.bottom) // 2,
                                 window=front_title,
+                                width=box.right - box.left,
+                                height=box.bottom - box.top,
                             )
                         )
                 if role != "button":
@@ -237,11 +241,18 @@ def scan_visible_elements(
 
 
 def build_callouts(matches: list[Element], *, physical_to_logical=None) -> list[Callout]:
-    """Convert matched UI elements into numbered violet guide Callouts."""
+    """Convert matched UI elements into numbered guide Callouts, framed where their size is known."""
     callouts: list[Callout] = []
     for idx, elem in enumerate(matches, start=1):
         lx, ly = physical_to_logical(elem.x, elem.y) if physical_to_logical else (elem.x, elem.y)
-        callouts.append(Callout(x=int(lx), y=int(ly), label=elem.name[:46], step=idx, kind="guide"))
+        width, height = elem.width, elem.height
+        if width and height and physical_to_logical:
+            left, top = physical_to_logical(elem.x - width // 2, elem.y - height // 2)
+            width, height = round(2 * (lx - left)), round(2 * (ly - top))
+        shape = "box" if width > 0 and height > 0 else "ring"
+        callouts.append(
+            Callout(int(lx), int(ly), elem.name[:46], idx, "guide", shape, max(0, width), max(0, height))
+        )
     return callouts
 
 

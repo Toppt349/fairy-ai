@@ -290,11 +290,8 @@ def on_gemini_live_overlay(
     if getattr(window, "closing", False):
         return
     if getattr(window, "copilot_overlay", None) is None:
-        window.copilot_overlay = copilot_overlay.CopilotOverlay(
-            accent=window.colors.accent,
-            violet=window.colors.violet,
-            motion=window.motion_enabled,
-        )
+        window.copilot_overlay = copilot_overlay.CopilotOverlay()
+    window.copilot_overlay.motion = window.motion_enabled
     screen = QApplication.primaryScreen()
     geo = screen.geometry() if screen is not None else None
     sw, sh = (geo.width(), geo.height()) if geo is not None else (1920, 1080)

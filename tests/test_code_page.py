@@ -80,6 +80,7 @@ class PageCase(unittest.TestCase):
         self.addCleanup(folder.stop)
         self.vault = Credentials(f"FairyAI-Test-{uuid4()}")
         self.window = MainWindow(self.store, self.vault)
+        self.window.resized.timeout.disconnect()  # Some tests lay it out larger than the pretend screen
         self.window.show()
         self.addCleanup(self.window.close)
         QTest.qWait(30)

@@ -2058,6 +2058,7 @@ class FairyIsland(QWidget):
         if self.main.isMinimized():
             self.main.showNormal()
         self.main.show()
+        self.main.keep_on_screen()  # It may be open already, half under the taskbar
         self.main.raise_()
         self.main.activateWindow()
         self.main.input.setFocus()

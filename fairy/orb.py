@@ -148,6 +148,7 @@ class Orb(QWidget):
 
     def open_fairy(self) -> None:
         self.main.showNormal()
+        self.main.keep_on_screen()
         self.main.raise_()
         self.main.activateWindow()
 

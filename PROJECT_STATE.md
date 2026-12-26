@@ -1,5 +1,17 @@
 # Project state
 
+## Everything together, on GitHub before the next small version (2026-12-26, Claude Code)
+
+**What the user asked.** To commit and put everything on GitHub first, before the number of the version goes up.
+
+**What went in.** The work of the sections below that was still uncommitted: windows to the front, to another monitor and side by side; the chat window above the taskbar; what floats over the screen in the look of the Island. The version is still 0.5.1, and there is no new installer.
+
+**Checked together.** The whole suite on a separate copy of exactly these files: 3,123 tests in 264 parts, none failed (501 s). The simulated screen-control cases all passed. Ruff finds nothing new; the one finding in the changed files was on GitHub before. Everything that became public was searched for keys, e-mail addresses and paths of this PC: none.
+
+**Not checked.** None of it was tried on the real screen in one running program; see "Not checked" in each section.
+
+**Next exact task.** With the user's yes: raise `__version__` to 0.5.2, build the installer, publish it. Before that, one start from this folder with the orders named in the sections below.
+
 ## A 3D model of the character, in a folder of its own (2026-12-25 and 2026-12-26, Claude Code)
 
 **What the user asked.** A 3D model of the character on their turnaround sheet, as close to the picture as possible, that can take bones, in a separate folder only for 3D.
@@ -44,6 +56,39 @@
 **Not checked, next.** The real microphone and a real app on the real screen. Say in the local live assistant, in Control mode: "เปิด Notepad แล้วพิมพ์ว่าพรุ่งนี้ประชุมสิบโมงเช้า". Notepad must appear before the sentence ends, once, and the text must land in it. `windows-control.log` says "Live order opens ... while it is still being said".
 
 **Left out.** "เปิดเพลง... ใน Spotify" and websites could start early the same way. A wrong word in a preview can open an app that was not meant; it stays open.
+
+## The chat window stays above the taskbar (2026-12-25, Claude Code)
+
+**What the user asked.** The window sometimes opened down through the taskbar, and nothing at its foot could be pressed.
+
+**Found.** The window of the user's running Fairy (0.4.0) was 1450 x 1158 at (392, 0), with 1032 above the taskbar. So the foot and the corner that makes it smaller were out of reach, and it kept that size each time it was put away and opened. No page makes the window grow (all were tried); how it got that tall is not known. Nothing ever compared the window with the screen after the start.
+
+**Changed.** `MainWindow.keep_on_screen` makes the window fit above the taskbar and moves it in. It runs when the window opens, when it is called from the Island, the floating eye or the camera box, 0.3 s after a change of size (not while the mouse button is held), and after it is carried to a smaller screen. A window dragged half off the screen stays there until it is opened again.
+
+**Checked.** A test with the user's own numbers. Maximized, a frameless window answers Windows with 1920 x 1032 on both monitors here, so full size does not cover the taskbar. Whole suite: 256 groups, 3,114 tests, 18 skipped; one failed (`test_minecraft_link`: its pretend mod hangs up while the test still asks, a matter of timing) and passed alone twice.
+
+**Not checked.** The real window on the real screen; 150% scaling; a taskbar that hides itself.
+
+**Next exact task.** Start Fairy from this folder, pull her corner down over the taskbar and let go: she must come back above it. Put her away and open her again from the Island.
+
+## Windows: to the front, to another monitor, side by side (2026-12-25, Claude Code)
+
+**What the user asked.** An opened program is sometimes not on top; a program that is open already should come up from the taskbar or from behind; and windows should go to monitor 1 or 2, become small, or share the screen with another program.
+
+**Why a program stayed behind.** `apps.launch` waited until the new window existed and then said "opened", without bringing it forward. Windows lets a started program take the front only when the one that starts it may, so with a spoken order it often opened behind. Three more causes in the same place: a browser tab in front that mentions the program counted as the program; programs were matched by any word of the name, so "launcher" or "studio" was enough; and one try to come forward could lose against the user's own mouse.
+
+**What it does now.**
+- `apps.launch` brings every new window forward (`bring_front` tries again about every third of a second, for 2.6 s) and goes on waiting when a start screen closes. `allow_front` runs before a program, a website or a page of Windows Settings is started. `GENERIC` holds the words that tell no programs apart.
+- `arrange.py` reads and does the orders for places: a monitor by number, "อีกจอ", "จอหลัก", "จอรอง", "จอซ้าย/ขวา", the left or right half, full size, and "แบ่งจอ" for two programs. Windows moves the window; no model is asked and the mouse is not used. `window_command` calls it, so a step of a longer job and the live assistant have it too.
+- Monitor 1 is the one furthest left, the same number as in Fairy's Settings. Windows' own numbers can differ on another PC.
+- "ดึง ... ขึ้นมา" is the same as opening: it shows the window that is open already. "สลับไป ..." goes by the program now, not by the title.
+- A closed program is opened first. A closed browser is not when the order only says to move it, and offline mode refuses the orders that would open one.
+
+**Checked.** 66 related modules, 1003 tests, 7 skipped, none failed; the whole suite was not run. The new tests for opening fail on the old `apps.py`. Ruff is clean on the changed files. Real windows on a desktop that is never shown, on this PC's two monitors: to the other monitor and back, both halves, from the taskbar, from full size, a window that cannot be so narrow, one with a fixed size, and a missing monitor. Each was where it was asked to be, to the pixel, in 0.1 to 0.3 s; a window that keeps its own size takes 0.8 to 1.4 s.
+
+**Not checked, next.** Coming to the front cannot be tried on a hidden desktop, and the user was using the PC, so nothing was moved on the real screen. Try in Control mode, typed and spoken: "เปิด Spotify" while it is closed and another window is in front, "ดึง Spotify ขึ้นมา" from the taskbar, "ย้าย Spotify ไปจอ 2", "แบ่งจอ Chrome กับ Spotify".
+
+**Left out.** Quarters, top and bottom halves, three programs, swapping monitors, and moving a window that runs as administrator: Windows refuses that, and Fairy says so. A program that opens its main window long after its start screen may open it at its own old place.
 
 ## Translating text through the camera (2026-12-25, Claude Code)
 
@@ -108,6 +153,27 @@ Second look, with the real model's own readings of drawn hands from several side
 **Not checked.** A real camera and a real hand. The model reads pinches at two of the nine angles tried too badly for any rule here, and it does not see a fist held upright and straight at the camera as closed on drawn hands. Both may differ with a real hand.
 
 **Next exact task.** Start Fairy from this folder with `Start Fairy.cmd`, Fairy Vision, hand control, rehearsal mode ("ทดสอบท่าทางทีละท่า"; the real mouse does not move). At 15 and then 30 pictures a second: hand still for 5 s; 5 quick and 5 slow pinches, straight and turned; 3 double pinches; 3 right clicks; 5 times fist, move, open, upright and turned; cover the hand for a moment while dragging; the same from near and far. Compare the losses and stray actions with the table.
+
+## What floats over the screen looks like the Island (2026-12-25, Claude Code)
+
+**What the user asked.** To go on with the look after the panel beside the clock; five samples were shown first and all five were chosen.
+
+**Changed.** `island_view.shell`, `letters` and `draw_cross` are the shared black body, letters and ×.
+- **Camera beside the Island** (`camera/island_camera.py`): a black frame; the red dot, the name and the × stand in a strip under the picture. Amber when the camera fails. It grows out of the Island. 146 x 119, before 136 x 102.
+- **Label while Fairy controls the screen**: it stood in its own window with a ring and a line, on top of the pointer. Now `AICursor.say` puts a few words and the step beside the eye, only with `copilot_mode`, as before. Not where Windows cannot leave the pointer out of captures. The capsule stays on the screen at its right and lower edge.
+- **Pointing without pressing** (`copilot_overlay.py`): a frame of light the size of the thing (`copilot_guide.Element` now has the size), a circle where only the place is known, or an arrow. The label takes the first side where it covers no target and no other label.
+- **Translation bar** (`translate_overlay.Bar`): "คำแปล | ต้นฉบับ" and ×, below the Island and following it when that opens.
+- **Hand display** (`camera/hud.py`): the pointer's cyan and violet with a dark edge under every line; a sign for each gesture; violet while dragging, grey when paused, amber in rehearsal. No eye there: the user acts, not Fairy.
+
+**Two faults of before, gone with it.** The label of the control mode was filled with the accent colour, with white words on it. The translation bar was laid over the Island. Also: long words and the drag line of the hand display could be left behind at the edge of the repainted area, and closing Fairy now closes a translation.
+
+**Removed.** `format_callout`, `show_action`, `set_hud`, `set_theme` and the bar that nothing drew any more.
+
+**Checked.** Every state drawn off screen by the program's own code and looked at. Whole suite: 254 groups, 3,055 tests, 18 skipped; one failed under load (`test_the_window_hears_of_the_bytes_a_few_times_a_second`, a wait that ran out) The other session changed how that test waits a minute later; with that its module passes alone. The whole suite was not run again.
+
+**Not checked.** The real screen, a real camera and hand, 150% scaling, several monitors, a real job of screen control.
+
+**Next exact task.** Start Fairy from this folder, open the camera, turn on hand control, then "แปลหน้าจอเป็นไทย" with the Island open, "ปุ่มบันทึกอยู่ตรงไหน" in Notepad, and one order in the live assistant's control mode.
 
 ## The first order after a rest, and the RAM a local model holds (2026-12-25, Claude Code)
 

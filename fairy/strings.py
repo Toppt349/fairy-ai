@@ -340,6 +340,20 @@ STRINGS = {
     "desktop_window_result": ("ยืนยันว่าเปิดหน้าต่าง {value} อยู่ค่ะ", "Verified that {value} is active."),
     "desktop_window_minimized": ("ย่อหน้าต่าง {value} แล้วค่ะ", "Minimized the {value} window."),
     "desktop_window_maximized": ("ขยายหน้าต่าง {value} แล้วค่ะ", "Maximized the {value} window."),
+    "desktop_window_moved": ("ย้าย {value} แล้วค่ะ", "Moved {value}."),
+    "desktop_window_split": ("แบ่งจอให้ {value} แล้วค่ะ", "Put {value} side by side."),
+    "desktop_no_screen": (
+        "ไม่เจอจอที่บอกค่ะ ตอนนี้ต่ออยู่ {value} จอ (นับจอ 1 จากซ้ายสุด)",
+        "That monitor is not there. Connected now: {value}, counted from the left.",
+    ),
+    "desktop_window_fixed": (
+        "Windows ไม่ให้ขยับหน้าต่าง {value} ค่ะ โปรแกรมนั้นอาจเปิดแบบผู้ดูแลระบบหรือล็อกขนาดไว้",
+        "Windows did not let Fairy move {value}. It may run as administrator or keep a fixed size.",
+    ),
+    "desktop_window_behind": (
+        "จัดที่ให้แล้ว แต่ Windows ไม่ยอมให้ดึง {value} ขึ้นมาหน้าสุดค่ะ กดที่ไอคอนบนแถบงานได้เลย",
+        "It is in place, but Windows did not let Fairy bring {value} to the front. Press its icon on the taskbar.",
+    ),
     "desktop_scrolled_down": ("เลื่อนหน้าจอลงแล้วค่ะ", "Scrolled down."),
     "desktop_scrolled_up": ("เลื่อนหน้าจอขึ้นแล้วค่ะ", "Scrolled up."),
     "desktop_scroll_still": (
@@ -1006,8 +1020,9 @@ STRINGS = {
         "การแปลจะอ่านข้อความบนหน้าจอแล้วส่งไปที่ {host} เพื่อแปล ข้อความอาจมีข้อมูลส่วนตัว Fairy จะถามครั้งเดียวต่อการเปิดโปรแกรม ถ้าไม่ต้องการ ใช้โมเดลในเครื่องได้",
         "To translate, the text on the screen is read and sent to {host}. It may contain private things. Fairy asks once per run; a local model keeps it on this PC.",
     ),
+    "translate_said": ("คำแปล", "Translation"),
     "translate_original": ("ต้นฉบับ", "Original"),
-    "translate_close": ("ปิดคำแปล ✕", "Close translation ✕"),
+    "translate_close": ("ปิดคำแปล", "Close translation"),
     "usage_kind_translate": ("แปลหน้าจอ", "Screen translation"),
     "look_taking": ("กำลังดูหน้าจอของคุณ…", "Looking at your screen…"),
     "look_done": (

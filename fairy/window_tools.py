@@ -104,19 +104,13 @@ def toggle_duplex(window) -> bool:
 
 
 def run_copilot_guide(window, target: str) -> str:
-    """Scan the visible window (read-only), draw violet guide callouts on screen, and return a short reply."""
+    """Scan the visible window (read-only), frame what was found on the screen, and return a short reply."""
     win_title, elements = copilot_guide.scan_visible_elements()
     matches = copilot_guide.match_elements(target, elements, limit=3)
     if matches:
         if getattr(window, "copilot_overlay", None) is None:
-            window.copilot_overlay = copilot_overlay.CopilotOverlay(
-                accent=window.colors.accent,
-                violet=window.colors.violet,
-                motion=window.motion_enabled,
-            )
-        window.copilot_overlay.set_theme(
-            window.colors.accent, window.colors.violet, window.motion_enabled
-        )
+            window.copilot_overlay = copilot_overlay.CopilotOverlay()
+        window.copilot_overlay.motion = window.motion_enabled
         callouts = copilot_guide.build_callouts(matches, physical_to_logical=physical_to_logical)
         window.copilot_overlay.show_callouts(callouts, duration_ms=6000)
     return copilot_guide.format_guide_reply(target, matches, win_title, window.t.language)
@@ -337,6 +331,8 @@ def toggle_copilot(window) -> bool:
     window.store.set_preference("copilot_mode", "1" if new_state else "0")
     if not new_state and getattr(window, "copilot_overlay", None) is not None:
         window.copilot_overlay.clear()
+    if not new_state and getattr(window, "ai_cursor", None) is not None:
+        window.ai_cursor.say("")
     notice = window.t("copilot_on" if new_state else "copilot_off")
     window.status.setText(notice)
     window.island.say_notice(notice, 5000)

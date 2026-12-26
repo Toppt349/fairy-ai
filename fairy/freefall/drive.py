@@ -1422,6 +1422,8 @@ async def drive(agent):
 async def drive_one(agent):
     if getattr(agent, "drive_options", {}).get("drive_mode", "drive") == "drive":
         if plan := await asyncio.to_thread(window_command, agent.goal) or settings_command(agent.goal):
+            if plan.uses_browser and agent.offline:
+                raise DesktopError("desktop_offline_browser")
             return await execute(plan, agent.notify)
     async with asyncio.timeout(TOTAL_TIMEOUT), agent.connect() as session:
         agent.notify("desktop_connecting")

@@ -1,20 +1,33 @@
 """The little camera that appears beside the Dynamic Island while the camera is on.
 
-It shows the live picture (small), a red dot so it is always clear the camera is on, and a × that closes the camera at
-once. Clicking the picture opens the Fairy Vision page. It is its own small window that follows the island: it sits on
+It is a black box like the Island: the live picture (small), and under it a red dot so it is always clear the camera is
+on, and a × that closes the camera at once. Clicking the picture opens the Fairy Vision page. It is its own small window that follows the island: it sits on
 the side with room, and it is there whenever the camera is on, even if the island itself is switched off.
 """
 
 from math import sin
 
-from PySide6.QtCore import QElapsedTimer, QEvent, QPointF, QRectF, Qt, QTimer, QVariantAnimation
-from PySide6.QtGui import QColor, QCursor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import (
+    QEasingCurve,
+    QElapsedTimer,
+    QEvent,
+    QPointF,
+    QRectF,
+    Qt,
+    QTimer,
+    QVariantAnimation,
+)
+from PySide6.QtGui import QColor, QCursor, QPainter
 from PySide6.QtWidgets import QApplication, QWidget
 
+from ..island_view import EDGE, INK, WARN, draw_cross, letters, shell, soft_rect
+
 PICTURE_WIDTH = 136
-PICTURE_HEIGHT = 102
-MARGIN = 6
-GAP = 8  # Between the island and the picture
+PICTURE_HEIGHT = 84
+FRAME = 5  # Black around the picture
+STRIP = 30  # Black under it, with the dot, the name and the ×
+MARGIN = 4  # Room for the little swing when it comes out
+GAP = 4  # Between the island and this window
 SLIDE = 18  # How far the picture slides in from the island
 
 
@@ -33,7 +46,9 @@ class IslandCamera(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setMouseTracking(True)
-        self.setFixedSize(PICTURE_WIDTH + 2 * MARGIN, PICTURE_HEIGHT + 2 * MARGIN)
+        self.setFixedSize(
+            PICTURE_WIDTH + 2 * (FRAME + MARGIN), PICTURE_HEIGHT + FRAME + STRIP + 2 * MARGIN
+        )
         self.setToolTip("กล้องกำลังเปิดอยู่ · คลิกเพื่อเปิดหน้ากล้อง · กด × เพื่อปิดกล้อง")
         self.setAccessibleName("กล้องเปิดอยู่ กด × เพื่อปิดกล้อง")
         self.image = None
@@ -44,7 +59,7 @@ class IslandCamera(QWidget):
         self.clock.start()
         self.pulse = QTimer(self, interval=66)  # The red dot breathes
         self.pulse.timeout.connect(self.update)
-        self.glide = QVariantAnimation(self, duration=240)
+        self.glide = QVariantAnimation(self, duration=340)
         self.glide.setStartValue(0.0)
         self.glide.setEndValue(1.0)
         self.glide.valueChanged.connect(self.slid)
@@ -83,7 +98,7 @@ class IslandCamera(QWidget):
         slide = round((1.0 - self.slide) * SLIDE) * -self.side
         x = rect.right() + GAP if self.side == 1 else rect.left() - GAP - self.width()
         x = max(area.left(), min(area.right() - self.width() + 1, x + slide))
-        y = max(area.top(), min(area.bottom() - self.height(), rect.top() - 2))
+        y = max(area.top(), min(area.bottom() - self.height(), rect.top() - MARGIN))
         if self.x() != x or self.y() != y:
             self.move(x, y)
 
@@ -103,6 +118,7 @@ class IslandCamera(QWidget):
             min(1.0, 0.25 + 0.75 * self.slide) if not self.hiding else max(0.0, 1.0 - self.slide)
         )
         self.follow()
+        self.update()
         if self.hiding and self.slide >= 1.0:
             self.hiding = False
             self.hide()
@@ -119,6 +135,7 @@ class IslandCamera(QWidget):
                 self.follow()
                 if self.main.motion_enabled:
                     self.glide.stop()
+                    self.glide.setEasingCurve(QEasingCurve.Type.OutBack)
                     self.glide.start()
                 self.pulse.start()
         elif self.isVisible():
@@ -127,6 +144,7 @@ class IslandCamera(QWidget):
             if self.main.motion_enabled:
                 self.hiding = True
                 self.glide.stop()
+                self.glide.setEasingCurve(QEasingCurve.Type.OutCubic)
                 self.glide.start()
             else:
                 self.hide()
@@ -141,81 +159,72 @@ class IslandCamera(QWidget):
 
     # -- looks ----------------------------------------------------------------------------------------
 
+    def body_rect(self) -> QRectF:
+        return QRectF(self.rect()).adjusted(MARGIN, MARGIN, -MARGIN, -MARGIN)
+
     def picture_rect(self) -> QRectF:
-        return QRectF(MARGIN, MARGIN, PICTURE_WIDTH, PICTURE_HEIGHT)
+        body = self.body_rect()
+        return QRectF(body.left() + FRAME, body.top() + FRAME, PICTURE_WIDTH, PICTURE_HEIGHT)
 
     def close_rect(self) -> QRectF:
-        rect = self.picture_rect()
-        return QRectF(rect.right() - 26, rect.top() + 6, 20, 20)
+        body = self.body_rect()
+        return QRectF(body.right() - FRAME - 25, body.bottom() - STRIP + 2, 24, 24)
 
     def paintEvent(self, event) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        colors = self.main.colors
-        rect = self.picture_rect()
-        shape = QPainterPath()
-        shape.addRoundedRect(rect, 16, 16)
-        painter.fillPath(shape, QColor(colors.sidebar))
+        body, rect = self.body_rect(), self.picture_rect()
+        state = self.camera.state
+        if not self.hiding and self.slide != 1.0:  # It grows out of the Island
+            out = QPointF(body.left() if self.side == 1 else body.right(), body.top() + 19)
+            painter.translate(out)
+            painter.scale(0.7 + 0.3 * self.slide, 0.7 + 0.3 * self.slide)
+            painter.translate(-out)
+        shell(painter, body, 22, QColor(WARN) if state == "error" else EDGE)
         painter.save()
-        painter.setClipPath(shape)
-        live = self.camera.state == "live" and self.image is not None
+        painter.setClipPath(soft_rect(rect, 17))
+        live = state == "live" and self.image is not None
         if live:
             scaled = self.image.scaled(
-                rect.size().toSize(),
+                (rect.size() * self.devicePixelRatioF()).toSize(),
                 Qt.AspectRatioMode.KeepAspectRatioByExpanding,
                 Qt.TransformationMode.SmoothTransformation,
             )
+            scaled.setDevicePixelRatio(self.devicePixelRatioF())
+            size = scaled.deviceIndependentSize()
             painter.drawImage(
-                QPointF(
-                    rect.left() - (scaled.width() - rect.width()) / 2,
-                    rect.top() - (scaled.height() - rect.height()) / 2,
-                ),
-                scaled,
+                rect.center() - QPointF(size.width() / 2, size.height() / 2), scaled
             )
         else:
-            painter.setPen(QColor(colors.muted))
-            font = QFont(self.font())
-            font.setPixelSize(12)
-            painter.setFont(font)
-            text = {"reconnecting": "กำลังเชื่อมต่อใหม่…", "error": "กล้องมีปัญหา"}.get(
-                self.camera.state, "กำลังเปิดกล้อง…"
+            painter.fillRect(rect, QColor(INK.surface))
+            painter.setPen(QColor(INK.muted))
+            painter.setFont(letters(12))
+            text = {"reconnecting": "กำลังเชื่อมต่อใหม่…", "error": "ไม่มีภาพจากกล้อง"}.get(
+                state, "กำลังเปิดกล้อง…"
             )
             painter.drawText(rect, int(Qt.AlignmentFlag.AlignCenter), text)
         painter.restore()
         # The recording-style dot: red and breathing, so it is plain that the camera is on.
-        breath = 0.65 + 0.35 * sin(self.clock.elapsed() / 260.0)
+        button = self.close_rect()
+        dot = QColor("#FF5260" if live else WARN)
+        if live and self.main.motion_enabled:
+            dot.setAlphaF(0.7 + 0.3 * sin(self.clock.elapsed() / 260.0))
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, 120))
-        painter.drawRoundedRect(QRectF(rect.left() + 6, rect.top() + 6, 50, 20), 10, 10)
-        painter.setBrush(QColor(255, 82, 96, round(255 * breath)))
-        painter.drawEllipse(QPointF(rect.left() + 17, rect.top() + 16), 4.2, 4.2)
-        font = QFont(self.font())
-        font.setPixelSize(11)
-        font.setBold(True)
-        painter.setFont(font)
-        painter.setPen(QColor("#FFFFFF"))
+        painter.setBrush(dot)
+        painter.drawEllipse(QPointF(rect.left() + 11, button.center().y()), 4, 4)
+        painter.setFont(letters(12))
+        painter.setPen(QColor(INK.text))
         painter.drawText(
-            QRectF(rect.left() + 25, rect.top() + 6, 30, 20),
+            QRectF(rect.left() + 21, button.top(), button.left() - rect.left() - 21, button.height()),
             int(Qt.AlignmentFlag.AlignVCenter),
-            "กล้อง",
+            "กล้องมีปัญหา" if state == "error" else "กล้อง",
         )
         # The button that shuts the camera down at once.
-        button = self.close_rect()
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(255, 82, 96, 235) if self.hover_close() else QColor(0, 0, 0, 150))
+        painter.setBrush(QColor("#DB2B42") if self.hover_close() else QColor(255, 255, 255, 34))
         painter.drawEllipse(button)
-        painter.setPen(QPen(QColor("#FFFFFF"), 1.6))
-        centre = button.center()
-        painter.drawLine(
-            QPointF(centre.x() - 3.5, centre.y() - 3.5), QPointF(centre.x() + 3.5, centre.y() + 3.5)
-        )
-        painter.drawLine(
-            QPointF(centre.x() - 3.5, centre.y() + 3.5), QPointF(centre.x() + 3.5, centre.y() - 3.5)
-        )
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(colors.accent), 1.4))
-        painter.drawRoundedRect(rect, 16, 16)
+        draw_cross(painter, button.center())
 
     # -- the mouse ------------------------------------------------------------------------------------
 
@@ -248,5 +257,6 @@ class IslandCamera(QWidget):
         main = self.main
         main.navigate("vision")
         main.showNormal()
+        main.keep_on_screen()
         main.raise_()
         main.activateWindow()

@@ -1,8 +1,6 @@
-"""Skydive-style live screen callout overlay & mid-task steer helpers for Fairy Co-Pilot.
+"""Fairy points at things on the screen: a frame of light around each and a black label with her eye beside it.
 
-Draws click-through target rings, directional beacons, and short Thai/English action badges
-directly over the screen so the user sees what Fairy is about to click or where to look.
-Pure helpers (`Callout`, `is_steer_request`, `format_callout`) are Qt-free and testable anywhere.
+The window lets every click and key through. The helpers (`Callout`, `is_steer_request`) need no Qt.
 """
 
 from __future__ import annotations
@@ -21,17 +19,6 @@ CANCEL_ONLY_RE = re.compile(
     r"^(?:ไม่ต้องแล้ว|หยุดแล้ว|ช่างมัน|ไม่เอาแล้ว|never\s*mind|cancel\s*(?:that|it)?)\s*(?:ครับ|ค่ะ|คะ|นะ)?[.!]*$",
     re.I,
 )
-
-ACTION_LABELS = {
-    "click": ("กำลังคลิก", "Clicking"),
-    "press": ("กำลังกด", "Pressing"),
-    "move": ("กำลังเล็ง", "Aiming"),
-    "type": ("กำลังพิมพ์", "Typing"),
-    "drag": ("กำลังลาก", "Dragging"),
-    "scroll": ("กำลังเลื่อน", "Scrolling"),
-    "guide": ("ดูตรงนี้", "Look here"),
-}
-
 
 @dataclass(frozen=True)
 class Callout:
@@ -126,42 +113,26 @@ def strip_steer_prefix(text: str) -> str:
     return stripped or clean
 
 
-def format_callout(kind: str, detail: str = "", language: str = "th", step: int = 0) -> str:
-    """Short human-readable badge text for a live on-screen action."""
-    en = language == "en"
-    clean = " ".join((detail or "").split())[:46]
-    if clean:
-        prefix = f"Step {step} · " if (step > 0 and en) else (f"ขั้นที่ {step} · " if step > 0 else "")
-        return f"{prefix}{clean}"
-    base = ACTION_LABELS.get(kind, ("Fairy", "Fairy"))[1 if en else 0]
-    prefix = f"Step {step} · " if (step > 0 and en) else (f"ขั้นที่ {step} · " if step > 0 else "")
-    return f"{prefix}{base}"
-
-
 try:
     from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer
-    from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+    from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen
     from PySide6.QtWidgets import QApplication, QWidget
 
-    from .ai_cursor import native_flags, physical_to_logical
+    from .ai_cursor import native_flags
+    from .island_view import INK, letters, rim_brush, shell
+    from .mascot import eye_image
 except ImportError:  # Allow Qt-free imports of pure helpers in minimal environments
     QWidget = object  # type: ignore[misc, assignment]
 
 
 class CopilotOverlay(QWidget):
-    """Click-through transparent overlay showing live Skydive-style action rings and callout badges."""
+    """The frames and labels, over the whole desktop, for a few seconds."""
 
     AUTO_HIDE_MS = 2600
     FRAME_MS = 33
+    HEIGHT = 34  # Of a label
 
-    def __init__(
-        self,
-        parent=None,
-        *,
-        accent: str = "#38BDF8",
-        violet: str = "#A855F7",
-        motion: bool = True,
-    ) -> None:
+    def __init__(self, *, motion: bool = True) -> None:
         super().__init__(None)
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -173,27 +144,18 @@ class CopilotOverlay(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.accent = QColor(accent)
-        self.violet = QColor(violet)
         self.motion = motion
         self.callouts: list[Callout] = []
-        self.hud_status: str = ""
-        self.hud_mic_state: str = ""  # "" | "listening" | "hearing" | "heard"
-        self.hud_heard: str = ""
-        self.hud_level: float = 0.0
+        self.labels: list[QRectF] = []
         self.started = time.monotonic()
         self.duration_s = self.AUTO_HIDE_MS / 1000.0
         self.origin = QPointF(0, 0)
+        self.eye = None
 
         self.pulse = QTimer(self, interval=self.FRAME_MS)
         self.pulse.timeout.connect(self.update)
         self.ender = QTimer(self, singleShot=True, interval=self.AUTO_HIDE_MS)
-        self.ender.timeout.connect(self.clear_callouts)
-
-    def set_theme(self, accent: str, violet: str, motion: bool = True) -> None:
-        self.accent = QColor(accent)
-        self.violet = QColor(violet)
-        self.motion = motion
+        self.ender.timeout.connect(self.clear)
 
     def _fit_virtual_desktop(self) -> None:
         screens = QApplication.screens()
@@ -206,23 +168,6 @@ class CopilotOverlay(QWidget):
             self.setGeometry(bounds)
             self.origin = QPointF(bounds.left(), bounds.top())
 
-    def show_action(
-        self,
-        x: int,
-        y: int,
-        label: str,
-        *,
-        physical: bool = True,
-        kind: str = "action",
-        duration_ms: int | None = None,
-    ) -> None:
-        """Show a single glowing target ring and callout badge at (x, y)."""
-        lx, ly = physical_to_logical(x, y) if physical else (int(x), int(y))
-        self.show_callouts(
-            [Callout(lx, ly, label[:60], step=0, kind=kind)],
-            duration_ms=duration_ms,
-        )
-
     def show_callouts(self, items: list[Callout], *, duration_ms: int | None = None) -> None:
         """Show one or more numbered/labeled callouts across the desktop."""
         if not items:
@@ -233,6 +178,7 @@ class CopilotOverlay(QWidget):
         ms = duration_ms if duration_ms is not None else self.AUTO_HIDE_MS
         self.duration_s = max(0.3, ms / 1000.0)
         self._fit_virtual_desktop()
+        self.labels = self.place_labels()
         if not self.isVisible():
             self.show()
             native_flags(self)
@@ -241,46 +187,9 @@ class CopilotOverlay(QWidget):
             self.pulse.start()
         self.update()
 
-    def _has_hud(self) -> bool:
-        return bool(self.hud_status or self.hud_mic_state or self.hud_heard)
-
-    def set_hud(
-        self,
-        status: str | None = None,
-        *,
-        mic_state: str | None = None,
-        heard: str | None = None,
-        level: float | None = None,
-    ) -> None:
-        """Record HUD state without drawing a second top bar (Fairy Island renders the live status)."""
-        if status is not None:
-            self.hud_status = " ".join(status.split())[:64]
-        if mic_state is not None:
-            self.hud_mic_state = mic_state
-        if heard is not None:
-            self.hud_heard = " ".join(heard.split())[:52]
-        if level is not None:
-            self.hud_level = max(0.0, min(1.0, float(level)))
-
-    def clear_hud(self) -> None:
-        self.hud_status = ""
-        self.hud_mic_state = ""
-        self.hud_heard = ""
-        self.hud_level = 0.0
-
-    def clear_callouts(self) -> None:
-        self.callouts.clear()
-        self.ender.stop()
-        self.pulse.stop()
-        if self.isVisible():
-            self.hide()
-
     def clear(self) -> None:
         self.callouts.clear()
-        self.hud_status = ""
-        self.hud_mic_state = ""
-        self.hud_heard = ""
-        self.hud_level = 0.0
+        self.labels.clear()
         self.pulse.stop()
         self.ender.stop()
         if self.isVisible():
@@ -290,227 +199,131 @@ class CopilotOverlay(QWidget):
         self.clear()
         self.close()
 
-    def _paint_hud(self, painter: QPainter, phase: float) -> None:
-        if not self._has_hud():
-            return
-        font = QFont(self.font())
-        font.setFamilies(["IBM Plex Sans Thai", "Leelawadee UI", "Segoe UI", "Tahoma"])
-        font.setPointSize(10)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
+    # --- where things go -------------------------------------------------------------------
 
-        left_text = self.hud_status or "Co-Pilot"
-        mic_active = bool(self.hud_mic_state or self.hud_heard)
-        if self.hud_heard:
-            right_text = self.hud_heard
-        elif self.hud_mic_state == "hearing":
-            right_text = "กำลังฟังคุณพูด…"
-        elif self.hud_mic_state == "listening":
-            right_text = "ไมค์เปิดฟังอยู่"
+    def target(self, item: Callout) -> QRectF:
+        """What is framed: the thing itself with a little air, or a circle where only its place is known."""
+        centre = QPointF(item.x, item.y) - self.origin
+        if item.shape == "box" and item.width > 0 and item.height > 0:
+            wide, high = item.width / 2 + 7, item.height / 2 + 6
         else:
-            right_text = ""
+            wide = high = 8 if item.shape == "arrow" else 25
+        return QRectF(centre.x() - wide, centre.y() - high, 2 * wide, 2 * high)
 
-        left_w = metrics.horizontalAdvance(left_text)
-        right_w = metrics.horizontalAdvance(right_text) if right_text else 0
-        bars_w = 28 if mic_active else 0
-        sep_w = 20 if (mic_active and left_text) else 0
-        total_w = 26 + left_w + sep_w + bars_w + (right_w + 8 if right_w else 0) + 18
-        total_w = max(180, min(self.width() - 40, total_w))
-        pill_h = max(36, metrics.height() + 14)
+    def tail(self, item: Callout) -> QPointF:
+        """Where an arrow starts."""
+        if item.from_x is not None and item.from_y is not None:
+            return QPointF(item.from_x, item.from_y) - self.origin
+        return QPointF(item.x, item.y) - self.origin + QPointF(70, -56)
 
-        screen = QApplication.primaryScreen()
-        geo = screen.geometry() if screen is not None else QRect(0, 0, self.width(), self.height())
-        px = (geo.left() - self.origin.x()) + (geo.width() - total_w) / 2.0
-        py = (geo.top() - self.origin.y()) + 64.0
-        rect = QRectF(px, py, total_w, pill_h)
+    def screen_of(self, centre: QPointF) -> QRectF:
+        screen = QApplication.screenAt((centre + self.origin).toPoint()) or QApplication.primaryScreen()
+        return QRectF(screen.geometry()).translated(-self.origin).adjusted(8, 8, -8, -8)
 
-        # Dark frosted glass pill with accent or green mic border
-        hearing = self.hud_mic_state in ("hearing", "heard") or self.hud_level >= 0.12
-        border_col = QColor("#34D399") if hearing else QColor(self.accent)
-        border_col.setAlpha(235)
-        path = QPainterPath()
-        path.addRoundedRect(rect, pill_h / 2.0, pill_h / 2.0)
-        painter.fillPath(path, QColor(12, 16, 28, 240))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(border_col, 1.6))
-        painter.drawPath(path)
-
-        # Pulsing left status dot
-        dot_x = rect.left() + 16.0
-        dot_y = rect.center().y()
-        dot_col = QColor(self.accent)
-        dot_col.setAlpha(int(170 + phase * 85))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(dot_col)
-        painter.drawEllipse(QPointF(dot_x, dot_y), 4.5, 4.5)
-
-        # Left status text
-        cur_x = dot_x + 11.0
-        painter.setPen(QColor(242, 246, 255))
-        painter.drawText(
-            QRectF(cur_x, rect.top(), left_w + 4, pill_h),
-            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-            left_text,
-        )
-        cur_x += left_w
-
-        # Right live mic equalizer bars + heard text
-        if mic_active:
-            cur_x += 10.0
-            painter.setPen(QPen(QColor(255, 255, 255, 45), 1.0))
-            painter.drawLine(QPointF(cur_x, rect.top() + 9), QPointF(cur_x, rect.bottom() - 9))
-            cur_x += 10.0
-
-            bar_col = QColor("#34D399") if hearing else QColor("#38BDF8")
-            painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(bar_col)
-            lvl = max(0.18 if self.hud_mic_state == "hearing" else 0.08, self.hud_level)
-            for i in range(5):
-                wave = 0.55 + 0.45 * math.sin(phase * 6.0 + i * 1.1)
-                bh = max(4.0, min(pill_h - 14.0, (pill_h - 12.0) * lvl * (0.6 + 0.7 * wave)))
-                bx = cur_x + i * 5.0
-                by = rect.center().y() - bh / 2.0
-                painter.drawRoundedRect(QRectF(bx, by, 3.0, bh), 1.5, 1.5)
-            cur_x += bars_w
-
-            if right_text:
-                painter.setPen(QColor("#A7F3D0") if hearing else QColor(210, 224, 245))
-                painter.drawText(
-                    QRectF(cur_x + 4.0, rect.top(), rect.right() - cur_x - 14.0, pill_h),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    right_text,
+    def place_labels(self) -> list[QRectF]:
+        """Beside its target, on the first side with room where it covers no target and no other label."""
+        targets = [self.target(item) for item in self.callouts]
+        places: list[QRectF] = []
+        for item, aim in zip(self.callouts, targets, strict=True):
+            if not (item.label or item.step):
+                places.append(QRectF())
+                continue
+            width = 46 + (26 if item.step else 0) + QFontMetricsF(letters(14)).horizontalAdvance(item.label)
+            if item.shape == "arrow":
+                tail = self.tail(item)
+                aim = QRectF(tail.x() - 4, tail.y() - 4, 8, 8)
+            room = self.screen_of(aim.center())
+            middle = max(room.top(), min(room.bottom() - self.HEIGHT, aim.center().y() - self.HEIGHT / 2))
+            over = max(room.left(), min(room.right() - width, aim.center().x() - width / 2))
+            sides = [
+                QRectF(x, y, width, self.HEIGHT)
+                for x, y in (
+                    (aim.right() + 13, middle),
+                    (aim.left() - 13 - width, middle),
+                    (over, aim.bottom() + 11),
+                    (over, aim.top() - 11 - self.HEIGHT),
                 )
+            ]
+            taken = [t.adjusted(-3, -3, 3, 3) for t in [*targets, *places] if not t.isNull()]
+            free = [s for s in sides if room.contains(s) and not any(s.intersects(t) for t in taken)]
+            place = next(iter(free), sides[2])
+            place.moveLeft(max(room.left(), min(room.right() - width, place.left())))
+            place.moveTop(max(room.top(), min(room.bottom() - self.HEIGHT, place.top())))
+            places.append(place)
+        return places
+
+    # --- drawing -----------------------------------------------------------------------------
 
     def paintEvent(self, event) -> None:
         if not self.callouts:
             return
         elapsed = max(0.0, time.monotonic() - self.started)
-        fade_in = min(1.0, elapsed / 0.14) if self.motion else 1.0
+        arrive = min(1.0, elapsed / 0.32) if self.motion else 1.0
         remaining = max(0.0, self.duration_s - elapsed)
-        fade_out = min(1.0, remaining / 0.35) if (self.motion and self.duration_s > 0.6) else 1.0
-        master_alpha = max(0.0, min(1.0, fade_in * fade_out))
-        if master_alpha <= 0.01:
+        leave = min(1.0, remaining / 0.35) if (self.motion and self.duration_s > 0.6) else 1.0
+        if min(arrive, leave) <= 0.01:
             return
-
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setOpacity(master_alpha)
-        phase = 0.5 + 0.5 * math.sin(elapsed * 5.0) if self.motion else 0.6
-        font = QFont("IBM Plex Sans Thai", 10)
-        font.setWeight(QFont.Weight.DemiBold)
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
-        placed_badges: list[QRectF] = []
-
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        painter.setOpacity(min(1.0, arrive * 2) * leave)
+        out = 14 * (1 - arrive) ** 3  # The light closes in on its target
+        degrees = -elapsed * 72 % 360 if self.motion else 40
         for item in self.callouts:
-            cx = item.x - self.origin.x()
-            cy = item.y - self.origin.y()
-            center = QPointF(cx, cy)
-
-            # Shape rendering: glowing target ring, highlight box, or directional arrow
-            ring_color = self.violet if item.kind == "guide" else self.accent
-            if item.shape == "box" and item.width > 0 and item.height > 0:
-                box_rect = QRectF(
-                    cx - item.width / 2.0,
-                    cy - item.height / 2.0,
-                    float(item.width),
-                    float(item.height),
-                )
-                fill = QColor(ring_color)
-                fill.setAlpha(int(26 + phase * 18))
-                outer = QColor(ring_color)
-                outer.setAlpha(72)
-                inner = QColor(ring_color)
-                inner.setAlpha(235)
-                painter.setPen(QPen(outer, 5.0))
-                painter.setBrush(fill)
-                painter.drawRoundedRect(box_rect, 10.0, 10.0)
-                painter.setPen(QPen(inner, 2.2))
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                painter.drawRoundedRect(box_rect, 10.0, 10.0)
-            elif item.shape == "arrow":
-                # Directional arrow from (from_x, from_y) or default diagonal toward (cx, cy)
-                if item.from_x is not None and item.from_y is not None:
-                    tail = QPointF(item.from_x - self.origin.x(), item.from_y - self.origin.y())
-                else:
-                    tail = QPointF(cx + 34.0 + phase * 4.0, cy - 34.0 - phase * 4.0)
-                glow = QColor(ring_color)
-                glow.setAlpha(75)
-                painter.setPen(QPen(glow, 6.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                painter.drawLine(tail, center)
-                crisp = QColor(ring_color)
-                crisp.setAlpha(240)
-                painter.setPen(QPen(crisp, 2.8, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                painter.drawLine(tail, center)
-                angle = math.atan2(cy - tail.y(), cx - tail.x())
-                head_len = 14.0
-                spread = 0.45
-                p1 = QPointF(cx - head_len * math.cos(angle - spread), cy - head_len * math.sin(angle - spread))
-                p2 = QPointF(cx - head_len * math.cos(angle + spread), cy - head_len * math.sin(angle + spread))
-                head = QPainterPath()
-                head.moveTo(center)
-                head.lineTo(p1)
-                head.lineTo(p2)
-                head.closeSubpath()
-                painter.fillPath(head, crisp)
-            else:
-                for radius, width, alpha in (
-                    (26.0 + phase * 4.0, 5.0, 48),
-                    (19.0 + phase * 2.0, 2.4, 220),
-                ):
-                    tone = QColor(ring_color)
-                    tone.setAlpha(alpha)
-                    painter.setPen(QPen(tone, width))
-                    painter.setBrush(Qt.BrushStyle.NoBrush)
-                    painter.drawEllipse(center, radius, radius)
-
-                dot = QColor(ring_color)
-                dot.setAlpha(245)
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(dot)
-                painter.drawEllipse(center, 3.8, 3.8)
-
-            # Callout badge pill with anti-overlap placement
-            text = f"{item.step}. {item.label}" if item.step > 0 else item.label
-            if not text:
-                continue
-            tw = metrics.horizontalAdvance(text)
-            th = metrics.height()
-            pad_x, pad_y = 13, 6
-            bw, bh = tw + pad_x * 2, th + pad_y * 2
-            bx = cx + 26
-            by = cy - bh - 12
-            if bx + bw > self.width() - 12:
-                bx = max(12.0, cx - bw - 26)
-            if by < 12:
-                by = min(self.height() - bh - 12.0, cy + 26)
-            pill = QRectF(bx, by, bw, bh)
-            for _ in range(4):
-                if not any(pill.intersects(prev.adjusted(-4, -4, 4, 4)) for prev in placed_badges):
-                    break
-                pill.translate(0, bh + 8)
-                if pill.bottom() > self.height() - 12:
-                    pill.moveTop(max(12.0, cy - bh - 14))
-                    break
-            placed_badges.append(pill)
-
-            # Connector line from ring edge to badge
-            conn = QColor(ring_color)
-            conn.setAlpha(185)
-            painter.setPen(QPen(conn, 1.6))
-            painter.drawLine(center, pill.center())
-
-            # Dark frosted pill background
-            bg = QColor(14, 18, 30, 236)
-            border = QColor(ring_color)
-            border.setAlpha(225)
+            aim = self.target(item)
             path = QPainterPath()
-            path.addRoundedRect(pill, 10, 10)
-            painter.fillPath(path, bg)
-            painter.setPen(QPen(border, 1.4))
-            painter.drawPath(path)
+            if item.shape == "arrow":
+                tip, tail = aim.center(), self.tail(item)
+                angle = math.atan2(tip.y() - tail.y(), tip.x() - tail.x())
+                path.moveTo(tail)
+                path.lineTo(tip)
+                for spread in (0.55, -0.55):
+                    path.moveTo(tip)
+                    path.lineTo(tip - 17 * QPointF(math.cos(angle + spread), math.sin(angle + spread)))
+                light = rim_brush(QRectF(tail, tip).normalized(), QColor(INK.accent), QColor(INK.violet), 1.0, 0)
+            else:
+                aim = aim.adjusted(-out, -out, out, out)
+                corner = 13 if item.shape == "box" else aim.width() / 2
+                path.addRoundedRect(aim, corner, corner)
+                light = rim_brush(aim, QColor(INK.accent), QColor(INK.violet), 1.0, degrees)
+            glow = QColor(INK.accent)
+            for color, alpha, width in ((glow, 34, 13), (glow, 60, 8), (QColor(10, 16, 32), 90, 5.2)):
+                ink = QColor(color)
+                ink.setAlpha(alpha)
+                self.stroke(painter, path, ink, width)
+            self.stroke(painter, path, light, 2.8)
+        for item, place in zip(self.callouts, self.labels, strict=True):
+            if not place.isNull():
+                self.draw_label(painter, item, place)
 
-            # Badge text
-            painter.setPen(QColor(242, 246, 255))
-            painter.drawText(pill, Qt.AlignmentFlag.AlignCenter, text)
+    @staticmethod
+    def stroke(painter, path, brush, width) -> None:
+        painter.strokePath(
+            path,
+            QPen(QBrush(brush), width, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin),
+        )
+
+    def draw_label(self, painter, item: Callout, place: QRectF) -> None:
+        shell(painter, place)
+        ratio = self.devicePixelRatioF()
+        if self.eye is None or self.eye.devicePixelRatio() != ratio:
+            self.eye = eye_image().scaledToHeight(round(26 * ratio), Qt.TransformationMode.SmoothTransformation)
+            self.eye.setDevicePixelRatio(ratio)
+        size = self.eye.deviceIndependentSize()
+        middle = place.center().y()
+        painter.drawPixmap(QPointF(place.left() + 18 - size.width() / 2, middle - size.height() / 2), self.eye)
+        left = place.left() + 37
+        if item.step:
+            badge = QRectF(left, middle - 9, 18, 18)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(INK.accent))
+            painter.drawEllipse(badge)
+            painter.setPen(QColor(INK.ink))
+            painter.setFont(letters(12, QFont.Weight.DemiBold))
+            painter.drawText(badge, Qt.AlignmentFlag.AlignCenter, str(item.step))
+            left += 26
+        painter.setPen(QColor(INK.text))
+        painter.setFont(letters(14))
+        painter.drawText(
+            QRectF(left, place.top(), place.right() - left, place.height()), Qt.AlignmentFlag.AlignVCenter, item.label
+        )

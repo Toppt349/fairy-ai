@@ -1,7 +1,6 @@
 import asyncio
 import os
 import unittest
-from types import SimpleNamespace
 
 from PySide6.QtCore import QRect
 from PySide6.QtGui import QColor, QFont, QImage, QPainter
@@ -225,8 +224,7 @@ class ScreenTests(unittest.TestCase):
     def test_the_overlay_lets_input_through_and_the_bar_does_not_take_focus(self):
         from PySide6.QtCore import Qt
 
-        colors = SimpleNamespace(surface="#222", accent="#0cf", text="#fff", hover="#333")
-        shown = translate_overlay.Translation(QRect(0, 0, 800, 600), [], colors, lambda key: key)
+        shown = translate_overlay.Translation(QRect(0, 0, 800, 600), [], lambda key: key)
         flags = shown.overlay.windowFlags()
         self.assertTrue(flags & Qt.WindowType.WindowTransparentForInput)
         self.assertTrue(flags & Qt.WindowType.WindowStaysOnTopHint)
@@ -238,8 +236,32 @@ class ScreenTests(unittest.TestCase):
         self.assertFalse(shown.overlay.isVisible())
         shown.bar.original.setChecked(False)
         self.assertTrue(shown.overlay.isVisible())
-        shown.close()
+        shown.bar.original.click()
+        shown.bar.original.click()  # Twice the same side changes nothing
+        self.assertFalse(shown.overlay.isVisible())
+        shown.bar.translated.click()
+        self.assertTrue(shown.overlay.isVisible())
+        shown.bar.close_button.click()
         self.assertEqual(closed, [True])
+
+    def test_the_bar_stays_below_the_island_also_when_that_opens(self):
+        from PySide6.QtWidgets import QWidget
+
+        island = QWidget()
+        self.addCleanup(island.close)
+        island.setGeometry(358, 8, 84, 38)
+        island.show()
+        shown = translate_overlay.Translation(QRect(0, 0, 800, 600), [], lambda key: key, island)
+        self.addCleanup(shown.close)
+        shown.show()
+        low = shown.bar.geometry().top()
+        self.assertGreater(low, 46)
+        island.setGeometry(230, 8, 340, 240)
+        QApplication.processEvents()
+        self.assertGreater(shown.bar.geometry().top(), 247)
+        island.hide()
+        QApplication.processEvents()
+        self.assertEqual(shown.bar.geometry().top(), translate_overlay.Bar.TOP)
 
 
 if __name__ == "__main__":

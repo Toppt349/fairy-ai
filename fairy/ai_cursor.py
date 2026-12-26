@@ -9,11 +9,13 @@ import ctypes
 import math
 import time
 
-from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
+from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QBrush,
     QColor,
     QCursor,
+    QFont,
+    QFontMetricsF,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -23,12 +25,14 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QWidget
 
 from .displays import list_displays
-from .island_view import EDGE, INK
+from .island_view import EDGE, INK, letters, shell
 from .mascot import eye_image
 from .spring import Spring
 
 SIZE = 260
-TIP = QPointF(SIZE / 2, SIZE / 2)  # The cursor's tip inside the overlay window
+SPAN = 540  # Wider than high: words may stand beside the eye
+TIP = QPointF(SPAN / 2, SIZE / 2)  # The cursor's tip inside the overlay window
+WORDS = 118  # The longest words beside the eye
 ACCENT, VIOLET = QColor(INK.accent), QColor(INK.violet)
 RIPPLE_SECONDS = 0.62
 DUST_SECONDS = 0.7
@@ -114,7 +118,7 @@ class AICursor(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.resize(SIZE, SIZE)
+        self.resize(SPAN, SIZE)
         self.motion = motion
         self.unseen = unseen(self)
         self.x = Spring(stiffness=520, damping=34)
@@ -124,7 +128,13 @@ class AICursor(QWidget):
         self.squish = Spring(stiffness=700, damping=22, value=1.0, target=1.0)
         self.grow = Spring(stiffness=420, damping=24)  # 0 away, 1 here
         self.wide = Spring(stiffness=380, damping=27)  # 1 while the capsule shows an action
-        self.springs = (self.x, self.y, self.eye_x, self.eye_y, self.squish, self.grow, self.wide)
+        self.long = Spring(stiffness=380, damping=27, tolerance=0.05)  # How wide the words beside the eye are
+        self.drop = Spring(stiffness=380, damping=27, value=36.0, target=36.0)  # The capsule, under the tip
+        self.springs = (
+            self.x, self.y, self.eye_x, self.eye_y, self.squish, self.grow, self.wide, self.long, self.drop
+        )
+        self.words, self.count = "", ""
+        self.edge = math.inf  # The right edge of the screen it is on
         self.eye = None
         self.trail = []  # recent positions, for the ribbon of light
         self.dust = []  # (x, y, started, number)
@@ -181,6 +191,22 @@ class AICursor(QWidget):
             self.squish.target = 0.8
         self.start()
 
+    def say(self, text, step=0, total=0):
+        """A few words beside the eye on what Fairy does now, and the number of the step; "" takes them away."""
+        text = " ".join(text.split())
+        if not self.unseen:
+            text = ""  # A capture would show them to the model as a part of the page
+        if text:
+            self.words = QFontMetricsF(letters(13)).elidedText(text, Qt.TextElideMode.ElideRight, WORDS)
+            self.count = f"{step}/{total}" if step and total else ""
+            self.long.target = QFontMetricsF(letters(13)).horizontalAdvance(self.words) + 14
+            if self.count:
+                self.long.target += QFontMetricsF(letters(12)).horizontalAdvance(self.count) + 7
+        else:
+            self.long.target = 0.0
+        if self.isVisible():
+            self.start()
+
     def finish_act(self):
         """The action is over: its sign goes, but not before it could be seen."""
         self.act_until = min(self.act_until, max(self.act_at + LEAST_SHOWN, time.perf_counter()))
@@ -196,6 +222,9 @@ class AICursor(QWidget):
             self.placed = True
         self.x.target = self.eye_x.target = lx
         self.y.target = self.eye_y.target = ly
+        screen = QApplication.screenAt(QPoint(round(lx), round(ly))) or QApplication.primaryScreen()
+        self.edge = screen.geometry().right()
+        self.drop.target = -38.0 if ly + 54 > screen.geometry().bottom() else 36.0  # Above, at the taskbar
 
     def start(self):
         if not self.isVisible():
@@ -451,12 +480,12 @@ class AICursor(QWidget):
             lag *= 46 / far
         wide = max(0.0, self.wide.value)
         painter.save()
-        painter.translate(TIP + QPointF(33, 36) + lag)
+        sign = 27 * wide
+        body = QRectF(-14, -14, 28 + sign + max(0.0, self.long.value), 28)
+        inside = min(0.0, self.edge - 6 - (self.x.value + 33 + body.right()))  # Never past the edge of the screen
+        painter.translate(TIP + QPointF(33 + inside, self.drop.value) + lag)
         painter.scale(grown, grown)
-        body = QRectF(-14, -14, 28 + 27 * wide, 28)
-        painter.setBrush(QColor(INK.shell))
-        painter.setPen(QPen(EDGE, 1.2))
-        painter.drawRoundedRect(body, 14, 14)
+        shell(painter, body)
         if self.eye is None or self.eye.devicePixelRatio() != self.devicePixelRatioF():
             ratio = self.devicePixelRatioF()
             self.eye = eye_image().scaledToHeight(round(23 * ratio), Qt.TransformationMode.SmoothTransformation)
@@ -468,6 +497,16 @@ class AICursor(QWidget):
             pen.setCapStyle(Qt.PenCapStyle.RoundCap)
             painter.setPen(pen)
             painter.drawArc(QRectF(-13, -13, 26, 26), round(-self.now * 200 % 360 * 16), 80 * 16)
+        if self.long.target and self.long.value > 0.6 * self.long.target:
+            painter.setOpacity(min(1.0, (self.long.value / self.long.target - 0.6) / 0.35))
+            painter.setFont(letters(13))
+            painter.setPen(QColor(INK.text))
+            place = QRectF(17 + sign, -14, body.right() - 17 - sign, 28)
+            painter.drawText(place, Qt.AlignmentFlag.AlignVCenter, self.words)
+            place.setRight(body.right() - 11)
+            painter.setFont(letters(12, QFont.Weight.Normal))
+            painter.setPen(QColor(INK.muted))
+            painter.drawText(place, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight, self.count)
         if self.act and wide > 0.3:
             painter.setOpacity(min(1.0, (wide - 0.3) / 0.5))
             painter.translate(25, 0)

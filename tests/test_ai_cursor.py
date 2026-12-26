@@ -42,7 +42,7 @@ class PointerTests(unittest.TestCase):
             cursor.tick(self.now)
 
     def picture(self, cursor):
-        image = QImage(ai_cursor.SIZE, ai_cursor.SIZE, QImage.Format.Format_ARGB32_Premultiplied)
+        image = QImage(cursor.size(), QImage.Format.Format_ARGB32_Premultiplied)
         image.fill(0)
         cursor.render(image, renderFlags=cursor.RenderFlag.DrawChildren)
         return image
@@ -107,6 +107,40 @@ class PointerTests(unittest.TestCase):
         other = self.cursor(unseen=False)
         other.handle("scroll_down", 400, 300)  # Two captures are compared to see whether the page moved
         self.assertFalse(other.isVisible())
+
+    def test_words_stand_beside_the_eye_only_where_captures_do_not_see_them(self):
+        hidden, seen = self.cursor(motion=False), self.cursor(unseen=False, motion=False)
+        for cursor in (hidden, seen):
+            cursor.handle("click", 100, 100)
+            self.run_for(cursor, 2)
+        plain = self.picture(hidden)
+        self.assertEqual(self.picture(seen), plain)
+        for cursor in (hidden, seen):
+            cursor.say("กดปุ่ม “บันทึก” ในหน้าต่างที่มีชื่อยาวมาก", 3, 7)
+            self.run_for(cursor, 0.1)
+        self.assertEqual(self.picture(seen), plain)
+        self.assertNotEqual(self.picture(hidden), plain)
+        self.assertTrue(hidden.words.endswith("…"))
+        self.assertLess(hidden.long.value, 175)
+        hidden.say("")
+        self.run_for(hidden, 0.1)
+        self.assertEqual(self.picture(hidden), plain)
+
+    def test_the_capsule_stays_on_the_screen_at_its_right_and_lower_edge(self):
+        cursor = self.cursor(motion=False)
+        area = QApplication.primaryScreen().geometry()
+        cursor.handle("click", area.right() - 10, area.bottom() - 10)
+        cursor.say("กดปุ่มเริ่ม", 1, 2)
+        self.run_for(cursor, 2)
+        picture = self.picture(cursor)
+        black = [
+            (x + cursor.geometry().x(), y + cursor.geometry().y())
+            for x in range(0, picture.width(), 2)
+            for y in range(0, picture.height(), 2)
+            if picture.pixelColor(x, y).name() == "#000000" and picture.pixelColor(x, y).alpha() == 255
+        ]
+        self.assertTrue(black)
+        self.assertTrue(all(area.contains(*place) for place in black))
 
     def test_it_goes_away_and_comes_back(self):
         cursor = self.cursor()

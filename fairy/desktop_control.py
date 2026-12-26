@@ -16,11 +16,12 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from urllib.parse import quote_plus
 
-from . import desktop_engine, desktop_shortcuts, paths, play_media, sysfast, tolerant
+from . import arrange, desktop_engine, desktop_shortcuts, paths, play_media, sysfast, tolerant
 from .apps import (
     ALIAS_KEYS,
     BROWSERS,
     App,
+    allow_front,
     bring_front,
     front_window,
     installed,
@@ -202,8 +203,10 @@ class Command:
 
     @property
     def uses_browser(self):
-        if self.action == "window":
-            return False  # Its size, not what it shows
+        if self.action == "window":  # Its size and place, not what it shows, unless one has to be opened first
+            return isinstance(self.value, tuple) and any(
+                spot.opens and (spot.url or spot.name.casefold() in BROWSERS) for spot in self.value
+            )
         if self.action == "shortcut":
             return desktop_shortcuts.SCOPES.get(self.target) == desktop_shortcuts.BROWSERS
         return self.action in {"website", "play"} or self.target.casefold() in BROWSERS
@@ -578,10 +581,35 @@ def shortcut_command(text: str):
 
 
 def window_command(text, apps=None, aliases=None):
-    """"ย่อจอ Spotify ลง": Windows makes a window small or large. No control inside it does, so no model may look for one."""
+    """"ย่อจอ Spotify ลง", "ย้าย Chrome ไปจอ 2": Windows does it. No control inside a window does, so no model may look for one."""
     text = LEAD.sub("", text.strip()).strip()
+    if QUESTION.search(text) or text.endswith(("?", "？")) or len(text) > 200:
+        return None
+    return _size_command(text, apps, aliases) or _place_command(text, apps, aliases)
+
+
+def _place_command(text, apps, aliases):
+    def program(name, sure):
+        name = tolerant.alias_value(name, aliases)
+        app, _ = resolve(name, installed.get() if apps is None else apps)
+        if app:
+            return arrange.Spot(app.name, app.app_id, opens=app.name.casefold() not in BROWSERS)
+        if site := WEBSITES.get(key(name)):
+            return arrange.Spot(site[0], url=site[1])
+        return arrange.Spot(name) if sure and re.fullmatch(r"[A-Za-z][\w .+&'-]{1,40}", name) else None
+
+    spots = arrange.read(POLITE.sub("", text), program)
+    if not spots:
+        return None
+    first = spots[0]
+    if len(spots) == 1 and first.app_id and not (first.screen or first.side):
+        return Command("launch", first.name, app_id=first.app_id)  # Opening shows a window that is open already
+    return Command("window", " + ".join(spot.name for spot in spots if spot.name), spots)
+
+
+def _size_command(text, apps, aliases):
     match = WINDOW_COMMAND.fullmatch(POLITE.sub("", text))
-    if not match or QUESTION.search(text) or text.endswith(("?", "？")):
+    if not match:
         return None
     state = "minimized" if match["small"] else "maximized"
     if not match["name"]:
@@ -984,6 +1012,7 @@ async def execute(
             raise DesktopError("desktop_unsupported")
         notify("desktop_acting")
         name = f"Windows Settings ({plan.value})"
+        allow_front()
         try:
             (open_website or os.startfile)(plan.target)
         except OSError:
@@ -1013,6 +1042,7 @@ async def execute(
             if shown is None:
                 raise DesktopError("desktop_launch_unverified", f"{plan.target} ({browser})")
             return "desktop_opened_result", f"{plan.target} ({browser})"
+        allow_front()
         try:
             (open_website or os.startfile)(str(url))
         except OSError:
@@ -1021,6 +1051,7 @@ async def execute(
     if plan.action == "play":
         notify("desktop_acting")
         address, title = await asyncio.to_thread(play_media.find, plan.target)
+        allow_front()
         try:
             (open_website or os.startfile)(address)
         except OSError:
@@ -1050,6 +1081,20 @@ async def execute(
             raise DesktopError(reason, str(error)) from None
     if plan.action == "window":
         notify("desktop_acting")
+        if isinstance(plan.value, tuple):
+
+            async def open_spot(spot):
+                if spot.url:
+                    allow_front()
+                    (open_website or os.startfile)(spot.url)
+                else:
+                    await open_app(Command("launch", spot.name, app_id=spot.app_id), notify, launcher)
+
+            names = " + ".join(await arrange.arrange(plan.value, open_spot))
+            if all(spot.side for spot in plan.value) and len(plan.value) > 1:
+                return "desktop_window_split", names
+            placed = plan.value[0].screen or plan.value[0].side
+            return "desktop_window_moved" if placed else "desktop_window_result", names
         hwnd = program_window(App(plan.target, plan.app_id)) if plan.target else front_window()
         if not hwnd:
             raise DesktopError("desktop_no_window")
@@ -1060,6 +1105,9 @@ async def execute(
     if plan.opens_app:
         # Opening an app is not input: no Freefall session, and the result is read from Windows.
         return await open_app(plan, notify, launcher)
+    if plan.action == "switch":  # Found by its program: the title of a player is the song, not "Spotify"
+        await open_app(plan, notify, launcher)
+        return "desktop_window_result", plan.target
     notify("desktop_connecting")
     typing = plan.action == "launch" and bool(plan.value)
     listing = asyncio.ensure_future(apps()) if plan.action == "launch" else None

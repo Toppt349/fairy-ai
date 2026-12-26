@@ -17,7 +17,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtWidgets import QPushButton, QSizePolicy, QWidget
 
-from .appearance import Palette, rgba, stylesheet
+from .appearance import FONT_FAMILY, Palette, rgba, stylesheet
 from .thai_text import word_breaks
 
 INK = Palette(
@@ -141,6 +141,26 @@ def soft_rect(rect: QRectF, radius: float, *, square_top: bool = False, smooth: 
             path.cubicTo(*points[n : n + 3])
     path.closeSubpath()
     return path
+
+
+def shell(p: QPainter, rect: QRectF, radius: float | None = None, edge: QColor = EDGE) -> None:
+    """The black body that everything of Fairy that floats over the screen shares; without a radius, a capsule."""
+    p.setBrush(QColor(INK.shell))
+    p.setPen(QPen(edge, 1.2))
+    p.drawPath(soft_rect(rect, rect.height() / 2 if radius is None else radius))
+
+
+def letters(size: int, weight=QFont.Weight.Medium) -> QFont:
+    font = QFont(FONT_FAMILY)
+    font.setPixelSize(size)
+    font.setWeight(weight)
+    return font
+
+
+def draw_cross(p: QPainter, centre: QPointF, reach: float = 3.8) -> None:
+    p.setPen(QPen(QColor(INK.text), 1.7, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+    for way in (1, -1):
+        p.drawLine(centre + QPointF(-reach, -reach * way), centre + QPointF(reach, reach * way))
 
 
 class Switch(QPushButton):

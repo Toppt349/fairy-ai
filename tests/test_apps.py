@@ -260,6 +260,84 @@ class AppCatalogTests(unittest.TestCase):
         self.assertEqual(shown, [7])  # Not the browser tab that only mentions Steam
         start.assert_not_called()
 
+    def launch_with(self, app, seen, front, brought=True, alive=1):
+        """(title or None, windows brought forward) when app_windows() gives `seen` in turn."""
+        forward = []
+
+        async def bring(hwnd):
+            forward.append(hwnd)
+            return brought
+
+        views = iter(seen)
+        last = [{}]
+
+        def windows():
+            last[0] = next(views, last[0])
+            return last[0]
+
+        with (
+            patch("fairy.apps.app_windows", windows),
+            patch("fairy.apps.foreground", side_effect=front if callable(front) else lambda: front),
+            patch("fairy.apps.window_pid", return_value=99),
+            patch("fairy.apps.bring_front", bring),
+            patch("fairy.apps.start"),
+            patch("fairy.apps.user32") as api,
+            patch("fairy.apps.asyncio.sleep", AsyncMock()),
+        ):
+            api.IsWindow.side_effect = alive if callable(alive) else lambda _: alive
+            return asyncio.run(launch(app, timeout=0.2)), forward
+
+    def test_a_new_window_that_opens_behind_the_others_is_brought_forward(self):
+        other = {1: ("Work", r"C:\x\editor.exe")}
+        opened = {**other, 7: ("Friends", r"C:\Steam\steam.exe")}
+        self.assertEqual(self.launch_with(INSTALLED[2], [other, other, opened], front=1), ("Friends", [7]))
+        # Told as open even when Windows keeps it behind, as it is
+        self.assertEqual(self.launch_with(INSTALLED[2], [other, other, opened], 1, brought=False)[0], "Friends")
+
+    def test_a_window_in_front_that_only_mentions_the_app_is_not_the_app(self):
+        tab = {4: ("Steam deals - Google Chrome", r"C:\x\chrome.exe")}
+        opened = {**tab, 7: ("Friends", r"C:\Steam\steam.exe")}
+        self.assertEqual(self.launch_with(INSTALLED[2], [tab, tab, tab, tab, opened], front=4), ("Friends", [7]))
+        self.assertEqual(self.launch_with(INSTALLED[2], [tab], front=4), (None, []))
+
+    def test_a_start_screen_that_closes_is_not_the_app(self):
+        first = {3: ("Steam", r"C:\Steam\steam.exe")}
+        main = {7: ("Friends", r"C:\Steam\steam.exe")}
+        found = self.launch_with(INSTALLED[2], [{}, {}, first, main], front=1, brought=False, alive=lambda h: h.value == 7)
+        self.assertEqual(found, ("Friends", [3, 7]))
+
+    def test_the_users_own_mouse_may_come_in_between(self):
+        from fairy import apps
+
+        front = iter([1] * 12)  # Not at the first try
+        with (
+            patch("fairy.apps.foreground", side_effect=lambda: next(front, 7)),
+            patch("fairy.apps.user32") as api,
+            patch("fairy.apps.asyncio.sleep", AsyncMock()),
+        ):
+            api.IsIconic.return_value = 0
+            self.assertTrue(asyncio.run(apps.bring_front(7)))
+        self.assertEqual(api.SetForegroundWindow.call_count, 2)
+
+    def test_words_many_programs_carry_do_not_tell_them_apart(self):
+        for name, program, same in (
+            ("Minecraft Launcher", "EpicGamesLauncher.exe", False),
+            ("Minecraft Launcher", "MinecraftLauncher.exe", True),
+            ("OBS Studio", "RobloxStudioBeta.exe", False),
+            ("OBS Studio", "obs64.exe", True),
+            ("LM Studio", "LM Studio.exe", True),
+            ("Visual Studio Code", "LM Studio.exe", False),
+            ("Visual Studio Code", "Code.exe", True),
+            ("Microsoft Edge", "msedge.exe", True),
+            ("Microsoft Store", "WinStore.App.exe", True),
+            ("Media Player", "RobloxPlayerBeta.exe", False),
+            ("Task Manager", "Taskmgr.exe", True),
+        ):
+            with self.subTest(name=name, program=program):
+                self.assertEqual(belongs(App(name, "id"), "", "C:\\x\\" + program), same)
+        self.assertFalse(belongs(App("Microsoft Store", "id"), "News - Microsoft Edge", r"C:\x\msedge.exe"))
+        self.assertTrue(belongs(App("Control Panel", "id"), "Control Panel", r"C:\Windows\explorer.exe"))
+
     @unittest.skipUnless(os.name == "nt", "Windows Start menu")
     def test_reads_this_pcs_start_menu(self):
         apps = read_installed()

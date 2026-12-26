@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 from uuid import uuid4
 
-from PySide6.QtCore import QEvent, QPoint, Qt
+from PySide6.QtCore import QEvent, QPoint, QRect, Qt
 from PySide6.QtGui import QAccessible, QCursor, QEnterEvent, QShortcut, QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -122,6 +122,7 @@ class DesktopTests(unittest.TestCase):
 
     def window(self):
         window = MainWindow(self.store, self.vault)
+        window.resized.timeout.disconnect()  # Some tests lay it out larger than the pretend screen
         window.show()
         self.addCleanup(window.close)
 
@@ -132,6 +133,31 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(drop_stand_in)
         QTest.qWait(30)
         return window
+
+    def test_the_window_never_opens_or_stays_under_the_taskbar(self):
+        window = self.window()
+        window.resized.timeout.connect(window.after_resize)
+        screen = Mock(availableGeometry=lambda: QRect(0, 0, 1920, 1032))  # 1080 with a taskbar
+        with patch.object(window, "screen", return_value=screen):
+            for box, wanted in (
+                (QRect(392, 0, 1450, 1158), QRect(392, 0, 1450, 1032)),  # As found on the user's PC
+                (QRect(400, 600, 1120, 730), QRect(400, 302, 1120, 730)),
+                (QRect(-300, -50, 1120, 730), QRect(0, 0, 1120, 730)),
+                (QRect(400, 151, 1120, 730), QRect(400, 151, 1120, 730)),
+            ):
+                window.hide()
+                window.setGeometry(box)
+                window.show()
+                self.assertEqual(window.geometry(), wanted)
+            window.move(400, 600)  # Left there on purpose; opened again from the Island it comes back
+            window.island.open_chat()
+            self.assertEqual(window.geometry(), QRect(400, 302, 1120, 730))
+            with patch("fairy.window.ctypes.windll.user32.GetAsyncKeyState", return_value=0x8000) as held:
+                window.resize(1120, 900)  # Its corner is still being pulled
+                QTest.qWait(400)
+                self.assertEqual(window.geometry(), QRect(400, 302, 1120, 900))
+                held.return_value = 0
+                until(lambda: window.geometry() == QRect(400, 132, 1120, 900))
 
     def test_dashboard_navigation_and_appearance(self):
         window = self.window()

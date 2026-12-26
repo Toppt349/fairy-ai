@@ -4,12 +4,23 @@
 
 - New folder `fairy-3d`: a 3D model with bones of the character on the user's turnaround sheet, for Blender, Unity and others. It is not part of the program.
 - Faster spoken orders in the local live assistant: in "เปิด Notepad แล้วพิมพ์...", Notepad opens while you are still speaking, about a second sooner. Only installed programs are opened before the sentence ends.
+- Fixed: the chat window could stand under the taskbar, so that the buttons at its foot could not be pressed. It now always opens whole above the taskbar and comes back there when it is made too large.
+- New, in Control mode: "ย้าย Spotify ไปจอ 2", "ย้ายไปอีกจอ", "เอา Chrome ไว้ครึ่งซ้าย", "เปิด Chrome ที่จอ 2 เต็มจอ". Monitor 1 is the one furthest left, as in Settings.
+- New, in Control mode: "แบ่งจอ Chrome กับ Spotify" puts two programs side by side, also on a named monitor. "แบ่งจอ" alone takes the two used last.
+- New: "ดึง Spotify ขึ้นมา" or "เรียก Chrome ขึ้นมาหน้าสุด" shows a program that is minimized or behind the others, and opens it when it is closed.
+- Fixed: a program Fairy opened could stay behind the other windows. She now brings it to the front.
+- Fixed: Fairy could show another program with a word in common, such as Epic Games Launcher for Minecraft Launcher, or take a browser tab that mentions a program for the program.
+- Fixed: "สลับไป Spotify" did not find Spotify while a song was playing.
 - New: "แปลผ่านกล้อง" or the button "แปลข้อความ" in the AR window. Hold a box, a menu or a page up to the camera; Fairy takes the picture when she can read it and writes the Thai over the print. It reads English, on this PC.
 - Fixed: translating the screen with Holo as the chosen model gave Thai mixed with other languages. The small Gemma model translates instead when it is installed.
 - Fixed: translations by the small Gemma model were thrown away. Reading the text on the screen is also about ten times faster.
 - Hand control is steadier: the cursor wanders less while the hand is still, a slow pinch clicks where it aimed, and what you take hold of no longer jumps.
 - Fixed: with "กำมือลาก" a closing fist clicked and then did not grab. Pinches at an angle, or let go just after a third of a second, were missed.
 - While hand control is on, Fairy takes every picture the camera has instead of the chosen number a second.
+- What floats over the screen now belongs to the Island: the camera box, the label while Fairy controls the screen, the frame that shows where to press, the translation bar and the hand display.
+- While Fairy controls the screen in the live assistant, one short label flies with her pointer. Before, a ring, a line and a second label lay over the page.
+- "Where is this button" frames the whole button instead of a circle on its middle.
+- Fixed: the label during screen control had white words on light blue, and the translation bar covered the Island.
 - Screen control and the local chat answer sooner after a rest: the model starts loading when you begin to type or speak, not when the order is sent. While it loads, Fairy says so.
 - The models on this PC hold much less RAM: the one for screen control 1.0 GB instead of 3.8, the chat model 0.8 GB instead of 4.5.
 - Fairy and her voice process each reserve about 480 MB less memory on a PC with 16 processor threads.

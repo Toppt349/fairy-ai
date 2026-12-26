@@ -22,6 +22,7 @@ def fake_main(**prefs):
         store=SimpleNamespace(preference=lambda name, default="": values.get(name, default)),
         winId=lambda: 0,
         showNormal=lambda: None,
+        keep_on_screen=lambda: None,
         raise_=lambda: None,
         activateWindow=lambda: None,
     )

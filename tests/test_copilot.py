@@ -10,7 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fairy import copilot_overlay, window_tools
+from fairy import ai_cursor, copilot_overlay, window_tools
 from fairy.core import Profile, Provider
 from fairy.credentials import Credentials
 from fairy.storage import Storage
@@ -40,13 +40,6 @@ class CopilotPureTests(unittest.TestCase):
         self.assertEqual(copilot_overlay.strip_steer_prefix("เปิดเครื่องคิดเลขแทน"), "เปิดเครื่องคิดเลขแทน")
         for cancel_phrase in ("ไม่ต้องแล้ว", "ไม่ต้องแล้วครับ", "หยุดแล้ว", "never mind", "cancel it"):
             self.assertEqual(copilot_overlay.strip_steer_prefix(cancel_phrase), "", cancel_phrase)
-
-    def test_callout_label_formatting(self):
-        self.assertEqual(copilot_overlay.format_callout("click", "Save", "th"), "Save")
-        self.assertEqual(copilot_overlay.format_callout("click", "Save", "th", step=2), "ขั้นที่ 2 · Save")
-        self.assertEqual(copilot_overlay.format_callout("type", "hello", "en", step=1), "Step 1 · hello")
-        self.assertEqual(copilot_overlay.format_callout("move", "", "th"), "กำลังเล็ง")
-        self.assertEqual(copilot_overlay.format_callout("move", "", "en", step=3), "Step 3 · Aiming")
 
 
 class CopilotOverlayAndWiringTests(unittest.TestCase):
@@ -95,6 +88,22 @@ class CopilotOverlayAndWiringTests(unittest.TestCase):
         overlay.clear()
         self.assertFalse(overlay.isVisible())
         self.assertEqual(overlay.callouts, [])
+
+    def test_a_label_covers_no_target_and_no_other_label_and_stays_on_the_screen(self):
+        overlay = copilot_overlay.CopilotOverlay(motion=False)
+        self.addCleanup(overlay.shutdown)
+        area = QApplication.primaryScreen().geometry()
+        make = copilot_overlay.Callout
+        items = [
+            make(area.right() - 30, 60, "ปิดหน้าต่างนี้", 1, "guide", "box", 40, 30),
+            make(area.right() - 90, 60, "ย่อหน้าต่างนี้", 2, "guide", "box", 40, 30),
+            make(60, area.bottom() - 20, "ปุ่มเริ่มของ Windows", 3, "guide"),
+        ]
+        overlay.show_callouts(items)
+        for index, place in enumerate(overlay.labels):
+            self.assertTrue(overlay.screen_of(place.center()).contains(place), place)
+            others = [overlay.target(item) for item in items] + overlay.labels[:index]
+            self.assertFalse([other for other in others if other.intersects(place)], place)
 
     def test_toggle_copilot_and_mid_task_steering(self):
         self.assertFalse(window_tools.copilot_enabled(self.window))
@@ -154,18 +163,18 @@ class CopilotOverlayAndWiringTests(unittest.TestCase):
         self.window.worker = None
         self.window.input.clear()
 
-    def test_copilot_progress_feeds_live_step_badge_into_overlay(self):
-        self.store.set_preference("copilot_mode", "1")
+    def test_the_step_stands_beside_the_eye_of_the_pointer_and_nothing_else_is_drawn(self):
+        with patch.object(ai_cursor, "unseen", return_value=True):
+            cursor = self.window.ai_cursor = ai_cursor.AICursor(motion=False)
+        self.addCleanup(cursor.hide_now)
         self.window._on_copilot_progress('คลิก "Save"', 2, 40)
-        self.assertEqual(self.window.copilot_step_label, 'คลิก "Save"')
-        self.assertEqual(self.window.copilot_step_num, 2)
-
-        self.window.copilot_overlay = copilot_overlay.CopilotOverlay(motion=False)
-        self.addCleanup(self.window.copilot_overlay.shutdown)
-        self.window._on_copilot_cursor("click", 200, 220)
-        self.assertEqual(len(self.window.copilot_overlay.callouts), 1)
-        self.assertEqual(self.window.copilot_overlay.callouts[0].label, 'ขั้นที่ 2 · คลิก "Save"')
-        self.window.copilot_overlay.clear()
+        self.assertEqual((cursor.words, cursor.count), ('คลิก "Save"', "2/40"))
+        with patch.object(self.window.takeover_guard, "note_fairy_move") as moved:
+            for kind in ("click", "type", "uia_click", "scroll_down"):
+                self.window._on_copilot_cursor(kind, 200, 220)
+            self.window._on_copilot_cursor("key", 0, 0)
+        self.assertEqual(moved.call_count, 2)  # The others leave the mouse where it is
+        self.assertIsNone(self.window.copilot_overlay)
 
     def test_live_hud_shows_busy_mic_hearing_partial_and_level(self):
         self.store.set_preference("copilot_mode", "1")

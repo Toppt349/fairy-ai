@@ -3,16 +3,18 @@
 A window the size of the screen, transparent to the mouse, is laid over the screen picture that was
 translated. For each line of text it fills the line's box with the colour of its surroundings, which
 hides the original words, and writes the translation in the same place in the colour of the old ink.
-A small bar offers "original" (show what was underneath for a moment) and "close". The picture is
+A small black bar under the Island switches between the translation and the original, and closes both. The picture is
 a snapshot: if the page scrolls or changes, the overlay no longer matches, so close it.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
-from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtCore import QEasingCurve, QEvent, QRect, QRectF, Qt, QTimer, QVariantAnimation
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
+
+from .island_view import FILL, INK, draw_cross, letters, press, shell
 
 FONT = "IBM Plex Sans Thai"
 MIN_FONT = 9
@@ -161,6 +163,7 @@ class Overlay(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
         for box, area in zip(self.boxes, self.areas, strict=True):
             font, lines = fit(box.text, area.width() - 4, box.height)
@@ -169,7 +172,9 @@ class Overlay(QWidget):
             cover = QRect(area.x(), area.y(), min(area.width(), needed), area.height()).adjusted(
                 -2, -2, 2, 2
             )
-            painter.fillRect(cover, box.background)
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(box.background)
+            painter.drawRoundedRect(cover, 4, 4)  # Rounder, and a corner of the old text would show
             painter.setFont(font)
             painter.setPen(box.ink)
             height = QFontMetrics(font).height()
@@ -181,10 +186,22 @@ class Overlay(QWidget):
         painter.end()
 
 
-class Bar(QWidget):
-    """A small bar at the top of the screen: show the original for a moment, or close the translation."""
+class Cross(QPushButton):
+    """The round button with a drawn ×."""
 
-    def __init__(self, translation, colors, strings):
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        draw_cross(painter, QRectF(self.rect()).center())
+
+
+class Bar(QWidget):
+    """The Island's little sister under it: the translation or the original, and a × that closes both."""
+
+    HEIGHT, TOP = 38, 14
+
+    def __init__(self, translation, strings, island=None, motion=True):
         super().__init__()
         self.setWindowFlags(
             Qt.WindowType.Tool
@@ -193,40 +210,95 @@ class Bar(QWidget):
             | Qt.WindowType.WindowDoesNotAcceptFocus
         )
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
-        self.setObjectName("translateBar")
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.geometry_of_screen, self.island = translation.geometry, island
+        self.slide = QVariantAnimation(self, duration=260 if motion else 0)
+        self.slide.setEasingCurve(QEasingCurve.Type.OutBack)
+        self.slide.valueChanged.connect(self.update)
         self.setStyleSheet(
-            f"#translateBar {{ background: {colors.surface}; border: 1px solid {colors.accent}; border-radius: 16px; }}"
-            f"QPushButton {{ color: {colors.text}; background: transparent; border: 0; padding: 6px 14px;"
-            f" border-radius: 12px; font-family: '{FONT}'; font-size: 13px; }}"
-            f"QPushButton:hover {{ background: {colors.hover}; }}"
+            f"QPushButton {{ background: transparent; border: 1px solid transparent; border-radius: 15px;"
+            f" padding: 0px 15px; min-height: 28px; font-family: '{FONT}'; font-size: 13px; font-weight: 600;"
+            f" color: {INK.text}; }}"
+            f"QPushButton:hover {{ background: {FILL}; }}"
+            f"QPushButton[on=\"true\"], QPushButton[on=\"true\"]:hover {{ background: transparent; color: {INK.ink}; }}"
+            f"QPushButton#shut {{ background: {FILL}; padding: 0px; }}"
+            f"QPushButton#shut:hover {{ background: #DB2B42; }}"
         )
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(8, 4, 8, 4)
-        layout.setSpacing(2)
-        self.original = QPushButton(strings("translate_original"))
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.setSpacing(4)
+        self.translated = press(strings("translate_said"), on=True)
+        self.original = press(strings("translate_original"), on=False)
         self.original.setCheckable(True)
         self.original.toggled.connect(translation.show_original)
-        self.close_button = QPushButton(strings("translate_close"))
+        self.original.toggled.connect(self.turned)
+        self.translated.clicked.connect(lambda: self.original.setChecked(False))
+        self.original.clicked.connect(lambda: self.original.setChecked(True))
+        self.close_button = Cross()
+        self.close_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_button.setObjectName("shut")
+        self.close_button.setFixedWidth(30)
+        self.close_button.setToolTip(strings("translate_close"))
+        self.close_button.setAccessibleName(strings("translate_close"))
         self.close_button.clicked.connect(translation.close)
-        layout.addWidget(self.original)
-        layout.addWidget(self.close_button)
+        for button in (self.translated, self.original, self.close_button):
+            button.setFont(letters(13, QFont.Weight.DemiBold))
+            layout.addWidget(button)
+        if island is not None:
+            island.installEventFilter(self)
+
+    def turned(self, original: bool) -> None:
+        for button, on in ((self.translated, not original), (self.original, original)):
+            button.setProperty("on", on)
+            button.style().unpolish(button)
+            button.style().polish(button)
+        self.slide.stop()
+        self.slide.setStartValue(QRectF((self.translated if original else self.original).geometry()))
+        self.slide.setEndValue(QRectF((self.original if original else self.translated).geometry()))
+        self.slide.start()
+
+    def place(self) -> None:
+        """At the top middle of the screen, but below the Island when that is there."""
+        area = self.geometry_of_screen
+        box = QRect(area.center().x() - self.width() // 2, area.top() + self.TOP, self.width(), self.height())
+        if self.island is not None and self.island.isVisible():
+            island = self.island.frameGeometry()
+            if island.adjusted(-8, -8, 8, 8).intersects(box):
+                box.moveTop(min(island.bottom() + 9, area.bottom() - box.height() - 8))
+        if self.geometry() != box:
+            self.setGeometry(box)
+
+    def eventFilter(self, watched, event):  # noqa: N802 (Qt name)
+        if event.type() in (QEvent.Type.Move, QEvent.Type.Resize, QEvent.Type.Show, QEvent.Type.Hide):
+            self.place()
+        return False
+
+    def paintEvent(self, event) -> None:  # noqa: N802 (Qt name)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        shell(painter, QRectF(self.rect()).adjusted(0.6, 0.6, -0.6, -0.6))
+        chosen = self.original if self.original.isChecked() else self.translated
+        moving = self.slide.state() == QVariantAnimation.State.Running
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(INK.accent))
+        painter.drawRoundedRect(self.slide.currentValue() if moving else QRectF(chosen.geometry()), 15, 15)
 
 
 class Translation:
     """The overlay and its bar, shown together and closed together."""
 
-    def __init__(self, geometry: QRect, boxes: list[Box], colors, strings):
+    def __init__(self, geometry: QRect, boxes: list[Box], strings, island=None, motion=True):
         self.overlay = Overlay(geometry, boxes)
-        self.bar = Bar(self, colors, strings)
+        self.geometry = geometry
+        self.bar = Bar(self, strings, island, motion)
         self.timer = QTimer(singleShot=True, interval=SECONDS * 1000)
         self.timer.timeout.connect(self.close)
         self.finished = lambda: None
-        self.geometry = geometry
 
     def show(self):
         self.overlay.show()
         self.bar.adjustSize()
-        self.bar.move(self.geometry.center().x() - self.bar.width() // 2, self.geometry.top() + 14)
+        self.bar.place()
         self.bar.show()
         self.bar.raise_()
         self.timer.start()
@@ -236,6 +308,8 @@ class Translation:
 
     def close(self):
         self.timer.stop()
+        if self.bar.island is not None:
+            self.bar.island.removeEventFilter(self.bar)
         self.overlay.close()
         self.bar.close()
         self.overlay.deleteLater()

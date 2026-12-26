@@ -35,8 +35,7 @@ class MonitorInfo(ctypes.Structure):
     ]
 
 
-def list_displays():
-    """Active monitors in physical pixels, left to right."""
+def _monitors():
     found = []
 
     @ctypes.WINFUNCTYPE(
@@ -50,14 +49,28 @@ def list_displays():
         info = MonitorInfo()
         info.size = ctypes.sizeof(info)
         if ctypes.windll.user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            box = info.monitor
-            found.append(
-                Display(info.device, box.left, box.top, box.right, box.bottom, bool(info.flags & 1))
-            )
+            found.append(info)
         return True
 
     ctypes.windll.user32.EnumDisplayMonitors(None, None, visit, 0)
+    return found
+
+
+def list_displays():
+    """Active monitors in physical pixels, left to right."""
+    found = [
+        Display(i.device, i.monitor.left, i.monitor.top, i.monitor.right, i.monitor.bottom, bool(i.flags & 1))
+        for i in _monitors()
+    ]
     return sorted(found, key=lambda d: (d.left, d.top))
+
+
+def work_area(display):
+    """What the taskbar leaves free of a monitor: (left, top, right, bottom)."""
+    for info in _monitors():
+        if info.device == display.device:
+            return info.work.left, info.work.top, info.work.right, info.work.bottom
+    return tuple(display[1:5])
 
 
 def choice(preference):

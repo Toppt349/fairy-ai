@@ -444,6 +444,12 @@ def window_belongs(app, hwnd, title, path):
     return False
 
 
+# Words many programs carry: "launcher" alone would show Epic Games Launcher for Minecraft Launcher
+GENERIC = frozenset(
+    "app control free game games launcher manager microsoft monitor panel player studio tool tools windows".split()
+)
+
+
 def belongs(app, title, path):
     """Whether a window looks like the app: its title or program file shares the app's name."""
     stem = key(Path(path).stem) if path else ""
@@ -454,8 +460,13 @@ def belongs(app, title, path):
     if target and stem and key(target) == stem:
         return True
     have = set(words(title)) | ({stem} if stem else set())
-    significant = [word for word in words(app.name) if len(word) > 2 and not word.isdigit()]
-    return bool(significant) and any(word in have or word in stem for word in significant)
+    significant = [
+        word for word in words(app.name) if len(word) > 2 and not word.isdigit() and word not in GENERIC
+    ]
+    if not significant:  # "LM Studio": only the whole name tells it apart
+        whole = key(app.name)
+        return bool(whole) and (whole in stem or whole in key(title))
+    return any(word in have or word in stem for word in significant)
 
 
 def browser_path(app):
@@ -506,11 +517,11 @@ def start(app, url=None):
     os.startfile("shell:AppsFolder\\" + app.app_id)
 
 
-def program_window(app):
+def program_window(app, skip=()):
     """The app's nearest open window. Judged by its program, never by a title another app can carry."""
     pinned = None
     for hwnd, (_, path) in app_windows().items():  # Front to back
-        if window_pid(hwnd) == os.getpid():
+        if hwnd in skip or window_pid(hwnd) == os.getpid():
             continue
         hosted = Path(path).stem.casefold() == "applicationframehost"
         if any(belongs(app, "", p) for p in (window_process_paths(hwnd) if hosted else (path,))):
@@ -520,28 +531,36 @@ def program_window(app):
     return pinned
 
 
+def allow_front():
+    """Let Fairy, or a program it is about to start, come to the front.
+
+    Windows allows that only after input of one's own. An empty mouse event (no movement, no button) counts;
+    the tag tells Fairy's monitor that it is not the user."""
+    from .freefall._win32 import OUR_TAG
+
+    user32.mouse_event(0, 0, 0, 0, ctypes.c_size_t(OUR_TAG))
+    user32.AllowSetForegroundWindow(-1)
+
+
 async def bring_front(hwnd):
     """Show a window that is already open. False if Windows did not allow it."""
     window = wintypes.HWND(hwnd)
     if foreground() != hwnd:
         if user32.IsIconic(window):
             user32.ShowWindowAsync(window, 9)
-        # Windows lets a program change the front window only after input of its own. An empty mouse event
-        # (no movement, no button) counts; the tag tells Fairy's monitor that it is not the user.
-        from .freefall._win32 import OUR_TAG
-
-        user32.mouse_event(0, 0, 0, 0, ctypes.c_size_t(OUR_TAG))
-        user32.SetForegroundWindow(window)
-        for _ in range(65):  # Notepad needs over a second; giving up sooner opens a second window
+        for attempt in range(65):  # Notepad needs over a second; giving up sooner opens a second window
+            if attempt % 8 == 0:  # Again, as the user's own mouse may have come in between
+                allow_front()
+                user32.SetForegroundWindow(window)
             if foreground() == hwnd:
                 return True
             await asyncio.sleep(0.04)
     return foreground() == hwnd
 
 
-def front_window():
+def front_window(skip=()):
     """The window in use. A typed request leaves Fairy's own in front, and that is never the one meant."""
-    others = [h for h in app_windows() if window_pid(h) != os.getpid()]  # Front to back
+    others = [h for h in app_windows() if h not in skip and window_pid(h) != os.getpid()]  # Front to back
     front = foreground()
     if front in others:
         return front
@@ -590,25 +609,22 @@ async def launch(app, *, url=None, query=None, timeout=20.0):
     before, front = app_windows(), foreground()
     if url is None and query is None and (hwnd := program_window(app)) and await bring_front(hwnd):
         return window_title(hwnd) or app.name
+    allow_front()
     start(app, url)
-    if query is None and front in before and window_belongs(app, front, *before[front]):
-        # Already the window in front: nothing new can appear, and the user can see it.
-        return before[front][0]
-    deadline = time.monotonic() + timeout
-    seen_new = None
-    while time.monotonic() < deadline:
+    began = time.monotonic()
+    while (waited := time.monotonic() - began) < timeout:
         await asyncio.sleep(0.25)
         now, current = app_windows(), foreground()
         for hwnd, (title, path) in now.items():
+            if not window_belongs(app, hwnd, title, path):
+                continue
             if query is not None:
                 # A search is shown once a browser window title carries the query.
-                if window_belongs(app, hwnd, title, path) and query.casefold() in title.casefold():
-                    return title
-                continue
-            if hwnd == current and window_belongs(app, hwnd, title, path):
+                shown = query.casefold() in title.casefold()
+            else:
+                # The window in front before may only mention the app, as a browser tab does: the app's own comes first
+                shown = hwnd not in before or hwnd == current and (hwnd != front or waited > 8)
+            # Windows may leave a new window behind the others. A start screen that closes meanwhile is not the app
+            if shown and (await bring_front(hwnd) or user32.IsWindow(wintypes.HWND(hwnd))):
                 return title
-            if hwnd not in before and window_belongs(app, hwnd, title, path):
-                seen_new = title
-        if seen_new:
-            return seen_new
     return None

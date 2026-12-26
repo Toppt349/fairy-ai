@@ -111,6 +111,13 @@ class CopilotGuideWindowTests(unittest.TestCase):
         self.assertEqual(self.window.copilot_overlay.callouts[0].step, 1)
         self.window.copilot_overlay.clear()
 
+    def test_a_thing_of_known_size_is_framed_in_logical_pixels(self):
+        known = copilot_guide.Element("Save", "button", 300, 150, "Notepad", 120, 60)
+        unknown = copilot_guide.Element("File", "menu item", 40, 30, "Notepad")
+        first, second = copilot_guide.build_callouts([known, unknown], physical_to_logical=lambda x, y: (x / 1.5, y / 1.5))
+        self.assertEqual((first.shape, first.x, first.y, first.width, first.height), ("box", 200, 100, 80, 40))
+        self.assertEqual(second.shape, "ring")
+
     def test_shared_mouse_disables_ui_takeover_poll(self):
         self.store.set_preference("desktop_shared_mouse", "1")
         fake_worker = MagicMock()
@@ -129,7 +136,7 @@ class CopilotGuideWindowTests(unittest.TestCase):
         self.window.worker = fake_worker
         self.window.copilot_overlay = copilot_overlay.CopilotOverlay(motion=False)
         self.addCleanup(self.window.copilot_overlay.shutdown)
-        self.window.copilot_overlay.show_action(300, 300, "กำลังคลิก", physical=False)
+        self.window.copilot_overlay.show_callouts([copilot_overlay.Callout(300, 300, "ตรงนี้")])
 
         self.window.takeover_guard.note_fairy_move(300, 300, now=1.0)
         # First poll after settle locks anchor at (300, 300); second poll sees user moved to (500, 300)

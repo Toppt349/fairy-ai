@@ -69,6 +69,7 @@ class WindowCase(unittest.TestCase):
         folder.start()
         self.addCleanup(folder.stop)
         self.window = MainWindow(self.store, Credentials(f"FairyAI-Test-{uuid4()}"))
+        self.window.resized.timeout.disconnect()  # Some tests lay it out larger than the pretend screen
         self.window.show()
         self.addCleanup(self.window.close)
         QTest.qWait(30)

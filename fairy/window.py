@@ -19,6 +19,7 @@ from PySide6.QtCore import (
     QElapsedTimer,
     QEvent,
     QPoint,
+    QRect,
     QRectF,
     QSize,
     QStandardPaths,
@@ -344,8 +345,6 @@ class MainWindow(QWidget):
         self.ai_cursor: AICursor | None = None
         self.copilot_overlay: copilot_overlay.CopilotOverlay | None = None
         self.pending_steer: str | None = None
-        self.copilot_step_label: str = ""
-        self.copilot_step_num: int = 0
         self.copilot_speed: str = self.store.preference("copilot_speed", "normal")
         self.takeover_guard = copilot_guide.MouseTakeoverGuard()
         self.takeover_timer = QTimer(self, interval=180)
@@ -375,6 +374,8 @@ class MainWindow(QWidget):
         self.seen_endpoints = set()
         self.update_stream = QTimer(self, interval=45, singleShot=True)
         self.update_stream.timeout.connect(self.flush_stream)
+        self.resized = QTimer(self, interval=300, singleShot=True)
+        self.resized.timeout.connect(self.after_resize)
 
         self.character_dice, self.said_lines = Random(), deque(maxlen=6)
         self.preload_cancel = threading.Event()
@@ -442,7 +443,7 @@ class MainWindow(QWidget):
         self.island_toggle.setChecked(self.store.preference("island", "1") == "1")
         apply_backdrop(self)
         self.winId()  # Makes the handle: on Windows 10 apply_backdrop returns before it asks for one
-        self.windowHandle().screenChanged.connect(lambda _: self.island.place(self.island.phase))
+        self.windowHandle().screenChanged.connect(self.screen_changed)
         QShortcut(QKeySequence("Ctrl+Shift+I"), self, activated=self.island_toggle.click)
         self.palette_shortcut = QShortcut(QKeySequence("Ctrl+K"), self, activated=self.open_palette)
         self.input.setFocus()
@@ -1228,11 +1229,13 @@ class MainWindow(QWidget):
                 self
             )  # Acrylic only while the corners are square (maximised or full screen)
             self.update()
+            self.resized.start()  # Back from the taskbar or from full size
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.closing:
             return  # A closed window is not laid out again (its parts may already be going away)
+        self.resized.start()
         compact = self.height() < 620
         short = self.height() < SHORT_WINDOW
         usable = self.width() - self.sidebar.width()
@@ -1262,8 +1265,36 @@ class MainWindow(QWidget):
         for page in (*pages, self.minecraft_page):
             page.restyle()
 
+    def keep_on_screen(self) -> None:
+        """Bring the whole window above the taskbar.
+
+        Under it, the lowest buttons and the corner that makes the window smaller are out of reach.
+        """
+        if self.closing or not self.isVisible() or self.isMinimized() or self.isMaximized() or self.isFullScreen():
+            return
+        free, box = self.screen().availableGeometry(), self.geometry()
+        size = box.size().boundedTo(free.size()).expandedTo(self.minimumSize())
+        x = max(free.left(), min(box.x(), free.right() + 1 - size.width()))
+        y = max(free.top(), min(box.y(), free.bottom() + 1 - size.height()))
+        if (wanted := QRect(QPoint(x, y), size)) != box:
+            self.setGeometry(wanted)
+
+    def after_resize(self) -> None:
+        # While a corner is pulled Windows holds the mouse, and Qt does not know of the button.
+        if any(ctypes.windll.user32.GetAsyncKeyState(key) & 0x8000 for key in (1, 2)):
+            self.resized.start()
+        else:
+            self.keep_on_screen()
+
+    def screen_changed(self, screen) -> None:
+        self.island.place(self.island.phase)
+        free = screen.availableGeometry()
+        if self.width() > free.width() or self.height() > free.height():
+            self.resized.start()  # Carried to a smaller screen
+
     def showEvent(self, event):
         super().showEvent(event)
+        self.keep_on_screen()
         # Windows may open the main window on another monitor without a later screen change.
         self.island.place(self.island.phase)
         # Switched off, the Island was only there while the chat was put away.
@@ -2378,7 +2409,7 @@ class MainWindow(QWidget):
                 scale = image.width() / max(1, screen.geometry().width())
                 boxes = translate_overlay.boxes_for(image, pairs, scale)
                 self.translation = translate_overlay.Translation(
-                    screen.geometry(), boxes, self.colors, self.t
+                    screen.geometry(), boxes, self.t, self.island, self.motion_enabled
                 )
                 self.translation.finished = lambda: setattr(self, "translation", None)
                 self.translation.show()
@@ -4239,29 +4270,12 @@ class MainWindow(QWidget):
             self.ai_cursor.motion = self.motion_enabled
             self.worker.cursor_event.connect(self.ai_cursor.handle)
             if self.store.preference("copilot_mode", "0") == "1":
-                self.worker.pointer = True
-                if self.copilot_overlay is None:
-                    self.copilot_overlay = copilot_overlay.CopilotOverlay(
-                        accent=self.colors.accent,
-                        violet=self.colors.violet,
-                        motion=self.motion_enabled,
-                    )
-                self.copilot_overlay.set_theme(
-                    self.colors.accent, self.colors.violet, self.motion_enabled
-                )
                 self.worker.cursor_event.connect(self._on_copilot_cursor)
                 self.worker.progress.connect(self._on_copilot_progress)
                 self.worker.pace = self._copilot_pace
                 if self.worker.desktop:
                     self.takeover_guard.reset(copilot_guide.current_cursor_pos())
                     self.takeover_timer.start()
-                    mic_on = bool(self.voice.process and self.voice.armed)
-                    self.copilot_overlay.set_hud(
-                        "กำลังเตรียมคุมหน้าจอ…",
-                        mic_state="listening" if mic_on else "",
-                        heard="",
-                        level=0.0,
-                    )
         self.worker.question = prompt
         if local is None:
             self.worker.chart = partial(auto_chart.build, self.turn_asked)
@@ -5489,8 +5503,8 @@ class MainWindow(QWidget):
         self.island.clear_live_voice()
         self.takeover_timer.stop()
         self.takeover_guard.reset()
-        self.copilot_step_label = ""
-        self.copilot_step_num = 0
+        if self.ai_cursor is not None:
+            self.ai_cursor.say("")
         if note and self.gemini_live_worker is not None:
             self.gemini_live_worker.task_ended(note)
         if self.pending_steer and not self.closing:
@@ -5588,34 +5602,15 @@ class MainWindow(QWidget):
         if self.closing:
             return
         self.island.set_live_voice(mic_state, heard=heard, level=level)
-        if self.copilot_overlay is not None:
-            self.copilot_overlay.set_hud(mic_state=mic_state, heard=heard, level=level)
 
     def _on_copilot_progress(self, text: str, step: int, total: int) -> None:
-        if not self.closing:
-            self.copilot_step_label = (text or "").strip()
-            self.copilot_step_num = step or 0
-            if self.copilot_overlay is not None:
-                label = copilot_overlay.format_callout(
-                    "action", self.copilot_step_label, self.t.language, step=self.copilot_step_num
-                )
-                self.copilot_overlay.set_hud(label)
+        if not self.closing and self.ai_cursor is not None:
+            self.ai_cursor.say(text or "", step, total)
 
     def _on_copilot_cursor(self, kind: str, x: int, y: int) -> None:
-        if self.closing or self.copilot_overlay is None:
-            return
-        if kind == "hide":
-            self.copilot_overlay.clear()
-            return
-        if not (x or y):
-            return  # Keys and rests have no place of their own
-        display_kind = "click" if kind in ("uia_click", "right", "double") else kind.partition("_")[0]
-        text = copilot_overlay.format_callout(
-            display_kind, self.copilot_step_label, self.t.language, step=self.copilot_step_num
-        )
-        if kind not in ("uia_click", "type"):  # Those two do not move the mouse
+        # Those four do not move the mouse, and what has no place is a key or a rest
+        if not self.closing and (x or y) and kind not in ("hide", "rest", "uia_click", "type"):
             self.takeover_guard.note_fairy_move(x, y)
-        self.copilot_overlay.show_action(x, y, text, physical=True)
 
     def _check_mouse_takeover(self) -> None:
         if self.store.preference("desktop_shared_mouse", "0") == "1":
@@ -5835,6 +5830,7 @@ class MainWindow(QWidget):
         self.beat.set_active(False)
         self.camera.shutdown()  # The camera is given back before anything else
         self.hand_hud.close_hud()
+        self.close_translation()
         self.minecraft_page.shutdown()  # The bot leaves the game with Fairy
         if self.deck_worker is not None:
             self.deck_worker.cancel()
