@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, patch
 from PIL import Image
 
 from fairy.agent import Element
+from fairy.core import Failure, FairyError
+from fairy.displays import Display
 from fairy.freefall import drive as d
 from fairy.freefall import session
 from fairy.providers import ChatProvider
@@ -381,6 +383,102 @@ class Unread(Steady):
         self.order("กดดาว", lambda look: None)
         self.assertEqual(len(self.presses()), 1)
         self.assertEqual(self.looks, 4)  # Before, the third
+
+
+class SmallFailures(Steady):
+    def stars(self, number):
+        """Press this many things that only a wide picture shows, each after a close-up. Returns (presses, close-ups)."""
+        self.events.clear()
+        self.store.set_preference("drive_json", "json")
+        d.displays.list_displays.return_value = [Display("demo", 0, 0, 1920, 1080, True)]
+        d.grab.side_effect = lambda _: Image.new("RGB", (1920, 1080), (len(self.presses()) * 40 % 256,) * 3)
+        session.uia.Internal.snapshot.return_value = tree()
+        closeups = []
+
+        async def stream(provider, messages, *, system=None, action_json=False):
+            if system.startswith("Verify"):
+                yield "YES"
+            elif system.startswith("The image is a close-up"):
+                closeups.append(1)
+                yield '{"action":"click","x":500,"y":500}'
+            elif len(self.presses()) < number:
+                yield f'{{"action":"click","x":{100 + 100 * len(self.presses())},"y":500}}'
+            else:
+                yield '{"action":"done","summary":"x"}'
+
+        self.order("กดดาวทุกดวงจากซ้ายไปขวา", stream)
+        return len(self.presses()), len(closeups)
+
+    def test_close_ups_are_renewed_after_a_press_that_changed_something(self):
+        self.assertEqual(self.stars(5), (5, 5))
+
+    def test_close_ups_have_a_limit_for_the_whole_job(self):
+        with patch.object(d, "MORE_CLOSEUPS", 2):
+            self.assertEqual(self.stars(8), (5, 5))
+
+    def test_a_model_that_fails_once_is_asked_again_before_anything_was_done(self):
+        for code, fails, presses in ((Failure.INCOMPLETE, 1, 1), (Failure.UNAVAILABLE, 1, 1), (Failure.INCOMPLETE, 2, 0), (Failure.AUTH, 1, 0)):
+            self.events.clear()
+            asked = []
+
+            async def stream(provider, messages, *, system=None, asked=asked, code=code, fails=fails):
+                if system.startswith("Verify"):
+                    yield "YES"
+                    return
+                asked.append(1)
+                if len(asked) <= fails:
+                    raise FairyError(code)
+                yield 'done "x"\n' if self.presses() else "click E1\n"
+
+            with self.subTest(code=code, fails=fails):
+                self.order("click OK", stream)
+                self.assertEqual(len(self.presses()), presses)
+                if not presses:
+                    self.assertEqual(len(asked), fails)
+
+    def pictures(self, fails, when):
+        """So many pictures fail one after the other, from the moment when() is true."""
+        self.events.clear()
+        self.thinking, failed = False, []
+
+        def grab(_):
+            if when() and len(failed) < fails:
+                failed.append(1)
+                raise OSError("screen grab failed")
+            return Image.new("RGB", (800, 600), "white" if self.events else "black")
+
+        async def stream(provider, messages, *, system=None):
+            if system.startswith("Verify"):
+                yield "YES"
+                return
+            self.thinking = True
+            await asyncio.sleep(1)
+            yield 'done "x"\n' if self.presses() else "click E1\n"
+
+        d.grab.side_effect = grab
+        with self.assertLogs(d.LOG, "INFO") as log:
+            self.order("click OK", stream)
+        self.log = "\n".join(log.output)
+        return len(self.presses())
+
+    def test_one_failed_picture_does_not_end_the_job(self):
+        self.assertEqual(self.pictures(1, lambda: self.thinking), 1)
+        self.assertIn("status=done", self.log)
+
+    def test_two_failed_pictures_or_one_after_a_press_do(self):
+        self.assertEqual(self.pictures(2, lambda: self.thinking), 0)
+        self.assertRegex(self.log, "reason=.*Capture lost")
+        self.pictures(1, self.presses)  # What the press did is not known then
+        self.assertRegex(self.log, "reason=.*Capture lost")
+
+    def test_the_log_tells_why_a_job_ended_and_no_names(self):
+        session.uia.Internal.snapshot.return_value = tree((300, 205, "button", "Delete Holiday plans"), title="Private letter")
+        with self.assertLogs(d.LOG, "INFO") as log:
+            self.order("กดปุ่ม Delete Holiday plans")
+        ended = next(line for line in log.output if "Freefall Brain status" in line)
+        self.assertIn("reason=freefall_full_access_blocked/Sensitive action stopped", ended)
+        for word in ("Holiday", "Private", "letter"):
+            self.assertNotIn(word, ended)
 
 
 class FinalCheck(Steady):

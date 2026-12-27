@@ -98,6 +98,15 @@ IDLE_ROUNDS = 3  # Rounds in a row in which nothing could be done
 SURE = 0.5
 
 
+CLOSEUPS = 3  # In a row; again as many after a press that changed something
+MORE_CLOSEUPS = 9  # As many of those in a whole job
+# Why the brain itself ended a job, as the log may tell it. Its other reasons can hold a command, and so words of the user.
+STOPS = frozenset({
+    "Capture lost", "Esc pressed twice", "Input stopped", "No command lines", "Repeated stale targets",
+    "Sensitive action stopped", "Unverified action cannot be repeated",
+})
+
+
 class FairyBrain(Brain):
     """Bound retries when a provider only returns conversational prose."""
 
@@ -161,6 +170,7 @@ class FairyBrain(Brain):
         return unchanged
 
     async def _turn(self, turn):
+        self.executor.new_step()
         count, stopped = await super()._turn(turn)
         self.empty_turns = 0 if count else self.empty_turns + 1
         if self.empty_turns >= 2 and not stopped and not self.provider.rescue() and self.empty_turns >= 3:
@@ -258,7 +268,7 @@ class Planner:
         self.elements = []
         self.marks = {}
         self.mark_elements = {}
-        self.zoom_left = 3
+        self.zoom_left, self.zoom_more = CLOSEUPS, MORE_CLOSEUPS
         self.ocr_cache = None
         self.click_feedback = ""
         self.done = []  # Steps by control name: "click 58 397" tells a small model nothing about its progress
@@ -1116,6 +1126,23 @@ class DriveExecutor(Executor):
         self.failure = None
         self.refused = False
         self.acting = False  # Something of the step may have been pressed or typed
+        self.missed = False  # One picture of the step failed
+        self.changes_before = None  # Changes of the screen until the last press
+
+    def new_step(self):
+        self.acting = self.missed = False
+        if self.changes_before is not None and self.ring.changes > self.changes_before:
+            self.changes_before = None
+            more = min(CLOSEUPS - self.planner.zoom_left, self.planner.zoom_more)
+            self.planner.zoom_left += more
+            self.planner.zoom_more -= more
+
+    def may_miss(self):
+        """A picture of the screen failed. True: the next one will do, since nothing of this step was done yet."""
+        if self.acting or self.missed:
+            return False
+        self.missed = True
+        return True
 
     async def execute(self, cmd, frame):
         self.acting = False
@@ -1409,6 +1436,7 @@ class DriveExecutor(Executor):
             held = await self.session.reader.times_typed(args["text"]) if verb == "type" else 0
             self.show_input(verb, args, step)
             seen = self.ring.seq
+            self.changes_before = self.ring.changes
             try:
                 # Open Skydive's background lane uses UI Automation patterns.
                 # Prefer a verified control's native action in shared-pointer mode.
@@ -2106,7 +2134,7 @@ async def drive_one(agent, going=None):
             fps=fps,
             max_edge=int(edge) if edge in ("768", "960", "1280") else 1280,
             gate=ChangeGate(threshold=0.2, heartbeat_s=1),
-            on_capture_lost=lambda: sink.killswitch.trigger("Capture lost"),
+            on_capture_lost=lambda: sink.may_miss() or sink.killswitch.trigger("Capture lost"),
         )
         sink = DriveExecutor(planner, clock, capture.ring)
         sink.capture = capture
@@ -2146,11 +2174,14 @@ async def drive_one(agent, going=None):
             sink.killswitch.trigger("Finished")
             sink.release_all()
             capture.stop()
+        failure, stop = sink.failure or planner.failure, sink.killswitch.reason
+        code = getattr(failure, "reason", None) or getattr(failure, "code", None) or failure and type(failure).__name__
         LOG.info(
-            "Freefall Brain status=%s turns=%d steps=%d",
+            "Freefall Brain status=%s turns=%d steps=%d reason=%s",
             result.status,
             result.turns,
             len(agent.steps),
+            "/".join(filter(None, (code, stop in STOPS and stop))) or "-",
         )
         if sink.failure or planner.failure:
             raise sink.failure or planner.failure
