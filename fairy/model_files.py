@@ -605,13 +605,6 @@ def partials(library: Library, catalog: Catalog) -> list[Path]:
     return [path for path in dict.fromkeys(parts) if path.is_file()]
 
 
-def discard_partials(library: Library, catalog: Catalog) -> int:
-    parts = partials(library, catalog)
-    for path in parts:
-        path.unlink()
-    return len(parts)
-
-
 def extras(library: Library, catalog: Catalog) -> list[Extra]:
     """The other AI in Fairy's folders.
 
@@ -635,7 +628,8 @@ def extras(library: Library, catalog: Catalog) -> list[Extra]:
                 found.append(Extra("engine", build, files, known))
     if files := tuple(partials(library, catalog)):
         found.append(Extra("parts", "", files))
-    listed = {p for m in library.listed() for p in (m.path, m.mmproj)}
+    # The rest of a model whose own file was deleted outside Fairy is in no list; a "leaving" one still has its row
+    listed = {p for m in library.listed() if m.leaving or m.path.is_file() for p in (m.path, m.mmproj)}
     for place in library.places:
         pinned = {library.target(m, i, place) for m in catalog.models for i in (m.file, m.mmproj) if i}
         for folder in sorted((place / "models").glob("*/*/*")):

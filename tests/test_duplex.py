@@ -347,8 +347,10 @@ class OwnVoiceTests(unittest.TestCase):
         return events[-1]
 
     def test_a_scrap_of_her_own_words_is_never_an_order(self):
-        for scrap in ("หยุดก่อน", "แฟรี่หยุด", "พูดว่าหยุดกอน"):
+        for scrap in ("อยากให้แฟรี่", "จะหยุดทันที", "พูดว่าหยุดกอน"):
             self.assertEqual(self.cut(scrap, 0.4), ("final", ""), scrap)
+        for order in ("หยุดก่อน", "แฟรี่ หยุด"):  # The user's stop is never thrown away, whatever she just said
+            self.assertEqual(self.cut(order, 0.4), ("final", order))
         self.assertEqual(self.cut("เปิดเพลง", 0.4), ("final", "เปิดเพลง"))
         self.assertEqual(self.cut("หยุดก่อน", 1.5), ("final", "หยุดก่อน"))  # Her sound was long gone: a person said it
 

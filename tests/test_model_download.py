@@ -14,11 +14,11 @@ from fairy.model_files import (
     Engine,
     Library,
     RemoteFile,
-    discard_partials,
     download,
     install,
     load_catalog,
     missing,
+    partials,
     unpack_engine,
 )
 
@@ -249,7 +249,7 @@ class InstallTests(TempCase):
         self.assertEqual(len(plain), 2)
         self.assertEqual(seeing[2:], [self.catalog.models[0].mmproj.name])
 
-    def test_discard_partials_touches_only_catalogue_files(self):
+    def test_only_unfinished_files_of_the_catalogue_count(self):
         model = self.catalog.models[0]
         target = self.library.target(model, model.file)
         part = target.with_name(target.name + ".part")
@@ -257,8 +257,7 @@ class InstallTests(TempCase):
         for path in (part, other):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(b"x")
-        self.assertEqual(discard_partials(self.library, self.catalog), 1)
-        self.assertEqual((part.exists(), other.exists()), (False, True))
+        self.assertEqual(partials(self.library, self.catalog), [part])
 
     def test_installs_into_the_chosen_folder_and_remembers_it(self):
         chosen = self.folder / "ไดรฟ์ อื่น"

@@ -89,7 +89,8 @@ class DesktopTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
-        cls.app.setStyle("Fusion")
+        if cls.app.style().name() != "fusion":  # Setting it again takes 10 s and more while windows of other tests exist
+            cls.app.setStyle("Fusion")
 
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()

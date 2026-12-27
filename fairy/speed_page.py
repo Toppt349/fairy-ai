@@ -15,7 +15,7 @@ from .local_settings import (
     save_settings,
 )
 from .local_task import Job, size_words
-from .model_files import discard_partials, install_engine, load_catalog
+from .model_files import install_engine, load_catalog
 from .why_slow import diagnose, gather, report, snapshot
 from .widgets import Select, Toggle, button, label
 
@@ -97,10 +97,7 @@ class Speed(QObject):
         line.setSpacing(8)
         self.check = button(t("engine_check"))
         self.check.clicked.connect(self.look)
-        self.clean = button(t("local_clean"), flat=True)
-        self.clean.clicked.connect(self.discard)
         line.addWidget(self.check)
-        line.addWidget(self.clean)
         line.addStretch(1)
         form.addRow(line)
 
@@ -161,7 +158,6 @@ class Speed(QObject):
         idle = self.checking.worker is None and not downloading
         self.builds.setEnabled(idle)
         self.check.setEnabled(idle and not self.page.models.offline)
-        self.clean.setEnabled(not downloading)  # Its unfinished file is still being written
 
     # What it does now
 
@@ -277,11 +273,3 @@ class Speed(QObject):
             self.page.tell(self.t("settings_live"))
             self.main.downloads.engine(operation)
         self.fill()
-
-    def discard(self) -> None:
-        try:
-            count = discard_partials(self.library, self.catalog)
-        except OSError:
-            self.page.tell(self.t("local_error_file"), "danger")
-            return
-        self.page.tell(self.t("local_cleaned", count=count))

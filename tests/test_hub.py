@@ -17,10 +17,10 @@ from fairy.model_files import (
     Engine,
     Library,
     RemoteFile,
-    discard_partials,
     install_engine,
     install_files,
     load_catalog,
+    partials,
 )
 
 SHA = "a" * 64
@@ -233,8 +233,7 @@ class InstallTests(unittest.TestCase):
         for path in (part, other):
             path.parent.mkdir(parents=True)
             path.write_bytes(b"x")
-        self.assertEqual(discard_partials(self.library, self.catalog), 1)
-        self.assertEqual((part.exists(), other.exists()), (False, True))
+        self.assertEqual(partials(self.library, self.catalog), [part])  # Not the user's own
 
     def test_update_and_roll_back_the_engine(self):
         engine = self.catalog.engine

@@ -30,6 +30,8 @@ from .wake_voice import SAMPLES_NEEDED, PersonalWake, features
 
 # An order that opens something, with no job heard after the name yet ("แล้วคำ" is first heard as "แล้วค่ะ").
 # shortcut: past 24 characters a job without "แล้ว" is taken to have begun, use early_launch's words if that is too coarse
+# Never taken for her own voice: a job that goes on is worse than one stopped for nothing
+STOPS = re.compile(r"(?:แฟรี่|fairy)?[\s,]*(?:หยุด|ยกเลิก|พัก|ไม่|stop|cancel|pause|no)(?:ก่อน|เลย|ค่ะ|ครับ|นะ|\s)*[.!]?", re.I)
 JUST_OPENS = re.compile(r"(?:แฟรี่|fairy)?[\s,]*(?:ช่วย)?\s*(?:เปิด|open\b)(?!เพลง|.*แล้ว(?!ค่ะ|ครับ|$)).{0,24}$", re.I)
 
 
@@ -215,7 +217,8 @@ class Conversation:
             epoch, value = self.heard(job)
             if epoch == self.generation:
                 self.enter("review")
-                own = self.leftover and repeats(value, self.saying)  # A second look, by the words
+                # A second look, by the words
+                own = self.leftover and not STOPS.fullmatch(value.strip()) and repeats(value, self.saying)
                 self.notify("final", "" if own or junk_transcript(value) else value)
         try:
             token, status = self.playback.get_nowait()

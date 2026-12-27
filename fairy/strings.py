@@ -25,8 +25,8 @@ STRINGS = {
         "The window Fairy was working in is no longer in front, so it stopped rather than press anything in another one.\n\n{value}",
     ),
     "desktop_unsure": (
-        "Fairy ไม่แน่ใจว่าต้องกดปุ่มไหน จึงไม่กดมั่วค่ะ ลองบอกชื่อปุ่มตามที่เห็นบนจอ หรือเลือก “ตัวช่วยเมื่อคุมจอติด” ในการตั้งค่าถ้ายังไม่ได้เลือก\n\n{value}",
-        "Fairy was not sure which button to press, so it did not guess. Say the button's name as shown on screen, or choose a “Helper when screen control is stuck” in Settings if there is none yet.\n\n{value}",
+        "Fairy ไม่แน่ใจว่าต้องกดปุ่มไหน จึงไม่กดมั่วค่ะ ลองบอกชื่อปุ่มตามที่เห็นบนจอ หรือเลือก “ถามออนไลน์เมื่อติด” ในตั้งค่า > โมเดล AI > หน้าที่ ถ้ายังไม่ได้เลือก\n\n{value}",
+        "Fairy was not sure which button to press, so it did not guess. Say the button's name as shown on screen, or turn on “Asking online when stuck” in Settings > AI models > Roles if it is off.\n\n{value}",
     ),
     "desktop_asking_cloud": ("ติดอยู่ กำลังถามโมเดลคลาวด์…", "Stuck. Asking the cloud model…"),
     "desktop_agent_done": ("{value}", "{value}"),
@@ -2740,14 +2740,6 @@ STRINGS = {
         "Download",
     ),
     "local_own": ("ใช้ไฟล์ที่มีอยู่…", "Use my own file…"),
-    "local_clean": (
-        "ลบไฟล์ค้าง",
-        "Delete unfinished files",
-    ),
-    "local_cleaned": (
-        "ลบไฟล์ค้างแล้ว {count} ไฟล์",
-        "Deleted {count} unfinished files",
-    ),
     "local_pick": (
         "เลือกไฟล์โมเดล GGUF (ไฟล์ของคุณยังไม่ได้ตรวจสอบแหล่งที่มา ใช้ไฟล์จากแหล่งที่เชื่อถือได้เท่านั้น)",
         "Choose a GGUF model (your own file is not verified: only use trusted sources)",

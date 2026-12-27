@@ -226,6 +226,11 @@ class LibraryManageTests(unittest.TestCase):
         with patch("fairy.uninstall.noted", return_value=[str(stranger)]):  # Fairy fetched it
             self.assertTrue(extras(self.library, catalog)[-1].known)
 
+    def test_the_vision_file_of_a_model_deleted_elsewhere_can_go(self):
+        added = self.downloaded()
+        added.path.unlink()  # In the Explorer, not in Fairy
+        self.assertEqual([e.files for e in extras(self.library, load_catalog())], [(added.mmproj,)])
+
     def test_vision_can_be_removed_and_set(self):
         added = self.library.add_existing(self.own(), self.own("eyes.gguf"))
         self.library.set_vision(added.name, None)

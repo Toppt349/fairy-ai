@@ -39,8 +39,8 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 [Messages]
 th.SetupWindowTitle=ติดตั้ง %1
 en.SetupWindowTitle=Install %1
-th.ConfirmUninstall=ถอน %1 ออกจากเครื่องใช่ไหม?%n%nโมเดลที่โหลดผ่าน Fairy จะถูกลบไปด้วย%nโมเดลที่มีอยู่ก่อนแล้ว แชต และการตั้งค่าจะเก็บไว้
-en.ConfirmUninstall=Remove %1 from this PC?%n%nModels downloaded through Fairy are deleted too.%nModels that were here before, your chats and your settings stay.
+th.ConfirmUninstall=ถอน %1 ออกจากเครื่องใช่ไหม?%n%nแชต การตั้งค่า และโมเดลที่มีอยู่ก่อนแล้วจะเก็บไว้%nถ้ามีโมเดลที่โหลดผ่าน Fairy ขั้นต่อไปจะถามว่าจะลบด้วยไหม
+en.ConfirmUninstall=Remove %1 from this PC?%n%nYour chats, your settings and models that were here before stay.%nIf Fairy downloaded models, the next step asks whether to delete them too.
 
 [CustomMessages]
 th.FolderInUse=โฟลเดอร์นี้มีไฟล์อื่นอยู่แล้ว เลือกโฟลเดอร์ว่างหรือโฟลเดอร์ใหม่ เพื่อไม่ให้ไฟล์ของคุณปนหรือหาย
