@@ -2400,6 +2400,10 @@ STRINGS = {
         "ติดตั้ง {name} เสร็จแล้ว เลือกใช้ได้ที่ “โมเดลของฉัน”",
         "{name} is installed. Choose it under “My models”.",
     ),
+    "local_installed_control": (
+        "ติดตั้ง {name} เสร็จแล้ว ตัวนี้ใช้มองจอและกดปุ่ม โมเดลที่คุยกับคุณยังเป็นตัวเดิม",
+        "{name} is installed. It looks at the screen and presses buttons; the model you talk with stays the same.",
+    ),
     "local_downloading": ("กำลังดาวน์โหลดโมเดล {percent}%", "Downloading a model {percent}%"),
     "local_get": ("ดาวน์โหลด {size}", "Download {size}"),
     "search_order_fit": ("เหมาะกับเครื่องนี้ก่อน", "Best for this PC"),

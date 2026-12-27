@@ -1,13 +1,14 @@
 """Slow work for the model page, done in a thread: searching, looking at this PC, and downloads."""
 
 import threading
+from functools import partial
 from time import monotonic
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QObject, QThread, Signal
 
-from . import errorlog, setup_ai
-from .core import FairyError
+from . import control_model, errorlog, setup_ai
+from .core import FairyError, Provider
 from .local_llm import shared
 from .model_files import DownloadError
 
@@ -93,7 +94,8 @@ class Downloads(Job):
     """What the window is downloading. It goes on when the page that asked for it is left."""
 
     def model(self, operation) -> None:
-        self.start(operation, self.model_ready, self.trouble)
+        had = {(m.name, bool(m.mmproj)) for m in shared().library.models()}
+        self.start(operation, partial(self.model_ready, had=had), self.trouble)
 
     def engine(self, operation) -> None:
         self.start(operation, self.engine_ready, self.trouble)
@@ -169,16 +171,27 @@ class Downloads(Job):
             self.main.island.say_notice(text)
             self.main.status.setText(text)
 
-    def model_ready(self, installed) -> None:
-        """Use the new model when the user is waiting for it or has none; never in the middle of a chat."""
+    def model_ready(self, installed, had=()) -> None:
+        """Talk with it when there is no other model, or when it was here before (`had`): then "Use this one" was
+        pressed and only the engine was missing. A new file is only told about, and never in the middle of a chat."""
         main = self.main
-        if not main.answering() and (main.settings_page is not None or not main.profile.model):
+        if control_model.HOLO.search(installed.name):  # Made to point at a screen, not to talk
+            self.say(main.t("local_installed_control", name=installed.name))
+        elif not main.answering() and (
+            self.nothing_to_talk_with()
+            or (main.settings_page is not None and (installed.name, bool(installed.mmproj)) in had)
+        ):
             try:
                 main.use_local_model(installed.name)
             except FairyError as error:
                 self.say(main.t.error(error.code), "danger")
         else:
             self.say(main.t("local_installed", name=installed.name))
+
+    def nothing_to_talk_with(self) -> bool:
+        """No chat model was chosen, or its file is gone."""
+        chat = self.main.profile
+        return not chat.model or (chat.provider is Provider.FAIRY and shared().library.find(chat.model) is None)
 
     def engine_ready(self, build: str) -> None:
         self.say(self.main.t("engine_switched", build=build))
