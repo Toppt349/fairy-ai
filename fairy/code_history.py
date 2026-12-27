@@ -225,7 +225,8 @@ class HistoryPanel(QWidget):
                 header.setFlags(Qt.ItemFlag.NoItemFlags)
                 header.setFont(heading)
                 self.list.addItem(header)
-            stamp = time.strftime("%d/%m %H:%M", time.localtime(entry["created"] or 0))
+            recent = day_group(entry["created"]) < 2  # The heading says which day it was
+            stamp = time.strftime("%H:%M" if recent else "%d/%m", time.localtime(entry["created"] or 0))
             parts = [] if in_project else [entry["project"] or "-"]
             parts.append(f"{entry['turns']} งาน")
             if entry["files"]:

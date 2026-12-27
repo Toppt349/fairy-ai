@@ -35,12 +35,13 @@ ICON_COLORS = {
     "ok": "#2FA866",
     "fail": "#E5484D",
     "refused": "#8A94A6",
+    "todo": "#8A94A6",
 }
 ICON_KINDS = {"rejected": "fail", "auto": "ok"}
 
 
 class StatusIcon(QWidget):
-    """A small drawn mark for a step: a dot while it runs, ? while it asks, a tick, a cross, or a bar when refused."""
+    """A small drawn mark for a step: a ring before it, a dot while it runs, ! while it asks, a tick, a cross, or a bar."""
 
     def __init__(self, kind="running"):
         super().__init__()
@@ -66,6 +67,8 @@ class StatusIcon(QWidget):
         if self.kind == "running":
             painter.setBrush(color)
             painter.drawEllipse(c, 4.0, 4.0)
+        elif self.kind == "todo":
+            painter.drawEllipse(c, 5.0, 5.0)
         elif self.kind == "ok":
             painter.drawPolyline([QPointF(4, 9.5), QPointF(7.7, 13), QPointF(14, 5.5)])
         elif self.kind == "fail":
@@ -174,6 +177,22 @@ class FoldButton(QPushButton):
         painter.drawPolyline([QPointF(-2, -4), QPointF(2, 0), QPointF(-2, 4)])
 
 
+class StepsFold(FoldButton):
+    """The steps of a finished turn as one line. What failed, asks or answers is never put behind it."""
+
+    def __init__(self, text: str, name: str, steps):
+        super().__init__(text)
+        self.steps = steps
+        self.setAccessibleName(name)
+        self.clicked.connect(lambda: self.open(not self.shown))
+        self.open(False)
+
+    def open(self, shown: bool) -> None:
+        for step in self.steps:
+            step.setVisible(shown)
+        self.point(shown)
+
+
 class Card(QFrame):
     """A rounded box; its `state` property is what the page's stylesheet colours."""
 
@@ -182,7 +201,7 @@ class Card(QFrame):
         self.setObjectName("codeCard")
         self.setProperty("state", state)
         self.column = QVBoxLayout(self)
-        self.column.setContentsMargins(14, 10, 14, 10)
+        self.column.setContentsMargins(16, 8, 12, 8)
         self.column.setSpacing(8)
 
     def mark(self, state: str) -> None:
@@ -192,10 +211,12 @@ class Card(QFrame):
 
 
 class UserCard(Card):
-    def __init__(self, text: str):
+    """What the user asked: the heading of a turn."""
+
+    def __init__(self, text: str, who="คุณ"):
         super().__init__("user")
-        self.column.addWidget(label("คุณ", muted=True))
-        body = label(text, strong=True)
+        body = label(text)
+        body.setAccessibleName(f"{who}: {text}")
         body.setWordWrap(True)
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.column.addWidget(body)
@@ -204,6 +225,7 @@ class UserCard(Card):
 class Thought(QLabel):
     def __init__(self, text: str):
         super().__init__("✦ " + text)
+        self.setTextFormat(Qt.TextFormat.PlainText)  # A model's words are never read as a page
         self.setObjectName("codeThought")
         self.setWordWrap(True)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -212,7 +234,9 @@ class Thought(QLabel):
 class Note(QLabel):
     def __init__(self, text: str):
         super().__init__(text)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setObjectName("codeNote")
+        self.setProperty("shell", text.startswith("$ "))  # What a command printed, in the code font
         self.setWordWrap(True)
 
 
@@ -221,10 +245,22 @@ class PlanCard(Card):
 
     def __init__(self, steps, done):
         super().__init__("plan")
-        self.heading = label("แผนงาน", strong=True)
-        self.column.addWidget(self.heading)
-        self.rows: list[QLabel] = []
+        self.heading = label("แผนงาน")
+        self.toggle = FoldButton(shown=True)
+        self.toggle.setAccessibleName("แสดงหรือพับแผนงาน")
+        self.toggle.clicked.connect(self.flip)
+        head = QHBoxLayout()
+        head.addWidget(self.heading, 1)
+        head.addWidget(self.toggle)
+        self.column.addLayout(head)
+        self.column.setSpacing(4)
+        self.rows: list[QWidget] = []
         self.update_plan(steps, done)
+
+    def flip(self) -> None:
+        self.toggle.point(not self.toggle.shown)
+        for row in self.rows:
+            row.setVisible(self.toggle.shown)
 
     def update_plan(self, steps, done) -> None:
         while self.rows:
@@ -233,10 +269,17 @@ class PlanCard(Card):
             row.deleteLater()
         for index, step in enumerate(steps):
             finished = index in done
-            row = QLabel(("☑  " if finished else "☐  ") + step)
-            row.setObjectName("codePlanDone" if finished else "codePlanStep")
-            row.setWordWrap(True)
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(8)
+            words = label(step)
+            words.setObjectName("codePlanDone" if finished else "codePlanStep")
+            words.setWordWrap(True)
+            line.addWidget(StatusIcon("ok" if finished else "todo"))
+            line.addWidget(words, 1)
             self.column.addWidget(row)
+            row.setVisible(self.toggle.shown)
             self.rows.append(row)
         self.heading.setText(f"แผนงาน  {len(done)}/{len(steps)}")
 
@@ -249,6 +292,9 @@ class ToolCard(Card):
     def __init__(self, step: int, tool: str, title: str, expanded=False):
         super().__init__("running")
         self.step, self.tool = step, tool
+        if tool not in {"edit", "run"}:  # Looking around changes nothing: a line is enough, not a card
+            self.setProperty("slim", True)
+            self.column.setContentsMargins(16, 0, 12, 0)
         head = QHBoxLayout()
         head.setSpacing(8)
         self.glyph = StatusIcon("running")
@@ -258,6 +304,10 @@ class ToolCard(Card):
         self.toggle = FoldButton(shown=expanded)
         self.toggle.setAccessibleName("แสดงหรือซ่อนรายละเอียด: " + title)
         self.toggle.clicked.connect(self.flip)
+        room = self.toggle.sizePolicy()
+        room.setRetainSizeWhenHidden(True)
+        self.toggle.setSizePolicy(room)
+        self.toggle.hide()
         head.addWidget(self.glyph)
         head.addWidget(self.title, 1)
         head.addWidget(self.status)
@@ -300,17 +350,24 @@ class ToolCard(Card):
         self.body.setVisible(shown)
         self.toggle.point(shown)
 
+    def sync_toggle(self) -> None:
+        """The mark shows when there is something to open; what waits for a yes stays open and cannot be folded."""
+        self.toggle.setVisible(bool(self.body.findChildren(Viewer)) and self.asking.isHidden())
+
     def flip(self) -> None:
         self.fold(self.body.isHidden())
 
     def mouseReleaseEvent(self, event):
         # The whole title line opens the step, not only the small mark at its end.
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < self.toggle.geometry().bottom() + 6:
-            self.flip()
+        head = self.toggle.geometry().bottom() + 6
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < head:
+            if not self.toggle.isHidden():
+                self.flip()
         super().mouseReleaseEvent(event)
 
     def reply(self, allowed: bool) -> None:
         self.asking.hide()
+        self.sync_toggle()
         self.answered.emit(allowed)
 
     def show_output(self, text: str) -> None:
@@ -321,6 +378,7 @@ class ToolCard(Card):
             self.body_layout.addWidget(self.output)
         else:
             self.output.show_text(text)
+        self.sync_toggle()
 
     def decision(self, state: str, warn=False) -> None:
         if state == "asking":
@@ -347,6 +405,7 @@ class ToolCard(Card):
             self.mark("running")
             self.glyph.set("running")
             self.status.setText("กำลังรัน…")
+        self.sync_toggle()
 
     def result(self, ok: bool, summary: str, output: str) -> None:
         if self.property("state") != "fail" or ok:
@@ -376,6 +435,7 @@ class EditCard(ToolCard):
             without_names(diff)[:MAX_DIFF] + ("\n…" if len(diff) > MAX_DIFF else ""), 300, diff=True
         )
         self.body_layout.addWidget(self.diff)
+        self.sync_toggle()
 
     def decision(self, state: str, warn=False) -> None:
         super().decision(state, warn)
@@ -410,7 +470,7 @@ class AskCard(Card):
 
     def __init__(self, question: str, options):
         super().__init__("ask")
-        text = label(question, strong=True)
+        text = label(question)
         text.setWordWrap(True)
         self.column.addWidget(text)
         row = QHBoxLayout()

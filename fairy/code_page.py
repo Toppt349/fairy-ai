@@ -45,6 +45,8 @@ from .code_cards import (
     EditCard,
     Note,
     PlanCard,
+    StatusIcon,
+    StepsFold,
     Thought,
     ToolCard,
     UserCard,
@@ -54,7 +56,7 @@ from .code_examples import ExampleStore, build
 from .code_history import HistoryPanel, delete_session, on_keys, update_session
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import DiffColors
-from .code_widgets import Segmented, Welcome
+from .code_widgets import Centered, Segmented, Welcome
 from .coder import CodeAgent, CodeError
 from .core import FairyError, Profile
 from .icons import icon
@@ -345,6 +347,8 @@ class CodePage(QWidget):
         self.cards: dict[int, ToolCard] = {}
         self.plan: PlanCard | None = None
         self.turn: dict | None = None
+        self.turn_cards: list[QWidget] = []  # What the feed shows of the turn that is running or being opened
+        self.asker: ToolCard | None = None  # The card that waits for the user's yes or no
         self.tokens = 0
         self.doing = ""  # The step Fairy is on, in words
         self.index: list[str] = []
@@ -381,6 +385,7 @@ class CodePage(QWidget):
         self.mode_seg.set(self.session["mode"])
         self.mode_seg.chosen.connect(lambda key: self.mode.setCurrentIndex(self.mode.findData(key)))
         self.usage = label("", muted=True)
+        self.usage.setObjectName("codeUsage")
         self.fresh = button("")
         self.fresh.clicked.connect(self.start_over)
         self.undo_button = button("", quick=True)
@@ -452,6 +457,9 @@ class CodePage(QWidget):
         right_column = QVBoxLayout(right)
         right_column.setContentsMargins(0, 0, 0, 0)
         right_column.setSpacing(8)
+        self.foot = Centered()  # The status, the changes and the message box, under the feed's column
+        foot = QVBoxLayout(self.foot)
+        foot.setSpacing(8)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -468,11 +476,10 @@ class CodePage(QWidget):
         bar.valueChanged.connect(
             lambda value: setattr(self, "following", bar.maximum() - value < 60)
         )
-        holder = QWidget()
+        holder = self.holder = Centered(self.scroll)
         holder.setObjectName("feed")  # The same see-through look as the other pages
         self.feed = QVBoxLayout(holder)
-        self.feed.setContentsMargins(2, 2, 10, 2)
-        self.feed.setSpacing(10)
+        self.feed.setSpacing(8)
         self.empty = Welcome()
         self.empty.idea.connect(self.use_idea)
         self.empty.choose.connect(self.choose_folder)
@@ -481,7 +488,13 @@ class CodePage(QWidget):
         self.scroll.setWidget(holder)
         right_column.addWidget(self.scroll, 1)
         self.thinking = Thinking(self)
-        right_column.addWidget(self.thinking)
+        self.goto_button = button("", quick=True)
+        self.goto_button.clicked.connect(self.go_to_question)
+        self.goto_button.hide()
+        status = QHBoxLayout()
+        status.addWidget(self.thinking, 1)
+        status.addWidget(self.goto_button)
+        foot.addLayout(status)
         self.changes = QFrame()
         self.changes.setObjectName("codeChanges")
         strip = QHBoxLayout(self.changes)
@@ -494,7 +507,7 @@ class CodePage(QWidget):
         strip.addWidget(self.diff_button)
         strip.addWidget(self.undo_button)
         self.changes.hide()
-        right_column.addWidget(self.changes)
+        foot.addWidget(self.changes)
         # The box.
         box = self.box = QFrame()
         box.setObjectName("codeBox")
@@ -544,7 +557,8 @@ class CodePage(QWidget):
         for widget in (self.usage, self.slash_button, self.at_button):
             below.addWidget(widget, 0, Qt.AlignmentFlag.AlignTop)
         box_layout.addLayout(below)
-        right_column.addWidget(box)
+        foot.addWidget(box)
+        right_column.addWidget(self.foot)
         self.suggest = Suggest(self)
         self.suggest.picked.connect(self.accept_suggestion)
         self.split.addWidget(right)
@@ -570,24 +584,25 @@ class CodePage(QWidget):
             scaled(
                 f"""
             QWidget#feed {{ background: transparent; }}
-            QFrame#codeCard {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; }}
-            QFrame#codeCard[state="user"] {{ background: {rgba(c.violet, 0.16)}; border: 1px solid {rgba(c.violet, 0.55)}; }}
-            QFrame#codeCard[state="running"] {{ background: {rgba(c.accent, 0.07)}; border: 1px solid {rgba(c.accent, 0.6)}; }}
-            QFrame#codeCard[state="asking"] {{ background: {rgba(amber, 0.10)}; border: 1px solid {rgba(amber, 0.85)}; }}
-            QFrame#codeCard[state="fail"] {{ background: {rgba(c.danger, 0.08)}; border: 1px solid {rgba(c.danger, 0.7)}; }}
-            QFrame#codeCard[state="plan"] {{ border: 1px solid {rgba(c.violet, 0.5)}; }}
-            QFrame#codeCard[state="ask"] {{ border: 1px solid {rgba(c.accent, 0.6)}; }}
-            QLabel#codeThought {{ color: {c.muted}; font-style: italic; padding: 0 6px; }}
-            QLabel#codeNote {{ color: {c.muted}; padding: 2px 6px; }}
-            QLabel#codeGlyph {{ color: {c.accent}; font-size: 16px; font-weight: 700; min-width: 18px; }}
-            QLabel#codePlanStep {{ color: {c.text}; }}
-            QLabel#codePlanDone {{ color: {c.muted}; text-decoration: line-through; }}
-            QFrame#codeBox {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 18px; }}
+            QFrame#codeCard {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
+            QFrame#codeCard[state="user"] {{ background: {c.hover}; border-color: transparent; margin-top: 12px; }}
+            QFrame#codeCard[state="user"] QLabel {{ font-weight: 600; }}
+            QFrame#codeCard[state="asking"] {{ background: {rgba(amber, 0.08)}; border-color: {rgba(amber, 0.8)}; }}
+            QFrame#codeCard[state="fail"] {{ background: {rgba(c.danger, 0.07)}; border-color: {rgba(c.danger, 0.6)}; }}
+            QFrame#codeCard[slim="true"] {{ background: transparent; border-color: transparent; }}
+            QFrame#codeCard[slim="true"] QLabel {{ color: {c.muted}; font-size: 14px; }}
+            QLabel#codeFailed {{ color: {c.danger}; font-weight: 600; }}
+            QLabel#codeThought {{ color: {c.muted}; font-size: 14px; padding: 0px 16px; }}
+            QLabel#codeNote {{ color: {c.muted}; font-size: 14px; padding: 4px 16px; }}
+            QLabel#codeNote[shell="true"] {{ font-family: "Cascadia Mono", "Consolas", "Leelawadee UI"; font-size: 13px; }}
+            QLabel#codePlanStep {{ color: {c.text}; font-size: 14px; }}
+            QLabel#codePlanDone {{ color: {c.muted}; font-size: 14px; }}
+            QFrame#codeBox {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
             QFrame#codeBox[ringed="true"] {{ border: 1px solid {rgba(c.accent, 0.8)}; }}
             QFrame#codeBox QTextEdit {{ background: transparent; border: none; font-size: 14px; }}
             QLabel#codeHistoryEmpty {{ color: {c.muted}; font-size: 13px; padding: 16px 10px; }}
             QFrame#codeBox QLabel {{ color: {c.muted}; font-size: 13px; }}
-            QFrame#codeBox QLabel#codeHint {{ padding: 2px 4px; }}
+            QFrame#codeBox QLabel#codeHint, QFrame#codeBox QLabel#codeUsage {{ padding: 3px 4px; }}
             QFrame#codeBox QLabel#codeHint[free="true"] {{ color: {amber}; font-weight: 600; }}
             QFrame#codeBox QPushButton[flat="true"] {{ color: {c.muted}; font-size: 13px; padding: 1px 8px; border-radius: 8px; }}
             QFrame#codeBox QPushButton[flat="true"]:hover {{ color: {c.text}; }}
@@ -607,12 +622,13 @@ class CodePage(QWidget):
             QPushButton[tool="true"]:checked {{ color: {c.text}; background: {rgba(c.accent, 0.17)}; border-color: transparent; }}
             QPushButton[tool="true"]:focus {{ border-color: {c.accent}; }}
             QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 10px; }}
-            QFrame#codeChanges {{ background: {rgba(c.accent, 0.10)}; border: 1px solid {rgba(c.accent, 0.3)}; border-radius: 12px; }}
-            QPlainTextEdit {{ background: {rgba(c.text, 0.05)}; border-radius: 10px; color: {c.text}; padding: 6px;
+            QFrame#codeChanges {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
+            QPlainTextEdit {{ background: {c.shell}; border: none; border-radius: 10px; color: {c.text}; padding: 6px;
                 font-family: "Cascadia Mono", "Consolas", "Leelawadee UI"; font-size: 13px; }}
             QLabel#codeCommand {{ font-family: "Cascadia Mono", "Consolas", "Leelawadee UI"; font-size: 13px; }}
             QPushButton#codeFold {{ color: {c.muted}; background: transparent; border: 1px solid transparent;
                 border-radius: 8px; padding: 0px; min-height: 0px; }}
+            QPushButton#codeFold[named="true"] {{ text-align: left; font-size: 14px; padding: 4px 12px 4px 30px; }}
             QPushButton#codeFold:hover {{ background: {c.hover}; color: {c.text}; }}
             QPushButton#codeFold:focus {{ border-color: {c.accent}; }}
             QLabel#codeBranch {{ color: {c.muted}; font-size: 13px; }}
@@ -646,6 +662,9 @@ class CodePage(QWidget):
             )
         )
         self.empty.set_icon(c.accent, self.devicePixelRatioF())
+        for middle in (self.holder, self.foot):
+            middle.limit = round(860 * getattr(self.main, "text_scale", 1.0))
+            middle.fit()
 
     def ring(self, on: bool) -> None:
         """The message box gets an accent border while it is being typed in."""
@@ -664,10 +683,17 @@ class CodePage(QWidget):
         self.input.moveCursor(QTextCursor.MoveOperation.End)
 
     def use_idea(self, text: str) -> None:
-        """A suggestion card was clicked: put its text in the box for the user to read and send."""
-        self.input.setPlainText(text)
+        """Put a suggestion, or a request that failed, in the box for the user to read and send."""
+        cursor = self.input.textCursor()
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)  # Not setPlainText: Ctrl+Z brings back what was being written
+        self.input.setTextCursor(cursor)
         self.input.setFocus()
-        self.input.moveCursor(QTextCursor.MoveOperation.End)
+
+    def go_to_question(self) -> None:
+        if self.asker is not None:
+            self.scroll.ensureWidgetVisible(self.asker)
+            self.asker.deny.setFocus()
 
     def retranslate(self) -> None:
         t = self.main.t
@@ -685,6 +711,7 @@ class CodePage(QWidget):
             item.setToolTip(t(key + "_tip"))
         self.name_send()
         self.diff_button.setText(t("code_review"))
+        self.goto_button.setText(t("code_goto"))
         self.name_side()
         self.mic.setToolTip(t("voice_hold"))
         self.mic.setAccessibleName(t("voice_talk") + " · " + t("voice_hold"))
@@ -1214,6 +1241,38 @@ class CodePage(QWidget):
     def add(self, widget) -> None:
         self.empty.hide()
         self.feed.insertWidget(self.feed.count() - 1, widget)
+        self.turn_cards.append(widget)
+
+    def begin_turn(self, text: str) -> None:
+        self.add(UserCard(text, self.main.t("code_you")))
+        self.turn_cards = []
+        self.plan = None
+
+    def end_turn(self, turn: dict) -> None:
+        """Nobody answers a question any more, a turn that went well folds, and the answer closes it."""
+        for card in self.cards.values():  # A question nobody answered is a no
+            if not card.asking.isHidden():
+                card.decision("rejected")
+        if turn.get("state") == "ok":
+            self.fold_steps()
+        self.show_answer(turn)
+        self.cards.clear()
+        self.turn_cards = []
+        self.plan = None
+
+    def fold_steps(self) -> None:
+        t = self.main.t
+        steps = [c for c in self.turn_cards if isinstance(c, ToolCard) and c.property("state") == "ok"]
+        quiet = [c for c in self.turn_cards if c in steps or isinstance(c, (Thought, PlanCard))]
+        if len(quiet) < 3:  # A line in place of one or two lines hides something and saves nothing
+            return
+        files = len({c.path for c in steps if isinstance(c, EditCard)})
+        commands = sum(isinstance(c, CommandCard) for c in steps)
+        text = t("code_did", count=len(steps))
+        text += t("code_did_files", count=files) if files else ""
+        text += t("code_did_commands", count=commands) if commands else ""
+        fold = StepsFold(text, t("code_did_name", what=text), quiet)
+        self.feed.insertWidget(self.feed.indexOf(quiet[0]), fold)
 
     def clear_feed(self) -> None:
         while self.feed.count() > 2:
@@ -1222,6 +1281,7 @@ class CodePage(QWidget):
                 widget.hide()
                 widget.deleteLater()
         self.cards.clear()
+        self.turn_cards = []
         self.plan = None
         self.empty.show()
         self.changes.hide()
@@ -1315,7 +1375,7 @@ class CodePage(QWidget):
             self.session["title"] = text[:60]
         self.turn = {"task": text, "events": [], "answer": "", "state": "running", "mode": mode}
         self.session["turns"].append(self.turn)
-        self.add(UserCard(text))
+        self.begin_turn(text)
         profile = Profile.checked(main.profile.provider, main.profile.endpoint, main.profile.model)
         api = ChatProvider(profile, main.credentials.read(profile), persona=main.persona)
         api.kind = "code"
@@ -1379,7 +1439,19 @@ class CodePage(QWidget):
             self.thinking.begin()
         else:
             self.thinking.end()
+            self.wait_for(None)
         self.undo_button.setEnabled(not running and self.has_undo())
+
+    def wait_for(self, card) -> None:
+        """The status line says what waits for the user's yes or no, and its button leads there."""
+        self.asker = card
+        self.goto_button.setVisible(card is not None)
+        if card is None:
+            self.thinking.text = self.doing
+            return
+        self.thinking.text = self.main.t("code_waiting", what=card.title.text())
+        if self.narrow:
+            self.close_side()  # The question must not wait behind the panel
 
     def stop(self) -> None:
         if self.runner is not None:
@@ -1402,10 +1474,7 @@ class CodePage(QWidget):
         elif kind == "decision" and (card := self.cards.get(event["id"])):
             card.decision(event["state"], bool(event.get("warn")))
             if live:
-                asking = event["state"] == "asking"
-                if asking and self.narrow:
-                    self.close_side()  # The question must not wait behind the panel
-                self.thinking.text = f"รอคุณตัดสินใจ: {card.title.text()}" if asking else self.doing
+                self.wait_for(card if event["state"] == "asking" else None)
             if event["state"] in {"applied", "auto"}:
                 self.mark_applied(event["id"])
                 self.refresh_changes()
@@ -1534,13 +1603,8 @@ class CodePage(QWidget):
         else:
             self.turn["state"] = "error"
             text = main.t.error(result)
-        for card in self.cards.values():  # A question nobody answered is a no
-            if not card.asking.isHidden():
-                card.decision("rejected")
         self.turn["answer"] = text
-        self.show_answer(self.turn)
-        self.cards.clear()
-        self.plan = None
+        self.end_turn(self.turn)
         if self.collecting() and self.turn is not None:
             with suppress(OSError, ValueError):
                 example = build(
@@ -1566,10 +1630,29 @@ class CodePage(QWidget):
             return
         view = RenderedMessage()
         view.setAccessibleName("คำตอบของ Fairy")
-        card = Card("fail" if turn.get("state") == "error" else "ok")
+        failed = turn.get("state") == "error"
+        card = Card("fail" if failed else "answer")
+        if failed:
+            heading = label(self.main.t("code_failed"))
+            heading.setObjectName("codeFailed")
+            head = QHBoxLayout()
+            head.addWidget(StatusIcon("fail"))
+            head.addWidget(heading, 1)
+            card.column.addLayout(head)
         card.column.addWidget(view)
+        if failed:
+            retry = button(self.main.t("code_retry"), quick=True)
+            retry.setObjectName("codeRetry")
+            retry.setToolTip(self.main.t("code_retry_tip"))
+            retry.clicked.connect(lambda: self.retry(turn))
+            card.column.addWidget(retry, 0, Qt.AlignmentFlag.AlignLeft)
         self.add(card)
         view.display(self.breaks(turn["answer"]), markdown=True)
+
+    def retry(self, turn: dict) -> None:
+        """Back in the box, not sent. A task that only planned stays one, whatever the mode is now."""
+        planned = turn.get("mode") == "read" and self.mode.currentData() != "read"
+        self.use_idea(("/plan " if planned else "") + turn["task"])
 
     @staticmethod
     def breaks(text: str) -> str:
@@ -1662,16 +1745,10 @@ class CodePage(QWidget):
         self.mode_seg.set(self.mode.currentData())
         self.sync_mic()
         for turn in data["turns"]:
-            self.add(UserCard(turn["task"]))
-            self.plan = None
+            self.begin_turn(turn["task"])
             for event in turn["events"]:
                 self.handle(event, live=False)
-            for card in self.cards.values():
-                if not card.asking.isHidden():
-                    card.decision("rejected")
-            self.show_answer(turn)
-            self.cards.clear()
-        self.plan = None
+            self.end_turn(turn)
         self.refresh_changes()
         self.refresh_header()
         return True

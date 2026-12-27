@@ -58,6 +58,25 @@ class Segmented(QWidget):
         super().setEnabled(enabled)
 
 
+class Centered(QWidget):
+    """Keeps what it holds in a middle column that stays easy to read on a wide window."""
+
+    def __init__(self, frame=None):
+        super().__init__()
+        self.frame = frame or self  # What the column is centred in: the feed must not count its scroll bar
+        self.limit = 860
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.fit()
+
+    def fit(self) -> None:
+        left = max(0, self.frame.width() - self.limit) // 2
+        gap = 8 if self.frame is not self else 0  # Between the cards and the scroll bar
+        right = max(gap, self.width() - left - self.limit)
+        self.layout().setContentsMargins(left, 0, right, 0)
+
+
 class IdeaCard(QPushButton):
     """A suggestion: a bold name over a muted line of detail, the whole card clickable."""
 

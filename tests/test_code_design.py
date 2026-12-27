@@ -6,9 +6,10 @@ from unittest.mock import patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QPushButton
 
 from fairy import code_page
-from fairy.code_cards import Card, EditCard
+from fairy.code_cards import Card, CommandCard, EditCard, PlanCard, StepsFold, Thought, ToolCard
 from tests.test_code_page import FIX, PageCase, sample, until
 
 ROLE = Qt.ItemDataRole.UserRole
@@ -130,6 +131,67 @@ class BoxTests(PageCase):
         self.assertEqual(page.input.toPlainText(), "ดู @")
         self.assertEqual(page.suggest.item(0).data(ROLE), "@calc.py")
         self.assertTrue(page.send_button.isEnabled())
+
+
+class TurnTests(PageCase):
+    refused = {"do": "run", "command": "rd /s /q ."}
+
+    def folded(self):
+        """What the finished turn shows: its fold, the steps behind it, and the one that was refused."""
+        fold = self.cards(StepsFold)[0]
+        steps = [*self.cards(ToolCard), *self.cards(PlanCard), *self.cards(Thought)]
+        bad = [c for c in self.cards(CommandCard) if c.property("state") == "fail"]
+        self.assertEqual(len(bad), 1)
+        self.assertEqual({c for c in steps if c.isHidden()}, {*steps} - {*bad})
+        self.assertFalse(self.cards(Card)[-1].isHidden())
+        self.assertIn("แก้ 1 ไฟล์", fold.text())
+        fold.click()
+        self.assertFalse(any(c.isHidden() for c in steps))
+        fold.click()
+        self.assertTrue(all(c.isHidden() for c in steps if c not in bad))
+
+    def test_a_finished_turn_folds_but_not_what_failed_nor_the_answer(self):
+        self.model(*FIX[:5], self.refused, FIX[5])
+        self.ask("แก้บั๊ก")
+        self.approve()
+        self.wait_done()
+        self.folded()
+        saved = self.page.session["id"]
+        self.page.start_over()
+        self.page.open_session(saved)
+        QTest.qWait(30)  # New widgets are shown by the event loop
+        self.folded()
+
+    def test_what_waits_for_a_yes_cannot_be_folded(self):
+        self.model(*FIX[:3], FIX[5])
+        self.ask("แก้บั๊ก")
+        until(lambda: any(c.asking.isVisible() for c in self.page.cards.values()))
+        card = self.cards(EditCard)[0]
+        self.assertTrue(card.toggle.isHidden())
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton, pos=card.title.geometry().center())
+        self.assertTrue(card.body.isVisible())
+        self.assertTrue(self.page.goto_button.isVisible())
+        self.page.input.setFocus()
+        self.page.goto_button.click()
+        self.assertTrue(card.deny.hasFocus())  # The safe answer, as before
+        self.approve()
+        self.wait_done()
+        self.assertFalse(self.page.goto_button.isVisible())
+
+    def test_a_failed_turn_stays_open_and_trying_again_only_fills_the_box(self):
+        page = self.page
+        self.model(*FIX[:2], "ก", "ข", "ค")
+        self.ask("/plan แก้บั๊ก")
+        self.wait_done()
+        self.assertEqual(self.cards(StepsFold), [])
+        page.input.setPlainText("กำลังเขียนอยู่")
+        retry = page.findChild(QPushButton, "codeRetry")
+        retry.click()
+        self.assertEqual(page.input.toPlainText(), "/plan แก้บั๊ก")  # Still only a plan
+        self.assertIsNone(page.runner)
+        self.assertEqual(len(page.session["turns"]), 1)
+        page.input.undo()
+        self.assertEqual(page.input.toPlainText(), "กำลังเขียนอยู่")
 
 
 class SideTests(PageCase):
