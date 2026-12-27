@@ -374,6 +374,7 @@ class Brain:
     # at the previous app. The server's brain stops or recovers on each line
     # in its own _dispatch.
     stops_on_refused_line = True
+    decide_seconds = 8.0  # Longest wait for one answer of the decider
 
     def __init__(
         self,
@@ -590,7 +591,7 @@ class Brain:
         try:
             # asyncio.timeout, not wait_for: on Python 3.11 wait_for drops a
             # cancel that lands as the answer arrives (tests/test_no_wait_for.py).
-            async with asyncio.timeout(8.0):
+            async with asyncio.timeout(self.decide_seconds):
                 answers = await self.decider.decide(questions, text=text, images=list(images))
         except Exception as exc:
             self.print(f"decide {','.join(q.name for q in questions)} failed: {type(exc).__name__}: {str(exc)[:120]}")

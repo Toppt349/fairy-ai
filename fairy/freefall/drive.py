@@ -18,6 +18,7 @@ from .. import apps, asking, browser_cdp, desktop_shortcuts, displays, opensky_e
 from ..agent import (
     MAX_STEPS,
     MODEL_TIMEOUT,
+    NON_ACTION_ROLES,
     RISKY,
     SECRET,
     THAI_UI_MAP,
@@ -97,11 +98,21 @@ IDLE_ROUNDS = 3  # Rounds in a row in which nothing could be done
 SURE = 0.5
 
 
+CLOSEUPS = 3  # In a row; again as many after a press that changed something
+MORE_CLOSEUPS = 9  # As many of those in a whole job
+# Why the brain itself ended a job, as the log may tell it. Its other reasons can hold a command, and so words of the user.
+STOPS = frozenset({
+    "Capture lost", "Esc pressed twice", "Input stopped", "No command lines", "Repeated stale targets",
+    "Sensitive action stopped", "Unverified action cannot be repeated",
+})
+
+
 class FairyBrain(Brain):
     """Bound retries when a provider only returns conversational prose."""
 
     empty_turns = 0
     stale_retries = 0
+    decide_seconds = 30.0  # The final check by a model on this PC: 8 of 14 unclear ends were 8 s into it (2026-12-27)
     gave_up = False  # A step kept failing: the run is stuck, nobody interrupted it
 
     def _after_repeat(self, changes0, result):
@@ -159,6 +170,7 @@ class FairyBrain(Brain):
         return unchanged
 
     async def _turn(self, turn):
+        self.executor.new_step()
         count, stopped = await super()._turn(turn)
         self.empty_turns = 0 if count else self.empty_turns + 1
         if self.empty_turns >= 2 and not stopped and not self.provider.rescue() and self.empty_turns >= 3:
@@ -238,6 +250,8 @@ class Planner:
         self.session = session
         self.provider = agent.provider
         self.grounder = grounding.crop_provider(self.provider)
+        self.programs = set()  # Processes this job works in: the first one it saw, those it opened and those it acted in
+        self.changes_left = 2  # Fresh looks in a row after the front window changed at a bad moment
         self.vision = provider_sees(self.provider)
         self.coordinate_space = model_space(
             getattr(getattr(self.provider, "profile", None), "model", "")
@@ -254,7 +268,7 @@ class Planner:
         self.elements = []
         self.marks = {}
         self.mark_elements = {}
-        self.zoom_left = 3
+        self.zoom_left, self.zoom_more = CLOSEUPS, MORE_CLOSEUPS
         self.ocr_cache = None
         self.click_feedback = ""
         self.done = []  # Steps by control name: "click 58 397" tells a small model nothing about its progress
@@ -284,6 +298,8 @@ class Planner:
         self.may_frame = bool(FRAMING.search(agent.goal))
         self.worked_in = None  # (window, process) of the last action
         self.began_in = 0  # The program in front at the first look
+        self.unread = False  # The last look gave no names
+        self.named_in = set()  # Programs whose names were read in this job
         self.chosen = None  # The control the last command named
         self.covered = set()  # Controls Windows listed but showed something else in their place
         self.own_words = True  # The plan is the user's request, not the cloud model's
@@ -313,6 +329,43 @@ class Planner:
         if front == os.getpid():
             return True
         return front != pid and (not apps.window_pid(hwnd) or bool(ctypes.windll.user32.IsIconic(wintypes.HWND(hwnd))))
+
+    @staticmethod
+    def processes(hwnd):
+        """The processes of a window, without the frame that all Store apps share."""
+        found = apps.window_pids(hwnd)
+        return found - {apps.window_pid(hwnd)} or found
+
+    def ours(self):
+        """The window in front belongs to a program this job works in, not to a chat or a question of Windows that came up."""
+        front = self.processes(apps.foreground())
+        return os.getpid() not in front and bool(front & self.programs)
+
+    def opened(self, step):
+        """The window in front counts as the job's own when it is the program it opened or, for an address, a browser."""
+        front = apps.foreground()
+        path = apps.process_path(apps.window_pid(front))
+        if (
+            Path(path).name.casefold() in apps.BROWSERS.values()
+            if step["do"] == "open_url"
+            else apps.window_belongs(apps.App(step["name"], ""), front, apps.window_title(front), path)
+        ):
+            self.programs |= self.processes(front)
+
+    def look_again(self, error):
+        """The window in front changed before anything of this step was done. True: it is one of the same program, so look afresh."""
+        if not isinstance(error, ControlError) or error.reason != "desktop_target" or not self.changes_left or not self.ours():
+            return False
+        self.changes_left -= 1
+        self.last_direct = None  # The step named by the user is not to blame
+        LOG.info("Freefall looks again: another window of the program is in front")
+        return True
+
+    def told(self, error):
+        """The same error, or with a window of another program in front the reason why the job ends."""
+        if isinstance(error, ControlError) and error.reason == "desktop_target" and not self.ours():
+            return DesktopError("desktop_window_gone", self.agent.report())
+        return error
 
     def rescue(self):
         """The run is stuck: ask the cloud model before the next turn. False: there is none to ask."""
@@ -507,7 +560,7 @@ class Planner:
     def guessed(self, line, marks, doubt=None):
         """The local model was not sure which control to press, though it had a list of them.
         doubt: the picture, when the small model found no such button. Then a press on a strange one must be surer."""
-        if not marks or not re.match(r"click \d", line):
+        if not re.match(r"click \d", line) or not marks and not (self.unread and self.processes(apps.foreground()) & self.named_in):
             return False  # A game or a drawing: there are no names to ask the helper about
         sure = local_vlm.sureness(getattr(self.provider, "tokens", ()))
         LOG.info("Freefall choice sureness=%s", sure)
@@ -609,14 +662,22 @@ class Planner:
         observed_target = frame.meta.get("foreground")
         if not observed_target or observed_target != apps.foreground():
             raise ControlError("desktop_target")
-        raw = await self.session.call("Snapshot", use_ui_tree=True)
-        if self.session.target != observed_target or apps.foreground() != observed_target:
-            raise ControlError("desktop_target")
-        if self.lost_window():
-            raise DesktopError("desktop_window_gone", self.agent.report())
-        self.began_in = self.began_in or apps.window_pid(observed_target)
-        self.screen = snapshot_text(raw)
-        front, _, self.elements = screen_state(self.screen, self.goal)
+        self.programs = self.programs or self.processes(observed_target)
+        for again in (False, True):
+            raw = await self.session.call("Snapshot", use_ui_tree=True)
+            if self.session.target != observed_target or apps.foreground() != observed_target:
+                raise ControlError("desktop_target")
+            if self.lost_window():
+                raise DesktopError("desktop_window_gone", self.agent.report())
+            self.began_in = self.began_in or apps.window_pid(observed_target)
+            self.screen = snapshot_text(raw)
+            front, _, self.elements = screen_state(self.screen, self.goal)
+            if self.elements or self.unread or again:
+                break
+            await asyncio.sleep(0.6)  # A busy program answered too late. A game never answers: it is asked twice only once
+        self.unread = not self.elements
+        if self.elements:
+            self.named_in |= self.processes(observed_target)
         frame.meta["browser_binding"] = getattr(self.session, "browser_binding", None)
         LOG.info("Freefall observation_ms=%.1f", (time.perf_counter() - started) * 1000)
         mapping = Mapping.for_frame(frame)
@@ -895,7 +956,7 @@ class Planner:
                             doubt = images[-1] if named and self.picker else None
                             guess = self.guessed(line, turn_marks, doubt)
                             again = self.again(line)
-                            pick = await self.picked(turn_marks) if guess else None
+                            pick = await self.picked(turn_marks) if guess and turn_marks else None
                             better = pick[0] if pick and pick[1] >= SURE else await self.helped() if guess or again else None
                             if not guess and not better:
                                 better = await self.refine_click(line, images[-1])
@@ -909,7 +970,10 @@ class Planner:
                         LOG.info("Freefall reply refused: %s; %s", type(exc).__name__, local_vlm.shape(response))
                         yield "Invalid action object.\n"
         except (FairyError, DesktopError, TimeoutError) as exc:
-            self.failure = exc
+            if self.look_again(exc):
+                yield "wait 500\n"  # Until there is a picture of that window
+                return
+            self.failure = self.told(exc)
             raise
 
     def resolve_line(self, line, marks=None):
@@ -999,6 +1063,7 @@ class Judge(LocalDecider):
             ):
                 answer.probability = 1.0 if line.startswith("done") else 0.0  # Else the rest is in the plan
                 continue
+            self.planner.agent.notify("desktop_verifying")  # Again: the look above said something else
             pics = (images[-1].jpeg,) if self.planner.vision else ()
             reply = ""
             async for part in self.planner.provider.stream(
@@ -1077,22 +1142,69 @@ class DriveExecutor(Executor):
         self.session = planner.session
         self.failure = None
         self.refused = False
+        self.acting = False  # Something of the step may have been pressed or typed
+        self.missed = False  # One picture of the step failed
+        self.changes_before = None  # Changes of the screen until the last press
+
+    def new_step(self):
+        self.acting = self.missed = False
+        if self.changes_before is not None and self.ring.changes > self.changes_before:
+            self.changes_before = None
+            more = min(CLOSEUPS - self.planner.zoom_left, self.planner.zoom_more)
+            self.planner.zoom_left += more
+            self.planner.zoom_more -= more
+
+    def may_miss(self):
+        """A picture of the screen failed. True: the next one will do, since nothing of this step was done yet."""
+        if self.acting or self.missed:
+            return False
+        self.missed = True
+        return True
 
     async def execute(self, cmd, frame):
+        self.acting = False
         try:
-            result = await self.dispatch(cmd, frame)
+            try:
+                result = await self.dispatch(cmd, frame)
+            except ControlError as exc:
+                if self.acting or not self.planner.look_again(exc):
+                    raise
+                result = ExecResult(cmd, error="Fresh observation required; another window of the program came to the front.")
             if result.error and cmd.verb in (*INPUT_VERBS, "open"):
                 self.refused = True
                 LOG.info("Freefall refused: %s", result.error)
             return result
         except (DesktopError, OSError, ValueError, KeyError, TypeError) as exc:
             self.failure = (
-                exc
+                self.planner.told(exc)
                 if isinstance(exc, DesktopError)
                 else DesktopError("desktop_control_interrupted")
             )
             self.killswitch.trigger("Input stopped")
             return ExecResult(cmd, error="Windows rejected this action")
+
+    @staticmethod
+    def clear_of_risk(xy, elements):
+        """The control this point lies in, when every risky one ends at least 4 pixels away. None: the 30-pixel rule stays."""
+
+        def away(item):  # Negative inside its edges
+            left, top, right, bottom = item.bounds
+            return max(left - xy[0], xy[0] - right, top - xy[1], xy[1] - bottom)
+
+        for e in elements:
+            risky = SECRET.search(e.name) or RISKY.search(e.name) and e.role.lower() not in NON_ACTION_ROLES
+            if e.bounds:
+                if risky and away(e) < 4:
+                    return None
+            elif (risky or e.role.lower() in INTERACTIVE_ROLES) and max(abs(e.x - xy[0]), abs(e.y - xy[1])) <= 30:
+                return None  # How far it reaches is not known
+        around = [e for e in elements if e.bounds and e.role.lower() in INTERACTIVE_ROLES and away(e) <= 0]
+        if not around:
+            return None
+        item = min(around, key=lambda e: (e.bounds[2] - e.bounds[0]) * (e.bounds[3] - e.bounds[1]))
+        left, top, right, bottom = item.bounds
+        whole = all(e.bounds[0] <= left and e.bounds[1] <= top and right <= e.bounds[2] and bottom <= e.bounds[3] for e in around)
+        return item if whole and item.name.strip() and away(item) < 0 else None
 
     async def shown_at(self, items, xy):
         """The controls at this pixel. Programs also list hidden ones: Chrome's "Extensions" and "Tab groups" lay over
@@ -1131,7 +1243,9 @@ class DriveExecutor(Executor):
             or frame.meta.get("foreground") != self.session.target
         ):
             return ExecResult(
-                cmd, error="The foreground window changed. Observe again before acting."
+                cmd,
+                error=("Fresh observation required; " if self.planner.ours() else "")
+                + "The foreground window changed. Observe again before acting.",
             )
         if verb not in ("move", "wait", "release") and self.last_mutation_frame == frame.seq:
             # A press that changed nothing brings no new picture for a second. The step named by the user is not to blame
@@ -1186,7 +1300,11 @@ class DriveExecutor(Executor):
                     math.floor(v) for v in mapping.to_global(args["x" + suffix], args["y" + suffix])
                 )
                 point(xy, self.session.boxes)
-                self.agent.check_target(xy, self.planner.elements, None)
+                try:
+                    self.agent.check_target(xy, self.planner.elements, None)
+                except DesktopError:  # For a press inside one control it is judged again below, on a fresh tree
+                    if verb not in ("click", "double") or not self.clear_of_risk(xy, self.planner.elements):
+                        raise
                 return xy
 
             if verb == "drag":
@@ -1239,6 +1357,7 @@ class DriveExecutor(Executor):
                     cmd, error="Fresh observation required; click target is ambiguous."
                 )
             if not named:
+                self.agent.check_target(xy, self.planner.elements, None)
                 newest = self.ring.newest()
                 if newest and newest.seq > frame.seq and newest.changed and newest.diff >= 3:
                     return ExecResult(
@@ -1294,7 +1413,15 @@ class DriveExecutor(Executor):
                 xy = point((verified_hit.x, verified_hit.y), self.session.boxes)
                 if not point_hits_window(pinned, *xy):
                     raise ControlError("desktop_target")
-                self.agent.check_target(xy, current, None)
+                try:
+                    self.agent.check_target(xy, current, None)
+                except DesktopError:
+                    if (
+                        self.clear_of_risk(xy, current) != verified_hit
+                        or await self.session.reader.on_top(*xy, controls) != verified_hit
+                    ):
+                        raise
+                    self.session.check()
                 step.update(x=xy[0], y=xy[1])
             if self.last_click:
                 previous, old_xy = self.last_click
@@ -1310,23 +1437,28 @@ class DriveExecutor(Executor):
             if self.capture:
                 self.capture.gate.watch = mapping.to_shot(*xy)
             self.agent.point("right" if step["right"] else "double" if step["double"] else "click", xy)
+        self.acting = True  # From here on a window that changes ends the job: part of the step may be done
         self.agent.notify("desktop_acting")
         self.planner.worked_in = self.session.target, apps.window_pid(self.session.target)
+        self.planner.programs |= self.planner.processes(self.session.target)
         if verb == "open":
             result, step = await self.open_target(cmd)
             posted = result.posted_t
             if not await self.ring.wait_for(lambda f: f.t > posted, timeout=2):
                 raise DesktopError("desktop_unverified")
+            self.planner.opened(step)
         else:
             self.agent.notify("desktop_mouse_busy")
             self.planner.typed = ""
             held = await self.session.reader.times_typed(args["text"]) if verb == "type" else 0
             self.show_input(verb, args, step)
             seen = self.ring.seq
+            self.changes_before = self.ring.changes
             try:
                 # Open Skydive's background lane uses UI Automation patterns.
                 # Prefer a verified control's native action in shared-pointer mode.
-                result = await self.try_pointer_free_click(cmd, verified_hit)
+                began = self.clock.now()
+                native = result = await self.try_pointer_free_click(cmd, verified_hit)
                 if result is None and verified_hit is not None:
                     result = await super().execute(cmd, frame, click_point=xy)
                 elif result is None:
@@ -1341,12 +1473,15 @@ class DriveExecutor(Executor):
                 self.capture.wake.set()
             if verb not in ("move", "wait"):
                 self.last_mutation_frame = frame.seq
+                self.planner.changes_left = 2
                 self.last_click = None
                 self.planner.click_feedback = ""
                 # The next action needs a capture made after dispatch. The
                 # ring records unchanged observations without storing another JPEG.
                 posted = result.posted_t
                 if posted is not None and verb != "open":
+                    # A press through Windows returns after half a second or more: the screen may have answered meanwhile
+                    since = began if native else posted
                     observed = await self.ring.wait_for(
                         lambda f: max(f.t, f.meta.get("verified_t", f.t)) > posted,
                         timeout=1.2,
@@ -1384,7 +1519,7 @@ class DriveExecutor(Executor):
                             raise DesktopError("desktop_tab_not_opened", aside[1])
                         self.planner.pressed, self.planner.worked = True, bool(opened)
                     elif (named or verified_hit and verb == "click" and await self.planner.meant(verified_hit)) and (
-                        (changed := await self.ring.wait_for(lambda f: f.changed and f.t >= posted, timeout=1.5)) or named
+                        (changed := await self.ring.wait_for(lambda f: f.changed and f.t >= since, timeout=1.5)) or named
                     ):  # The clock ticks every 16 ms
                         away = self.planner.may_frame and ctypes.windll.user32.IsIconic(wintypes.HWND(self.planner.worked_in[0]))
                         self.planner.worked = bool(away) or await self.planner.answered(verified_hit, title)
@@ -1397,7 +1532,7 @@ class DriveExecutor(Executor):
                         and not self.planner.key_worked
                         and not self.planner.typed
                         # A visible change is a result, and the next look goes on from it. The model took 4 to 11 s for each step
-                        and not await self.ring.wait_for(lambda f: f.changed and f.t >= posted, timeout=1.2)
+                        and not await self.ring.wait_for(lambda f: f.changed and f.t >= since, timeout=1.2)
                         and not (verified_hit and await self.planner.switched_on(verified_hit))
                     ):
                         # Adapted Open Skydive step check: ask the verifier about
@@ -1521,7 +1656,7 @@ class DriveExecutor(Executor):
         if receipt is None:
             if not getattr(self.session.reader, "pressed", True):
                 return ExecResult(cmd, error="Fresh observation required; that control was not found again. Nothing was pressed.")
-            raise DesktopError("desktop_unverified")
+            LOG.info("Freefall press not confirmed by Windows")  # It was made, and is never made again: the picture shows what it did
         return ExecResult(cmd, posted_t=self.clock.now(), injected=True)
 
     async def open_target(self, cmd):
@@ -2016,7 +2151,7 @@ async def drive_one(agent, going=None):
             fps=fps,
             max_edge=int(edge) if edge in ("768", "960", "1280") else 1280,
             gate=ChangeGate(threshold=0.2, heartbeat_s=1),
-            on_capture_lost=lambda: sink.killswitch.trigger("Capture lost"),
+            on_capture_lost=lambda: sink.may_miss() or sink.killswitch.trigger("Capture lost"),
         )
         sink = DriveExecutor(planner, clock, capture.ring)
         sink.capture = capture
@@ -2056,11 +2191,14 @@ async def drive_one(agent, going=None):
             sink.killswitch.trigger("Finished")
             sink.release_all()
             capture.stop()
+        failure, stop = sink.failure or planner.failure, sink.killswitch.reason
+        code = getattr(failure, "reason", None) or getattr(failure, "code", None) or failure and type(failure).__name__
         LOG.info(
-            "Freefall Brain status=%s turns=%d steps=%d",
+            "Freefall Brain status=%s turns=%d steps=%d reason=%s",
             result.status,
             result.turns,
             len(agent.steps),
+            "/".join(filter(None, (code, stop in STOPS and stop))) or "-",
         )
         if sink.failure or planner.failure:
             raise sink.failure or planner.failure

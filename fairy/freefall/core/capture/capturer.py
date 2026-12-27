@@ -101,8 +101,8 @@ class Capturer:
                 self.last_error = str(exc)
                 # Before the first frame there is no stale observation to act on.
                 if self.on_capture_lost is not None and not self._stop.is_set() and self.ring.newest() is not None:
-                    self.on_capture_lost()
-                    break
+                    if not self.on_capture_lost():  # True: the caller can do without this one
+                        break
             elapsed = time.monotonic() - start
             # Coalesce UI events, including animations, into at most 12 captures/s.
             if self.wake.wait(max(0.0, period - elapsed)):

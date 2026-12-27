@@ -1,10 +1,13 @@
 """Driving controls through UI Automation patterns, with a stand-in for the Windows library (nothing is touched)."""
 
 import asyncio
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+from fairy.desktop_errors import ControlError
 from fairy.uia import Internal, _Cached
 
 
@@ -211,6 +214,99 @@ class Click(unittest.TestCase):
         reader = self.internal(button)
         self.assertIsNone(run(reader.invoke_exact("OK", 1, 1, 7, lambda: None)))
         self.assertTrue(reader.pressed)  # Uncertain: never press it again
+
+    def hanging(self):
+        """A button whose Invoke comes back only when its dialog is closed; returns (reader, the closing, COM starts and ends)."""
+        closed, com = threading.Event(), []
+        button = Control(self.log, "Save", patterns=("invoke",))
+        button.ProcessId, button.ControlTypeName = 7, "ButtonControl"
+        button.made["invoke"].Invoke = lambda: (self.log.append(("invoke", "Save")), closed.wait(20))
+        api = Automation(button)
+
+        class Com:
+            def __enter__(self):
+                com.append(("start", threading.current_thread().name))
+
+            def __exit__(self, *error):
+                com.append(("end", threading.current_thread().name))
+
+        api.UIAutomationInitializerInThread = Com
+        self.addCleanup(lambda: (closed.set(), Internal.pressing.join(5)))
+        return Internal(api), closed, com
+
+    def test_a_press_that_hangs_behind_its_dialog_holds_nothing_up(self):
+        """The job, and then the whole worker, waited until the user had closed the dialog."""
+        reader, closed, com = self.hanging()
+        opened = []
+
+        def check():
+            if self.log:  # The dialog is in front now
+                opened.append(1)
+                raise ControlError("desktop_target")
+
+        began = time.monotonic()
+        self.assertIsNone(run(reader.invoke_exact("Save", 1, 1, 7, check)))
+        self.assertLess(time.monotonic() - began, 1.5)
+        self.assertTrue(reader.pressed and opened)
+        # While it hangs there is no second call, not even by the next job: the mouse has to do it
+        other = Internal(reader._automation)
+        self.assertIs(run(other.invoke_exact("Save", 1, 1, 7, lambda: None)), False)
+        self.assertIsNone(run(other.invoke_exact("Save", 1, 1, 7, lambda: None, role="check box", checked=True)))
+        self.assertFalse(other.pressed)
+        self.assertEqual(self.log, [("invoke", "Save")])
+        self.assertEqual([kind for kind, _ in com], ["start"])
+        closed.set()
+        Internal.pressing.join(5)
+        self.assertEqual([kind for kind, _ in com], ["start", "end"])
+        self.assertEqual(len({name for _, name in com}), 1)  # On the thread that began it
+        self.assertIs(run(other.invoke_exact("Save", 1, 1, 7, lambda: None)), True)
+
+    def test_the_user_and_stop_come_through_while_a_press_hangs(self):
+        reader, closed, _ = self.hanging()
+
+        def taken():
+            if self.log:
+                raise ControlError("desktop_takeover")
+
+        began = time.monotonic()
+        with self.assertRaises(ControlError) as caught:
+            run(reader.invoke_exact("Save", 1, 1, 7, taken))
+        self.assertEqual(caught.exception.reason, "desktop_takeover")
+        self.assertLess(time.monotonic() - began, 0.5)
+        closed.set()
+        Internal.pressing.join(5)
+        closed.clear()
+
+        async def stopped():
+            task = asyncio.create_task(reader.invoke_exact("Save", 1, 1, 7, lambda: None))
+            await asyncio.sleep(0.2)
+            task.cancel()
+            await task
+
+        began = time.monotonic()
+        with self.assertRaises(asyncio.CancelledError):
+            run(stopped())
+        self.assertLess(time.monotonic() - began, 0.7)
+
+    def test_a_press_that_closes_the_window_is_still_confirmed(self):
+        reader, closed, _ = self.hanging()
+        closed.set()
+
+        def check():
+            if self.log:
+                raise RuntimeError("the window is gone")
+
+        self.assertIs(run(reader.invoke_exact("Save", 1, 1, 7, check)), True)
+
+    def test_a_window_that_changes_before_the_press_leaves_it_unpressed(self):
+        reader, _, _ = self.hanging()
+
+        def check():
+            raise ControlError("desktop_target")
+
+        self.assertIsNone(run(reader.invoke_exact("Save", 1, 1, 7, check)))
+        self.assertFalse(reader.pressed)
+        self.assertFalse(self.log)
 
     def test_exact_control_uses_role_specific_action(self):
         for role, kind, pattern in (

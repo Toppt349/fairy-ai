@@ -126,7 +126,7 @@ def blip_delay(exc: BaseException) -> float | None:
         if _status(e) in BLIP_STATUS:
             wait = getattr(e, "retry_after", None)
             return min(BLIP_MAX_WAIT_S, wait) if wait is not None else BLIP_WAIT_S
-        if _network(e):
+        if _network(e) or getattr(e, "code", None) in ("unavailable", "incomplete"):  # As Fairy's own providers tell it
             return BLIP_WAIT_S
     return None
 
