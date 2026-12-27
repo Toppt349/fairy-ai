@@ -224,7 +224,7 @@ class SettingsPageTests(unittest.TestCase):
     def test_the_search_knows_the_older_names(self):
         _, page = self.open()
         for words, card in (
-            ("Full Access", "desktop"), ("ควบคุม Windows", "desktop"), ("ปุ่มลัดหยุด", "desktop"), ("ทำอะไรกับเครื่อง", "desktop"),
+            ("Full Access", "desktop"), ("ควบคุม Windows", "desktop"), ("ปุ่มลัดหยุด", "desktop"), ("ทำอะไรได้", "desktop"),
             ("คีย์ลัดถาม", "screen"), ("Freefall", "drive"), ("JSON", "drive"), ("ความชัดของภาพ", "drive"), ("จำลองขั้นตอน", "drive"),
             ("โมเดลสำหรับคุมจอ", "control_model"), ("ตัวช่วยเมื่อคุมจอติด", "control_model"), ("มองจอและกดปุ่ม", "control_model"),
             ("ปุ่มผู้ช่วยสดใช้", "roles"), ("คุยกับ Fairy", "roles"), ("เสียงอ่าน", "senses"), ("ออนไลน์และแอปอื่น", "provider"),

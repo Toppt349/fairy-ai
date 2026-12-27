@@ -123,7 +123,6 @@ class Settings(QWidget):
         ("speed", "models_tab_speed", ("speed", "engine")),
     )
     TITLES = {  # A card without a title is explained by the page's own
-        "roles": "roles_talk",
         "control_model": "nav_desktop",
         "senses": "roles_senses",
         "engine": "perf_advanced",

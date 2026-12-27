@@ -1,3 +1,4 @@
+import re
 import tempfile
 import unittest
 from dataclasses import replace
@@ -323,6 +324,11 @@ class SettingsTests(WindowCase):
                             if item.isVisible() and isinstance(item, (QComboBox, QLineEdit, QSlider, QSpinBox, QLabel)):
                                 right = item.mapTo(card, item.rect().topRight()).x()
                                 self.assertLess(right, card.width() - 10, (language, width, key, item.accessibleName()))
+                            if item.isVisible() and isinstance(item, QLabel) and "<" not in item.text():
+                                # Qt starts a new line at a space only, and Thai has few of them
+                                parts = re.split(r"[\s\u200b]", item.text())
+                                need = max(map(item.fontMetrics().horizontalAdvance, parts))
+                                self.assertLessEqual(need, item.contentsRect().width(), (language, item.text()))
 
 
 class SelectTests(WindowCase):
