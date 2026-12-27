@@ -1760,8 +1760,22 @@ STRINGS = {
     ),
     "uninstall_button": ("ถอนการติดตั้ง Fairy…", "Uninstall Fairy…"),
     "uninstall_note": (
-        "เปิดตัวถอนการติดตั้ง จะลบโปรแกรมและโมเดลที่โหลดผ่าน Fairy เอง ส่วนโมเดลที่มีอยู่ก่อน แชต และการตั้งค่าของคุณไม่ถูกลบ",
-        "Opens the uninstaller. It removes the program and the models Fairy downloaded itself. Models that were already there, your chats and settings stay.",
+        "เปิดตัวถอนการติดตั้ง จะลบโปรแกรม แล้วถามอีกครั้งว่าจะลบโมเดลที่ Fairy ดาวน์โหลดไว้ด้วยไหม ส่วนโมเดลของคุณเอง แชต และการตั้งค่าไม่ถูกลบ",
+        "Opens the uninstaller. It removes the program, then asks whether to delete the models Fairy downloaded as well. Your own models, chats and settings stay.",
+    ),
+    "uninstall_models_ask": (
+        "ลบโมเดล AI ที่ Fairy ดาวน์โหลดไว้ด้วยไหม\n\n{count} ไฟล์ รวม {size} GB\n\n"
+        "ตกลง (OK) = ลบถาวร เอากลับไม่ได้\nยกเลิก (Cancel) = เก็บไว้ในเครื่อง\n\n"
+        "โมเดลของคุณเอง แชต และการตั้งค่าไม่ถูกลบ",
+        "Also delete the AI models that Fairy downloaded?\n\nFiles: {count}, {size} GB in all\n\n"
+        "OK = delete them for good\nCancel = keep them on this PC\n\n"
+        "Your own models, chats and settings stay.",
+    ),
+    "uninstall_models_left": (
+        "ลบโมเดลได้ไม่หมด ยังเหลือ {count} ไฟล์ รวม {size} GB เช่น\n{first}\n\n"
+        "อาจมีโปรแกรมอื่นเปิดไฟล์อยู่ ปิดโปรแกรมนั้นแล้วลบไฟล์เองได้",
+        "Not every model could be deleted. Files left: {count}, {size} GB in all, such as\n{first}\n\n"
+        "Another program may have it open. Close it, then delete the file yourself.",
     ),
     "uninstall_missing": ("ไม่พบตัวถอนการติดตั้ง ใช้ได้ที่ ตั้งค่า Windows > แอป", "The uninstaller was not found. Use Windows Settings > Apps."),
     "imagegen_settings": ("วาดรูป (AI สร้างภาพ)", "Draw pictures (image AI)"),
@@ -2696,17 +2710,112 @@ STRINGS = {
         "your file",
     ),
     "models_use": ("ใช้ตัวนี้", "Use this one"),
-    "models_delete": (
-        "ลบไฟล์",
-        "Delete files",
+    "models_uninstall": (
+        "ถอนการติดตั้ง",
+        "Uninstall",
+    ),
+    "models_erase": (
+        "ลบไฟล์ออกจากเครื่อง",
+        "Delete from this PC",
     ),
     "models_forget": (
         "เอาออกจากรายการ",
         "Remove from list",
     ),
-    "models_confirm_delete": (
-        "ไฟล์ที่ Fairy ดาวน์โหลดจะถูกลบถาวร",
-        "The files Fairy downloaded will be deleted for good.",
+    "models_confirm_uninstall": (
+        "ไฟล์จะถูกลบออกจากเครื่องถาวร ไม่ไปอยู่ในถังขยะ ถ้าจะใช้อีกต้องดาวน์โหลดใหม่",
+        "The files are deleted for good and do not go to the Recycle Bin. To use this again, download it again.",
+    ),
+    "models_confirm_erase": (
+        "ไฟล์นี้เป็นของคุณ Fairy ไม่ได้ดาวน์โหลดมา LM Studio หรือโปรแกรมอื่นอาจยังใช้อยู่ ลบแล้วเอากลับไม่ได้",
+        "This file is yours; Fairy did not download it. LM Studio or another program may still use it. "
+        "Once deleted, it cannot be brought back.",
+    ),
+    "models_room": ("ใช้พื้นที่ {size} · {count} ไฟล์", "Takes {size} · files: {count}"),
+    "models_place": ("อยู่ที่ {folder}", "In {folder}"),
+    "models_jobs": ("ตอนนี้ใช้ทำงานเหล่านี้", "It does these jobs now"),
+    "models_job_chat": ("คุยแชต", "Chat"),
+    "models_job_screen": ("คุมหน้าจอ", "Screen control"),
+    "models_job_helper": ("ช่วยเลือกปุ่มตอนคุมจอ", "Choosing the button in screen control"),
+    "models_job_next": ("• {job} → จะใช้ {name} แทน", "• {job} → {name} takes over"),
+    "models_job_none": (
+        "• {job} → ไม่มีตัวอื่นแทน จะใช้ไม่ได้จนกว่าจะเลือกโมเดลใหม่",
+        "• {job} → nothing takes over. It stops until you choose another model",
+    ),
+    "models_removed": ("ลบแล้ว คืนพื้นที่ {size}", "Deleted. {size} is free again."),
+    "models_forgotten": (
+        "เอาออกจากรายการแล้ว ไฟล์ยังอยู่ที่เดิม",
+        "Removed from the list. The file is still where it was.",
+    ),
+    "models_left_all": ("ยังลบไม่ได้", "Not deleted."),
+    "models_left_some": (
+        "ลบได้บางส่วน คืนพื้นที่ {size}",
+        "Partly deleted. {size} is free again.",
+    ),
+    "models_left": ("ยังเหลือ {files} ({size})", "Still here: {files} ({size})"),
+    "models_left_busy": (
+        "เพราะมีโปรแกรมอื่นเปิดไฟล์อยู่ ปิดโปรแกรมนั้นแล้วกดลบอีกครั้ง",
+        "because another program has it open. Close that program, then delete again.",
+    ),
+    "models_left_denied": (
+        "เพราะ Windows ไม่ยอมให้ลบ ลองรีสตาร์ตเครื่องแล้วกดลบอีกครั้ง",
+        "because Windows does not allow it. Restart the PC, then delete again.",
+    ),
+    "models_half": (
+        "ยังลบไม่หมด เหลือ {count} ไฟล์ ใช้พื้นที่ {size}",
+        "Not fully deleted. Files left: {count}, {size}",
+    ),
+    "models_go_on": ("ลบส่วนที่เหลือ", "Delete the rest"),
+    "models_live": (
+        "ผู้ช่วยสดเปิดอยู่ ปิดก่อนแล้วลองใหม่",
+        "The live assistant is on. Switch it off and try again.",
+    ),
+    "models_screen_use": ("ใช้คุมหน้าจอ", "Use for the screen"),
+    "models_screen_using": ("ใช้คุมหน้าจออยู่", "Controls the screen"),
+    "models_screen_set": (
+        "ใช้ {name} คุมหน้าจอแล้ว โมเดลแชตไม่เปลี่ยน",
+        "{name} now controls the screen. The chat model stays as it was.",
+    ),
+    "models_talks_too": ("ใช้คุยแชตอยู่ด้วย", "also the chat model"),
+    "models_others": ("AI อื่นในเครื่อง", "Other AI on this PC"),
+    "models_other_speech": ("โมเดลฟังเสียง {name}", "Speech model {name}"),
+    "models_other_reading": ("เสียงอ่านเหมือนคนจริง {name}", "Reading voice {name}"),
+    "models_other_camera": ("โมเดลของกล้อง", "Camera models"),
+    "models_other_engine": ("เอนจินรุ่น {name}", "Engine build {name}"),
+    "models_other_parts": ("ไฟล์ที่โหลดค้าง", "Unfinished downloads"),
+    "models_other_lost": ("{name}", "{name}"),
+    "models_effect_speech": (
+        "ใช้ฟังเสียงพูด ถ้าลบและไม่มีตัวอื่นในเครื่อง Fairy จะถามก่อนโหลดใหม่ตอนเปิดไมค์",
+        "hears speech. Without it or another one, Fairy asks before downloading it again when the microphone is used",
+    ),
+    "models_effect_reading": (
+        "ใช้อ่านออกเสียง ถ้าลบ Fairy จะอ่านด้วยเสียงสำรอง",
+        "reads aloud. Without it Fairy uses the older voice",
+    ),
+    "models_effect_camera": (
+        "ใช้ดูมือ ท่าทาง ใบหน้า และวัตถุ ถ้าลบ กล้องจะตรวจสิ่งเหล่านี้ไม่ได้จนกว่าจะโหลดใหม่",
+        "sees hands, poses, faces and objects. Without them the camera cannot, until they are downloaded again",
+    ),
+    "models_effect_engine": (
+        "ไม่ได้ใช้อยู่ ลบได้โดยโมเดลยังทำงานเหมือนเดิม",
+        "not in use. The models work the same without it",
+    ),
+    "models_effect_parts": (
+        "โหลดไม่จบ ใช้งานไม่ได้ ถ้าลบแล้วติดตั้งอีกจะเริ่มโหลดใหม่ตั้งแต่ต้น",
+        "never finished and of no use. Installing again starts from the beginning",
+    ),
+    "models_effect_lost": (
+        "Fairy โหลดมา แต่ไม่อยู่ในรายการโมเดลของฉัน",
+        "downloaded by Fairy, but not in the list of your models",
+    ),
+    "models_unknown": (
+        "Fairy ไม่รู้จักไฟล์นี้ ไม่มีบันทึกว่าโหลดมาเอง จึงไม่ลบให้",
+        "not known to Fairy: nothing says she downloaded it, so she does not delete it",
+    ),
+    "models_elsewhere": (
+        "โมเดลใน Ollama, LM Studio, แคชของ Hugging Face และชุดฟังเสียง Qwen3-ASR ไม่ได้มาจาก Fairy จึงไม่อยู่ในรายการนี้",
+        "Models in Ollama, LM Studio and the Hugging Face cache and the Qwen3-ASR set did not come from Fairy, "
+        "so they are not listed here.",
     ),
     "models_confirm_forget": (
         "ไฟล์ของคุณยังอยู่ที่เดิม แค่ไม่แสดงใน Fairy",

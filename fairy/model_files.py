@@ -15,12 +15,14 @@ from pathlib import Path, PureWindowsPath
 import httpx
 
 from . import paths, uninstall
+from .uninstall import Removed, erase, tidy
 
 CATALOG = Path(__file__).parent / "assets" / "local_engine.json"
 HOSTS = {"github.com", "huggingface.co"}
 HOST_SUFFIXES = (".githubusercontent.com", ".hf.co")
 UNPACK_ROOM = 500_000_000
 SCAN_FOLDERS = 5000
+COMMIT = re.compile(r"[0-9a-f]{40}")  # Downloads lie under models/<owner>/<name>/<commit>/
 
 
 class DownloadError(Exception):
@@ -81,6 +83,17 @@ class Installed:
     path: Path
     mmproj: Path | None
     owned: bool  # Fairy downloaded it, as opposed to a file the user pointed at
+    leaving: bool = False  # Deleting it was begun, and another program held on to the rest
+
+
+@dataclass(frozen=True)
+class Extra:
+    """AI on this PC that is no model of the list. Only what is `known` as Fairy's own download may be deleted."""
+
+    kind: str  # speech, reading, camera, engine, parts or lost
+    name: str
+    files: tuple[Path, ...]
+    known: bool = True
 
 
 def load_catalog(path: Path = CATALOG) -> Catalog:
@@ -169,6 +182,11 @@ class Library:
         self.choice = self.root / "install_folder.txt"
 
     @property
+    def places(self) -> list[Path]:
+        """Where downloads may lie: the folder in use, and Fairy's own from before another was chosen."""
+        return list(dict.fromkeys((self.folder, self.root)))
+
+    @property
     def folder(self) -> Path:
         """Where downloads go: the folder the user chose, else Fairy's own. Read each time."""
         try:
@@ -214,8 +232,8 @@ class Library:
         self.root.mkdir(parents=True, exist_ok=True)
         (self.root / "engine_build.txt").write_text(build, encoding="utf-8")
 
-    def target(self, model: Model | Speech, item: RemoteFile) -> Path:
-        return self.folder / "models" / model.repo / model.revision / item.name
+    def target(self, model: Model | Speech, item: RemoteFile, place: Path | None = None) -> Path:
+        return (place or self.folder) / "models" / model.repo / model.revision / item.name
 
     def speech(self, speech: Speech) -> Path | None:
         """The folder of the model that hears, once all of it is here."""
@@ -224,7 +242,8 @@ class Library:
             return files[0][0].parent
         return None
 
-    def _entries(self) -> list[Installed]:
+    def listed(self) -> list[Installed]:
+        """Every entry, also of a model whose file is gone or half deleted."""
         try:
             records = json.loads(self.registry.read_text(encoding="utf-8"))
             return [
@@ -233,6 +252,7 @@ class Library:
                     Path(r["path"]),
                     Path(r["mmproj"]) if r["mmproj"] else None,
                     r["owned"],
+                    r.get("leaving", False),
                 )
                 for r in records
             ]
@@ -243,7 +263,7 @@ class Library:
             return []
 
     def models(self) -> list[Installed]:
-        return [m for m in self._entries() if m.path.is_file()]
+        return [m for m in self.listed() if m.path.is_file() and not m.leaving]
 
     def find(self, name: str) -> Installed | None:
         return next((m for m in self.models() if m.name == name), None)
@@ -260,33 +280,58 @@ class Library:
                 check_gguf(item)
         return self._add(path, mmproj, owned=False)
 
-    def remove(self, name: str, delete_files: bool = False) -> None:
-        """Forget a model. Only files Fairy downloaded are ever deleted, and never one still in use."""
-        entries = self._entries()
+    def files_of(self, model: Installed, strays: bool = False) -> list[Path]:
+        """What a model has on the disk, its first file last: while that is there, the model stays in the list.
+
+        strays: also the vision files and halves of downloads that Fairy left beside it.
+        """
+        used = {p for m in self.listed() if m.name != model.name for p in (m.path, m.mmproj)}
+        folder, files = model.path.parent, []
+        if part := re.search(r"-00001-of-(\d{5})\.gguf$", model.path.name):
+            stem = model.path.name[: part.start()]
+            files += sorted(folder.glob(f"{glob.escape(stem)}-*-of-{part[1]}.gguf"))
+        own = {*files, model.path, model.mmproj}
+        beside = [p for p in folder.glob("*.gguf") if p not in own]
+        if all("mmproj" in p.name.lower() for p in beside):  # Else another model may see with the vision file
+            files += [model.mmproj] if model.mmproj and model.mmproj.parent == folder else []
+            if strays and model.owned and COMMIT.fullmatch(folder.name):
+                files += [*beside, *folder.glob("*.part")]
+        files = [*dict.fromkeys(p for p in files if p != model.path), model.path]
+        return [p for p in files if p not in used and p.is_file()]
+
+    def remove(self, name: str, delete_files: bool = False, theirs: bool = False) -> Removed:
+        """Forget a model. Its files go too if asked for, but the user's own only with `theirs`."""
+        entries = self.listed()
         gone = next((m for m in entries if m.name == name), None)
+        done = Removed()
         if gone is None:
-            return
-        rest = [m for m in entries if m.name != name]
-        if delete_files and gone.owned:
-            used = {p for m in rest for p in (m.path, m.mmproj)}
-            files = [gone.path, gone.mmproj]
-            if part := re.search(r"-00001-of-(\d{5})\.gguf$", gone.path.name):
-                stem = gone.path.name[: part.start()]
-                files += gone.path.parent.glob(f"{glob.escape(stem)}-*-of-{part[1]}.gguf")
-            for path in files:
-                inside = path and "models" in path.parts  # Never a vision file the user added
-                if inside and path not in used and path.is_relative_to(gone.path.parent):
-                    path.unlink(missing_ok=True)
-        self._write(rest)
+            return done
+        if delete_files and (gone.owned or theirs):
+            files = self.files_of(gone, strays=True)
+            done = erase(p for p in files if p != gone.path)
+            if not done.left:
+                last = erase(p for p in files if p == gone.path)
+                done = replace(last, freed=done.freed + last.freed)
+            if gone.owned:  # With the folders that earlier versions left empty
+                empty = [f / "file" for p in self.places for f in (p / "models").glob("*/*/*")]
+                for path in (*files, *(p for p in empty if COMMIT.fullmatch(p.parent.name))):
+                    tidy(path)
+        if not done.left:
+            self._write([m for m in entries if m.name != name])
+        elif done.freed:  # It stays in the list, so that the rest can be deleted later
+            eyes = gone.mmproj if gone.mmproj and gone.mmproj.is_file() else None
+            half = replace(gone, mmproj=eyes, leaving=True)
+            self._write([half if m.name == name else m for m in entries])
+        return done
 
     def set_vision(self, name: str, mmproj: Path | None) -> None:
         mmproj = Path(mmproj).resolve() if mmproj else None
         if mmproj:
             check_gguf(mmproj)
-        self._write([replace(m, mmproj=mmproj) if m.name == name else m for m in self._entries()])
+        self._write([replace(m, mmproj=mmproj) if m.name == name else m for m in self.listed()])
 
     def _add(self, path: Path, mmproj: Path | None, owned: bool) -> Installed:
-        entries = self._entries()
+        entries = self.listed()
         old = next((m for m in entries if m.path == path), None)
         if old:
             name, mmproj, owned = old.name, mmproj or old.mmproj, old.owned or owned
@@ -306,6 +351,7 @@ class Library:
                 "path": str(m.path),
                 "mmproj": str(m.mmproj) if m.mmproj else None,
                 "owned": m.owned,
+                **({"leaving": True} if m.leaving else {}),
             }
             for m in entries
         ]
@@ -543,20 +589,62 @@ def install_files(
     return library.record(model, vision=mmproj is not None)
 
 
+def partials(library: Library, catalog: Catalog) -> list[Path]:
+    """Unfinished downloads of Fairy only: the folder may hold other files."""
+    parts = []
+    for place in library.places:
+        parts.append(place / "engine" / f"{catalog.engine.file.name}.part")
+        for model in catalog.models:
+            files = [library.target(model, i, place) for i in (model.file, model.mmproj) if i]
+            parts += [path.with_name(path.name + ".part") for path in files]
+        parts += [
+            path
+            for path in (place / "models").glob("*/*/*/**/*.part")
+            if COMMIT.fullmatch(path.relative_to(place / "models").parts[2])
+        ]
+    return [path for path in dict.fromkeys(parts) if path.is_file()]
+
+
 def discard_partials(library: Library, catalog: Catalog) -> int:
-    """Delete unfinished downloads of catalogue files only: the folder may hold other files."""
-    targets = [library.folder / "engine" / catalog.engine.file.name]
-    for model in catalog.models:
-        targets += [library.target(model, item) for item in (model.file, model.mmproj) if item]
-    parts = [t.with_name(t.name + ".part") for t in targets]
-    # Searched models live under models/<owner>/<name>/<commit>/.
-    parts += [
-        path
-        for path in (library.folder / "models").glob("*/*/*/**/*.part")
-        if re.fullmatch(r"[0-9a-f]{40}", path.relative_to(library.folder / "models").parts[2])
-        and path not in parts
-    ]
-    parts = [path for path in parts if path.is_file()]
+    parts = partials(library, catalog)
     for path in parts:
         path.unlink()
     return len(parts)
+
+
+def extras(library: Library, catalog: Catalog) -> list[Extra]:
+    """The other AI in Fairy's folders.
+
+    The chosen folder may be shared, with LM Studio for one: there only what is in Fairy's notes or at a place of the
+    pinned catalogue counts as hers.
+    """
+    found, fetched = [], {Path(text) for text in uninstall.noted()}
+    for kind, part in (("speech", catalog.speech), ("reading", catalog.reading)):
+        items = part.files if part else ()
+        pinned = [library.target(part, item, place) for place in library.places for item in items]
+        if files := tuple(p for p in pinned if p.is_file()):
+            found.append(Extra(kind, part.repo.split("/")[-1], files))
+    using, variant = library.engine_exe(catalog.engine), catalog.engine.variant
+    for place in library.places:
+        for folder in sorted((place / "engine").glob(f"b*-{variant}")):
+            build = folder.name.removesuffix(f"-{variant}")
+            files = tuple(p for p in folder.rglob("*") if p.is_file())
+            in_use = using is not None and using.is_relative_to(folder)
+            if files and not in_use and re.fullmatch(r"b\d+", build):
+                known = place == library.root or folder in fetched or build == catalog.engine.build
+                found.append(Extra("engine", build, files, known))
+    if files := tuple(partials(library, catalog)):
+        found.append(Extra("parts", "", files))
+    listed = {p for m in library.listed() for p in (m.path, m.mmproj)}
+    for place in library.places:
+        pinned = {library.target(m, i, place) for m in catalog.models for i in (m.file, m.mmproj) if i}
+        for folder in sorted((place / "models").glob("*/*/*")):
+            here = sorted(folder.glob("*.gguf")) if COMMIT.fullmatch(folder.name) else []
+            files = [p for p in here if p not in listed]
+            if len(files) < len(here):  # The vision files beside a listed model go with that model
+                files = [p for p in files if "mmproj" not in p.name.lower()]
+            if files:
+                known = place == library.root or all(p in fetched or p in pinned for p in files)
+                name = "/".join(folder.relative_to(place / "models").parts[:2])
+                found.append(Extra("lost", name, tuple(files), known))
+    return found

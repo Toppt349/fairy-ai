@@ -4,10 +4,14 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fairy import tool_check
+from fairy import control_model, tool_check
 from fairy.core import DEFAULT_ENDPOINTS, Failure, Profile, Provider
+from fairy.local_llm import shared
+from fairy.model_files import load_catalog
 from fairy.providers import ChatProvider
 from fairy.settings import Settings
 from tests import test_desktop as desktop
@@ -69,6 +73,77 @@ class LocalAppTests(unittest.TestCase):
             window.close()
         engine.return_value.close.assert_called()
 
+
+class RemovedModelTests(unittest.TestCase):
+    """The real window after a model was deleted from its settings."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    window = desktop.DesktopTests.window
+
+    def setUp(self):
+        desktop.DesktopTests.setUp(self)
+        self.library, self.files = shared().library, Path(self.folder.name)
+        exe = self.library.engine_dir(load_catalog().engine) / "llama-server.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_bytes(b"MZ")
+        for name in ("a", "b", "Holo-3.1-4B"):
+            path = self.files / f"{name}.gguf"
+            path.write_bytes(b"GGUF")
+            self.library.add_existing(path)
+        self.store.save_settings(fairy_profile("a"), "th", "dark")
+
+    def drop(self, window, name):
+        with patch.object(window, "confirm", return_value=True):
+            window.settings_page.models.drop(self.library.find(name))
+        self.assertFalse((self.files / f"{name}.gguf").exists())
+        return window.settings_page.status.text()
+
+    def test_the_chat_goes_on_with_another_model_or_asks_for_one(self):
+        window = self.window()
+        window.open_settings(section="mine")
+        told = window.t("models_removed", size="0.0 MB")
+        self.assertEqual(self.drop(window, "a"), told)
+        self.assertEqual((window.profile.provider, window.profile.model), (Provider.FAIRY, "b"))
+        self.assertEqual(self.drop(window, "b"), told)
+        self.assertEqual(window.profile.model, "")  # Never the one made for the screen
+        self.assertFalse(window.local_button.isHidden())
+        self.assertEqual(window.submit.toolTip(), window.t("connect"))
+        window.close_settings()
+        window.input.setPlainText("ทักทายหน่อย")
+        window.send()
+        page = window.settings_page  # Instead of an answer: where a model is chosen, and how
+        self.assertEqual((page.place, page.help.text()), ("provider", window.t("fairy_setup")))
+        window.close_settings()
+
+    def test_a_job_changed_on_the_page_is_not_saved_back(self):
+        window = self.window()
+        window.open_settings(section="mine")
+        page, holo = window.settings_page, "Fairy|Holo-3.1-4B"
+        page.models.use(self.library.find("Holo-3.1-4B"))
+        self.assertEqual(page.control_model.currentData(), holo)
+        page.save_now()
+        self.assertEqual(self.store.preference(control_model.KEY), holo)
+        self.assertEqual(window.profile.model, "a")
+        self.drop(window, "Holo-3.1-4B")
+        self.assertEqual(page.control_model.findData(holo), -1)
+        page.save_now()
+        self.assertEqual(self.store.preference(control_model.KEY), control_model.AUTO)
+        window.close_settings()
+
+    def test_enter_and_esc_keep_the_files(self):
+        window = self.window()
+        for key in (Qt.Key.Key_Return, Qt.Key.Key_Escape):
+            pressed = []
+
+            def press():
+                pressed.append(QTest.keyClick(QApplication.activeModalWidget(), key))
+
+            QTimer.singleShot(50, press)
+            self.assertFalse(window.confirm("x", "y", window.t("models_uninstall")))
+            self.assertTrue(pressed)
 
 class LocalToolCheckTests(unittest.TestCase):
     def check(self, exe=True, found=True, device=None):

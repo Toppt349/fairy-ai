@@ -1,10 +1,13 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from fairy import uninstall
+from fairy.model_files import Library, load_catalog
+from tests.test_local_manage import MAP, held
 
 
 class UninstallTests(unittest.TestCase):
@@ -25,6 +28,12 @@ class UninstallTests(unittest.TestCase):
         path.write_text("x")
         return path
 
+    def clean(self, answer=True):
+        """What was asked about and what was told to be left."""
+        asked, left = [], []
+        uninstall.clean(lambda files: asked.append(files) or answer, left.append)
+        return asked, left
+
     def test_only_what_fairy_downloaded_goes(self):
         before = self.put("D", "models", "me", "old", "r1", "old.gguf")
         uninstall.note(before)  # There already: not Fairy's
@@ -43,13 +52,74 @@ class UninstallTests(unittest.TestCase):
         uninstall.note(ears)
         self.put("D", "models", "me", "ears", "r1", "model.bin")
         plan = self.put("Fairy AI", "setup.json")  # What the installer left to download
-        uninstall.clean()
+        asked, left = self.clean()
+        self.assertEqual(({*asked[0]}, left), ({new, engine / "llama-server.exe", part, ears}, []))
         self.assertFalse(new.exists() or engine.exists() or part.exists())
         self.assertFalse(ears.exists() or plan.exists())
         self.assertFalse((self.root / "D" / "models" / "me" / "new").exists())
         self.assertTrue(before.exists() and other.exists() and chats.exists())
         self.assertFalse(uninstall.ledger().exists())
-        uninstall.clean()  # Nothing noted: nothing to do
+        self.assertEqual(self.clean(), ([], []))  # Nothing noted: nothing to ask
+
+    def test_the_models_stay_unless_the_user_says_so(self):
+        new = self.root / "D" / "models" / "me" / "new" / "r1" / "new.gguf"
+        uninstall.note(new)
+        self.put("D", "models", "me", "new", "r1", "new.gguf")
+        self.clean(answer=False)
+        self.assertTrue(new.exists())
+        self.assertEqual(uninstall.noted(), [str(new)])
+
+    def test_every_kind_of_file_in_the_catalogue_goes(self):
+        library, catalog = Library(), load_catalog()
+        files = [library.target(part, i) for part in (catalog.speech, catalog.reading) for i in part.files]
+        for path in files:
+            uninstall.note(path)
+            self.put(path)
+        self.clean()
+        self.assertEqual([p.name for p in files if p.exists()], [])
+
+    def test_the_library_knows_downloads_that_were_never_noted(self):
+        library, commit = Library(), "a" * 40
+        fetched = self.put("D", "models", "me", "m", commit, "m.gguf")
+        eyes = self.put("D", "models", "me", "m", commit, "mmproj-m.gguf")
+        stranger = self.put("D", "models", "me", "m", commit, "notes.txt")
+        theirs = self.put("D", "me", "own.gguf")
+        uninstall.write([str(theirs)])  # Noted once, but the user's own file lies there now
+        library._add(fetched, eyes, owned=True)
+        library._add(theirs, None, owned=False)
+        asked, _ = self.clean()
+        self.assertEqual({*asked[0]}, {fetched, eyes})
+        self.assertFalse(fetched.exists() or eyes.exists())
+        self.assertTrue(theirs.exists() and stranger.exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows refuses to delete an open file")
+    def test_what_could_not_be_deleted_is_told_and_kept_in_the_notes(self):
+        big = self.root / "D" / "models" / "me" / "big" / "r1" / "big.gguf"
+        uninstall.note(big)
+        self.put("D", "models", "me", "big", "r1", "big.gguf")
+        with held(big):
+            _, left = self.clean()
+        self.assertEqual((left[0].left, left[0].busy), ((big,), True))
+        self.assertEqual(uninstall.noted(), [str(big)])
+        self.assertEqual(self.clean()[1], [])
+        self.assertFalse(big.exists() or uninstall.ledger().exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows keeps the room of a file a program works from")
+    def test_a_file_a_program_works_from_is_not_called_deleted(self):
+        model = self.put("models", "a.gguf")
+        with held(model, MAP):
+            done = uninstall.erase([model])
+            self.assertEqual((done.freed, done.left, done.busy), (0, (model,), True))
+            self.assertEqual(model.read_text(), "x")
+        self.assertEqual(uninstall.erase([model]).freed, 1)
+        self.assertFalse(model.exists())
+
+    def test_the_same_file_under_another_name_keeps_its_content(self):
+        model, other = self.put("models", "a.gguf"), self.root / "other.gguf"
+        os.link(model, other)
+        self.assertEqual(uninstall.erase([model]).left, ())
+        self.assertFalse(model.exists())
+        self.assertEqual(other.read_text(), "x")
 
     def test_odd_notes_never_delete_anything(self):
         docs = self.put("docs", "letter.docx")
@@ -57,7 +127,7 @@ class UninstallTests(unittest.TestCase):
         uninstall.ledger().write_text(
             json.dumps([str(docs), str(docs.parent), str(self.root), "models", "", 3, "x.gguf"])
         )
-        uninstall.clean()
+        self.assertEqual(self.clean(), ([], []))
         self.assertTrue(docs.exists())
         for bad in ("", "{}", "null", "x"):
             uninstall.ledger().write_text(bad)
