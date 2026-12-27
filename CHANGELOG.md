@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- Fixed: Fairy could close by herself after hand control was switched on (only in 0.5.3).
+
 ## 2026-12-27: Version 0.5.3
 
 - Fixed: one damaged line in the camera's own log kept Fairy's window from opening at all. The log is now read as far as it goes.

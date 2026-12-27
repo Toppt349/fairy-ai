@@ -1071,7 +1071,9 @@ class FairyIsland(QWidget):
         self.q_hand.setVisible(self.more_on or hands.enabled)
         self.q_hand_pause.setVisible(self.more_on and hands.enabled)
         self.q_music.setVisible(self.more_on and bool(getattr(self.main, "music_on", False)))
-        below = sum(not second.itemAt(n).widget().isHidden() for n in range(second.count() - 1))
+        # Asked of the buttons, not with itemAt(): PySide keeps what itemAt() gives after Qt has deleted it (the
+        # hand's button changes rows), and the next object made at that address crashes the program.
+        below = sum(second.indexOf(chip) >= 0 and not chip.isHidden() for chip in self.tool_buttons)
         second.setStretch(second.count() - 1, max(0, first.count() - below))
         self.tool_strip.setAccessibleName(t("island_tools"))
         if not self.copy_flash.isActive():

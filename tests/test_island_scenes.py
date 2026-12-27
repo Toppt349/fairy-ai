@@ -4,9 +4,10 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import shiboken6
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidgetItem
 
 from fairy.core import Failure, FairyError
 from fairy.island import REPLY_FRESH, REPLY_MAX_HEIGHT
@@ -115,6 +116,21 @@ class IslandSceneTests(unittest.TestCase):
             self.assertEqual(island.q_hand.y(), island.q_mic.y())
         island.sync()
         self.assertEqual(seen(), first)
+
+    def test_the_hands_button_changes_rows_without_leaving_deleted_items_behind(self):
+        """PySide kept the button's old place after Qt had deleted it; a new thread at that address crashed Fairy."""
+        _, island = self.opened()
+        kept = lambda: sum(type(w) is QWidgetItem for w in shiboken6.getAllValidWrappers())  # noqa: E731
+        hands = SimpleNamespace(
+            enabled=False, controller=SimpleNamespace(paused=False, label="ชี้"), island_can_resume=lambda: False
+        )
+        with patch.object(island, "hand_control", return_value=hands):
+            island.sync()
+            before = kept()
+            for _ in range(40):
+                hands.enabled = not hands.enabled
+                island.sync()
+        self.assertEqual(kept(), before)
 
     def test_short_answers_stand_side_by_side_and_long_ones_do_not(self):
         window, island = self.opened()

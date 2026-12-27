@@ -1,5 +1,27 @@
 # Project state
 
+## The crash when hand control is switched on (2026-12-27, Claude Code, after 0.5.3, not released)
+
+**What the user asked.** "แก้เลย": correct the rare crash noted under version 0.5.3.
+
+**Cause, proven.** One line of the Island that came with 0.5.3 (`sync` in `fairy/island.py`, counting the switches of the second row with `itemAt()`). PySide keeps an object for everything `itemAt()` hands out. Hand control moves its button to the first row; Qt then deletes the button's old place, and PySide is not told. The next Qt object Python makes at that address is taken for the deleted one, and the program ends (null read in `PySide::SignalManager::retrieveMetaObject`). The camera's new thread was only the usual victim, so it was left as it is. The first guess (an old thread still ending) was wrong, and so was "also in 0.5.2": that version leaves nothing behind. Others report the same fault of PySide 6.10 and 6.11: https://forum.qt.io/topic/164861.
+
+**What changed.** The buttons themselves are counted (`indexOf`, `isHidden`). Rule for later: no `itemAt()` on a layout whose widgets move to another one, and no `addLayout()` of a filled row whose widgets are later moved or deleted.
+
+**Checked, off screen, without the graphics card.**
+
+| | 0.5.3 | Now |
+|---|---|---|
+| Deleted places PySide still keeps after three windows | 3, in 8 runs of 8 | 0, in 8 of 8 |
+| `test_handservice`, eight at a time | 4 crashes in 74 runs | none in 80 |
+| New test in `test_island_scenes` | fails 4 of 4 | passes 4 of 4 |
+
+In a crash caught with the object named, it was such a deleted `QWidgetItem`. The same search after every test of the 111 modules that use Qt found nothing else left behind. The whole suite on a clean copy: 257 modules, 3,302 tests, none failed, no crash.
+
+**Not checked.** The real camera and hand; the installed program. The published 0.5.3 still has the fault, for someone who switches hand control on.
+
+**Next exact task.** With the user's yes, a small version with this in it. Then, with the real camera, switch hand control on and off ten times from the Island.
+
 ## Rings that missed, and presses made while unsure (2026-12-27, Claude Code)
 
 **What the user asked.** "แก้ต่อเลย" (the presses made when the model is unsure), and that the ring for "อยู่ตรงไหน" sometimes misses.
@@ -125,13 +147,13 @@ The eye, the animations, the width and the closed capsule are as before.
 
 **The installer** (`dist\FairyAI-Setup-0.5.3.exe`, 313 MB) was built from commit a80a57c: every packed file is the one in Git, plus the old eye picture; all 303 modules load with the packed Python; Fairy starts from it off screen, the Island shows, nothing in `errors.log`. The installer itself was not run.
 
-**Known fault, not corrected, also in 0.5.2.** `test_handservice` ends with an access violation in about 1 of 11 runs on a busy PC (3 of 34). Two traces end in the same line: `AnalysisWorker.__init__` (`fairy/camera/analysis.py`), when `worker_restart_if_hands` makes a new thread while the old one is still ending, on switching hand control on or off. The same could close the running program. Cause not proven. Worth trying: keep the one thread and only make its hand tracker anew.
+**Known fault in this version, corrected since** (see "The crash when hand control is switched on"). `test_handservice` ended with an access violation in 3 of 34 runs; the running program could close the same way after hand control was switched on.
 
 **Not checked.** The real screen, microphone, loudspeakers and camera.
 
 **Published** on 2026-12-27 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.3. Fairy's own update check offers it to 0.5.2, and the file there is the one built here. Raise `__version__` before the next build.
 
-**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.3 with chats, settings and voice. Then the rare crash of hand control above.
+**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.3 with chats, settings and voice.
 
 ## An AI assistant's voice, and one switch for speaking (2026-12-27, Claude Code)
 

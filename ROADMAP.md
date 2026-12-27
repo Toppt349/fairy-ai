@@ -16,7 +16,7 @@ Next for requests after the name (sent when they end, since 2026-12-27, in versi
 
 Next for work that goes on by itself (games, quizzes, one button again and again, since 2026-12-27, in version 0.5.3): with the user's yes, on the real screen "เล่น XO ไปเรื่อยๆ" on playtictactoe.org, stopped with a click, then a quiz page with "ทำแบบทดสอบนี้ให้จบ".
 
-Next for hand control: the rare crash when it is switched on or off (see "Version 0.5.3" in PROJECT_STATE.md). Then `test_handservice` 40 times in a row, eight at a time, without one.
+Next for hand control (the crash after switching it on is corrected since 2026-12-27, after version 0.5.3, not released): with the user's yes, a small version with it. Then, with the real camera, switch hand control on and off ten times from the Island.
 
 Next for version 0.5.3 (published 2026-12-27): press update in the installed Fairy, and see that the chats, the settings and the chosen voice are still there.
 
