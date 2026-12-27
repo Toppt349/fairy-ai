@@ -463,8 +463,9 @@ def ahead(pieces):
         maker.shutdown(wait=False, cancel_futures=True)  # Stopping must not wait for a piece half made
 
 
-def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True):
+def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True, played=None):
     """Read a reply aloud; False when the online voice was wanted and could not be used.
+    `played(samples, rate)` is told of every piece just before it is heard.
 
     Numbers and known English words are said in Thai first by the local voice, and the text is
     cut into short pieces so that stopping is quick, with a pause after each sentence."""
@@ -491,7 +492,10 @@ def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True):
                 if interrupted.is_set():
                     stream.abort()
                     return not failed
-                stream.write(samples[start : start + rate // 20])
+                piece = samples[start : start + rate // 20]
+                if played:
+                    played(piece, rate)
+                stream.write(piece)
         return not failed
     finally:
         if stream is not None:

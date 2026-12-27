@@ -31,7 +31,7 @@ class VoiceTests(unittest.TestCase):
         pending.set_result((epoch, "stale words"))
         session.tick()
         self.assertNotIn(("final", "stale words"), self.events)
-        with patch("fairy.voice_audio.speak", side_effect=lambda _, event: event.wait(1)):
+        with patch("fairy.voice_audio.speak", side_effect=lambda _, event, **told: event.wait(1)):
             session.command("speak", "มีอะไรให้ช่วยคะ")
             token = session.interrupt
             session.command("listen")
@@ -60,7 +60,7 @@ class VoiceTests(unittest.TestCase):
 
     def test_a_greeting_waits_for_the_request_but_a_reply_goes_back_to_waiting(self):
         session = self.session(True)
-        with patch("fairy.voice_audio.speak", side_effect=lambda _, event: None):
+        with patch("fairy.voice_audio.speak", side_effect=lambda _, event, **told: None):
             session.command("speak", "มีอะไรให้ช่วยคะ")
             self.settle(session)
             self.assertEqual(session.mode, "listening")
@@ -90,7 +90,7 @@ class VoiceTests(unittest.TestCase):
         session = self.session(True)
         session.keyword = self.Name(answers)
         session.personal = None
-        with patch("fairy.voice_audio.speak", side_effect=lambda _, event, *a: event.wait(5)):
+        with patch("fairy.voice_audio.speak", side_effect=lambda _, event, **told: event.wait(5)):
             session.command("speak_reply", "คำตอบยาว ๆ")
         token = session.interrupt
         session.endpoint = self.Talking()
@@ -130,7 +130,7 @@ class VoiceTests(unittest.TestCase):
         from time import monotonic
 
         session = self.session(True)
-        with patch("fairy.voice_audio.speak", side_effect=lambda *_: None):
+        with patch("fairy.voice_audio.speak", side_effect=lambda *_, **told: None):
             session.command("speak_reply", {"text": "นี่คือคำตอบ", "then": "listen"})
             self.settle(session)
         self.assertEqual(session.mode, "listening")  # No need to say the name again
@@ -391,7 +391,7 @@ class VoiceTests(unittest.TestCase):
             )()
             session.feed(quiet[:960])
         self.assertGreater(session.ambient, 100)
-        with patch("fairy.voice_audio.speak", side_effect=lambda *_: None):
+        with patch("fairy.voice_audio.speak", side_effect=lambda *_, **told: None):
             session.command("speak_reply", "ตอบ")
             self.settle(session)
         from time import monotonic

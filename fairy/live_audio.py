@@ -37,6 +37,7 @@ class LiveAudioIO:
         self._out_thread: threading.Thread | None = None
         self._muted = False
         self._speaking_until = 0.0
+        self._late = 0.0  # Seconds the sound card holds a sound before it is heard
 
     def set_muted(self, muted: bool) -> None:
         self._muted = bool(muted)
@@ -66,7 +67,7 @@ class LiveAudioIO:
 
         def callback(chunk):
             if chunk and not self._muted and loop.is_running():
-                if monotonic() < self._speaking_until + ECHO:
+                if monotonic() < self._speaking_until + self._late + ECHO:
                     chunk = bytes(len(chunk))  # Else the model hears itself in the speakers and answers itself
                 loop.call_soon_threadsafe(enqueue, chunk)
 
@@ -113,6 +114,7 @@ class LiveAudioIO:
         try:
             stream = sd.RawOutputStream(samplerate=OUTPUT_RATE, channels=1, dtype="int16")
             stream.start()
+            self._late = float(stream.latency)
             while not self._out_stop.is_set():
                 try:
                     chunk = self._out_queue.get(timeout=0.15)
