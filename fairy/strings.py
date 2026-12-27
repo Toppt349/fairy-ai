@@ -298,6 +298,10 @@ STRINGS = {
         "As it was set: Fairy may click and type for you without a question, and risky steps stop. With screen control "
         "switched off, Fairy has to ask before opening an app.",
     ),
+    "access_hands_note": (
+        "ถ้าคุณขยับเมาส์ คลิก หรือพิมพ์ Fairy จะหยุดและคืนเครื่องให้ เปิดข้อนี้แล้ว แค่ขยับเมาส์จะไม่หยุด",
+        "Move the mouse, click or type, and Fairy stops and hands the PC back. With this on, moving the mouse alone does not stop it.",
+    ),
     "control_uses": ("AI ที่มองจอและกดปุ่ม", "The AI that looks and presses"),
     "control_uses_change": ("เปลี่ยน…", "Change…"),
     # The search of the settings also knows what things were called before

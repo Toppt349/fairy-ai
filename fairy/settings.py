@@ -511,6 +511,9 @@ class Settings(QWidget):
 
         self.plan_preview = switch("plan_preview", "0")
         self.desktop_shared_mouse = switch("desktop_shared_mouse", "0", t("desktop_shared_mouse_detail"))
+        hands = label(t("access_hands_note"), note=True)
+        hands.setWordWrap(True)
+        form.addRow(hands)
         self.copilot_speed = choice("copilot_speed", [
             (mode, window_tools.copilot_speed_label(mode, t.language == "en")) for mode in ("fast", "normal", "slow")
         ], "normal")

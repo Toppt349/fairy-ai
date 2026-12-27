@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QComboBox, QWidget
+from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QWidget
 
 from fairy import home_iot
 from fairy.core import DEFAULT_ENDPOINTS, Profile, Provider
@@ -170,6 +170,8 @@ class SettingsPageTests(unittest.TestCase):
                 page = window.settings_page
                 self.assertEqual(page.access.currentData(), shown)
                 self.assertGreater(len(page.access_note.text()), 20)
+                words = [item.text() for item in page.cards["desktop"].findChildren(QLabel)]
+                self.assertIn(window.t("access_hands_note"), words)  # How the user takes the PC back
                 page.desktop_cursor.click()
                 page.index_buttons["general"].click()
                 page.index_buttons["control"].click()
