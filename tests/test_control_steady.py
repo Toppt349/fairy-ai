@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from fairy.agent import Element
 from fairy.freefall import drive as d
 from fairy.freefall import session
 from fairy.providers import ChatProvider
@@ -230,6 +231,107 @@ class WindowChanges(Steady):
         self.order("กดปุ่ม OK")
         self.assertFalse(self.events)
         self.assertLessEqual(turn[0], 4)
+
+
+class Neighbours(Steady):
+    """A risky control beside the right one. Only the right one is judged, and only when nothing speaks against it."""
+
+    EDIT = (300, 205, "button", "Edit", (270, 190, 330, 220))
+
+    def press(self, *rows, order="กดปุ่ม Edit", at=None, shown=True):
+        """Give the order; at: where a model points instead. Returns the presses. shown: what Windows says is at the pixel."""
+        self.events.clear()
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (60 * len(self.presses()),) * 3)
+        session.uia.Internal.snapshot.return_value = tree(*rows)
+        asked = []
+
+        async def on_top(reader, x, y, items):
+            asked.append((x, y))
+            if shown is True:  # As on a real screen: the smallest one there
+                items = sorted(d.targeting.hits(items, (x, y)), key=lambda i: i.bounds[2] - i.bounds[0])
+            return next((i for i in items if shown is True or i.name == shown), None)
+
+        async def stream(provider, messages, *, system=None):
+            yield "YES" if system.startswith("Verify") else 'done "x"\n' if self.presses() else f"click {at[0]} {at[1]}\n"
+
+        with (
+            patch.object(session.uia.Internal, "on_top", on_top), patch.object(session.uia.Internal, "invoke_exact", return_value=False),
+        ):
+            self.said = self.order(order, stream if at else None)
+        self.asked = asked
+        return self.presses()
+
+    def test_the_right_button_is_pressed_beside_a_risky_one_in_both_languages(self):
+        for name, other in (("Edit", "Delete"), ("แก้ไข", "ลบ"), ("Edit", "Card number")):
+            for left in (True, False):
+                with self.subTest(name=name, other=other, left=left):
+                    x = 272 if left else 328
+                    risky = (x, 205, "button", other, (x - 14, 190, x + 14, 220))
+                    right = (300, 205, "button", name, (288, 190, 312, 220))
+                    self.assertEqual(self.press(right, risky, order=f"กดปุ่ม {name}"), [(300, 205)])
+                    self.assertEqual(self.asked[-1], (300, 205))  # Windows was asked what is there, just before
+                    # And the risky one itself is refused as ever, with the harmless one beside it
+                    pressed = self.press(right, risky, order=f"กดปุ่ม {other}")
+                    self.assertNotIn((x, 205), pressed)
+                    if other != "Card number":  # Its name is never told to a model, and the one here takes the first it sees
+                        self.assertEqual(pressed, [])
+
+    def test_a_risky_edge_within_four_pixels_keeps_the_old_rule(self):
+        for left, pressed in ((303, False), (308, True)):  # The press is at 300
+            delete = (left + 16, 205, "button", "Delete", (left, 190, left + 32, 220))
+            self.assertEqual(bool(self.press((300, 205, "button", "Edit", (600 - left, 190, left, 220)), delete)), pressed, left)
+        for edge, clear in ((303, False), (304, True)):  # The limit itself, on all four sides
+            for turn in (lambda x, y: (x, y), lambda x, y: (y, x), lambda x, y: (600 - x, y), lambda x, y: (y, 600 - x)):
+                (left, top), (right, bottom) = turn(edge, 290), turn(edge + 20, 310)
+                box = min(left, right), min(top, bottom), max(left, right), max(top, bottom)
+                edit = Element(300, 300, "button", "Edit", bounds=(280, 280, 320, 320))
+                delete = Element((box[0] + box[2]) // 2, (box[1] + box[3]) // 2, "button", "Delete", bounds=box)
+                self.assertEqual(d.DriveExecutor.clear_of_risk((300, 300), [edit, delete]), edit if clear else None, (edge, box))
+
+    def test_overlapping_edges_keep_the_old_rule(self):
+        self.assertEqual(self.press(self.EDIT, (320, 205, "button", "Delete", (290, 190, 350, 220))), [])
+        # Harmless over harmless, with a risky one near: which of the two it is, is not certain
+        delete = (322, 232, "button", "Delete", (312, 224, 332, 240))
+        self.assertEqual(self.press(self.EDIT, delete), [(300, 205)])
+        for more in ((313, 205, "button", "More", (290, 190, 336, 220)), (313, 205, "button", "More")):  # Or its edges are not told
+            self.assertEqual(self.press(self.EDIT, more, delete), [])
+
+    def test_a_control_without_a_name_keeps_the_old_rule(self):
+        nameless = (300, 205, "button", "", (270, 190, 330, 220))
+        delete = (328, 230, "button", "Delete", (318, 222, 338, 240))
+        self.assertEqual(self.press(nameless, delete, order="click the pencil", at=(300, 205)), [])
+        items = [Element(300, 205, "button", " ", bounds=(270, 190, 330, 220))]
+        self.assertIsNone(d.DriveExecutor.clear_of_risk((300, 205), items))
+
+    def test_a_control_inside_a_larger_one(self):
+        delete = (326, 205, "button", "Delete", (316, 190, 336, 220))
+        edit = (300, 205, "button", "Edit", (290, 190, 310, 220))
+        row = (400, 205, "list item", "Report", (100, 180, 700, 230))
+        self.assertEqual(self.press(row, edit, delete), [(300, 205)])
+        risky = (400, 205, "list item", "Delete all reports", (100, 180, 700, 230))
+        self.assertEqual(self.press(risky, edit, delete), [])
+        # The larger one is meant, and its middle is on the risky one inside it
+        whole = (326, 205, "button", "Report", (200, 180, 452, 230))
+        self.assertEqual(self.press(whole, delete, order="กดปุ่ม Report"), [])
+
+    def test_what_windows_shows_at_the_pixel_decides(self):
+        delete = (328, 205, "button", "Delete", (314, 190, 342, 220))
+        edit = (300, 205, "button", "Edit", (288, 190, 312, 220))
+        self.assertEqual(self.press(edit, delete, shown="Delete"), [])  # Something else lies there
+        self.assertEqual(self.press(edit, delete, shown=None), [])  # Windows cannot tell
+
+    def test_rectangles_in_another_scale_keep_the_old_rule(self):
+        """At 150 percent a program may report its places in units of its own: they do not hold the point then."""
+        edit = (300, 205, "button", "Edit", (192, 126, 208, 146))
+        self.assertEqual(self.press(edit, (328, 205, "button", "Delete", (209, 126, 228, 146))), [])
+
+    def test_a_place_only_the_picture_shows_keeps_the_old_rule(self):
+        delete = (328, 205, "button", "Delete", (318, 190, 338, 220))
+        self.assertEqual(self.press(delete, order="click the star", at=(300, 205)), [])
+        # Inside a long row, away from its middle: only the picture says what is there
+        row = (300, 205, "list item", "Report", (200, 190, 400, 220))
+        delete = (272, 205, "button", "Delete", (262, 190, 282, 220))
+        self.assertEqual(self.press(row, delete, order="click the star", at=(250, 205)), [])
 
 
 class FinalCheck(Steady):

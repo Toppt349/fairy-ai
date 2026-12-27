@@ -18,6 +18,7 @@ from .. import apps, asking, browser_cdp, desktop_shortcuts, displays, opensky_e
 from ..agent import (
     MAX_STEPS,
     MODEL_TIMEOUT,
+    NON_ACTION_ROLES,
     RISKY,
     SECRET,
     THAI_UI_MAP,
@@ -1129,6 +1130,29 @@ class DriveExecutor(Executor):
             self.killswitch.trigger("Input stopped")
             return ExecResult(cmd, error="Windows rejected this action")
 
+    @staticmethod
+    def clear_of_risk(xy, elements):
+        """The control this point lies in, when every risky one ends at least 4 pixels away. None: the 30-pixel rule stays."""
+
+        def away(item):  # Negative inside its edges
+            left, top, right, bottom = item.bounds
+            return max(left - xy[0], xy[0] - right, top - xy[1], xy[1] - bottom)
+
+        for e in elements:
+            risky = SECRET.search(e.name) or RISKY.search(e.name) and e.role.lower() not in NON_ACTION_ROLES
+            if e.bounds:
+                if risky and away(e) < 4:
+                    return None
+            elif (risky or e.role.lower() in INTERACTIVE_ROLES) and max(abs(e.x - xy[0]), abs(e.y - xy[1])) <= 30:
+                return None  # How far it reaches is not known
+        around = [e for e in elements if e.bounds and e.role.lower() in INTERACTIVE_ROLES and away(e) <= 0]
+        if not around:
+            return None
+        item = min(around, key=lambda e: (e.bounds[2] - e.bounds[0]) * (e.bounds[3] - e.bounds[1]))
+        left, top, right, bottom = item.bounds
+        whole = all(e.bounds[0] <= left and e.bounds[1] <= top and right <= e.bounds[2] and bottom <= e.bounds[3] for e in around)
+        return item if whole and item.name.strip() and away(item) < 0 else None
+
     async def shown_at(self, items, xy):
         """The controls at this pixel. Programs also list hidden ones: Chrome's "Extensions" and "Tab groups" lay over
         Back, and nothing was ever pressed there. Of several, the one Windows shows at the pixel counts."""
@@ -1223,7 +1247,11 @@ class DriveExecutor(Executor):
                     math.floor(v) for v in mapping.to_global(args["x" + suffix], args["y" + suffix])
                 )
                 point(xy, self.session.boxes)
-                self.agent.check_target(xy, self.planner.elements, None)
+                try:
+                    self.agent.check_target(xy, self.planner.elements, None)
+                except DesktopError:  # For a press inside one control it is judged again below, on a fresh tree
+                    if verb not in ("click", "double") or not self.clear_of_risk(xy, self.planner.elements):
+                        raise
                 return xy
 
             if verb == "drag":
@@ -1276,6 +1304,7 @@ class DriveExecutor(Executor):
                     cmd, error="Fresh observation required; click target is ambiguous."
                 )
             if not named:
+                self.agent.check_target(xy, self.planner.elements, None)
                 newest = self.ring.newest()
                 if newest and newest.seq > frame.seq and newest.changed and newest.diff >= 3:
                     return ExecResult(
@@ -1331,7 +1360,15 @@ class DriveExecutor(Executor):
                 xy = point((verified_hit.x, verified_hit.y), self.session.boxes)
                 if not point_hits_window(pinned, *xy):
                     raise ControlError("desktop_target")
-                self.agent.check_target(xy, current, None)
+                try:
+                    self.agent.check_target(xy, current, None)
+                except DesktopError:
+                    if (
+                        self.clear_of_risk(xy, current) != verified_hit
+                        or await self.session.reader.on_top(*xy, controls) != verified_hit
+                    ):
+                        raise
+                    self.session.check()
                 step.update(x=xy[0], y=xy[1])
             if self.last_click:
                 previous, old_xy = self.last_click
