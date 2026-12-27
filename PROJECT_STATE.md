@@ -123,6 +123,8 @@ The eye, the animations, the width and the closed capsule are as before.
 
 **Checked, on a clean copy with exactly these files.** The whole suite: 257 modules, 3,269 tests, none failed, one module crashed (below). After the correction 11 modules that touch it: 371 tests, none failed. The new test in `test_camera` fails without the correction. `test_minecraft_link`, noted below as failing in most runs, passed in all six runs of it here; nothing was changed in it.
 
+**The installer** (`dist\FairyAI-Setup-0.5.3.exe`, 313 MB) was built from commit a80a57c: every packed file is the one in Git, plus the old eye picture; all 303 modules load with the packed Python; Fairy starts from it off screen, the Island shows, nothing in `errors.log`. The installer itself was not run.
+
 **Known fault, not corrected, also in 0.5.2.** `test_handservice` ends with an access violation in about 1 of 11 runs on a busy PC (3 of 34). Two traces end in the same line: `AnalysisWorker.__init__` (`fairy/camera/analysis.py`), when `worker_restart_if_hands` makes a new thread while the old one is still ending, on switching hand control on or off. The same could close the running program. Cause not proven. Worth trying: keep the one thread and only make its hand tracker anew.
 
 **Not checked.** The real screen, microphone, loudspeakers and camera.
