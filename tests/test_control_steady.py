@@ -52,6 +52,80 @@ class Steady(unittest.TestCase):
         return self.store.messages(window.conversation)[-1].content
 
 
+class Unconfirmed(Steady):
+    """A press through Windows that was made, but that Windows did not confirm."""
+
+    def test_the_job_goes_on_and_nothing_is_pressed_twice(self):
+        session.uia.Internal.snapshot.return_value = tree(
+            (300, 205, "tab item", "Settings", (250, 190, 350, 220)), (300, 350, "button", "Save", (250, 335, 350, 365))
+        )
+        pressed = []
+
+        async def invoke(reader, name, *a, **k):
+            pressed.append(name)
+            reader.pressed = True
+            return None if name == "Settings" else True
+
+        for shown in ("changes", "stands still"):
+            pressed.clear()
+            d.grab.side_effect = lambda _, still=shown == "stands still": Image.new("RGB", (800, 600), "white" if still else (60 * len(pressed),) * 3)
+            with self.subTest(shown), patch.object(session.uia.Internal, "invoke_exact", invoke):
+                self.order("กด Settings แล้วกด Save")
+                self.assertEqual(pressed, ["Settings", "Save"])
+        self.assertFalse(self.events)  # And never once more with the mouse
+
+    def test_a_model_that_asks_for_the_same_press_again_does_not_get_it(self):
+        session.uia.Internal.snapshot.return_value = tree((300, 205, "tab item", "Settings", (250, 190, 350, 220)))
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), "white")
+        pressed = []
+
+        async def invoke(reader, name, *a, **k):
+            pressed.append(name)
+            reader.pressed = True
+
+        async def stream(provider, messages, *, system=None):
+            yield "UNKNOWN" if system.startswith("Verify") else "click E1\n"
+
+        with patch.object(session.uia.Internal, "invoke_exact", invoke):
+            self.order("click Settings, then look at the page", stream)
+        self.assertEqual(pressed, ["Settings"])
+        self.assertFalse(self.events)
+
+    def test_a_dialog_that_holds_the_press_is_worked_in(self):
+        """Save opens a dialog of the program, and Windows answers the press only once that is closed."""
+        import threading
+        from types import SimpleNamespace
+
+        closed, pressed = threading.Event(), []
+        self.addCleanup(closed.set)
+        rows = {"Export": (300, 205, "button", "Export", (250, 190, 350, 220)), "Keep": (300, 350, "button", "Keep", (250, 335, 350, 365))}
+
+        def press(name):
+            pressed.append(name)
+            closed.wait(20)
+
+        def control(x, y):
+            name = next(n for n, row in rows.items() if (row[0], row[1]) == (x, y))
+            return SimpleNamespace(
+                Name=name, ProcessId=17, ControlTypeName="ButtonControl", IsEnabled=True, IsOffscreen=False, IsPassword=False, AutomationId="",
+                GetInvokePattern=lambda: SimpleNamespace(Invoke=lambda: press(name)), GetParentControl=lambda: None,
+            )
+
+        library = SimpleNamespace(ControlFromPoint=control, UIAutomationInitializerInThread=threading.Lock)
+        self.enterContext(patch.object(session.uia.Internal, "library", return_value=library))
+        self.enterContext(patch.object(d.apps, "foreground", side_effect=lambda: 456 if pressed else 123))
+        session.uia.Internal.snapshot.side_effect = lambda *a, **k: (
+            tree(rows["Keep"], title="Export as") if pressed else tree(rows["Export"])
+        )
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (60 * len(pressed) + 60 * len(self.presses()),) * 3)
+        began = time.monotonic()
+        self.order("กด Export แล้วกด Keep")
+        self.assertEqual(pressed, ["Export"])
+        self.assertEqual(self.presses(), [(300, 350)])  # The first call still hangs, so this one is made with the mouse
+        self.assertLess(time.monotonic() - began, 12)
+        self.assertFalse(closed.is_set())  # The worker ended while the dialog was still open
+
+
 class FinalCheck(Steady):
     def setUp(self):
         super().setUp()

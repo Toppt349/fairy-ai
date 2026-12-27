@@ -1526,7 +1526,7 @@ class DriveExecutor(Executor):
         if receipt is None:
             if not getattr(self.session.reader, "pressed", True):
                 return ExecResult(cmd, error="Fresh observation required; that control was not found again. Nothing was pressed.")
-            raise DesktopError("desktop_unverified")
+            LOG.info("Freefall press not confirmed by Windows")  # It was made, and is never made again: the picture shows what it did
         return ExecResult(cmd, posted_t=self.clock.now(), injected=True)
 
     async def open_target(self, cmd):

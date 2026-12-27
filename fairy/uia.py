@@ -14,10 +14,12 @@ import re
 import sys
 import threading
 import time
+from contextlib import suppress
 from ctypes import wintypes
 from urllib.parse import quote
 
 from . import apps
+from .desktop_errors import ControlError
 
 LOG = logging.getLogger("fairy.desktop_control")  # Same file as the Freefall log
 # A scan makes some 2,000 short calls and queues behind the animating window after each: 4.1 s at the default 0.005, 1 s so
@@ -196,6 +198,9 @@ class Internal:
         self._fail_until = 0.0  # Short global backoff when foreground title is unavailable
         self.pressed = True  # Whether the last invoke_exact may have pressed something
 
+    # The thread of the last press, for all jobs: while one hangs behind the dialog it opened, there is no second
+    pressing = None
+
     def _missed(self, title):
         for name in {title, _app_key(title)} - {""}:
             count = self._misses[name] = self._misses.get(name, 0) + 1
@@ -324,6 +329,8 @@ class Internal:
             return False
         stopped = threading.Event()
         self.pressed = False
+        if Internal.pressing and Internal.pressing.is_alive():
+            return False if checked is None else None
 
         def work():
             memory = None
@@ -365,8 +372,8 @@ class Internal:
                             parent = parent.GetParentControl()
                         else:
                             return None
-                    self.pressed = True  # Before the last look at stopped, so a late press never counts as none
                     check()
+                    self.pressed = True  # Before the last look at stopped, so a late press never counts as none
                     if stopped.is_set():
                         return None
                     if role == "check box" and checked is not None:
@@ -393,11 +400,27 @@ class Internal:
                 control = control.GetParentControl()
             return None
 
+        receipt = []
+
+        def press():
+            with suppress(Exception), self.library().UIAutomationInitializerInThread():
+                receipt.append(work())
+
+        # On a thread of its own: asyncio.run would wait for a to_thread one until the user has closed the dialog
+        Internal.pressing = threading.Thread(target=press, name="fairy-press", daemon=True)
+        Internal.pressing.start()
+        until = time.monotonic() + ACTION_SECONDS
         try:
-            async with asyncio.timeout(ACTION_SECONDS):
-                return await asyncio.to_thread(self._guarded, work)
-        except Exception:
-            return None
+            while Internal.pressing.is_alive() and time.monotonic() < until:
+                try:
+                    check()
+                except Exception as error:
+                    if isinstance(error, ControlError) and error.reason != "desktop_target":
+                        raise  # The user took over, or stopped it
+                    # Another window is in front, or this one closed. An ordinary press returns after half a second
+                    until = min(until, time.monotonic() + 0.7)
+                await asyncio.sleep(0.02)
+            return receipt[0] if receipt else None
         finally:
             stopped.set()
 
