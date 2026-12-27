@@ -60,6 +60,15 @@ STOP_TALK = re.compile(
     re.I,
 )
 
+# Said by voice to switch Fairy's own voice off or on for good. "ปิดเสียง" alone is the computer's sound.
+HER = r"(?:ของ)?\s*(?:fairy|แฟรี่|เฟรี่|เธอ)"
+SPEECH = {
+    False: rf"ปิดเสียง\s*(?:พูด{HER}|พูด|{HER})|(?:ไม่ต้อง|เลิก|หยุด)(?:พูด|อ่าน|ตอบ)\s*(?:ออก|เป็น|ด้วย)เสียง|"
+    r"ตอบ(?:เป็น|ด้วย)(?:ข้อความ|ตัวหนังสือ)|mute (?:yourself|your voice)|(?:turn )?(?:your )?voice off",
+    True: rf"เปิดเสียง\s*(?:พูด{HER}|พูด|{HER})|(?:พูด|ตอบ)\s*(?:ออก|เป็น|ด้วย)เสียง|"
+    r"unmute (?:yourself|your voice)|(?:turn )?(?:your )?voice on|(?:speak|answer) (?:out loud|aloud)",
+}
+
 
 @dataclass(frozen=True)
 class Context:
@@ -169,6 +178,23 @@ def voice_command(text: str) -> str:
     if STOP_TALK.match(clean):
         return "stop"
     return ""
+
+
+def speech_command(text: str) -> bool | None:
+    """False or True when a spoken message only asks Fairy to answer in words, or to speak her answers; else None."""
+    # Speech recognition may put spaces between Thai words.
+    clean = re.sub(r"(?<=[฀-๿])\s+(?=[฀-๿])", "", (text or "").strip())
+    if len(clean) > 40:
+        return None
+    for wish, pattern in SPEECH.items():
+        if re.fullmatch(
+            rf"(?:(?:ok|โอเค|fairy|แฟรี่|เฟรี่|ช่วย)[\s,]*)*(?:{pattern})"
+            r"\s*(?:หน่อย|ที|(?:ก็)?พอ|อย่างเดียว|ได้ไหม|ได้เลย|ได้แล้ว|ครับ|ค่ะ|คะ|นะ|เลย|please|\s)*[.!?。]*",
+            clean,
+            re.I,
+        ):
+            return wish
+    return None
 
 
 # Said after the name while Fairy is working. The whole sentence must be the command.

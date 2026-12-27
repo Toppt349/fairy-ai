@@ -102,7 +102,8 @@ class Reader:
         said = re.sub(r"([ptkc])h", r"\1ʰ", said)
         for letter, sound in IPA:
             said = said.replace(letter, sound)
-        return re.sub(r"[~^'+-]", "", said)
+        said = re.sub(r"[~^'+-]", "", said)
+        return said.replace("maːt↘tɤː↘", "maːs↗tɤː↘")  # มาสเตอร์: with its s, or it is heard as another word
 
     def syllables(self, text: str) -> list[str]:
         """How each syllable of a run of Thai letters is said, in TLTK's letters: ["wan0", "nii3"]."""

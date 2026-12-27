@@ -197,4 +197,4 @@ def phrases(text: str) -> list[tuple[str, float]]:
 
 def timing(style: str) -> float:
     """How much the pauses between pieces are stretched for a speaking style."""
-    return {"calm": 1.25, "bright": 0.8}.get(style, 1.0)
+    return {"calm": 1.25, "fairy": 1.1, "bright": 0.8}.get(style, 1.0)

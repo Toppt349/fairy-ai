@@ -1,5 +1,26 @@
 # Project state
 
+## An AI assistant's voice, and one switch for speaking (2026-12-27, Claude Code)
+
+**What the user asked.** Find out on the internet how Fairy of Zenless Zone Zero sounds and make the voice like it; have Fairy speak her answers when they talk through the Island; make speech much easier to switch off and on. While this was made they added: never use the new Fairy eye, only the old one. Nothing here touches the eye; `eye_image()` on this PC gives the old artwork.
+
+**What the web says.** Moegirl names the voice actors and calls her an "AI Heroine" with an "AI tone", formal like system messages, sharp-tongued. Baidu's page says "deadpan and sharp-tongued". No page that could be read tells how high, how quick or how electronic the voice is; Fandom, TV Tropes, pixiv and Siliconera refused. So the style follows that description and is not a copy. No sound of the game and no voice actor's voice was downloaded or cloned.
+
+**What changed.**
+- The style `fairy`: Young clear with three quarters of its rise and fall, 3% higher (`clear_voice.TUNES`, a new input `tune` of `speak.onnx`), then two very near copies, less boom and more edge (`voice_fx.shine`). Other styles are as before.
+- `window_tools.speaks` and `set_speech`: one switch, used by the chip "เสียงพูด", the button "ปิดเสียง" in a finished answer, the spoken command and the settings. The user had `voice_read_all` on and `voice_tts` off, so whole answers were read and short ones were not. Both count now.
+- `Voice.stop_speaking` also ends an answer read while the microphone is off; before, it only worked while the microphone waited for the name.
+- The settings page shows seven rows and folds the rest.
+- `thai_sounds.py`: "มาสเตอร์" keeps its s. Fairy's own speech engine heard "เมเตอร์" before and "master" now.
+
+**Measured** (processor only, no sound played). Rise and fall of the four sample sentences: 3.1 semitones in the style the user has now, 2.5 in the new one. Fairy's own speech engine understood the usual sentences equally well in every strength. Words that differ only in tone (ม้า หมา มา) are where evenness costs: likeness of what was heard over six sentences 0.93 now, 0.92 light, 0.90 in the app, 0.88 strong. That is why three quarters is the default.
+
+**Tests.** `tests/test_speech_switch.py` is new; taking each part out in memory makes it fail. Whole suite on a clean copy with this change alone: 3,165 tests, two failed: a list of style names that did not have the new one, and a test of mine that compared two readings sample by sample although the voice has a little chance in it. Both tests corrected (the second measures the rise and fall now: 2.9 semitones as usual, 1.0 when asked for three tenths); the program did not change after that. The four modules concerned ran again on the clean copy (48 tests) and fourteen in the shared folder (185 tests), none failed. Ruff finds nothing in the changed files.
+
+**Not checked.** The user's ears; the real microphone, loudspeakers and Island on the screen (pictures were taken off the screen). With hand control and music both on, the Island's row holds seven names and "ฟังเสียง" and "เสียงพูด" may be cut short.
+
+**Next acceptance task.** Restart Fairy. Choose "ผู้ช่วย AI" and press "ลองฟัง". Call her, ask something, press "ปิดเสียง" while she speaks: she stops, and the next answer is text. Say "Fairy" and "เปิดเสียงพูด": she answers aloud again.
+
 ## A reading voice close to a person's (2026-12-27, Claude Code)
 
 **What the user asked.** An AI voice like a real person's that needs little of the graphics card. After hearing six samples the user chose "Young clear" of [Wayu Paxa TTS Edge](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge).

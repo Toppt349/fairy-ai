@@ -171,6 +171,38 @@ def toggle_live_mute(window) -> None:
     window.status.setText(window.t("live_muted" if muted else "live_unmuted"))
 
 
+def speaks(window) -> bool:
+    """Fairy says her answers aloud."""
+    if live_session_active(window):
+        return not live_muted(window)
+    return "1" in (window.store.preference("voice_tts"), window.store.preference("voice_read_all"))
+
+
+def speaks_typed(window) -> bool:
+    """Answers to typed questions are spoken too; while the voice is off, that wish waits as "later"."""
+    return window.store.preference("voice_read_all") in ("1", "later")
+
+
+def set_speech(window, on: bool, typed: bool) -> None:
+    """The one switch for Fairy's voice: off stops her at once, and the microphone goes on listening.
+
+    A live session has a switch of its own; what was chosen for other times stays as it is."""
+    if live_session_active(window):
+        if on != speaks(window):
+            toggle_live_mute(window)
+        return
+    window.store.set_preference("voice_tts", str(int(on)))
+    window.store.set_preference("voice_read_all", "0" if not typed else "1" if on else "later")
+    if not on:
+        window.voice.stop_speaking()
+    window.island.sync()
+    window.status.setText(window.t("live_unmuted" if on else "speech_off"))
+
+
+def toggle_speech(window) -> None:
+    set_speech(window, not speaks(window), speaks_typed(window))
+
+
 def sync_live_button(window) -> None:
     btn = getattr(window, "live_button", None)
     if btn is None:

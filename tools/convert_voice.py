@@ -78,8 +78,13 @@ class Speak(torch.nn.Module):
         super().__init__()
         self.k = k
 
-    def forward(self, prosody, text, style):
+    def forward(self, prosody, text, style, tune):
+        """`tune`: how much higher the voice is, and how much of its rise and fall is kept (1, 1: as it learnt it)."""
         f0, loud = self.k.predictor.F0Ntrain(prosody.transpose(1, 2), style[:, 128:])
+        voiced, notes = (f0 > 50).float(), torch.log(f0.clamp(min=50))
+        middle = (notes * voiced).sum() / voiced.sum().clamp(min=1)
+        tuned = torch.exp(middle + (notes - middle) * tune[1]) * tune[0]
+        f0 = torch.where(f0 > 50, tuned, f0)
         return self.k.decoder(text.transpose(1, 2), f0, loud, style[:, :128]).reshape(-1)
 
 
@@ -154,9 +159,9 @@ def graphs():
                 dynamic_shapes=({1: sounds}, None),
             ),
             "speak.onnx": torch.onnx.export(
-                speak, (*frames, style), dynamo=True, optimize=False, opset_version=20,
-                input_names=["prosody", "text", "style"], output_names=["sound"],
-                dynamic_shapes=({1: length}, {1: length}, None),
+                speak, (*frames, style, torch.ones(2)), dynamo=True, optimize=False, opset_version=20,
+                input_names=["prosody", "text", "style", "tune"], output_names=["sound"],
+                dynamic_shapes=({1: length}, {1: length}, None, None),
             ),
         }  # fmt: skip
     from onnxscript import optimizer

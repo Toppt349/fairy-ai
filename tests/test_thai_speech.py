@@ -122,7 +122,7 @@ class VoiceEngineTests(unittest.TestCase):
                 voice_audio.voice_files(local=True)
 
     def test_styles_change_the_models_scales_and_unknown_styles_fall_back(self):
-        self.assertEqual(set(voice_audio.STYLES), {"natural", "calm", "bright"})
+        self.assertEqual(set(voice_audio.STYLES), {"natural", "calm", "bright", "fairy"})
         natural, calm, bright = (voice_audio.STYLES[k] for k in ("natural", "calm", "bright"))
         self.assertGreater(calm[1], natural[1])  # Slower
         self.assertLess(bright[1], natural[1])  # Quicker

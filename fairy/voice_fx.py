@@ -4,7 +4,7 @@ import numpy as np
 
 # How far the pitch moves; the voice is asked to speak that much slower so the pace stays the same.
 PITCH = {"tiny": 1.4, "deep": 0.76, "pixel": 1.12}
-STYLES = ("pixel", "robot", "tiny", "deep", "blip")
+STYLES = ("fairy", "pixel", "robot", "tiny", "deep", "blip")
 BLIP_RATE = 22_050
 
 
@@ -18,6 +18,8 @@ def change(style: str, samples: np.ndarray, rate: int) -> np.ndarray:
     if style not in STYLES or not len(samples):
         return samples
     out = samples.astype(np.float32)
+    if style == "fairy":
+        return shine(out, rate)
     if style in PITCH:
         steps = np.arange(0, len(out) - 1, PITCH[style])
         out = np.interp(steps, np.arange(len(out)), out).astype(np.float32)
@@ -33,6 +35,20 @@ def change(style: str, samples: np.ndarray, rate: int) -> np.ndarray:
             echo[late:] = out[:-late]
             out = out + 0.5 * echo
     return out.clip(-0.95, 0.95).astype(np.float32)
+
+
+def shine(x: np.ndarray, rate: int) -> np.ndarray:
+    """A voice out of a machine that stays easy to follow: two very near copies of it, less boom and more edge."""
+    n, near = len(x), round(rate * 0.005)
+    t = np.arange(n)
+    late = np.interp(t - rate * (0.009 + 0.0012 * np.sin(2 * np.pi * 0.6 * t / rate)), t, x, left=0)
+    out = x + 0.35 * late
+    out[near:] += 0.2 * x[: max(0, n - near)]
+    pitch = np.maximum(np.fft.rfftfreq(n, 1 / rate), 1)
+    edge = 1 + 0.6 * np.exp(-((np.log2(pitch / 3500) / 0.8) ** 2))
+    out = np.fft.irfft(np.fft.rfft(out) * edge / (1 + (150 / pitch) ** 4), n)
+    loud = np.sqrt((x**2).mean() / max((out**2).mean(), 1e-12))  # As loud as it came
+    return (out * loud).clip(-0.95, 0.95).astype(np.float32)
 
 
 def blips(text: str, pace: float = 1.0) -> tuple[np.ndarray, int]:

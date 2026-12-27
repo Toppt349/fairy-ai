@@ -38,8 +38,15 @@ from .freefall import loose, picker
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .voice_audio import can_hear
-from .widgets import Select, Toggle, button, center_labels, dialog_header, scroll_body
-from .window_tools import live_control, live_muted
+from .widgets import Fold, Select, Toggle, button, center_labels, dialog_header, scroll_body
+from .window_tools import (
+    live_control,
+    live_muted,
+    live_session_active,
+    set_speech,
+    speaks,
+    speaks_typed,
+)
 
 # While Fairy works, the name opens a short wait for one command; screen control is held meanwhile.
 MIC_RETRIES, MIC_RETRY_MS = 12, 10_000  # A pulled-out microphone is tried again for two minutes
@@ -227,6 +234,8 @@ class Voice(QObject):
         self.streamed_speech = False
         if self.process and self.armed:
             self.write("stop_speaking")
+        elif self.read_only:
+            self.stop()
 
     def start(self, armed, reply=None):
         if getattr(self.main, "_live_session_cloud", False):
@@ -517,10 +526,17 @@ class Voice(QObject):
     def reply(self, text, shown=""):
         self.say(shown or text)
         self.main.island.say_notice(shown or text)
-        if self.main.store.preference("voice_tts") == "1" and not live_muted(self.main):
+        if speaks(self.main):
             self.write("speak_reply", self.speech(text))
         else:
             self.write("arm")
+
+    def switch_speech(self, on):
+        """"ปิดเสียงพูด" or "เปิดเสียงพูด" said to her: done at once, nothing is typed or sent."""
+        self.cancel_draft()
+        self.end_command()
+        set_speech(self.main, on, speaks_typed(self.main))
+        self.reply(self.main.t("live_unmuted" if on else "speech_off"))
 
     def run_next(self):
         """Start the next request that was said while a job ran."""
@@ -616,6 +632,9 @@ class Voice(QObject):
                 self.clear_pointed_frame()
 
     def _handle_event(self, event, value):
+        if event == "final" and self.armed and (wish := routing.speech_command(value)) is not None:
+            self.switch_speech(wish)
+            return
         if (event == "final" and value and getattr(self.main, "_live_session_active", False)
             and (live_command := routing.voice_command(value))):
             if live_command == "end":
@@ -740,7 +759,7 @@ class Voice(QObject):
             # Speaking the greeting keeps the microphone shut for seconds (the voice loads, then it talks),
             # so it is only done when the user chose it. By default Fairy listens at once, after the chime.
             if (
-                self.main.store.preference("voice_tts") == "1"
+                speaks(self.main)
                 and self.main.store.preference("voice_greet") == "1"
             ):
                 self.write("speak", self.speech(greeting))
@@ -995,7 +1014,6 @@ class VoiceOptions(QDialog):
         on = Toggle(t("voice_arm"))
         on.setChecked(bool(voice.process and voice.armed) or getattr(main, "_live_session_cloud", False))
         layout.addWidget(on)
-        form = QFormLayout()
         device, sensitivity = Select(), Select()
         device.setAccessibleName(t("voice_device"))
         sensitivity.setAccessibleName(t("voice_sensitivity"))
@@ -1009,10 +1027,6 @@ class VoiceOptions(QDialog):
         sensitivity.setCurrentIndex(
             max(0, sensitivity.findData(store.preference("voice_sensitivity", "normal")))
         )
-        form.addRow(t("voice_device"), device)
-        form.addRow(t("voice_sensitivity"), sensitivity)
-        center_labels(form)
-        layout.addLayout(form)
         self.devices = probe = QProcess(self)
 
         def available():
@@ -1070,11 +1084,13 @@ class VoiceOptions(QDialog):
         style_row.addWidget(hear)
         style_form.addRow(t("voice_style"), style_row)
         style_form.addRow(t("voice_speed"), pace)
+        style_form.addRow(t("voice_device"), device)
+        style_form.addRow(t("voice_sensitivity"), sensitivity)
         center_labels(style_form)
         auto = Toggle(t("voice_auto"))
         speak = Toggle(t("voice_read"))
         speak_all = Toggle(t("voice_read_all"))
-        speak_all.setChecked(store.preference("voice_read_all") == "1")
+        speak_all.setChecked(speaks_typed(main))
         greet = Toggle(t("voice_greet"))
         follow = Toggle(t("voice_follow"))
         duplex = Toggle(t("voice_duplex"))
@@ -1082,24 +1098,31 @@ class VoiceOptions(QDialog):
         fast_endpoint.setChecked(store.preference("voice_fast_endpoint", "1") == "1")
         duck = Toggle(t("voice_duck"))
         auto.setChecked(store.preference("voice_auto") == "1")
-        speak.setChecked(store.preference("voice_tts") == "1")
+        speak.setChecked(speaks(main))
+        speak_all.setEnabled(speak.isChecked() and not live_session_active(main))
+        speak.toggled.connect(lambda on: speak_all.setEnabled(on and not live_session_active(main)))
         greet.setChecked(store.preference("voice_greet") == "1")
         follow.setChecked(store.preference("voice_follow", "1") == "1")
         duplex.setChecked(store.preference("voice_duplex", "0") == "1")
         duck.setChecked(store.preference("voice_duck", "1") == "1")
-        layout.addWidget(auto)
+        # Her voice first: what is changed most often. The rest is folded away.
         layout.addWidget(speak)
         layout.addWidget(speak_all)
-        layout.addWidget(greet)
+        layout.addLayout(style_form)
         layout.addWidget(follow)
-        layout.addWidget(duplex)
-        layout.addWidget(fast_endpoint)
-        layout.addWidget(duck)
+        layout.addWidget(auto)
+        more_title, more = QLabel(), QWidget()
+        layout.addWidget(more_title)
+        layout.addWidget(more)
+        layout = QVBoxLayout(more)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        for item in (greet, duplex, fast_endpoint, duck):
+            layout.addWidget(item)
         clear = Toggle(t("voice_clear"))
         here = clear_voice.folder() is not None
         clear.setChecked(here and store.preference("voice_clear", "1") == "1")
         layout.addWidget(clear)
-        layout.addLayout(style_form)
         online = Toggle(t("voice_online"))
         online.setChecked(store.preference("voice_online") == "1")
         warning = QLabel(t("voice_online_note") + " " + t("voice_online_try"))
@@ -1198,6 +1221,8 @@ class VoiceOptions(QDialog):
         learn.addStretch()
         layout.addLayout(learn)
         layout.addWidget(progress)
+        Fold(more_title, more, t("voice_more"))
+        layout = body.layout()
         row = QHBoxLayout()
         row.addStretch()
         cancel = button(t("cancel"))
@@ -1212,8 +1237,6 @@ class VoiceOptions(QDialog):
                 ("device", device.currentData()),
                 ("sensitivity", sensitivity.currentData()),
                 ("auto", str(int(auto.isChecked()))),
-                ("tts", str(int(speak.isChecked()))),
-                ("read_all", str(int(speak_all.isChecked()))),
                 ("greet", str(int(greet.isChecked()))),
                 ("follow", str(int(follow.isChecked()))),
                 ("duplex", str(int(duplex.isChecked()))),
@@ -1224,6 +1247,7 @@ class VoiceOptions(QDialog):
                 ("speed", str(pace.currentData())),
             ):
                 store.set_preference("voice_" + key, value)
+            set_speech(main, speak.isChecked(), speak_all.isChecked())
             if on.isChecked():
                 voice.start(True)
             else:

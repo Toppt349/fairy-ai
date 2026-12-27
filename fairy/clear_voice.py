@@ -14,6 +14,7 @@ from .thai_sounds import TABLES, Reader
 
 RATE = 24000
 GAIN = 1.5  # As loud as the older voice
+TUNES = {"fairy": (1.03, 0.75)}  # Style: how high, and how much of the rise and fall is kept
 MOST = 510  # Sounds the model takes at once
 
 
@@ -52,8 +53,8 @@ class ClearVoice:
         with zipfile.ZipFile(here / "voices" / "f_young_clear.pt") as saved:
             self.styles = np.frombuffer(saved.read("f_young_clear/data/0"), "<f4").reshape(-1, 256)
 
-    def render(self, text, speed=1.0):
-        """The samples for a phrase of Thai and English words, at RATE."""
+    def render(self, text, speed=1.0, tune=(1.0, 1.0)):
+        """The samples for a phrase of Thai and English words, at RATE. `tune`: how high, how much rise and fall."""
         import numpy as np
 
         ids = [self.reader.vocab[c] for c in self.reader(text) if c in self.reader.vocab][:MOST]
@@ -65,7 +66,8 @@ class ClearVoice:
         )
         frames = np.maximum(np.round(lasts[0] / (speed * self.reader.pace)), 1).astype(int)
         said = {"prosody": prosody.repeat(frames, 1), "text": sounds.repeat(frames, 1)}
-        sound = (self.speak.run(None, {**said, "style": style})[0] * GAIN).clip(-0.95, 0.95)
+        said |= {"style": style, "tune": np.array(tune, np.float32)}
+        sound = (self.speak.run(None, said)[0] * GAIN).clip(-0.95, 0.95)
         # The pause after a phrase is Fairy's own, by its mark. The quiet before it stays: without it Fairy's own ear
         # took the first word for another one
         loud = np.flatnonzero(np.abs(sound) > 0.01)

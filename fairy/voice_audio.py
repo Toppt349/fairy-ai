@@ -23,6 +23,7 @@ STYLES = {
     "natural": (0.667, 1.0, 0.8),
     "calm": (0.55, 1.08, 0.7),  # Fairy: steadier, a little slower, longer pauses
     "bright": (0.7, 0.95, 0.85),
+    "fairy": (0.4, 1.04, 0.6),
 }
 SPEEDS = (0.7, 0.85, 1.0, 1.2, 1.5)  # Choices for how fast Fairy reads; 1.0 is the voice's own pace
 IDLE_SECONDS = 30  # The Thai voice is given back to memory this long after it last spoke
@@ -369,7 +370,8 @@ def clear_audio(text, style, speed=1.0):
     try:
         speaker = thai_speaker(clear_voice.ClearVoice)
         length = STYLES.get(style, STYLES["natural"])[1]
-        return speaker.render(text, clamp_speed(speed) / length), clear_voice.RATE
+        tune = clear_voice.TUNES.get(style, (1.0, 1.0))
+        return speaker.render(text, clamp_speed(speed) / length, tune), clear_voice.RATE
     except FileNotFoundError:
         return None
     except Exception as exc:  # noqa: BLE001 - whatever it is, the older voice goes on reading

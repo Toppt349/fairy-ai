@@ -1557,7 +1557,8 @@ class DesktopTests(unittest.TestCase):
             island.q_hand,
             island.q_hand_pause,
             island.q_music,
-        )  # Stopping is never blocked; the music box can be switched
+            island.q_speech,
+        )  # Stopping is never blocked; the music box and her voice can be switched
         self.assertFalse(
             any(chip.isEnabled() for chip in island.tool_buttons if chip not in stoppable)
         )

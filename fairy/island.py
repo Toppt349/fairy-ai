@@ -83,7 +83,7 @@ from .rich_text import show_markdown
 from .spring import Spring
 from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links
-from .window_tools import live_control, live_muted, live_session_active
+from .window_tools import live_control, live_muted, live_session_active, speaks, toggle_speech
 
 CLOSED_HEIGHT = 38
 IDLE_WIDTH = 84  # Closed with nothing to tell: only the eye
@@ -762,7 +762,8 @@ class FairyIsland(QWidget):
         self.reply_row = QWidget()
         self.reply_copy = self.big_button("copy", self.copy_reply)
         self.again = self.big_button("edit", self.ask_again)
-        self.reply_row.setLayout(self.row(self.reply_copy, self.again))
+        self.sound = self.big_button("volume", lambda: toggle_speech(self.main))
+        self.reply_row.setLayout(self.row(self.reply_copy, self.again, self.sound))
         card.addWidget(self.reply_row)
         self.trouble = QWidget()
         self.fix = self.big_button("settings", self.open_provider)
@@ -781,6 +782,7 @@ class FairyIsland(QWidget):
         self.tool_buttons = []
         for name, glyph, tone, action in (
             ("q_mic", "listen", OK, lambda: self.main.toggle_mic()),
+            ("q_speech", "volume", OK, lambda: toggle_speech(self.main)),
             ("q_control", "desktop", WARN, lambda: self.main.toggle_desktop_control()),
             ("q_web", "web", INK.accent, lambda: self.main.toggle_web()),
             ("q_hand", "hand", INK.accent, lambda: self.main.toggle_hand_control()),
@@ -798,7 +800,7 @@ class FairyIsland(QWidget):
             self.open_main, self.reply, self.deny_btn, self.approve_btn,
             self.attach_button, self.entry, self.files_button, self.mic, self.send, self.chat_button,
             self.pause, self.action,
-            self.speed_btn, self.reply_copy, self.again, self.fix, self.retry, self.last_answer, *self.tool_buttons,
+            self.speed_btn, self.reply_copy, self.again, self.sound, self.fix, self.retry, self.last_answer, *self.tool_buttons,
         )
         for one, following in zip(stops, stops[1:], strict=False):
             QWidget.setTabOrder(one, following)
@@ -992,8 +994,18 @@ class FairyIsland(QWidget):
         hands = self.hand_control()
         hand_can_resume = hands.enabled and hands.island_can_resume()
         dpr = self.devicePixelRatioF()
+        try:
+            aloud = speaks(self.main)
+        except FairyError:  # The app is shutting down and storage is closed
+            aloud = False
+        speech = "live_sound_off" if aloud else "live_sound_on"  # What a press does
+        self.sound.setText(t(speech))
+        self.sound.setToolTip(t(speech + "_tip"))
+        self.sound.setAccessibleName(t(speech + "_tip"))
+        self.sound.setIcon(icon("volume" if aloud else "mute", INK.text, 18, dpr))
         for chip, name, text, checked in (
             (self.q_mic, "island_n_mic", "island_q_mic", mic_on),
+            (self.q_speech, "island_n_speech", speech + "_tip", aloud),
             (self.q_control, "island_q_control", "island_q_control", self.pref("desktop_control") == "1"),
             (self.q_web, "island_q_web", "island_q_web", self.pref("web_mode", "auto") != "offline"),
             (self.q_music, "island_n_music", "island_q_music", self.pref("music_card", "1") == "1"),
@@ -1019,10 +1031,12 @@ class FairyIsland(QWidget):
             chip.setAccessibleName(t(text))
             chip.setChecked(checked)
             glyph = "play" if chip is self.q_hand_pause and hands.controller.paused else chip.glyph
+            if chip is self.q_speech and not aloud:
+                glyph = "mute"
             chip.setIcon(icon(glyph, chip.ink(), chip.iconSize().width(), dpr))
             chip.setEnabled(
-                idle or chip in (self.q_hand, self.q_hand_pause, self.q_music)
-            )  # Stopping is never blocked; the music box can be switched any time
+                idle or chip in (self.q_hand, self.q_hand_pause, self.q_music, self.q_speech)
+            )  # Stopping is never blocked; the music box and her voice can be switched any time
         self.q_hand_pause.setVisible(hands.enabled)
         self.q_music.setVisible(bool(getattr(self.main, "music_on", False)))
         self.tool_strip.setAccessibleName(t("island_tools"))

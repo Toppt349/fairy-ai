@@ -2,6 +2,11 @@
 
 ## Not released yet
 
+- New: a switch for Fairy's voice on the Island, "เสียงพูด", and "ปิดเสียง" beside a finished answer. Off stops her at once and she answers in text; the microphone goes on listening. Saying "ปิดเสียงพูด" or "เปิดเสียงพูด" to her does the same.
+- New: the reading style "ผู้ช่วย AI: เรียบ นิ่ง มีประกายดิจิทัล", an even voice with a light digital edge, made from Young clear.
+- Changed: with speech on, Fairy also says her short answers ("รับทราบค่ะ") when only "read every answer" was chosen. Before, those stayed silent.
+- Changed: "เสียงและไมโครโฟน" begins with her voice, its style, its speed and the microphone. What is seldom changed is folded under "ตั้งค่าเพิ่มเติม".
+- Fixed: "มาสเตอร์" is said with its s. It was heard as "เมเตอร์".
 - New: a reading voice close to a person's, "Young clear". Switch it on under "เสียงและไมโครโฟน"; Fairy asks before she downloads it (328 MB, once). It runs on the processor, not the graphics card, and what it reads stays on the PC. It says English words inside Thai sentences too. For personal, non-commercial use (CC BY-NC 4.0). Without it, or if it fails, the older voice reads as before.
 - Changed: when Fairy reads a whole reply she makes the next sentence while she says the present one, so there is no silence between them.
 - Fixed: the install window did not have the model that turns speech into text chosen, so many PCs were left without it. It is now chosen whenever there is room for it.
