@@ -7,7 +7,16 @@ from uuid import uuid4
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import (
+    QApplication,
+    QComboBox,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSlider,
+    QSpinBox,
+    QWidget,
+)
 
 from fairy import appearance
 from fairy.core import Profile, Provider
@@ -16,6 +25,7 @@ from fairy.local_llm import LocalEngine
 from fairy.model_files import Library, load_catalog
 from fairy.settings import Settings
 from fairy.storage import Storage
+from fairy.strings import Strings
 from fairy.widgets import Select, Toggle
 from fairy.window import MainWindow
 
@@ -198,41 +208,25 @@ class SettingsTests(WindowCase):
             dialog.model.setEditText("vision-test")
             self.assertEqual(dialog.profile().provider, Provider.GROQ)
 
-    def test_full_access_updates_existing_permissions(self):
-        self.store.set_preference("desktop_control", "0")
-        self.store.set_preference("desktop_prompt", "1")
-        dialog = self.settings()
-        for width, height in [(1366, 768), (1920, 1080)]:
-            dialog.resize(width, height)
-            dialog.full_access.click()
-            self.assertTrue(dialog.desktop_control.isChecked())
-            self.assertFalse(dialog.desktop_prompt.isChecked())
-            self.assertTrue(dialog.full_access.isChecked())
-            dialog.full_access.click()
-            self.assertTrue(dialog.desktop_prompt.isChecked())
-        dialog.desktop_prompt.setChecked(False)
-        self.assertTrue(dialog.full_access.isChecked())
-        dialog.desktop_control.setChecked(False)
-        self.assertFalse(dialog.full_access.isChecked())
-
     def test_only_the_chosen_section_is_shown(self):
         dialog = self.settings()
         shown = [key for key, card in dialog.cards.items() if not card.isHidden()]
-        self.assertEqual(shown, ["provider"])
+        roles = ["roles", "control_model", "senses"]
+        self.assertCountEqual(shown, roles)
         self.assertEqual({card for *_, held in dialog.PAGES for card in held}, {*dialog.cards})
         for key, _, title, held in dialog.PAGES:
             dialog.index_buttons[key].click()
             QTest.qWait(10)
             shown = {k for k, card in dialog.cards.items() if not card.isHidden()}
-            self.assertEqual(shown, {"provider"} if key == "models" else {*held})
+            self.assertEqual(shown, {*roles} if key == "models" else {*held})
             self.assertEqual(dialog.tabs.isHidden(), key != "models")
             self.assertEqual(dialog.heading.text(), dialog.t(title))
             self.assertTrue(dialog.index_buttons[key].isChecked())
             self.assertEqual(dialog.scroll.verticalScrollBar().value(), 0)
 
-    def test_the_models_page_has_four_tabs_that_cover_its_cards(self):
+    def test_the_models_page_has_five_tabs_that_cover_its_cards(self):
         dialog = self.settings()
-        self.assertEqual(dialog.place, "provider")  # Where the model in use is
+        self.assertEqual(dialog.place, "roles")  # Which AI does what
         for index, (key, title, held) in enumerate(dialog.TABS):
             dialog.tabs.setCurrentIndex(index)
             shown = {k for k, card in dialog.cards.items() if not card.isHidden()}
@@ -249,7 +243,7 @@ class SettingsTests(WindowCase):
         # The search leaves only the tabs that hold what was looked for.
         dialog.search_input.setText("Flash Attention")
         visible = [i for i in range(dialog.tabs.count()) if dialog.tabs.isTabVisible(i)]
-        self.assertEqual(visible, [3])
+        self.assertEqual(visible, [4])
         self.assertFalse(dialog.cards["engine"].isHidden())
         dialog.search_input.setText("API key")
         self.assertIn("provider", dialog.found)
@@ -260,9 +254,9 @@ class SettingsTests(WindowCase):
         dialog.show_section("desktop")
         for _ in range(100):
             QTest.qWait(20)
-            if dialog.desktop_launch.hasFocus():
+            if dialog.access.hasFocus():
                 break
-        self.assertTrue(dialog.desktop_launch.hasFocus())
+        self.assertTrue(dialog.access.hasFocus())
         self.assertFalse(dialog.cards["desktop"].isHidden())
         self.assertTrue(dialog.cards["provider"].isHidden())
 
@@ -274,7 +268,7 @@ class SettingsTests(WindowCase):
         dialog = self.settings()
         before = (dialog.provider.currentIndex(), dialog.web_mode.currentIndex())
         for control in (dialog.provider, dialog.web_mode):
-            dialog.index_buttons["models" if control is dialog.provider else "tools"].click()
+            dialog.show_section("provider" if control is dialog.provider else "tools")
             QTest.qWait(20)
             centre = QPointF(control.rect().center())
             for delta in (-120, 120, -120):
@@ -308,6 +302,27 @@ class SettingsTests(WindowCase):
                 if item.isVisible():
                     need = item.heightForWidth(item.width())
                     self.assertGreaterEqual(item.height(), need, item.accessibleName())
+
+
+    def test_no_field_is_cut_at_the_edge_of_its_card(self):
+        self.store.set_preference("screen_hotkey", "off")
+        for language in ("th", "en"):
+            self.window.t = Strings(language)
+            page = self.settings()
+            for fold in page.folds.values():
+                fold.show()
+            for width, height in ((1300, 700), (800, 700)):  # Labels made for a wide window must not stay so wide
+                page.resize(width, height)
+                QTest.qWait(60)
+                for key in (*page.index_buttons, *(tab for tab, *_ in page.TABS)):
+                    page.scroll_to(key)
+                    QTest.qWait(60)
+                    self.assertLessEqual(page.scroll.widget().width(), page.scroll.viewport().width(), key)
+                    for card in page.cards.values():
+                        for item in card.findChildren(QWidget):
+                            if item.isVisible() and isinstance(item, (QComboBox, QLineEdit, QSlider, QSpinBox, QLabel)):
+                                right = item.mapTo(card, item.rect().topRight()).x()
+                                self.assertLess(right, card.width() - 10, (language, width, key, item.accessibleName()))
 
 
 class SelectTests(WindowCase):

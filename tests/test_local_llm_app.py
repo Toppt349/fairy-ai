@@ -52,15 +52,15 @@ class LocalAppTests(unittest.TestCase):
         window.local_button.click()
         self.assertEqual(window.settings_page.place, "mine")
 
-    def test_the_model_in_the_strip_opens_the_place_where_it_was_chosen(self):
+    def test_the_model_in_the_strip_opens_the_roles_and_asks_no_service(self):
         chat = Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny")
-        for profile, place, asked in ((chat, "provider", 1), (fairy_profile(), "mine", 0)):
+        for profile in (chat, fairy_profile()):
             self.store.save_settings(profile, "th", "dark")
             with patch("fairy.window.preload"), patch.object(Settings, "fetch") as fetch:
                 window = self.window()
                 window.model.click()
-                self.assertEqual(window.settings_page.place, place)
-                self.assertEqual(fetch.call_count, asked)  # The models it offers now
+                self.assertEqual(window.settings_page.place, "roles")
+                fetch.assert_not_called()
                 window.close_settings()
 
     def test_closing_the_window_closes_the_engine(self):

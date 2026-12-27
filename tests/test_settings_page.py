@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QComboBox, QWidget
 
 from fairy import home_iot
 from fairy.core import DEFAULT_ENDPOINTS, Profile, Provider
@@ -146,6 +146,105 @@ class SettingsPageTests(unittest.TestCase):
         self.assertEqual(window.settings_page.colors, window.colors)
         self.assertNotEqual(window.settings_page.colors, again.colors)
 
+    # What Fairy may do on this PC: one question over three stored permissions
+
+    RIGHTS = ("desktop_control", "desktop_launch", "desktop_prompt")
+    SHOWN = {  # Every combination an older version could leave behind, and the choice it is shown as
+        ("0", "0", "0"): "none", ("0", "0", "1"): "none", ("0", "1", "0"): "open", ("0", "1", "1"): "open",
+        ("1", "1", "1"): "ask", ("1", "1", "0"): "free", ("1", "0", "0"): "old", ("1", "0", "1"): "old",
+    }  # fmt: skip
+
+    def rights(self):
+        return tuple(self.store.preference(key) for key in self.RIGHTS)
+
+    def allow(self, rights):
+        for key, value in zip(self.RIGHTS, rights):
+            self.store.set_preference(key, value)
+
+    def test_opening_or_saving_something_else_never_changes_what_fairy_may_do(self):
+        window = self.window()
+        for held, shown in self.SHOWN.items():
+            with self.subTest(held):
+                self.allow(held)
+                window.open_settings(section="desktop")
+                page = window.settings_page
+                self.assertEqual(page.access.currentData(), shown)
+                self.assertGreater(len(page.access_note.text()), 20)
+                page.desktop_cursor.click()
+                page.index_buttons["general"].click()
+                page.index_buttons["control"].click()
+                window.close_settings()
+                QTest.qWait(1)  # Qt deletes the closed page, else each save styles all of them
+                self.assertEqual(self.rights(), held)
+        self.allow(("", "", ""))  # Never set
+        window.open_settings(section="desktop")
+        self.assertEqual(window.settings_page.access.currentData(), "none")
+        window.close_settings()
+        self.assertEqual(self.rights(), ("", "", ""))
+
+    def test_from_every_old_combination_each_choice_gives_exactly_what_it_says(self):
+        given = {"none": ("0", "0", None), "open": ("0", "1", None), "ask": ("1", "1", "1"), "free": ("1", "1", "0")}
+        questions = {"plan_preview": "1", "control_helper": "", "web_consent": "0", "image_auto": "0"}
+        for key, value in questions.items():
+            self.store.set_preference(key, value)
+        window = self.window()
+        window.open_settings(section="desktop")
+        page = window.settings_page
+        box = page.access
+        for held, shown in self.SHOWN.items():
+            for picked, wanted in given.items():
+                with self.subTest(held=held, picked=picked):
+                    self.allow(held)
+                    page.show_section("desktop")
+                    self.assertEqual(box.currentData(), shown)
+                    box.setCurrentIndex(box.findData(picked))
+                    box.activated.emit(box.currentIndex())
+                    self.assertEqual(self.rights(), tuple(held[2] if w is None else w for w in wanted))
+                    self.assertEqual(box.currentData(), picked)
+                    if shown == "old":  # And back to what it was
+                        box.setCurrentIndex(box.findData("old"))
+                        box.activated.emit(box.currentIndex())
+                        self.assertEqual(self.rights(), held)
+                    page.save_now()
+                    for key, value in questions.items():  # The other questions stay as they were
+                        self.assertEqual(self.store.preference(key), value)
+
+    def test_the_question_follows_a_change_made_on_the_island(self):
+        self.allow(("0", "0", "0"))
+        window = self.window()
+        window.open_settings(section="desktop")
+        page = window.settings_page
+        window.toggle_desktop_control()
+        page.follow_model()  # Once a second
+        self.assertEqual(page.access.currentData(), "old")
+        page.access.setCurrentIndex(page.access.findData("open"))
+        page.access.activated.emit(page.access.currentIndex())
+        self.assertEqual(self.rights()[:2], ("0", "1"))  # Not control as well, though it was off when the page opened
+
+    def test_the_search_knows_the_older_names(self):
+        _, page = self.open()
+        for words, card in (
+            ("Full Access", "desktop"), ("ควบคุม Windows", "desktop"), ("ปุ่มลัดหยุด", "desktop"), ("ทำอะไรกับเครื่อง", "desktop"),
+            ("คีย์ลัดถาม", "screen"), ("Freefall", "drive"), ("JSON", "drive"), ("ความชัดของภาพ", "drive"), ("จำลองขั้นตอน", "drive"),
+            ("โมเดลสำหรับคุมจอ", "control_model"), ("ตัวช่วยเมื่อคุมจอติด", "control_model"), ("มองจอและกดปุ่ม", "control_model"),
+            ("ปุ่มผู้ช่วยสดใช้", "roles"), ("คุยกับ Fairy", "roles"), ("เสียงอ่าน", "senses"), ("ออนไลน์และแอปอื่น", "provider"),
+        ):  # fmt: skip
+            page.search_input.setText(words)
+            self.assertIn(card, page.found, words)
+            page.show_section(card)
+            self.assertFalse(page.cards[card].isHidden(), words)
+
+    def test_the_new_rows_use_plain_words(self):
+        for language in ("th", "en"):
+            self.store.set_preference("language", language)
+            _, page = self.open()
+            for key in ("roles", "control_model", "senses", "desktop", "screen", "displays", "drive"):
+                texts = [w.text() for w in page.cards[key].findChildren(QWidget) if callable(getattr(w, "text", None))]
+                texts += [w.toolTip() for w in page.cards[key].findChildren(QWidget)]
+                texts += [box.itemText(i) for box in page.cards[key].findChildren(QComboBox) for i in range(box.count())]
+                for text in texts:
+                    self.assertNotRegex(text, r"(?i)freefall|json|endpoint|\bdrive\b|pixel|พิกเซล", key)
+
     def test_the_keyboard_goes_down_every_section(self):
         _, page = self.open("mine")
         feed = page.scroll.widget()
@@ -177,7 +276,7 @@ class SettingsPageTests(unittest.TestCase):
     def test_a_model_of_this_pc_is_used_with_one_press(self):
         self.own_model()
         window, page = self.open("mine")
-        self.assertIn("1", page.tabs.tabText(0))
+        self.assertIn("1", page.tabs.tabText(1))
         with patch("fairy.window.preload") as load:
             local.buttons(local.rows(page.models.mine)[0])[window.t("models_use")].click()
         self.assertEqual((window.profile.provider, window.profile.model), (Provider.FAIRY, "mine"))
@@ -200,7 +299,7 @@ class SettingsPageTests(unittest.TestCase):
         window, page = self.open("provider")
         page.model_result("complete", ["tiny", "other"])
         self.assertIn("2", page.status.text())
-        page.tabs.setCurrentIndex(3)
+        page.tabs.setCurrentIndex(4)
         self.assertEqual(page.status.text(), window.t("settings_live"))
         page.tell("wrong", "danger")
         page.tabs.setCurrentIndex(0)
