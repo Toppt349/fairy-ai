@@ -188,12 +188,39 @@ class WindowChanges(Steady):
             self.assertIn("ไม่ไปกดหน้าต่างอื่น", ended())
             self.assertFalse(self.events)
 
+    def test_another_store_app_is_another_program(self):
+        """Windows gives the windows of all Store apps to one process, the frame: here 50."""
+        with (
+            patch.object(d.apps, "window_pid", return_value=50),
+            patch.object(d.apps, "window_pids", side_effect=lambda hwnd: {50, 99 if hwnd == 456 else 17}),
+        ):
+            self.assertIn("ไม่ไปกดหน้าต่างอื่น", self.while_reading())
+            self.assertFalse(self.events)
+            self.flip = None
+            with patch.object(d.apps, "window_pids", return_value={50, 17}):  # A second window of the same one
+                self.while_reading()
+            self.assertEqual(self.presses(), [(300, 205)])
+
     def test_a_program_the_job_opened_is_one_it_works_in(self):
+        self.enterContext(patch.object(d.apps, "process_path", side_effect=lambda pid: self.path if pid == 99 else "C:/Demo.exe"))
+        self.enterContext(patch.object(d.apps, "window_title", return_value="Untitled"))
+        for step, self.path, ours in (
+            ({"do": "open_app", "name": "Notes"}, "C:/Notes.exe", True),
+            ({"do": "open_app", "name": "Notes"}, "C:/Chat.exe", False),  # A message came up just then
+            ({"do": "open_url", "url": "https://example.com"}, "C:/chrome.exe", True),
+            ({"do": "open_url", "url": "https://example.com"}, "C:/Chat.exe", False),
+        ):
+            with self.subTest(step=step["do"], path=self.path):
+                self.flip = None
+                self.assertEqual(self.open(step), {17, 99} if ours else {17})
+
+    def open(self, step):
+        """A job that opens something, and window 456 comes up. Returns the programs it counts as its own."""
         self.program = 99
 
         async def opened(executor, cmd):
             self.change(0)
-            return d.ExecResult(cmd, posted_t=executor.clock.now(), injected=True), {"do": "open_app", "name": "Notes"}
+            return d.ExecResult(cmd, posted_t=executor.clock.now(), injected=True), step
 
         planners = []
         real = d.Planner.observe
@@ -207,8 +234,7 @@ class WindowChanges(Steady):
 
         with patch.object(d.DriveExecutor, "open_target", opened), patch.object(d.Planner, "observe", look):
             self.order("click Notes and look", stream)
-        self.assertEqual(planners[-1].programs, {17, 99})
-        self.assertTrue(planners[-1].ours())
+        return planners[-1].programs
 
     def test_the_rest_of_a_text_never_goes_into_a_new_window(self):
         def post(event):

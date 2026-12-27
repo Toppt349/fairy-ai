@@ -330,10 +330,27 @@ class Planner:
             return True
         return front != pid and (not apps.window_pid(hwnd) or bool(ctypes.windll.user32.IsIconic(wintypes.HWND(hwnd))))
 
+    @staticmethod
+    def processes(hwnd):
+        """The processes of a window, without the frame that all Store apps share."""
+        found = apps.window_pids(hwnd)
+        return found - {apps.window_pid(hwnd)} or found
+
     def ours(self):
         """The window in front belongs to a program this job works in, not to a chat or a question of Windows that came up."""
-        front = apps.window_pids(apps.foreground())
+        front = self.processes(apps.foreground())
         return os.getpid() not in front and bool(front & self.programs)
+
+    def opened(self, step):
+        """The window in front counts as the job's own when it is the program it opened or, for an address, a browser."""
+        front = apps.foreground()
+        path = apps.process_path(apps.window_pid(front))
+        if (
+            Path(path).name.casefold() in apps.BROWSERS.values()
+            if step["do"] == "open_url"
+            else apps.window_belongs(apps.App(step["name"], ""), front, apps.window_title(front), path)
+        ):
+            self.programs |= self.processes(front)
 
     def look_again(self, error):
         """The window in front changed before anything of this step was done. True: it is one of the same program, so look afresh."""
@@ -543,7 +560,7 @@ class Planner:
     def guessed(self, line, marks, doubt=None):
         """The local model was not sure which control to press, though it had a list of them.
         doubt: the picture, when the small model found no such button. Then a press on a strange one must be surer."""
-        if not re.match(r"click \d", line) or not marks and not (self.unread and apps.window_pid(apps.foreground()) in self.named_in):
+        if not re.match(r"click \d", line) or not marks and not (self.unread and self.processes(apps.foreground()) & self.named_in):
             return False  # A game or a drawing: there are no names to ask the helper about
         sure = local_vlm.sureness(getattr(self.provider, "tokens", ()))
         LOG.info("Freefall choice sureness=%s", sure)
@@ -645,7 +662,7 @@ class Planner:
         observed_target = frame.meta.get("foreground")
         if not observed_target or observed_target != apps.foreground():
             raise ControlError("desktop_target")
-        self.programs = self.programs or apps.window_pids(observed_target)
+        self.programs = self.programs or self.processes(observed_target)
         for again in (False, True):
             raw = await self.session.call("Snapshot", use_ui_tree=True)
             if self.session.target != observed_target or apps.foreground() != observed_target:
@@ -660,7 +677,7 @@ class Planner:
             await asyncio.sleep(0.6)  # A busy program answered too late. A game never answers: it is asked twice only once
         self.unread = not self.elements
         if self.elements:
-            self.named_in.add(apps.window_pid(observed_target))
+            self.named_in |= self.processes(observed_target)
         frame.meta["browser_binding"] = getattr(self.session, "browser_binding", None)
         LOG.info("Freefall observation_ms=%.1f", (time.perf_counter() - started) * 1000)
         mapping = Mapping.for_frame(frame)
@@ -1423,13 +1440,13 @@ class DriveExecutor(Executor):
         self.acting = True  # From here on a window that changes ends the job: part of the step may be done
         self.agent.notify("desktop_acting")
         self.planner.worked_in = self.session.target, apps.window_pid(self.session.target)
-        self.planner.programs |= apps.window_pids(self.session.target)
+        self.planner.programs |= self.planner.processes(self.session.target)
         if verb == "open":
             result, step = await self.open_target(cmd)
             posted = result.posted_t
             if not await self.ring.wait_for(lambda f: f.t > posted, timeout=2):
                 raise DesktopError("desktop_unverified")
-            self.planner.programs |= apps.window_pids(apps.foreground())
+            self.planner.opened(step)
         else:
             self.agent.notify("desktop_mouse_busy")
             self.planner.typed = ""
