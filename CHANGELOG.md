@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 2026-12-27: Version 0.5.4
 
 - Fixed: Fairy could close by herself after hand control was switched on (only in 0.5.3).
 

@@ -1,6 +1,6 @@
 # Project state
 
-## The crash when hand control is switched on (2026-12-27, Claude Code, after 0.5.3, not released)
+## The crash when hand control is switched on (2026-12-27, Claude Code, version 0.5.4)
 
 **What the user asked.** "แก้เลย": correct the rare crash noted under version 0.5.3.
 
@@ -18,9 +18,9 @@
 
 In a crash caught with the object named, it was such a deleted `QWidgetItem`. The same search after every test of the 111 modules that use Qt found nothing else left behind. The whole suite on a clean copy: 257 modules, 3,302 tests, none failed, no crash.
 
-**Not checked.** The real camera and hand; the installed program. The published 0.5.3 still has the fault, for someone who switches hand control on.
+**Not checked.** The real camera and hand; the installed program. The published 0.5.3 has the fault, for someone who switches hand control on.
 
-**Next exact task.** With the user's yes, a small version with this in it. Then, with the real camera, switch hand control on and off ten times from the Island.
+**Next exact task.** With the real camera, switch hand control on and off ten times from the Island.
 
 ## Rings that missed, and presses made while unsure (2026-12-27, Claude Code)
 
