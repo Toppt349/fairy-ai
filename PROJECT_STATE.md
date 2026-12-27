@@ -18,7 +18,9 @@
 
 In a crash caught with the object named, it was such a deleted `QWidgetItem`. The same search after every test of the 111 modules that use Qt found nothing else left behind. The whole suite on a clean copy: 257 modules, 3,302 tests, none failed, no crash.
 
-**Not checked.** The real camera and hand; the installed program. The published 0.5.3 has the fault, for someone who switches hand control on.
+**Published** on 2026-12-27 as version 0.5.4 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.4 (`dist\FairyAI-Setup-0.5.4.exe`, 313 MB, built from commit 7e03094). Every packed file is the one in Git, plus the old eye picture; all 303 modules load with the packed Python; Fairy starts from it off screen, the Island shows, `errors.log` is empty. The file on GitHub is the one built here, and Fairy's own update check offers it to 0.5.3 and 0.5.2. Raise `__version__` before the next build.
+
+**Not checked.** The real camera and hand; running the installer; pressing update in an installed Fairy. The published 0.5.3 has the fault, for someone who switches hand control on.
 
 **Next exact task.** With the real camera, switch hand control on and off ten times from the Island.
 
@@ -153,7 +155,7 @@ The eye, the animations, the width and the closed capsule are as before.
 
 **Published** on 2026-12-27 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.3. Fairy's own update check offers it to 0.5.2, and the file there is the one built here. Raise `__version__` before the next build.
 
-**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.3 with chats, settings and voice.
+**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.4 with chats, settings and voice.
 
 ## An AI assistant's voice, and one switch for speaking (2026-12-27, Claude Code)
 

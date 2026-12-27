@@ -18,7 +18,7 @@ Next for work that goes on by itself (games, quizzes, one button again and again
 
 Next for hand control (the crash after switching it on is corrected since 2026-12-27, in version 0.5.4): with the real camera, switch hand control on and off ten times from the Island.
 
-Next for version 0.5.3 (published 2026-12-27): press update in the installed Fairy, and see that the chats, the settings and the chosen voice are still there.
+Next for version 0.5.4 (published 2026-12-27): press update in the installed Fairy, and see that the chats, the settings and the chosen voice are still there.
 
 Next for the assistant's voice and the speech switch (since 2026-12-27, in version 0.5.3): with Fairy restarted, call her by name, ask something, and press "ปิดเสียง" on the Island while she speaks; then say "Fairy" and "เปิดเสียงพูด". The user heard three strengths and chose the middle one, which is the one in the app.
 
