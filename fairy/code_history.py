@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 
 from .core import FairyError
 from .icons import icon
-from .widgets import button, label
+from .widgets import Toggle, button, label
 
 GROUPS = ("วันนี้", "เมื่อวาน", "7 วันที่ผ่านมา", "เก่ากว่านั้น")
 
@@ -119,7 +119,7 @@ class HistoryPanel(QWidget):
         self.setMinimumWidth(190)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(6)
+        column.setSpacing(8)
         self.search = QLineEdit()
         self.search.setPlaceholderText("ค้นหาประวัติ…")
         self.search.setClearButtonEnabled(True)
@@ -127,8 +127,7 @@ class HistoryPanel(QWidget):
         self.defer = QTimer(self, singleShot=True, interval=120)
         self.defer.timeout.connect(self.show_entries)
         self.search.textChanged.connect(lambda _: self.defer.start())
-        self.here = button("เฉพาะโปรเจกต์นี้", quick=True)
-        self.here.setCheckable(True)
+        self.here = Toggle("เฉพาะโปรเจกต์นี้")
         self.here.setChecked(True)
         self.here.setAccessibleName("แสดงเฉพาะประวัติของโปรเจกต์นี้")
         self.here.toggled.connect(lambda _: self.show_entries())
@@ -249,7 +248,7 @@ class HistoryPanel(QWidget):
             self.empty.setText(
                 "ไม่พบประวัติที่ตรงกับคำค้น"
                 if self.search.text().strip()
-                else "ยังไม่มีประวัติ งานที่เสร็จแล้วจะมาอยู่ที่นี่ (คลิกขวาที่รายการเพื่อปักหมุด เปลี่ยนชื่อ หรือลบ)"
+                else "ยังไม่มีประวัติ งานที่เสร็จแล้วจะมาอยู่ที่นี่ ปุ่มจุดสามจุดที่รายการใช้ปักหมุด เปลี่ยนชื่อ หรือลบ"
             )
 
     def ids(self) -> list[str]:

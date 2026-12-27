@@ -72,6 +72,8 @@ class FaultTests(PageCase):
 
     def test_the_lists_work_from_the_keyboard(self):
         tree = self.page.tree
+        self.window.resize(1366, 768)
+        until(tree.isVisible)
         self.window.activateWindow()
         tree.setCurrentItem(tree.topLevelItem(1))
         tree.setFocus()
@@ -94,6 +96,75 @@ class FaultTests(PageCase):
         panel.list.setFocus()
         QTest.keyClick(panel.list, Qt.Key.Key_Return)
         self.assertEqual(self.page.session["title"], "งานเก่า")
+
+
+class BoxTests(PageCase):
+    def test_the_sentence_under_the_box_follows_the_mode_and_warns_about_the_freest_one(self):
+        said = set()
+        for key, item in self.page.mode_seg.buttons.items():
+            item.click()
+            said.add(self.page.hint.text())
+            self.assertEqual(self.page.hint.text(), self.window.t(f"code_mode_{key}_what"))
+            self.assertEqual(bool(self.page.hint.property("free")), key == "auto")
+        self.assertEqual(len(said), 4)
+        self.assertFalse(self.page.empty.isHidden())  # Choosing a mode does not take the first page away
+
+    def test_an_opened_session_shows_the_mode_it_will_really_work_in(self):
+        code_page.save_session(
+            self.window, sample(self.project, "เก่า", time.time(), id="20260101-000001-aaaa", mode="auto")
+        )
+        self.assertEqual(self.page.mode_seg.current(), "ask")
+        self.assertTrue(self.page.open_session("20260101-000001-aaaa"))
+        self.assertEqual(self.page.mode_seg.current(), "auto")
+        self.assertTrue(self.page.hint.property("free"))
+
+    def test_the_buttons_for_commands_and_files_open_their_lists(self):
+        page = self.page
+        self.assertFalse(page.send_button.isEnabled())
+        page.slash_button.click()
+        self.assertEqual(page.suggest.count(), len(code_page.COMMANDS))
+        self.assertFalse(page.slash_button.isEnabled())  # A command stands alone in the box
+        page.input.setPlainText("ดู")
+        page.input.moveCursor(code_page.QTextCursor.MoveOperation.End)
+        page.at_button.click()
+        self.assertEqual(page.input.toPlainText(), "ดู @")
+        self.assertEqual(page.suggest.item(0).data(ROLE), "@calc.py")
+        self.assertTrue(page.send_button.isEnabled())
+
+
+class SideTests(PageCase):
+    def wide(self):
+        self.window.resize(1366, 768)
+        until(self.page.side.isVisible)
+
+    def test_the_panel_closes_and_stays_as_the_user_left_it(self):
+        self.wide()
+        self.page.side_close.click()
+        self.assertTrue(self.page.side.isHidden())
+        again = code_page.CodePage(self.window)
+        self.addCleanup(again.deleteLater)
+        self.assertFalse(again.files_button.isChecked() or again.history_button.isChecked())
+        self.page.history_button.click()
+        self.assertEqual(self.store.preference("code_side"), "history")
+
+    def test_on_a_narrow_page_the_panel_takes_turns_with_the_conversation(self):
+        page = self.page
+        self.assertTrue(page.narrow)
+        self.assertTrue(page.side.isHidden() and page.right.isVisible())
+        page.files_button.click()
+        self.assertTrue(page.side.isVisible() and page.right.isHidden())
+        page.tree_clicked(page.tree.topLevelItem(1))
+        self.assertTrue(page.side.isHidden() and page.right.isVisible())
+        self.assertEqual(page.input.toPlainText(), "@calc.py ")
+        page.input.clear()
+        page.files_button.click()
+        self.model(*FIX[2:3], {"do": "done", "say": "ok"})
+        self.page.run_task("แก้")
+        until(lambda: any(c.asking.isVisible() for c in page.cards.values()))  # Not behind the panel
+        self.approve()
+        self.wait_done()
+        self.wide()  # And with room again it is open as before
+        self.assertTrue(page.files_button.isChecked() and page.right.isVisible())
 
 
 if __name__ == "__main__":

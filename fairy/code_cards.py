@@ -141,7 +141,7 @@ def without_names(diff: str) -> str:
     """A diff without its two lines of file names: the card's title says which file it is."""
     lines = diff.split("\n")
     named = len(lines) > 2 and lines[0].startswith("--- ") and lines[1].startswith("+++ ")
-    return "\n".join(lines[2:]) if named else diff
+    return ("\n".join(lines[2:]) if named else diff).rstrip("\n")
 
 
 class FoldButton(QPushButton):

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPushButton
 
 from fairy import code_page, code_tools
 from fairy.code_cards import AskCard, EditCard, PlanCard, Thought, ToolCard, UserCard
@@ -693,17 +693,6 @@ class DesignTests(PageCase):
         self.wait_done()
         self.assertTrue(self.page.mode_seg.isEnabled())
 
-    def test_the_joined_buttons_know_their_place_for_the_stylesheet(self):
-        places = [b.property("segpos") for b in self.page.mode_seg.buttons.values()]
-        self.assertEqual(places, ["first", "mid", "mid", "last"])
-        self.assertEqual(
-            [
-                self.page.files_button.property("segpos"),
-                self.page.history_button.property("segpos"),
-            ],
-            ["first", "last"],
-        )
-
     def test_the_welcome_screen_offers_ideas_for_a_project_that_fill_the_box_without_sending(self):
         welcome = self.page.empty
         self.assertTrue(welcome.isVisible())
@@ -744,20 +733,27 @@ class DesignTests(PageCase):
 
 
 class LayoutTests(PageCase):
-    def test_the_header_wraps_onto_two_rows_when_it_does_not_fit_and_back(self):
+    def test_no_button_is_cut_from_the_smallest_window_to_a_wide_one(self):
         page = self.page
-        self.window.resize(1600, 900)
-        until(lambda: not page.two_rows)
-        self.assertIs(page.controls.parentWidget(), page)
-        self.window.resize(900, 700)
-        until(lambda: page.two_rows)
-        QApplication.processEvents()
-        # Nothing of the controls runs past the page's right edge.
-        right = page.controls.mapTo(page, page.controls.rect().topRight()).x()
-        self.assertLessEqual(right, page.width())
-        self.assertGreater(page.controls.y(), page.folder_button.y())
-        self.window.resize(1600, 900)
-        until(lambda: not page.two_rows)
+        page.branch.setText("a-long-branch-name · แก้ 12")
+        page.branch.show()
+        page.header_need = page.header.sizeHint().width()
+        for language in ("th", "en"):
+            self.window.t.language = language
+            page.retranslate()
+            for width in (800, 900, 1366, 1920):
+                self.window.resize(width, 600)
+                QTest.qWait(40)
+                for running in (False, True):
+                    page.set_running(running)
+                    QTest.qWait(20)
+                    for item in page.findChildren(QPushButton):
+                        if item.isVisible():
+                            place = (language, width, running, item.text() or item.toolTip())
+                            self.assertGreaterEqual(item.width(), item.minimumSizeHint().width(), place)
+                            right = item.mapTo(page, item.rect().topRight()).x()
+                            self.assertLessEqual(right, page.width(), place)
+                page.set_running(False)
 
     def test_no_missing_glyphs_icons_for_folders_and_files_instead(self):
         page = self.page
@@ -772,7 +768,8 @@ class LayoutTests(PageCase):
 
     def test_the_side_panel_hides_without_a_project_and_the_welcome_stays_at_its_top(self):
         page = self.page
-        self.assertTrue(page.side.isVisible())  # A project is chosen in these tests
+        self.window.resize(1366, 768)
+        until(page.side.isVisible)  # A project is chosen in these tests
         self.store.set_preference("code_root", "")
         page.session["folder"] = ""
         page.refresh_header()

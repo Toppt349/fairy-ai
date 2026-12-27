@@ -15,44 +15,36 @@ from .icons import pixmap
 from .widgets import button, label
 
 
-def join_style(buttons) -> None:
-    """Tell the stylesheet which button is the first, the last or in the middle of a joined row."""
-    last = len(buttons) - 1
-    for index, item in enumerate(buttons):
-        item.setProperty("seg", True)
-        item.setProperty(
-            "segpos",
-            "only" if last == 0 else "first" if index == 0 else "last" if index == last else "mid",
-        )
-        item.style().unpolish(item)
-        item.style().polish(item)
-
-
 class Segmented(QWidget):
-    """Several exclusive choices drawn as one joined control (better than a wide drop-down for three or four)."""
+    """Several exclusive choices in one tray, like the switch at the top of the window."""
 
     chosen = Signal(str)
 
-    def __init__(self, options, tips=None, accessible=""):
+    def __init__(self, keys):
         super().__init__()
+        self.setObjectName("modeSwitch")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(0)
+        row.setContentsMargins(3, 3, 3, 3)
+        row.setSpacing(2)
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.buttons: dict[str, QPushButton] = {}
-        for key, text in options:
-            item = button(text)
+        for key in keys:
+            item = button("")
+            item.setProperty("choice", key)
             item.setCheckable(True)
-            item.setCursor(Qt.CursorShape.PointingHandCursor)
-            if tips and key in tips:
-                item.setToolTip(tips[key])
-            item.setAccessibleName(f"{accessible}: {text}" if accessible else text)
             item.clicked.connect(lambda _=False, k=key: self.chosen.emit(k))
             self.group.addButton(item)
             self.buttons[key] = item
             row.addWidget(item)
-        join_style(list(self.buttons.values()))
+
+    def name(self, key: str, text: str, tip: str, group: str) -> None:
+        item = self.buttons[key]
+        item.setText(text)
+        item.setToolTip(tip)
+        item.setAccessibleName(f"{group}: {text}")
+        item.setAccessibleDescription(tip)
 
     def set(self, key: str) -> None:
         item = self.buttons.get(key)
