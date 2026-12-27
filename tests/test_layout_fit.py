@@ -317,8 +317,12 @@ class SettingsTests(WindowCase):
                 QTest.qWait(60)
                 for key in (*page.index_buttons, *(tab for tab, *_ in page.TABS)):
                     page.scroll_to(key)
-                    QTest.qWait(60)
-                    self.assertLessEqual(page.scroll.widget().width(), page.scroll.viewport().width(), key)
+                    feed, view = page.scroll.widget(), page.scroll.viewport()
+                    for _ in range(40):  # The scroll bar takes some room a moment later
+                        QTest.qWait(20)
+                        if feed.width() <= view.width():
+                            break
+                    self.assertLessEqual(feed.width(), view.width(), (language, width, key))
                     for card in page.cards.values():
                         for item in card.findChildren(QWidget):
                             if item.isVisible() and isinstance(item, (QComboBox, QLineEdit, QSlider, QSpinBox, QLabel)):

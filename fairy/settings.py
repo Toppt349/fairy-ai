@@ -54,6 +54,7 @@ from .shape_picker import ShapePicker
 from .speed_page import Speed
 from .storage import Storage
 from .strings import Strings
+from .thai_text import word_breaks
 from .widgets import (
     Fold,
     NavButton,
@@ -342,6 +343,7 @@ class Settings(QWidget):
             self.names += [item.widget() for item in names if item is not None]
         for name in self.names:
             name.setWordWrap(True)
+            name.setText(word_breaks(name.text()))  # Qt itself breaks Thai at spaces only
         for role in self.findChildren(Role):
             for select in role.findChildren(Select):
                 select.setFixedWidth(FIELD)
@@ -1105,6 +1107,8 @@ class Settings(QWidget):
         """Show only the cards with the words looked for, and the sections that have any."""
         query = text.strip().casefold()
         self.found = {key for key in self.cards if query in self.words_of(key)}
+        if query and self.found - {"senses"}:  # Its rows only lead on to the place where it is set
+            self.found.discard("senses")
         for _, _, title, held in self.PAGES:  # A section found by its own name shows all of itself
             if query in self.t(title).casefold() and not self.found & {*held}:
                 self.found |= {*held}

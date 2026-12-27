@@ -857,7 +857,7 @@ STRINGS = {
         "Let Fairy's eye float around the screen (drag and let go to throw it, double-click to open Fairy, hides for full-screen apps)",
     ),
     "eye_sleep_minutes": (
-        "ตาหลับเมื่อ ไม่แตะคอมกี่นาที",
+        "ตาหลับเมื่อไม่แตะคอมครบกี่นาที",
         "Minutes without any input before the eye falls asleep",
     ),
     "music_goto_title": ("ไปที่เวลา", "Go to time"),
@@ -1058,7 +1058,7 @@ STRINGS = {
         "Fairy will send the selected or copied text to {host} to do this.",
     ),
     "quick_hotkey": (
-        "คีย์ลัดถาม ข้อความที่เลือก",
+        "คีย์ลัดถามข้อความที่เลือก",
         "Ask-about-selection key",
     ),
     "quick_hotkey_off": ("ปิด", "Off"),
@@ -1734,7 +1734,7 @@ STRINGS = {
     "shape_bounce": ("ลูกบอลเด้ง", "Bouncing balls"),
     "shape_hourglass": ("นาฬิกาทราย", "Hourglass"),
     "shape_blocks": ("กล่องแบบเดิม", "Three blocks (as before)"),
-    "island_holo": ("เอฟเฟกต์ โฮโลแกรมพิกเซล", "Pixel hologram effect"),
+    "island_holo": ("เอฟเฟกต์โฮโลแกรมพิกเซล", "Pixel hologram effect"),
     "island_holo_off": ("ปิด", "Off"),
     "island_holo_light": ("เบา", "Light"),
     "island_holo_medium": ("กลาง", "Medium"),
@@ -2805,7 +2805,7 @@ STRINGS = {
         "Flash attention (faster, less memory)",
     ),
     "perf_kv": (
-        "ความแม่นของ แคชความจำ",
+        "ความแม่นของแคชความจำ",
         "Memory cache precision",
     ),
     "perf_kv_q8_0": (
