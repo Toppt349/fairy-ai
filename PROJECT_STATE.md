@@ -1,5 +1,15 @@
 # Project state
 
+## Version 0.5.3 (2026-12-27, Claude Code)
+
+**What the user asked.** To put the work on GitHub as a small version, and earlier the same day: only the old Fairy eye, never a new one.
+
+**What is in it.** The five commits about hearing and speaking since 0.5.2; CHANGELOG.md has the list. The 3D model's commit is on GitHub too but not in the program. Work that other sessions had not finished (Control mode, games, tabs, helpers) stays on this PC and is not in it.
+
+**Checked.** The whole suite ran on the same program files with the old number (3,165 tests, two failed because of the tests themselves; corrected and run again). After the new number the modules about versions, updates and the start ran.
+
+**Not published yet.** The code is on GitHub. The release with the installer waits for the user's yes.
+
 ## An AI assistant's voice, and one switch for speaking (2026-12-27, Claude Code)
 
 **What the user asked.** Find out on the internet how Fairy of Zenless Zone Zero sounds and make the voice like it; have Fairy speak her answers when they talk through the Island; make speech much easier to switch off and on. While this was made they added: never use the new Fairy eye, only the old one. Nothing here touches the eye; `eye_image()` on this PC gives the old artwork.

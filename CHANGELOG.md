@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 2026-12-27: Version 0.5.3
 
 - New: a switch for Fairy's voice on the Island, "เสียงพูด", and "ปิดเสียง" beside a finished answer. Off stops her at once and she answers in text; the microphone goes on listening. Saying "ปิดเสียงพูด" or "เปิดเสียงพูด" to her does the same.
 - New: the reading style "ผู้ช่วย AI: เรียบ นิ่ง มีประกายดิจิทัล", an even voice with a light digital edge, made from Young clear.
