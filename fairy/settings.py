@@ -49,10 +49,12 @@ from .models_page import Models
 from .persona import ADDRESS, DETAIL, HUMOR
 from .providers import ChatProvider
 from .research import KEY_PROFILES, MODES, searx_endpoint
+from .roles import Role, Roles
 from .shape_picker import ShapePicker
 from .speed_page import Speed
 from .storage import Storage
 from .strings import Strings
+from .thai_text import word_breaks
 from .widgets import (
     Fold,
     NavButton,
@@ -68,6 +70,10 @@ from .worker import RequestWorker
 INDEX_WIDTH = 236
 COLUMN = 720  # The cards keep a reading width in a wide window
 FIELD = 300  # Lists, sliders and typed fields share one width at the right edge
+# The permissions behind the one question of what Fairy may do. The question before each start is written first and
+# control itself last: a write that fails half way never allows more than the old or the new choice does.
+PERMISSIONS = ("desktop_prompt", "desktop_launch", "desktop_control")
+ACCESS = {"none": (None, "0", "0"), "open": (None, "1", "0"), "ask": ("1", "1", "1"), "free": ("0", "1", "1")}
 
 
 class Feed(QWidget):
@@ -78,17 +84,32 @@ class Feed(QWidget):
         return QSize(super().minimumSizeHint().width(), 0)
 
 
+class FeedView(QScrollArea):
+    """Tells how wide the cards may be, before they are laid out in it."""
+
+    widened = Signal(int)
+
+    def resizeEvent(self, event):
+        self.widened.emit(self.viewport().width())
+        super().resizeEvent(event)
+
+
 class Settings(QWidget):
     """The settings page of the main window. Whatever is changed on it is saved by itself."""
 
     PAGES = (  # Key, icon and title of each entry of the index, and the cards it opens
-        ("models", "models", "nav_models", ("mine", "find", "provider", "speed", "engine")),
+        (
+            "models",
+            "models",
+            "nav_models",
+            ("roles", "control_model", "senses", "mine", "find", "provider", "speed", "engine"),
+        ),
         ("talk", "voice", "settings_talk", ("voice", "persona", "answers", "companion", "sounds")),
         (
             "control",
             "desktop",
             "nav_desktop",
-            ("desktop", "control_model", "hotkeys", "screen", "displays", "drive"),
+            ("desktop", "screen", "displays", "drive"),
         ),
         ("look", "theme", "settings_look", ("appearance", "island", "thinking", "music", "days")),
         ("tools", "wrench", "settings_tools", ("web", "imagegen", "decks", "code")),
@@ -96,18 +117,20 @@ class Settings(QWidget):
         ("general", "settings", "settings_general", ("language", "updates")),
     )
     TABS = (  # The models page is divided further: key, title and cards
+        ("roles", "models_tab_roles", ("roles", "control_model", "senses")),
         ("mine", "models_tab_mine", ("mine",)),
         ("find", "models_tab_find", ("find",)),
         ("provider", "models_tab_provider", ("provider",)),
         ("speed", "models_tab_speed", ("speed", "engine")),
     )
     TITLES = {  # A card without a title is explained by the page's own
+        "control_model": "nav_desktop",
+        "senses": "roles_senses",
         "engine": "perf_advanced",
         "persona": "persona",
         "answers": "settings_answers",
         "companion": "companion_settings",
         "sounds": "sounds",
-        "hotkeys": "settings_hotkeys",
         "screen": "settings_screen",
         "displays": "settings_displays",
         "drive": "settings_advanced",
@@ -123,7 +146,8 @@ class Settings(QWidget):
         "home": "home_settings",
         "updates": "updates",
     }
-    FOLDED = ("engine", "drive", "days")  # Seldom needed: opened by a click on their title
+    FOLDED = ("engine", "displays", "drive", "days")  # Seldom needed: opened by a click on their title
+    ALSO = ("roles", "control_model", "provider", "desktop", "screen", "drive")  # Found by their older names too
 
     applied = Signal()  # Something was changed and saved
     left = Signal()  # The user is done with the page
@@ -202,10 +226,9 @@ class Settings(QWidget):
             self.tabs.addTab(t(title))
         self.tabs.currentChanged.connect(self.choose_tab)
         titles.addWidget(self.tabs)
-        # The model in use is on this one
-        self.current, self.tab = "models", "mine" if provider == Provider.FAIRY else "provider"
+        self.current, self.tab = "models", "roles"
         content.addWidget(head)
-        self.scroll = scroll = QScrollArea()
+        self.scroll = scroll = FeedView()
         scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -220,7 +243,7 @@ class Settings(QWidget):
         self.head = head
         scroll.verticalScrollBar().rangeChanged.connect(self.line_up_title)
         self.cards = {}
-        self.forms = []
+        self.forms, self.names = [], []
         self.folds = {}
 
         def section(key):
@@ -235,6 +258,10 @@ class Settings(QWidget):
         engine = shared()
         self.models = Models(self, section, engine)
         self.speed = Speed(self, section, engine)
+        self.roles = Roles(self, section, engine)
+        # Saved with the other choices of the page
+        self.control_model, self.live_engine = self.roles.control_model, self.roles.live_engine
+        self.control_guide, self.control_helper = self.roles.control_guide, self.roles.control_helper
         titles.addWidget(self.models.loading)
         self._build_core_sections(section, store, credentials, t, parent, dpr)
         self._build_ui_sections(section, store, t, parent, dpr)
@@ -244,6 +271,7 @@ class Settings(QWidget):
                 cards.addWidget(self.cards[key])
         cards.addStretch(1)
         self.lay_out_rows()
+        scroll.widened.connect(self.fit_labels)
         # Open where the user was last time (a sidebar shortcut may still choose another section).
         self.found = set(self.cards)
         self.scroll_to(store.preference("settings_section", "models"))
@@ -297,8 +325,6 @@ class Settings(QWidget):
         for number in self.findChildren(QSpinBox):
             number.findChild(QLineEdit).setTextMargins(10, 0, 0, 0)  # In line with the other fields
         for form in self.forms:
-            # A row whose label and field do not fit side by side puts the field under the label.
-            form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
             for row in range(form.rowCount()):
                 item = form.itemAt(row, QFormLayout.ItemRole.FieldRole)
                 field = item.widget() if item is not None else None
@@ -313,6 +339,20 @@ class Settings(QWidget):
                     named = form.itemAt(row, QFormLayout.ItemRole.LabelRole) is not None
                     item.setAlignment(right if named else left)
             center_labels(form)
+            names = (form.itemAt(row, QFormLayout.ItemRole.LabelRole) for row in range(form.rowCount()))
+            self.names += [item.widget() for item in names if item is not None]
+        for name in self.names:
+            name.setWordWrap(True)
+            name.setText(word_breaks(name.text()))  # Qt itself breaks Thai at spaces only
+        for role in self.findChildren(Role):
+            for select in role.findChildren(Select):
+                select.setFixedWidth(FIELD)
+
+    def fit_labels(self, width: int) -> None:
+        """A label has the room its field leaves and wraps in it: Qt let the field run over the card's edge."""
+        inside = min(COLUMN, width - 48) - 40  # The margins of the column and of a card
+        for name in self.names:
+            name.setFixedWidth(max(60, inside - FIELD - 18))
 
     def _build_core_sections(self, section, store, credentials, t, parent, dpr) -> None:
         # Model and provider.
@@ -443,26 +483,24 @@ class Settings(QWidget):
             self.home_entities[kind] = field
             form.addRow(t(f"home_{kind}_entity"), field)
 
-        # Windows control: two separate permissions.
-        access = form = section("desktop")
-        self.desktop_launch = Toggle(t("desktop_launch_enable"))
-        self.desktop_launch.setChecked(store.preference("desktop_launch") == "1")
-        form.addRow(self.desktop_launch)
-        self.desktop_control = Toggle(t("desktop_consent"))
-        self.desktop_control.setChecked(store.preference("desktop_control") == "1")
-        form.addRow(self.desktop_control)
-        self.desktop_prompt = Toggle(t("desktop_prompt"))
-        self.desktop_prompt.setChecked(store.preference("desktop_prompt", "0") == "1")
-        form.addRow(self.desktop_prompt)
-        self.full_access = Toggle(t("desktop_full_access"))
-        self.full_access.setToolTip(t("desktop_full_access_detail"))
-        form.addRow(self.full_access)
-        self.desktop_shared_mouse = Toggle(t("desktop_shared_mouse"))
-        self.desktop_shared_mouse.setToolTip(t("desktop_shared_mouse_detail"))
-        self.desktop_shared_mouse.setChecked(store.preference("desktop_shared_mouse", "0") == "1")
-        form.addRow(self.desktop_shared_mouse)
+        # Windows control: one question, asked before in three switches that had to fit together.
+        form = section("desktop")
+        self.access = Select()
+        self.old_rights = None  # As an older version left them, when they are none of today's choices
+        self.access.activated.connect(self.pick_access)
+        form.addRow(t("access"), self.access)
+        self.access_note = label("", note=True)
+        self.access_note.setWordWrap(True)
+        form.addRow(self.access_note)
 
-        def desktop_choice(name, choices, default):
+        def switch(name, default, tip=""):
+            toggle = Toggle(t(name))
+            toggle.setToolTip(tip)
+            toggle.setChecked(store.preference(name, default) == "1")
+            form.addRow(toggle)
+            return toggle
+
+        def choice(name, choices, default):
             box = Select()
             for value, caption in choices:
                 box.addItem(caption, value)
@@ -471,104 +509,55 @@ class Settings(QWidget):
             form.addRow(t(name), box)
             return box
 
-        form = section("control_model")
-        self.control_model = desktop_choice(control_model.KEY, [
-            (control_model.AUTO, t("control_model_auto")),
-            (control_model.SAME, t("control_model_same")),
-            *control_model.choices(store, shared().library),
-        ], control_model.AUTO)
-        control_note = label(t("control_model_note"), note=True)
-        control_note.setWordWrap(True)
-        form.addRow(control_note)
-        self.control_guide = desktop_choice(
-            control_model.GUIDE, [("", t("control_guide_auto")), *control_model.guides(shared().library)], ""
-        )
-        guide_note = label(t("control_guide_note"), note=True)
-        guide_note.setWordWrap(True)
-        form.addRow(guide_note)
-        self.control_helper = desktop_choice(
-            control_model.HELPER, [("", t("control_helper_off")), *control_model.helpers(store)], ""
-        )
-        helper_note = label(t("control_helper_note"), note=True)
-        helper_note.setWordWrap(True)
-        form.addRow(helper_note)
-        self.live_engine = desktop_choice(
-            window_live.ENGINE, [("", t("live_engine_local")), ("gemini", t("live_engine_gemini"))], ""
-        )
-        engine_note = label(t("live_engine_note"), note=True)
-        engine_note.setWordWrap(True)
-        form.addRow(engine_note)
-        form = section("drive")
-        self.drive_mode = desktop_choice("drive_mode", [
-            ("drive", t("drive_execute")), ("guide", t("drive_guide")), ("dry-run", t("drive_dry"))
-        ], "drive")
-        self.drive_speed = desktop_choice("drive_speed", [
-            ("fast", t("drive_fast")), ("balanced", t("drive_balanced")), ("deliberate", t("drive_deliberate"))
-        ], "balanced")
-        self.copilot_speed = desktop_choice("copilot_speed", [
+        self.plan_preview = switch("plan_preview", "0")
+        self.desktop_shared_mouse = switch("desktop_shared_mouse", "0", t("desktop_shared_mouse_detail"))
+        hands = label(t("access_hands_note"), note=True)
+        hands.setWordWrap(True)
+        form.addRow(hands)
+        self.copilot_speed = choice("copilot_speed", [
             (mode, window_tools.copilot_speed_label(mode, t.language == "en")) for mode in ("fast", "normal", "slow")
         ], "normal")
-        self.drive_edge = desktop_choice("drive_edge", [(n, n) for n in ("768","960","1280")], "1280")
-        self.drive_json = desktop_choice("drive_json", [
-            ("auto", t("drive_auto")), ("json", "JSON"), ("lines", "Freefall")
+        self.desktop_hotkey = choice("desktop_hotkey", [(spec, hotkey.label(spec)) for spec in hotkey.CHOICES], hotkey.DEFAULT)
+        self.change_eyes = button(t("control_uses_change"))
+        self.change_eyes.clicked.connect(lambda: self.show_section("control_model"))
+        form.addRow(t("control_uses"), self.change_eyes)
+        self.control_uses = label("", note=True)
+        self.control_uses.setWordWrap(True)
+        form.addRow(self.control_uses)
+
+        form = section("screen")
+        self.screen_auto = switch("screen_auto", "1")
+        self.window_context = switch("window_context", "0")
+        self.screen_translate = switch("screen_translate", "1")
+        self.screen_hotkey = choice("screen_hotkey", [
+            ("off", t("screen_hotkey_off")), *((spec, hotkey.label(spec)) for spec in hotkey.SCREEN_CHOICES)
+        ], hotkey.SCREEN_DEFAULT)
+        self.quick_hotkey = choice("quick_hotkey", [
+            ("off", t("quick_hotkey_off")), *((spec, hotkey.label(spec)) for spec in hotkey.QUICK_CHOICES)
+        ], hotkey.QUICK_DEFAULT)
+
+        form = section("drive")
+        self.drive_mode = choice("drive_mode", [
+            ("drive", t("drive_execute")), ("guide", t("drive_guide")), ("dry-run", t("drive_dry"))
+        ], "drive")
+        self.drive_speed = choice("drive_speed", [
+            ("fast", t("drive_fast")), ("balanced", t("drive_balanced")), ("deliberate", t("drive_deliberate"))
+        ], "balanced")
+        self.drive_edge = choice("drive_edge", [(n, t("drive_edge_" + n)) for n in ("768", "960", "1280")], "1280")
+        self.drive_json = choice("drive_json", [
+            ("auto", t("control_model_auto")), ("json", t("drive_json_holo")), ("lines", t("drive_json_lines"))
         ], "auto")
-        form = section("hotkeys")
-        self.desktop_hotkey = Select()
-        for spec in hotkey.CHOICES:
-            self.desktop_hotkey.addItem(hotkey.label(spec), spec)
-        self.desktop_hotkey.setCurrentIndex(
-            max(0, self.desktop_hotkey.findData(store.preference("desktop_hotkey", hotkey.DEFAULT)))
-        )
-        form.addRow(t("desktop_hotkey"), self.desktop_hotkey)
-        self.screen_hotkey = Select()
-        self.screen_hotkey.addItem(t("screen_hotkey_off"), "off")
-        for spec in hotkey.SCREEN_CHOICES:
-            self.screen_hotkey.addItem(hotkey.label(spec), spec)
-        self.screen_hotkey.setCurrentIndex(
-            max(
-                0,
-                self.screen_hotkey.findData(
-                    store.preference("screen_hotkey", hotkey.SCREEN_DEFAULT)
-                ),
-            )
-        )
-        form.addRow(t("screen_hotkey"), self.screen_hotkey)
-        self.quick_hotkey = Select()
-        self.quick_hotkey.addItem(t("quick_hotkey_off"), "off")
-        for spec in hotkey.QUICK_CHOICES:
-            self.quick_hotkey.addItem(hotkey.label(spec), spec)
-        self.quick_hotkey.setCurrentIndex(
-            max(
-                0,
-                self.quick_hotkey.findData(store.preference("quick_hotkey", hotkey.QUICK_DEFAULT)),
-            )
-        )
-        form.addRow(t("quick_hotkey"), self.quick_hotkey)
-        form, answers = section("screen"), section("answers")
-        self.screen_auto = Toggle(t("screen_auto"))
-        self.screen_auto.setChecked(store.preference("screen_auto", "1") == "1")
-        form.addRow(self.screen_auto)
-        self.plan_preview = Toggle(t("plan_preview"))
-        self.plan_preview.setChecked(store.preference("plan_preview", "0") == "1")
-        access.addRow(self.plan_preview)
-        self.inline_sources = Toggle(t("inline_sources"))
-        self.inline_sources.setChecked(store.preference("inline_sources", "0") == "1")
-        answers.addRow(self.inline_sources)
-        self.escalate_hint = Toggle(t("escalate_hint"))
-        self.escalate_hint.setChecked(store.preference("escalate_hint", "1") == "1")
-        answers.addRow(self.escalate_hint)
-        self.window_context = Toggle(t("window_context"))
-        self.window_context.setChecked(store.preference("window_context", "0") == "1")
-        form.addRow(self.window_context)
-        self.screen_translate = Toggle(t("screen_translate"))
-        self.screen_translate.setChecked(store.preference("screen_translate", "1") == "1")
-        form.addRow(self.screen_translate)
-        self.desktop_cursor = Toggle(t("desktop_cursor"))
-        self.desktop_cursor.setChecked(store.preference("desktop_cursor", "1") == "1")
-        access.addRow(self.desktop_cursor)
+        self.drive_json.setToolTip(t("drive_json_detail"))
+        self.desktop_cursor = switch("desktop_cursor", "1")
+
+        form = section("answers")
+        self.inline_sources = switch("inline_sources", "0")
+        self.escalate_hint = switch("escalate_hint", "1")
+
         form = section("displays")
         screens = displays.list_displays()
         chosen = displays.choice(store.preference("desktop_displays", displays.ALL))
+        self.folds["displays"].show(len(screens) > 1 or chosen is not None)
         self.display_all = Toggle(t("desktop_all_displays"))
         self.display_all.setChecked(chosen is None)
         form.addRow(self.display_all)
@@ -590,25 +579,6 @@ class Settings(QWidget):
                 for toggle in self.display_toggles.values()
             ]
         )
-
-        def sync_full_access():
-            self.full_access.setChecked(
-                self.desktop_control.isChecked() and not self.desktop_prompt.isChecked()
-            )
-
-        def apply_full_access(enabled):
-            if enabled:
-                self.desktop_control.setChecked(True)
-            self.desktop_prompt.setChecked(not enabled)
-
-        self.full_access.clicked.connect(apply_full_access)
-        self.desktop_control.toggled.connect(sync_full_access)
-        self.desktop_prompt.toggled.connect(sync_full_access)
-        sync_full_access()
-        note = label(t("desktop_settings_note"), note=True)
-        note.setWordWrap(True)
-        access.addRow(note)
-
     def _build_ui_sections(self, section, store, t, parent, dpr) -> None:
         form = section("language")
         self.language = Select()
@@ -1027,6 +997,8 @@ class Settings(QWidget):
         self.index_buttons[self.page_of(name)].setFocus()  # Hiding the old cards would hand the keyboard on
         self.scroll_to(name)
         self.focus_section()
+        if name in self.cards:  # It may stand below others; its place is known once they are laid out
+            QTimer.singleShot(0, self, lambda: self.scroll.verticalScrollBar().setValue(self.cards[name].y()))
 
     def page_of(self, name):
         return next((key for key, *_, held in self.PAGES if name == key or name in held), "models")
@@ -1049,6 +1021,11 @@ class Settings(QWidget):
             on_show = on_show & {*self.cards_of(self.tab)}
             self.models.refresh()
             self.speed.show_state()
+            self.roles.refresh()
+        elif self.current == "control":
+            self.show_access()
+            self.roles.show_eyes()
+            self.control_uses.setText(self.roles.eyes_role.state.text())
         self.show_tabs()
         for key, _, title, held in self.PAGES:
             here = key == self.current
@@ -1086,11 +1063,55 @@ class Settings(QWidget):
         if self.isVisible() and self.current == "models":
             self.models.tick()
             self.speed.tick()
+            if self.tab == "roles":
+                self.roles.tick()
+        elif self.isVisible() and self.current == "control" and not self.access.view().isVisible():
+            self.show_access()
+
+    def rights(self) -> tuple:
+        """The permissions as the window reads them: only "1" is a yes."""
+        return tuple("1" if self.store.preference(key, "0") == "1" else "0" for key in PERMISSIONS)
+
+    def show_access(self) -> None:
+        """What Fairy may do now. It also changes on the Island, and when an app is first allowed to open."""
+        t, now = self.t, self.rights()
+        name = next(
+            (name for name, held in ACCESS.items() if all(a in (None, b) for a, b in zip(held, now))), "old"
+        )
+        if name == "old":
+            self.old_rights = now
+        names = [*ACCESS, "old"] if self.old_rights else [*ACCESS]
+        if self.access.count() != len(names):
+            self.access.blockSignals(True)
+            self.access.clear()
+            for each in names:
+                self.access.addItem(t("access_" + each), each)
+            self.access.blockSignals(False)
+        self.access.setCurrentIndex(names.index(name))
+        how = name if name != "old" else "old_ask" if now[0] == "1" else "old_free"
+        self.access_note.setText(t(f"access_{how}_note"))
+
+    def pick_access(self, *_) -> None:
+        """Only a pick of the user writes a permission."""
+        name = self.access.currentData()
+        wanted = self.old_rights if name == "old" else ACCESS[name]
+        changed = {k: v for k, v, now in zip(PERMISSIONS, wanted, self.rights()) if v not in (None, now)}
+        try:
+            for key, value in changed.items():
+                self.store.set_preference(key, value)
+        except FairyError as error:
+            self.say(error)
+        else:
+            if changed:
+                self.saved(f"{self.t('access')} · {self.access.currentText()}")
+        self.show_access()
 
     def filter_sections(self, text: str) -> None:
         """Show only the cards with the words looked for, and the sections that have any."""
         query = text.strip().casefold()
         self.found = {key for key in self.cards if query in self.words_of(key)}
+        if query and self.found - {"senses"}:  # Its rows only lead on to the place where it is set
+            self.found.discard("senses")
         for _, _, title, held in self.PAGES:  # A section found by its own name shows all of itself
             if query in self.t(title).casefold() and not self.found & {*held}:
                 self.found |= {*held}
@@ -1106,7 +1127,7 @@ class Settings(QWidget):
         self.scroll_to(self.current if self.current in having or not having else having[0])
 
     def words_of(self, key: str) -> str:
-        parts = [key]
+        parts = [key, self.t("search_also_" + key) if key in self.ALSO else ""]
         for child in self.cards[key].findChildren(QWidget):
             for read in ("text", "placeholderText", "toolTip"):
                 if callable(getattr(child, read, None)):
@@ -1195,7 +1216,7 @@ class Settings(QWidget):
                 self.model.setCurrentIndex(result.index(existing))
             elif existing or len(result) != 1:
                 self.model.setEditText(existing)
-            self.offer_for_control(result)
+            self.roles.offer(Provider(self.provider.currentData()), result)
             self.host.seen_endpoints.add(self.endpoint.text())
             self.host.show_model()
             self.tell(
@@ -1204,14 +1225,13 @@ class Settings(QWidget):
         else:
             self.tell()
 
-    def offer_for_control(self, names) -> None:
-        """Any of the provider's models may also be the one that works the screen."""
-        provider = Provider(self.provider.currentData())
-        saved = self.store.profile(provider).model  # Already listed, as the provider's own
-        for name in names:
-            key = control_model.value(provider, name)
-            if name != saved and self.control_model.findData(key) < 0:
-                self.control_model.addItem(f"{provider} · {name}", key)
+    def use_provider(self, provider: Provider) -> None:
+        """Talk with the model saved for this service, as if it was picked on the tab where it is connected."""
+        self.provider.setCurrentIndex(self.provider.findData(provider))
+        if not self.save_model():
+            problem = self.status.text()
+            self.provider.setCurrentIndex(self.provider.findData(self.in_use))  # Not half chosen there
+            self.tell(problem, "danger")
 
     def model_in_use(self, provider: Provider) -> None:
         """Another part of Fairy chose the model: show it here as well."""
@@ -1219,6 +1239,7 @@ class Settings(QWidget):
         self.provider.setCurrentIndex(self.provider.findData(provider))
         self.load_profile()
         self.models.refresh()
+        self.roles.refresh()
         self.tell(
             self.t("settings_applied", what=f"{provider} · {self.model.currentText()}"), "accent"
         )
@@ -1292,6 +1313,7 @@ class Settings(QWidget):
     def set_busy(self, busy: bool) -> None:
         for item in (
             self.provider,
+            self.roles.chat,
             self.endpoint,
             self.model,
             self.secret,
@@ -1405,9 +1427,7 @@ class Settings(QWidget):
             ("web_consent", int(self.web_consent.isChecked())),
             ("image_auto", int(self.image_auto.isChecked())),
             ("show_sources", int(self.show_sources.isChecked())),
-            ("desktop_control", int(self.desktop_control.isChecked())),
-            ("desktop_launch", int(self.desktop_launch.isChecked())),
-            ("desktop_prompt", int(self.desktop_prompt.isChecked())),
+
             ("desktop_shared_mouse", int(self.desktop_shared_mouse.isChecked())),
             (control_model.KEY, self.control_model.currentData()),
             (control_model.GUIDE, self.control_guide.currentData()),
@@ -1487,7 +1507,8 @@ class Settings(QWidget):
             self.touched = widget.text().replace("\u200b", "")
         else:
             names = (form.labelForField(widget) for form in self.forms) if widget else ()
-            self.touched = next((name.text() for name in names if isinstance(name, QLabel)), "")
+            own = widget.accessibleName() if widget else ""  # A list without a label beside it
+            self.touched = next((name.text() for name in names if isinstance(name, QLabel)), own)
         self.later.start()
 
     def shape_chosen(self, key: str) -> None:
@@ -1521,6 +1542,8 @@ class Settings(QWidget):
     def saved(self, what: str) -> None:
         self.tell(self.t("settings_applied", what=what), "accent")
         self.applied.emit()
+        if self.current == "models":
+            self.roles.refresh()
 
     def keep(self, values: dict[str, str]) -> bool:
         """Store the values that differ from the stored ones; whether there were any."""

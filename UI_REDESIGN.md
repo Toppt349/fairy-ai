@@ -30,10 +30,18 @@ The audit of every window with pictures and the three directions it offered is `
 - Nothing in Settings needs a Save button. A switch, list or slider is saved when it is changed, a typed field when it is left, all of
   it when the page is left (`save_now`). What cannot be saved is said in red under the title, and in the strip after leaving. A model is
   used only once it is complete; a home connection is on only when nothing it needs is missing.
-- Everything about models is one page, Settings > โมเดล AI, with four tabs (`Settings.TABS`): what is on this PC, finding a new one,
-  online services and other apps, speed. No other window chooses, installs or tunes a model: the model's name in the strip, the menu,
+- Everything about models is one page, Settings > โมเดล AI, with five tabs (`Settings.TABS`): หน้าที่ (which AI does which job), what
+  is on this PC, finding a new one, เชื่อมต่อ (online services and other apps), speed. No other window chooses, installs or tunes a model: the model's name in the strip, the menu,
   the Island and the "ใช้โมเดลในเครื่อง" button all lead here (`choose_model`). The page scrolls as a whole, with no list that scrolls
   inside it. The keyboard starts on the tabs.
+- หน้าที่ (`roles.Roles`) has one row for each job: what it is for in plain words, the choice, and what is really used now. That last line
+  asks the function the program itself uses (`control_model.resolve` and its like), never a copy of its rule. What a job lacks is
+  offered in its row, with the size, and asked first. A choice whose model is gone stays and says so.
+- What Fairy may do on the PC is one question (`Settings.access`) over three stored permissions. Only a pick there, a quick action or
+  a yes to a question writes them. A combination that is none of the four choices is shown as "กำหนดเอง (ค่าเดิม)" and stays.
+- A label beside a field has a fixed room and wraps in it (`Settings.fit_labels`). Qt breaks Thai at spaces only, so these labels go
+  through `thai_text.word_breaks`; `test_no_field_is_cut_at_the_edge_of_its_card` measures all of them at 800 px.
+- The search also knows what a card was called before (`Settings.ALSO`, strings `search_also_*`).
 - A row says in words how a model would run on this PC ("น่าจะลงการ์ดจอ"), with a coloured dot as a second sign, and has one
   button. What seldom matters is behind "…". Choosing a file opens under its own row (`Models.open`), and there the one filled button
   says how much will be downloaded.

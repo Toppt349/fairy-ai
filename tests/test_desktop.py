@@ -764,17 +764,17 @@ class DesktopTests(unittest.TestCase):
             list(dialog.index_buttons),
             ["models", "talk", "control", "look", "tools", "devices", "general"],
         )
-        for toggle in (dialog.web_consent, dialog.desktop_control, dialog.desktop_launch):
+        for toggle in (dialog.web_consent, dialog.plan_preview, dialog.desktop_shared_mouse):
             self.assertIsInstance(toggle, Toggle)
         dialog.show_section("desktop")
-        until(lambda: dialog.desktop_launch.hasFocus())
+        until(lambda: dialog.access.hasFocus())
         self.assertTrue(dialog.index_buttons["control"].isChecked())
         self.assertFalse(dialog.index_buttons["models"].isChecked())
         window.motion_enabled = False
-        dialog.desktop_launch.setChecked(True)
-        self.assertEqual(dialog.desktop_launch.position, 1.0)
+        dialog.plan_preview.setChecked(True)
+        self.assertEqual(dialog.plan_preview.position, 1.0)
         dialog.save_now()
-        self.assertEqual(self.store.preference("desktop_launch"), "1")
+        self.assertEqual(self.store.preference("plan_preview"), "1")
         self.assertNotEqual(self.store.preference("desktop_control"), "1")
 
         # The list of a provider's models opens on the one in use.

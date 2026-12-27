@@ -443,6 +443,40 @@ class LocalSetupTests(unittest.TestCase):
         self.assertEqual(self.provider(), "")
         self.assertEqual(page.told, page.t("local_installed", name="local-one"))
 
+    def test_a_download_does_not_take_over_the_chat(self):
+        """Only a model that was here already, or the first one, is meant for the chat when it is asked for."""
+        self.store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:9/v1", "tiny"), "th", "dark"
+        )
+        page = self.page()
+        self.recommended(page)
+        page.models.get.click()
+        self.finish(self.main.downloads)
+        self.assertEqual(self.provider(), Provider.LM_STUDIO)
+        self.assertEqual(page.told, page.t("local_installed", name="local-one"))
+        own = self.library.add_existing(self.own())  # "Use this one": only the engine was missing
+        with patch("fairy.local_task.shared", return_value=SimpleNamespace(library=self.library)):
+            self.main.downloads.model(lambda progress, cancelled: own)
+        self.finish(self.main.downloads)
+        self.assertEqual(self.store.profile(Provider.FAIRY).model, "mine")
+        self.assertEqual(self.provider(), Provider.FAIRY)
+
+    def test_a_download_is_used_when_the_file_of_the_chat_model_is_gone(self):
+        self.main.use_local_model("deleted")
+        page = self.page()
+        self.recommended(page)
+        page.models.get.click()
+        self.finish(self.main.downloads)
+        self.assertEqual(self.store.profile(Provider.FAIRY).model, "local-one")
+
+    def test_a_model_made_for_the_screen_never_becomes_the_chat_model(self):
+        page = self.page()
+        holo = Installed("Holo-3.1-4B.Q5_K_S", Path("holo.gguf"), Path("eyes.gguf"), True)
+        self.main.downloads.model(lambda progress, cancelled: holo)
+        self.finish(self.main.downloads)
+        self.assertEqual(self.provider(), "")
+        self.assertEqual(page.told, page.t("local_installed_control", name=holo.name))
+
     def test_a_model_that_cannot_be_taken_into_use_is_told(self):
         page = self.page()
         self.recommended(page)

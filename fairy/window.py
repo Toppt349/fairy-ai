@@ -3300,12 +3300,10 @@ class MainWindow(QWidget):
             self.settings_page.show_section(section)
 
     def choose_model(self) -> None:
-        """Open the settings where the model of this mode is chosen, with the provider's models listed."""
-        online = self.chat_provider() != Provider.FAIRY
-        place = "provider" if online else "mine"
-        self.open_settings(section="control_model" if self.control_only else place)
+        """Open the settings where each job has its model; for screen control the provider's models are listed too."""
+        self.open_settings(section="control_model" if self.control_only else "roles")
         page = self.settings_page
-        if online and page is not None and page.worker is None:
+        if self.control_only and self.chat_provider() != Provider.FAIRY and page is not None and page.worker is None:
             page.fetch()
 
     def answering(self) -> bool:
