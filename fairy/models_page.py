@@ -3,8 +3,9 @@
 import os
 import shutil
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 from PySide6.QtCore import QEvent, QObject, QPoint, QSize, Qt, QTimer
@@ -21,12 +22,24 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import hub
+from . import control_model, hub, setup_ai
 from .core import FairyError, Provider
 from .icons import icon
 from .local_task import Job, size_words
-from .model_files import Model, absent, find_models, install, install_files, load_catalog, missing
+from .model_files import (
+    Extra,
+    Model,
+    absent,
+    extras,
+    find_models,
+    install,
+    install_engine,
+    install_files,
+    load_catalog,
+    missing,
+)
 from .thai_text import ZWSP
+from .uninstall import erase, tidy, total
 from .widgets import FlowLayout, FormRows, Select, Toggle, button, label
 from .workspace import memory
 
@@ -212,6 +225,12 @@ class Models(QObject):
         line.addWidget(self.own)
         line.addStretch(1)
         form.addRow(line)
+        self.others_title = wrapped(t("models_others"), rowName=True)
+        form.addRow(self.others_title)
+        self.others = Rows()
+        form.addRow(self.others)
+        self.elsewhere = wrapped(t("models_elsewhere"), note=True)
+        form.addRow(self.elsewhere)
 
     def row(self, name: str, about: str, *ends) -> QWidget:
         """A name with a line of facts under it, and at the right edge what can be done with it."""
@@ -244,8 +263,12 @@ class Models(QObject):
         self.used_row = None
         for model in sorted(shown, key=lambda m: m.name != using):
             form.addRow(self.mine_row(model, model.name == using))
+        halves = [m for m in self.library.listed() if m.leaving and m.path.is_file()]
+        for model in halves:
+            form.addRow(self.half_row(model))
         tab_through(self.recommend, self.mine, self.folder_models, self.own)
-        self.mine.setVisible(bool(shown))
+        self.show_others()
+        self.mine.setVisible(bool(shown or halves))
         self.empty.setVisible(not shown)
         self.recommend.setVisible(not shown)
         self.page.name_tab("mine", len(shown))
@@ -259,11 +282,16 @@ class Models(QObject):
         if model.mmproj:
             facts.append(t("models_sees"))
         facts.append(t("models_owned" if model.owned else "models_yours"))
-        if using:
-            end = label(t("models_using"), accent=True)
+        words, taken = ("models_use", "models_using"), using
+        if control_model.HOLO.search(model.name):  # Made for the screen: it never becomes the chat model here
+            words = "models_screen_use", "models_screen_using"
+            taken = self.jobs(self.library, self.chat())["screen"] == (Provider.FAIRY, model.name)
+            facts += [t("models_talks_too")] if using else []
+        if taken:
+            end = label(t(words[1]), accent=True)
         else:
-            end = button(t("models_use"))
-            end.setAccessibleName(f"{t('models_use')}: {model.name}")
+            end = button(t(words[0]))
+            end.setAccessibleName(f"{t(words[0])}: {model.name}")
             end.clicked.connect(lambda: self.use(model))
         more = button("", iconButton=True)
         more.setFixedSize(32, 32)
@@ -275,6 +303,49 @@ class Models(QObject):
         row.setToolTip(str(model.path))
         if using:
             self.used_row, row.model, row.facts = row, model.name, row.about.text()
+        return row
+
+    def half_row(self, model) -> QWidget:
+        """A model of which something could not be deleted yet."""
+        files = self.library.files_of(model, strays=True)
+        about = self.t("models_half", count=len(files), size=size_words(total(files)))
+        end = button(self.t("models_go_on"))
+        end.setAccessibleName(f"{self.t('models_go_on')}: {model.name}")
+        end.clicked.connect(lambda: self.drop(model))
+        row = self.row(model.name, about, end)
+        row.setToolTip(str(model.path))
+        return row
+
+    def show_others(self) -> None:
+        """The AI here that is no model of the list, with the room it takes."""
+        found, form = extras(self.library, self.catalog), self.others.form
+        if camera := getattr(self.main, "camera", None):
+            from .camera.models import MODELS
+
+            files = tuple(p for key in MODELS if (p := camera.models.path(key)).is_file())
+            found += [Extra("camera", "", files)] if files else []
+        while form.rowCount():
+            drop_row(form)
+        for extra in found:
+            form.addRow(self.other_row(extra))
+        tab_through(self.own, self.others)
+        for item in (self.others_title, self.others, self.elsewhere):
+            item.setVisible(bool(found))
+
+    def other_row(self, extra) -> QWidget:
+        t, title = self.t, self.t("models_other_" + extra.kind, name=extra.name)
+        facts = [size_words(total(extra.files))]
+        if extra.known:
+            facts.append(t("models_effect_" + extra.kind))
+            end, press = button(t("models_uninstall")), lambda: self.drop_extra(extra, title)
+        else:  # In a folder shared with other programs, and nothing says that Fairy fetched it
+            facts.append(t("models_unknown"))
+            end = button(t("search_folder_open"))
+            press = lambda: os.startfile(extra.files[0].parent)  # noqa: E731, S606 - listed on this page
+        end.setAccessibleName(f"{end.text()}: {title}")
+        end.clicked.connect(press)
+        row = self.row(title, " · ".join(facts), end)
+        row.setToolTip(str(extra.files[0]))
         return row
 
     def tick(self) -> None:
@@ -299,12 +370,20 @@ class Models(QObject):
         eyes = menu.addAction(self.t("models_eyes_off" if model.mmproj else "models_eyes_on"))
         eyes.triggered.connect(lambda: self.vision(model))
         menu.addSeparator()
-        gone = menu.addAction(self.t("models_delete" if model.owned else "models_forget"))
+        if not model.owned:
+            off = menu.addAction(self.t("models_forget"))
+            off.triggered.connect(lambda: self.drop(model, delete=False))
+        size = size_words(total(self.library.files_of(model, strays=True)))
+        words = "models_uninstall" if model.owned else "models_erase"
+        gone = menu.addAction(f"{self.t(words)} ({size})…")
         gone.triggered.connect(lambda: self.drop(model))
         return menu
 
     def use(self, model) -> None:
         """Talk with this model; the engine that runs it is fetched first when there is none."""
+        if control_model.HOLO.search(model.name):
+            self.use_for_screen(model)
+            return
         if not self.library.engine_exe(self.catalog.engine):
             if self.engine_allowed():
                 self.main.downloads.model(
@@ -315,6 +394,32 @@ class Models(QObject):
             self.main.use_local_model(model.name)
         except FairyError as error:
             self.page.say(error)
+
+    def use_for_screen(self, model) -> None:
+        """Work the screen with this model. The chat model stays as it is."""
+        engine = self.catalog.engine
+        self.assign(control_model.KEY, control_model.value(Provider.FAIRY, model.name), model.name)
+        self.main.apply_settings()
+        self.refresh()
+        self.page.tell(self.t("models_screen_set", name=model.name), "accent")
+        if not self.library.engine_exe(engine) and self.engine_allowed():
+
+            def operation(progress, cancelled):
+                install_engine(self.library, engine, progress=progress, cancelled=cancelled)
+                return engine.build
+
+            self.main.downloads.engine(operation)
+
+    def assign(self, key: str, value: str, name: str = "") -> None:
+        """Save who does a job, also in the settings' own list: the page saves again what that shows."""
+        self.page.store.set_preference(key, value)
+        box = getattr(self.page, key, None)  # `control_model` and `control_guide`
+        if box is not None:
+            box.blockSignals(True)
+            if box.findData(value) < 0:
+                box.addItem(name, value)
+            box.setCurrentIndex(box.findData(value))
+            box.blockSignals(False)
 
     def may_download(self) -> bool:
         """One download at a time, and none when the user stays offline."""
@@ -378,21 +483,162 @@ class Models(QObject):
         if len(added) == 1:
             self.use(added[0])
 
-    def drop(self, model) -> None:
-        body = self.t("models_confirm_delete" if model.owned else "models_confirm_forget")
-        verb = self.t("models_delete" if model.owned else "models_forget")
-        if not self.main.confirm(verb, f"{model.name}\n\n{body}", verb):
+    # Who does what, and what happens when a model goes
+
+    def chat(self):
+        store = self.page.store
+        return store.profile(Provider(store.preference("provider", Provider.LM_STUDIO)))
+
+    def jobs(self, library, chat) -> dict:
+        """Which model does which job, asked of the code that picks them."""
+        store = self.page.store
+        screen = control_model.resolve(store, library, chat)
+        found = {"chat": (chat.provider, chat.model), "screen": (screen.provider, screen.model)}
+        if screen.provider is Provider.FAIRY:
+            found["helper"] = Provider.FAIRY, control_model.guide(store, library) or ""
+        return found
+
+    def heirs(self, name: str) -> dict[str, str]:
+        """The jobs a model on this PC has now, each with the model that takes over; "" is none."""
+        rest = [m for m in self.library.models() if m.name != name]
+        without = SimpleNamespace(
+            models=lambda: rest, find=lambda wanted: next((m for m in rest if m.name == wanted), None)
+        )
+        chat, gone = self.chat(), (Provider.FAIRY, name)
+        before = self.jobs(self.library, chat)
+        if before["chat"] == gone:
+            talkers = [m.name for m in rest if not control_model.HOLO.search(m.name)]
+            liked = [n for n in self.page.store.local_chat_models() if n in talkers]
+            chat = replace(chat, model=next(iter(liked + talkers), ""))
+        after = self.jobs(without, chat)
+        return {job: after.get(job, gone)[1] for job, who in before.items() if who == gone}
+
+    def hand_over(self, name: str, heirs: dict[str, str]) -> None:
+        """Nothing goes on naming a model that is gone: the next question starts another, or asks to choose one."""
+        store = self.page.store
+        named = (control_model.KEY, control_model.value(Provider.FAIRY, name), control_model.AUTO)
+        for key, value, rest in (named, (control_model.GUIDE, name, "")):
+            if store.preference(key) == value:
+                self.assign(key, rest)
+            box = getattr(self.page, key, None)
+            if box is not None and box.findData(value) >= 0:
+                box.removeItem(box.findData(value))
+        if "chat" in heirs:
+            self.main.use_local_model(heirs["chat"])
             return
-        if self.main.answering():  # The answer on its way may come from this very file
-            self.page.tell(self.t("models_busy"), "danger")
+        saved, provider = store.profile(Provider.FAIRY), store.preference("provider")
+        if saved.model == name:  # Kept for when the user comes back from an online one
+            store.save_settings(
+                replace(saved, model=""), self.t.language, store.preference("theme", "dark")
+            )
+            store.set_preference("provider", provider)
+        if heirs:
+            self.main.apply_settings()
+
+    def busy(self) -> bool:
+        """Whether something at work may need the files; if so the user is told."""
+        if getattr(self.main, "_live_session_active", False):
+            key = "models_live"
+        elif self.main.answering():  # The answer on its way may come from this very file
+            key = "models_busy"
+        elif self.main.downloads.worker is not None:
+            key = "local_busy"
+        else:
+            return False
+        self.page.tell(self.t(key), "danger")
+        return True
+
+    def close_engines(self, running: str = "") -> None:
+        """End the engines Fairy started: a deleted file keeps its room until the last of them lets go of it."""
+        from .freefall import picker
+
+        for engine in (self.engine, picker.engine()):
+            if not running or engine.running(running):
+                engine.close()
+
+    def listing(self, files, whole=False) -> str:
+        """How much goes and from where; `whole`: each file with its full path."""
+        files = [*files[-1:], *files[:-1]]  # The model itself first
+        names = [f"• {breakable(p if whole else p.name)}" for p in files[:SHOWN]]
+        names += ["…"] if len(files) > SHOWN else []
+        size = self.t("models_room", size=size_words(total(files)), count=len(files))
+        where = [] if whole else [self.t("models_place", folder=breakable(files[0].parent))]
+        return "\n".join([size, *where, *names])
+
+    def drop(self, model, delete=True) -> None:
+        """Take a model off the list, and with `delete` its files off the disk, once the user has read what goes."""
+        if self.busy():
             return
-        self.engine.close()  # A running engine holds its file open
+        t, heirs = self.t, self.heirs(model.name)
+        words, last = "models_forget", "models_confirm_forget"
+        if delete:
+            words, last = "models_erase", "models_confirm_erase"
+            if model.owned:
+                words, last = "models_uninstall", "models_confirm_uninstall"
+        files = self.library.files_of(model, strays=True) if delete else []
+        jobs = [
+            t("models_job_next" if heir else "models_job_none", job=t("models_job_" + job), name=heir)
+            for job, heir in heirs.items()
+        ]
+        parts = [model.name, self.listing(files, whole=not model.owned) if files else ""]
+        parts += ["\n".join([t("models_jobs"), *jobs]) if jobs else "", t(last)]
+        if not self.main.confirm(t(words), "\n\n".join(filter(None, parts)), t(words)) or self.busy():
+            return
+        self.close_engines()
         try:
-            self.library.remove(model.name, delete_files=True)
-        except OSError:
-            self.page.tell(self.t("local_error_file"), "danger")
+            done = self.library.remove(model.name, delete_files=delete, theirs=True)
+        except OSError:  # The list could not be written
+            self.refresh()
+            self.page.tell(t("local_error_space"), "danger")
             return
+        self.close_engines(running=model.name)  # Started again by a question in between
+        if done.freed or not done.left:
+            self.hand_over(model.name, heirs)
         self.refresh()
+        if delete:
+            self.tell_removed(done)
+        else:
+            self.page.tell(t("models_forgotten"))
+
+    def drop_extra(self, extra, title: str) -> None:
+        """Delete a part of Fairy's AI that is no chat model."""
+        t, words = self.t, self.t("models_uninstall")
+        if self.busy():
+            return
+        parts = title, self.listing(extra.files), t("models_effect_" + extra.kind)
+        body = "\n\n".join((*parts, t("models_confirm_uninstall")))
+        if not self.main.confirm(words, body, words) or self.busy():
+            return
+        voice = self.main.voice if extra.kind in ("speech", "reading") else None
+        listening = voice is not None and voice.process is not None and voice.armed
+        if voice is not None:
+            voice.stop()  # It holds the files open
+        elif extra.kind == "camera":
+            self.main.camera.close()
+        elif extra.kind == "parts":
+            setup_ai.forget()  # Else the next start goes on with them
+        done = erase(extra.files)
+        for path in extra.files:
+            tidy(path)
+        if listening:
+            from .voice_audio import can_hear
+
+            if can_hear():
+                voice.start(True)
+        self.refresh()
+        self.tell_removed(done)
+
+    def tell_removed(self, done) -> None:
+        """What the disk says afterwards, never more."""
+        t, freed = self.t, size_words(done.freed)
+        if not done.left:
+            self.page.tell(t("models_removed", size=freed), "accent")
+            return
+        head = t("models_left_some", size=freed) if done.freed else t("models_left_all")
+        names = ", ".join(p.name for p in done.left[:3]) + (" …" if len(done.left) > 3 else "")
+        rest = t("models_left", files=breakable(names), size=size_words(total(done.left)))
+        why = t("models_left_busy" if done.busy else "models_left_denied")
+        self.page.tell(f"{head} {rest} {why}", "danger")
 
     def vision(self, model) -> None:
         path = None
