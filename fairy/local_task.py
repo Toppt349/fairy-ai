@@ -191,7 +191,7 @@ class Downloads(Job):
     def nothing_to_talk_with(self) -> bool:
         """No chat model was chosen, or its file is gone."""
         chat = self.main.profile
-        return not chat.model or (chat.provider is Provider.FAIRY and shared().library.find(chat.model) is None)
+        return not chat.model or (chat.provider == Provider.FAIRY and shared().library.find(chat.model) is None)
 
     def engine_ready(self, build: str) -> None:
         self.say(self.main.t("engine_switched", build=build))
