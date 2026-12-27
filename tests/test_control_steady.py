@@ -126,6 +126,112 @@ class Unconfirmed(Steady):
         self.assertFalse(closed.is_set())  # The worker ended while the dialog was still open
 
 
+class WindowChanges(Steady):
+    """Window 456 comes to the front in place of 123 at a bad moment. Which program it belongs to decides."""
+
+    def setUp(self):
+        super().setUp()
+        self.flip, self.back, self.program = None, None, 17
+        self.enterContext(patch.object(d.apps, "foreground", side_effect=lambda: 456 if self.up() else 123))
+        self.enterContext(patch.object(d.apps, "window_pid", side_effect=lambda hwnd: self.program if hwnd == 456 else 17))
+
+    def up(self):
+        now = time.monotonic()
+        return bool(self.flip) and now >= self.flip and not (self.back and now >= self.back)
+
+    def change(self, after, stays=None):
+        if self.flip is None:
+            self.flip = time.monotonic() + after
+            self.back = self.flip + stays if stays else None
+
+    def while_reading(self, stays=None):
+        self.events.clear()
+        self.flip = self.back = None
+
+        async def read(*a, **k):
+            self.change(0.15, stays)
+            await asyncio.sleep(0.3)
+            return tree((300, 205, "button", "OK"))
+
+        session.uia.Internal.snapshot.side_effect = read
+        return self.order("กดปุ่ม OK")
+
+    def while_thinking(self):
+        async def stream(provider, messages, *, system=None):
+            if system.startswith("Verify"):
+                yield "YES"
+                return
+            self.change(0.4)
+            await asyncio.sleep(1)
+            yield 'done "x"\n' if self.presses() else "click E1\n"
+
+        return self.order("click OK", stream)
+
+    def test_another_window_of_the_program_is_looked_at_and_pressed_in_once(self):
+        self.while_reading()
+        self.assertEqual(self.presses(), [(300, 205)])
+        self.while_reading(stays=0.4)  # A menu or a hint that comes and goes
+        self.assertEqual(self.presses(), [(300, 205)])
+
+    def test_the_same_while_the_model_thinks(self):
+        self.while_thinking()
+        self.assertEqual(self.presses(), [(300, 205)])
+
+    def test_a_window_of_another_program_ends_the_job_and_the_reason_is_told(self):
+        self.program = 99  # A chat, a notification, a question of Windows for a password
+        for ended in (self.while_reading, self.while_thinking):
+            self.flip = None
+            self.assertIn("ไม่ไปกดหน้าต่างอื่น", ended())
+            self.assertFalse(self.events)
+
+    def test_a_program_the_job_opened_is_one_it_works_in(self):
+        self.program = 99
+
+        async def opened(executor, cmd):
+            self.change(0)
+            return d.ExecResult(cmd, posted_t=executor.clock.now(), injected=True), {"do": "open_app", "name": "Notes"}
+
+        planners = []
+        real = d.Planner.observe
+
+        async def look(planner, frame):
+            planners.append(planner)
+            return await real(planner, frame)
+
+        async def stream(provider, messages, *, system=None):
+            yield "YES" if system.startswith("Verify") else 'done "x"\n' if self.up() else 'open "Notes"\n'
+
+        with patch.object(d.DriveExecutor, "open_target", opened), patch.object(d.Planner, "observe", look):
+            self.order("click Notes and look", stream)
+        self.assertEqual(planners[-1].programs, {17, 99})
+        self.assertTrue(planners[-1].ours())
+
+    def test_the_rest_of_a_text_never_goes_into_a_new_window(self):
+        def post(event):
+            self.events.append(event)
+            if event.text:
+                self.change(0)  # A dialog of the same program, after the first letters
+
+        session.WindowsBackend.return_value.post = post
+        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) edit "Name" [focused]'
+        self.instruction = 'type "abcdefgh"'
+        self.order("พิมพ์ abcdefgh")
+        self.assertEqual("".join(e.text for e in self.events if e.text), "a")
+
+    def test_windows_that_keep_changing_end_the_job(self):
+        turn = [0]
+
+        async def read(*a, **k):
+            turn[0] += 1
+            self.flip, self.back = (None, None) if self.up() else (time.monotonic(), None)
+            return tree((300, 205, "button", "OK"))
+
+        session.uia.Internal.snapshot.side_effect = read
+        self.order("กดปุ่ม OK")
+        self.assertFalse(self.events)
+        self.assertLessEqual(turn[0], 4)
+
+
 class FinalCheck(Steady):
     def setUp(self):
         super().setUp()

@@ -239,6 +239,8 @@ class Planner:
         self.session = session
         self.provider = agent.provider
         self.grounder = grounding.crop_provider(self.provider)
+        self.programs = set()  # Processes this job works in: the first one it saw, those it opened and those it acted in
+        self.changes_left = 2  # Fresh looks in a row after the front window changed at a bad moment
         self.vision = provider_sees(self.provider)
         self.coordinate_space = model_space(
             getattr(getattr(self.provider, "profile", None), "model", "")
@@ -314,6 +316,26 @@ class Planner:
         if front == os.getpid():
             return True
         return front != pid and (not apps.window_pid(hwnd) or bool(ctypes.windll.user32.IsIconic(wintypes.HWND(hwnd))))
+
+    def ours(self):
+        """The window in front belongs to a program this job works in, not to a chat or a question of Windows that came up."""
+        front = apps.window_pids(apps.foreground())
+        return os.getpid() not in front and bool(front & self.programs)
+
+    def look_again(self, error):
+        """The window in front changed before anything of this step was done. True: it is one of the same program, so look afresh."""
+        if not isinstance(error, ControlError) or error.reason != "desktop_target" or not self.changes_left or not self.ours():
+            return False
+        self.changes_left -= 1
+        self.last_direct = None  # The step named by the user is not to blame
+        LOG.info("Freefall looks again: another window of the program is in front")
+        return True
+
+    def told(self, error):
+        """The same error, or with a window of another program in front the reason why the job ends."""
+        if isinstance(error, ControlError) and error.reason == "desktop_target" and not self.ours():
+            return DesktopError("desktop_window_gone", self.agent.report())
+        return error
 
     def rescue(self):
         """The run is stuck: ask the cloud model before the next turn. False: there is none to ask."""
@@ -610,6 +632,7 @@ class Planner:
         observed_target = frame.meta.get("foreground")
         if not observed_target or observed_target != apps.foreground():
             raise ControlError("desktop_target")
+        self.programs = self.programs or apps.window_pids(observed_target)
         raw = await self.session.call("Snapshot", use_ui_tree=True)
         if self.session.target != observed_target or apps.foreground() != observed_target:
             raise ControlError("desktop_target")
@@ -910,7 +933,10 @@ class Planner:
                         LOG.info("Freefall reply refused: %s; %s", type(exc).__name__, local_vlm.shape(response))
                         yield "Invalid action object.\n"
         except (FairyError, DesktopError, TimeoutError) as exc:
-            self.failure = exc
+            if self.look_again(exc):
+                yield "wait 500\n"  # Until there is a picture of that window
+                return
+            self.failure = self.told(exc)
             raise
 
     def resolve_line(self, line, marks=None):
@@ -1079,17 +1105,24 @@ class DriveExecutor(Executor):
         self.session = planner.session
         self.failure = None
         self.refused = False
+        self.acting = False  # Something of the step may have been pressed or typed
 
     async def execute(self, cmd, frame):
+        self.acting = False
         try:
-            result = await self.dispatch(cmd, frame)
+            try:
+                result = await self.dispatch(cmd, frame)
+            except ControlError as exc:
+                if self.acting or not self.planner.look_again(exc):
+                    raise
+                result = ExecResult(cmd, error="Fresh observation required; another window of the program came to the front.")
             if result.error and cmd.verb in (*INPUT_VERBS, "open"):
                 self.refused = True
                 LOG.info("Freefall refused: %s", result.error)
             return result
         except (DesktopError, OSError, ValueError, KeyError, TypeError) as exc:
             self.failure = (
-                exc
+                self.planner.told(exc)
                 if isinstance(exc, DesktopError)
                 else DesktopError("desktop_control_interrupted")
             )
@@ -1133,7 +1166,9 @@ class DriveExecutor(Executor):
             or frame.meta.get("foreground") != self.session.target
         ):
             return ExecResult(
-                cmd, error="The foreground window changed. Observe again before acting."
+                cmd,
+                error=("Fresh observation required; " if self.planner.ours() else "")
+                + "The foreground window changed. Observe again before acting.",
             )
         if verb not in ("move", "wait", "release") and self.last_mutation_frame == frame.seq:
             # A press that changed nothing brings no new picture for a second. The step named by the user is not to blame
@@ -1312,13 +1347,16 @@ class DriveExecutor(Executor):
             if self.capture:
                 self.capture.gate.watch = mapping.to_shot(*xy)
             self.agent.point("right" if step["right"] else "double" if step["double"] else "click", xy)
+        self.acting = True  # From here on a window that changes ends the job: part of the step may be done
         self.agent.notify("desktop_acting")
         self.planner.worked_in = self.session.target, apps.window_pid(self.session.target)
+        self.planner.programs |= apps.window_pids(self.session.target)
         if verb == "open":
             result, step = await self.open_target(cmd)
             posted = result.posted_t
             if not await self.ring.wait_for(lambda f: f.t > posted, timeout=2):
                 raise DesktopError("desktop_unverified")
+            self.planner.programs |= apps.window_pids(apps.foreground())
         else:
             self.agent.notify("desktop_mouse_busy")
             self.planner.typed = ""
@@ -1344,6 +1382,7 @@ class DriveExecutor(Executor):
                 self.capture.wake.set()
             if verb not in ("move", "wait"):
                 self.last_mutation_frame = frame.seq
+                self.planner.changes_left = 2
                 self.last_click = None
                 self.planner.click_feedback = ""
                 # The next action needs a capture made after dispatch. The
