@@ -51,7 +51,7 @@ from .code_cards import (
     viewer,
 )
 from .code_examples import ExampleStore, build
-from .code_history import HistoryPanel, delete_session, update_session
+from .code_history import HistoryPanel, delete_session, on_keys, update_session
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import DiffColors
 from .code_widgets import Segmented, Welcome, join_style
@@ -246,7 +246,7 @@ class Suggest(QListWidget):
 
     def show_items(self, rows) -> None:
         self.clear()
-        for value, hint in rows[:8]:
+        for value, hint in rows[:60]:
             item = QListWidgetItem(f"{value.strip()}    {hint}" if hint else value)
             item.setData(Qt.ItemDataRole.UserRole, value)
             self.addItem(item)
@@ -254,7 +254,7 @@ class Suggest(QListWidget):
             self.hide()
             return
         self.setCurrentRow(0)
-        self.setFixedHeight(min(8, self.count()) * 28 + 6)
+        self.setFixedHeight(min(8, self.count()) * self.sizeHintForRow(0) + 12)  # The rest scrolls
         self.show()
         self.raise_()
 
@@ -430,12 +430,14 @@ class CodePage(QWidget):
         # Body: the file tree and the transcript.
         self.split = QSplitter(Qt.Orientation.Horizontal)
         self.split.setChildrenCollapsible(False)
+        self.split.setHandleWidth(12)  # The width in the stylesheet does not count
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setMinimumWidth(170)
         self.tree.setAccessibleName("ไฟล์ในโปรเจกต์")
         self.tree.itemExpanded.connect(self.expand_folder)
         self.tree.itemClicked.connect(self.tree_clicked)
+        on_keys(self.tree, ("Return", "Enter"), self.tree_entered)
         self.history_panel = HistoryPanel(self)
         self.history_panel.opened.connect(self.open_session)
         self.side = QStackedWidget()  # The files of the project, or the history of the sessions
@@ -539,6 +541,7 @@ class CodePage(QWidget):
         for view in self.findChildren(QPlainTextEdit):
             if getattr(view, "colorizer", None) is not None:
                 view.colorizer.apply()
+                view.tint()
         amber = "#F5B454"
         self.setStyleSheet(
             scaled(
@@ -567,7 +570,13 @@ class CodePage(QWidget):
             QPushButton#codeMic {{ border-radius: 10px; }}
             QPushButton#codeMic[active="true"] {{ background: {c.hover}; border: 2px solid {c.accent}; border-radius: 10px; }}
             QFrame#codeChanges {{ background: {rgba(c.accent, 0.10)}; border: 1px solid {rgba(c.accent, 0.3)}; border-radius: 12px; }}
-            QPlainTextEdit {{ background: {rgba(c.text, 0.07)}; border-radius: 10px; color: {c.text}; }}
+            QPlainTextEdit {{ background: {rgba(c.text, 0.05)}; border-radius: 10px; color: {c.text}; padding: 6px;
+                font-family: "Cascadia Mono", "Consolas", "Leelawadee UI"; font-size: 13px; }}
+            QLabel#codeCommand {{ font-family: "Cascadia Mono", "Consolas", "Leelawadee UI"; font-size: 13px; }}
+            QPushButton#codeFold {{ color: {c.muted}; background: transparent; border: 1px solid transparent;
+                border-radius: 8px; padding: 0px; min-height: 0px; }}
+            QPushButton#codeFold:hover {{ background: {c.hover}; color: {c.text}; }}
+            QPushButton#codeFold:focus {{ border-color: {c.accent}; }}
             QTreeWidget {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; padding: 6px; outline: 0; }}
             QTreeWidget::item {{ padding: 4px 4px; border-radius: 6px; }}
             QTreeWidget::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
@@ -576,6 +585,9 @@ class CodePage(QWidget):
             QListWidget#codeSuggest::item {{ padding: 5px 9px; border-radius: 7px; }}
             QListWidget#codeSuggest::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QListWidget#codeHistory {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 14px; padding: 6px; outline: 0; }}
+            QPushButton#codeRowMore {{ padding: 0px; min-height: 0px; border-radius: 8px; border: 1px solid transparent;
+                background: {c.hover}; }}
+            QPushButton#codeRowMore:hover, QPushButton#codeRowMore:focus {{ border-color: {c.accent}; }}
             QListWidget#codeHistory::item {{ padding: 7px 9px; border-radius: 9px; }}
             QListWidget#codeHistory::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
             QListWidget#codeHistory::item:selected {{ background: {c.hover}; color: {c.text}; }}
@@ -754,6 +766,14 @@ class CodePage(QWidget):
         ):
             item.takeChildren()
             self.add_entries(item, path)
+
+    def tree_entered(self) -> None:
+        """Enter on a file is a click on it; on a folder it opens or closes the folder."""
+        item = self.tree.currentItem()
+        if item is not None and (item.data(0, Qt.ItemDataRole.UserRole) or ("", True))[1]:
+            item.setExpanded(not item.isExpanded())
+        elif item is not None:
+            self.tree_clicked(item)
 
     def tree_clicked(self, item, _column=0) -> None:
         path, is_folder = item.data(0, Qt.ItemDataRole.UserRole) or ("", True)
@@ -1272,6 +1292,9 @@ class CodePage(QWidget):
             self.tool_card(event, live)
         elif kind == "decision" and (card := self.cards.get(event["id"])):
             card.decision(event["state"], bool(event.get("warn")))
+            if live:
+                asking = event["state"] == "asking"
+                self.thinking.text = f"รอคุณตัดสินใจ: {card.title.text()}" if asking else "กำลังทำต่อ…"
             if event["state"] in {"applied", "auto"}:
                 self.mark_applied(event["id"])
                 self.refresh_changes()
@@ -1404,13 +1427,7 @@ class CodePage(QWidget):
             if not card.asking.isHidden():
                 card.decision("rejected")
         self.turn["answer"] = text
-        if text:
-            view = RenderedMessage()
-            view.setAccessibleName("คำตอบของ Fairy")
-            card = Card("ok")
-            card.column.addWidget(view)
-            self.add(card)
-            view.display(self.breaks(text), markdown=True)
+        self.show_answer(self.turn)
         self.cards.clear()
         self.plan = None
         if self.collecting() and self.turn is not None:
@@ -1431,6 +1448,17 @@ class CodePage(QWidget):
         self.set_running(False)
         self.refresh_header()
         self.input.setFocus()
+
+    def show_answer(self, turn: dict) -> None:
+        """What Fairy said at the end of a turn; a failure is marked as one."""
+        if not turn.get("answer"):
+            return
+        view = RenderedMessage()
+        view.setAccessibleName("คำตอบของ Fairy")
+        card = Card("fail" if turn.get("state") == "error" else "ok")
+        card.column.addWidget(view)
+        self.add(card)
+        view.display(self.breaks(turn["answer"]), markdown=True)
 
     @staticmethod
     def breaks(text: str) -> str:
@@ -1531,12 +1559,7 @@ class CodePage(QWidget):
             for card in self.cards.values():
                 if not card.asking.isHidden():
                     card.decision("rejected")
-            if turn.get("answer"):
-                view = RenderedMessage()
-                card = Card("ok")
-                card.column.addWidget(view)
-                self.add(card)
-                view.display(self.breaks(turn["answer"]), markdown=True)
+            self.show_answer(turn)
             self.cards.clear()
         self.plan = None
         self.refresh_changes()

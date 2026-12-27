@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QInputDialog,
     QLineEdit,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 )
 
 from .core import FairyError
+from .icons import icon
 from .widgets import button, label
 
 GROUPS = ("วันนี้", "เมื่อวาน", "7 วันที่ผ่านมา", "เก่ากว่านั้น")
@@ -100,6 +101,13 @@ def delete_session(folder: Path, session_id: str) -> bool:
     return True
 
 
+def on_keys(view, keys, act) -> None:
+    """Call `act` for these keys while `view` has the focus."""
+    for key in keys:
+        shortcut = QShortcut(QKeySequence(key), view, activated=act)
+        shortcut.setContext(Qt.ShortcutContext.WidgetShortcut)
+
+
 class HistoryPanel(QWidget):
     opened = Signal(str)
 
@@ -133,6 +141,21 @@ class HistoryPanel(QWidget):
         self.list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.list.customContextMenuRequested.connect(self.menu)
         self.list.itemClicked.connect(self.clicked)
+        on_keys(self.list, ("Return", "Enter"), lambda: self.with_current(lambda e: self.opened.emit(e["id"])))
+        on_keys(self.list, ("F2",), lambda: self.with_current(self.ask_rename))
+        on_keys(self.list, ("Del",), lambda: self.with_current(self.ask_delete))
+        self.more = button("")  # On the row under the pointer, or the row chosen with the arrow keys
+        self.more.setParent(self.list.viewport())
+        self.more.setObjectName("codeRowMore")
+        self.more.setFixedSize(28, 28)
+        self.more.setAccessibleName("จัดการรายการประวัติที่เลือก")
+        self.more.setToolTip("ปักหมุด เปลี่ยนชื่อ (F2) หรือลบ (Delete)")
+        self.more.clicked.connect(lambda: self.menu(self.more.geometry().center()))
+        self.more.hide()
+        self.list.setMouseTracking(True)
+        self.list.itemEntered.connect(self.place_more)
+        self.list.currentItemChanged.connect(lambda item, _: self.place_more(item))
+        self.list.verticalScrollBar().valueChanged.connect(lambda _: self.more.hide())
         self.empty = label("", note=True)
         self.empty.setObjectName("codeHistoryEmpty")
         self.empty.setWordWrap(True)
@@ -157,6 +180,22 @@ class HistoryPanel(QWidget):
 
         self.entries = [summary(data) for data in list_sessions(self.page.main)]
         self.show_entries()
+
+    def with_current(self, act) -> None:
+        item = self.list.currentItem()
+        wanted = item.data(Qt.ItemDataRole.UserRole) if item else None
+        entry = next((e for e in self.entries if wanted and e["id"] == wanted), None)
+        if entry is not None:
+            act(entry)
+
+    def place_more(self, item) -> None:
+        shown = item is not None and bool(item.data(Qt.ItemDataRole.UserRole))
+        self.more.setVisible(shown)
+        if shown:
+            row = self.list.visualItemRect(item)
+            self.more.setIcon(icon("dots", self.page.main.colors.muted, 16, self.devicePixelRatioF()))
+            self.more.move(row.right() - 32, row.center().y() - 14)
+            self.more.raise_()
 
     def visible_entries(self) -> list[dict]:
         try:

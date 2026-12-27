@@ -5,12 +5,22 @@ saved session. Edits and commands that need the user's yes show their buttons in
 """
 
 from PySide6.QtCore import QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QShortcut,
+    QTextCursor,
+    QTextFormat,
+)
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
     QPlainTextEdit,
+    QPushButton,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -74,25 +84,94 @@ TOOLS = {"list": "ดูโครงสร้าง", "read": "อ่าน", "s
 MAX_DIFF = 14_000
 
 
-def mono(size=12) -> QFont:
-    font = QFont("Cascadia Mono")
-    font.setFamilies(["Cascadia Mono", "Consolas", "Leelawadee UI"])
-    font.setPixelSize(size)
-    return font
+class Viewer(QPlainTextEdit):
+    """Read-only code, as tall as its lines up to `limit`. The font and colours are in the page's stylesheet."""
+
+    def __init__(self, text: str, limit: int, diff=False):
+        super().__init__()
+        self.limit = limit
+        self.setObjectName("codeView")
+        self.setReadOnly(True)
+        self.setTabChangesFocus(True)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        if diff:
+            self.colorizer = DiffColors(self.document())
+        self.show_text(text)
+
+    def show_text(self, text: str) -> None:
+        self.setPlainText(text)
+        self.tint()
+        self.fit()
+
+    def fit(self) -> None:
+        tall = self.fontMetrics().lineSpacing() * self.blockCount() + 28  # Its padding and the bar below
+        self.setFixedHeight(min(self.limit, tall))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit()  # Only now is the font of the stylesheet known
+
+    def tint(self) -> None:
+        """A band behind each added or removed line, as wide as the view."""
+        if not hasattr(self, "colorizer"):
+            return
+        added, removed, _ = DiffColors.SHADES[DiffColors.light]
+        bands = []
+        block = self.document().begin()
+        while block.isValid():
+            line = block.text()
+            if line[:1] in {"+", "-"} and not line.startswith(("+++", "---")):
+                band = QTextEdit.ExtraSelection()
+                color = QColor(added if line[0] == "+" else removed)
+                color.setAlpha(30)
+                band.format.setBackground(color)
+                band.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+                band.cursor = QTextCursor(block)
+                bands.append(band)
+            block = block.next()
+        self.setExtraSelections(bands)
 
 
-def viewer(text: str, height: int, diff=False) -> QPlainTextEdit:
-    view = QPlainTextEdit()
-    view.setReadOnly(True)
-    view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-    view.setFont(mono())
-    view.setPlainText(text)
-    view.setMaximumHeight(height)
-    view.setMinimumHeight(min(height, 34 + 17 * text.count("\n")))
-    view.setFrameShape(QFrame.Shape.NoFrame)
-    if diff:
-        view.colorizer = DiffColors(view.document())
-    return view
+def viewer(text: str, height: int, diff=False) -> Viewer:
+    return Viewer(text, height, diff)
+
+
+def without_names(diff: str) -> str:
+    """A diff without its two lines of file names: the card's title says which file it is."""
+    lines = diff.split("\n")
+    named = len(lines) > 2 and lines[0].startswith("--- ") and lines[1].startswith("+++ ")
+    return "\n".join(lines[2:]) if named else diff
+
+
+class FoldButton(QPushButton):
+    """Opens and folds what is under it. The mark is drawn: a typed arrow did not fit and could not be seen."""
+
+    def __init__(self, text="", *, shown=False):
+        super().__init__(text)
+        self.setObjectName("codeFold")
+        self.setProperty("named", bool(text))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if not text:
+            self.setFixedSize(28, 28)
+        self.point(shown)
+
+    def point(self, shown: bool) -> None:
+        self.shown = shown
+        self.setAccessibleDescription("เปิดอยู่" if shown else "พับอยู่")
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.palette().buttonText().color(), 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.translate(14 if self.text() else self.width() / 2, self.height() / 2)
+        if self.shown:
+            painter.rotate(90)
+        painter.drawPolyline([QPointF(-2, -4), QPointF(2, 0), QPointF(-2, 4)])
 
 
 class Card(QFrame):
@@ -176,8 +255,7 @@ class ToolCard(Card):
         self.title = label(title, strong=True)
         self.title.setWordWrap(True)
         self.status = label("", muted=True)
-        self.toggle = button("▾" if expanded else "▸", flat=True)
-        self.toggle.setFixedSize(26, 26)
+        self.toggle = FoldButton(shown=expanded)
         self.toggle.setAccessibleName("แสดงหรือซ่อนรายละเอียด: " + title)
         self.toggle.clicked.connect(self.flip)
         head.addWidget(self.glyph)
@@ -191,7 +269,7 @@ class ToolCard(Card):
         self.body_layout.setSpacing(6)
         self.body.setVisible(expanded)
         self.column.addWidget(self.body)
-        self.output: QPlainTextEdit | None = None
+        self.output: Viewer | None = None
         self.decided = False  # The user's or the rules' answer is already in the status line
         self.asking = QWidget()
         row = QHBoxLayout(self.asking)
@@ -218,9 +296,18 @@ class ToolCard(Card):
         self.asking.hide()
         self.column.addWidget(self.asking)
 
+    def fold(self, shown: bool) -> None:
+        self.body.setVisible(shown)
+        self.toggle.point(shown)
+
     def flip(self) -> None:
-        self.body.setVisible(not self.body.isVisible())
-        self.toggle.setText("▾" if self.body.isVisible() else "▸")
+        self.fold(self.body.isHidden())
+
+    def mouseReleaseEvent(self, event):
+        # The whole title line opens the step, not only the small mark at its end.
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < self.toggle.geometry().bottom() + 6:
+            self.flip()
+        super().mouseReleaseEvent(event)
 
     def reply(self, allowed: bool) -> None:
         self.asking.hide()
@@ -233,7 +320,7 @@ class ToolCard(Card):
             self.output = viewer(text, 240)
             self.body_layout.addWidget(self.output)
         else:
-            self.output.setPlainText(text)
+            self.output.show_text(text)
 
     def decision(self, state: str, warn=False) -> None:
         if state == "asking":
@@ -286,7 +373,7 @@ class EditCard(ToolCard):
             self.warn.setText("นี่คือไฟล์เทสต์ ตรวจให้ดีว่าไม่ได้แก้เพื่อให้เทสต์ผ่านเฉย ๆ (ควรแก้โค้ดที่ถูกทดสอบ)")
         self.status.setText(f"+{added} −{removed}")
         self.diff = viewer(
-            diff[:MAX_DIFF] + ("\n…" if len(diff) > MAX_DIFF else ""), 300, diff=True
+            without_names(diff)[:MAX_DIFF] + ("\n…" if len(diff) > MAX_DIFF else ""), 300, diff=True
         )
         self.body_layout.addWidget(self.diff)
 
@@ -294,8 +381,7 @@ class EditCard(ToolCard):
         super().decision(state, warn)
         if state in {"applied", "auto"}:
             # Once it is done the diff is a record: fold it so a long job stays readable (one click opens it again).
-            self.body.setVisible(False)
-            self.toggle.setText("▸")
+            self.fold(False)
             self.status.setText(
                 f"แก้แล้ว  +{self.added} −{self.removed}" + (" (อัตโนมัติ)" if state == "auto" else "")
             )
@@ -313,7 +399,7 @@ class EditCard(ToolCard):
 class CommandCard(ToolCard):
     def __init__(self, step: int, command: str):
         super().__init__(step, "run", "$ " + command, expanded=False)
-        self.title.setFont(mono(13))
+        self.title.setObjectName("codeCommand")
         self.command = command
 
 
