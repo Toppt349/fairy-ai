@@ -5,12 +5,25 @@ saved session. Edits and commands that need the user's yes show their buttons in
 """
 
 from PySide6.QtCore import QPointF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import (
+    QColor,
+    QKeySequence,
+    QPainter,
+    QPen,
+    QShortcut,
+    QTextCursor,
+    QTextFormat,
+)
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
+    QPushButton,
+    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -25,12 +38,13 @@ ICON_COLORS = {
     "ok": "#2FA866",
     "fail": "#E5484D",
     "refused": "#8A94A6",
+    "todo": "#8A94A6",
 }
 ICON_KINDS = {"rejected": "fail", "auto": "ok"}
 
 
 class StatusIcon(QWidget):
-    """A small drawn mark for a step: a dot while it runs, ? while it asks, a tick, a cross, or a bar when refused."""
+    """A small drawn mark for a step: a ring before it, a dot while it runs, ! while it asks, a tick, a cross, or a bar."""
 
     def __init__(self, kind="running"):
         super().__init__()
@@ -56,6 +70,8 @@ class StatusIcon(QWidget):
         if self.kind == "running":
             painter.setBrush(color)
             painter.drawEllipse(c, 4.0, 4.0)
+        elif self.kind == "todo":
+            painter.drawEllipse(c, 5.0, 5.0)
         elif self.kind == "ok":
             painter.drawPolyline([QPointF(4, 9.5), QPointF(7.7, 13), QPointF(14, 5.5)])
         elif self.kind == "fail":
@@ -74,25 +90,194 @@ TOOLS = {"list": "ดูโครงสร้าง", "read": "อ่าน", "s
 MAX_DIFF = 14_000
 
 
-def mono(size=12) -> QFont:
-    font = QFont("Cascadia Mono")
-    font.setFamilies(["Cascadia Mono", "Consolas", "Leelawadee UI"])
-    font.setPixelSize(size)
-    return font
+class Viewer(QPlainTextEdit):
+    """Read-only code, as tall as its lines up to `limit` (0: as tall as its place allows).
+
+    The font and colours are in the page's stylesheet."""
+
+    def __init__(self, text: str, limit: int, diff=False):
+        super().__init__()
+        self.limit = limit
+        self.setObjectName("codeView")
+        self.setReadOnly(True)
+        self.setTabChangesFocus(True)
+        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        self.setFrameShape(QFrame.Shape.NoFrame)
+        if diff:
+            self.colorizer = DiffColors(self.document())
+        self.show_text(text)
+
+    def show_text(self, text: str) -> None:
+        self.setPlainText(text)
+        self.tint()
+        self.fit()
+
+    def fit(self) -> None:
+        if not self.limit:
+            return
+        tall = self.fontMetrics().lineSpacing() * self.blockCount() + 28  # Its padding and the bar below
+        self.setFixedHeight(min(self.limit, tall))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.fit()  # Only now is the font of the stylesheet known
+
+    def tint(self) -> None:
+        """A band behind each added or removed line, as wide as the view."""
+        if not hasattr(self, "colorizer"):
+            return
+        added, removed, _ = DiffColors.SHADES[DiffColors.light]
+        bands = []
+        block = self.document().begin()
+        while block.isValid():
+            line = block.text()
+            if line[:1] in {"+", "-"} and not line.startswith(("+++", "---")):
+                band = QTextEdit.ExtraSelection()
+                color = QColor(added if line[0] == "+" else removed)
+                color.setAlpha(30)
+                band.format.setBackground(color)
+                band.format.setProperty(QTextFormat.Property.FullWidthSelection, True)
+                band.cursor = QTextCursor(block)
+                bands.append(band)
+            block = block.next()
+        self.setExtraSelections(bands)
 
 
-def viewer(text: str, height: int, diff=False) -> QPlainTextEdit:
-    view = QPlainTextEdit()
-    view.setReadOnly(True)
-    view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
-    view.setFont(mono())
-    view.setPlainText(text)
-    view.setMaximumHeight(height)
-    view.setMinimumHeight(min(height, 34 + 17 * text.count("\n")))
-    view.setFrameShape(QFrame.Shape.NoFrame)
-    if diff:
-        view.colorizer = DiffColors(view.document())
-    return view
+def viewer(text: str, height: int, diff=False) -> Viewer:
+    return Viewer(text, height, diff)
+
+
+def without_names(diff: str) -> str:
+    """A diff without its two lines of file names: the card's title says which file it is."""
+    lines = diff.split("\n")
+    named = len(lines) > 2 and lines[0].startswith("--- ") and lines[1].startswith("+++ ")
+    return ("\n".join(lines[2:]) if named else diff).rstrip("\n")
+
+
+class ReviewDialog(QDialog):
+    """What this session changed, one file at a time, with a way back for the file on show."""
+
+    def __init__(self, parent, t, changes, undo):
+        super().__init__(parent)
+        self.t, self.changes, self.undo = t, changes, undo
+        self.setWindowTitle(t("code_review_title"))
+        room = parent.window().size()
+        self.resize(min(980, room.width() - 60), min(620, room.height() - 60))
+        column = QVBoxLayout(self)
+        column.setContentsMargins(20, 16, 20, 16)
+        column.setSpacing(12)
+        self.heading = label("")
+        self.heading.setObjectName("codeReviewName")
+        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.files = QListWidget()
+        self.files.setObjectName("codeReviewFiles")
+        self.files.setAccessibleName(t("code_review_files"))
+        self.files.setFixedWidth(220)
+        self.files.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.files.currentRowChanged.connect(self.show_file)
+        self.view = viewer("", 0, diff=True)
+        both = QHBoxLayout()
+        both.setSpacing(12)
+        both.addWidget(self.files)
+        both.addWidget(self.view, 1)
+        self.mark = StatusIcon("ok")
+        self.said = label("")
+        self.said.setWordWrap(True)
+        self.undo_button = button(t("code_undo_file"))
+        self.undo_button.clicked.connect(self.undo_file)
+        close = button(t("close"), primary=True)
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        foot.addWidget(self.mark)
+        foot.addWidget(self.said, 1)
+        foot.addWidget(self.undo_button)
+        foot.addWidget(close)
+        column.addWidget(self.heading)
+        column.addLayout(both, 1)
+        column.addLayout(foot)
+        self.mark.hide()
+        self.load()
+
+    def load(self) -> None:
+        self.found: dict[str, list] = {}
+        for path, *change in self.changes():
+            self.found.setdefault(path, []).append(change)
+        self.files.blockSignals(True)
+        self.files.clear()
+        for path in self.found:
+            item = QListWidgetItem(f"{path}\n{self.size_of(path)}")
+            item.setToolTip(path)
+            self.files.addItem(item)
+        self.files.setCurrentRow(0)
+        self.files.blockSignals(False)
+        self.files.setVisible(len(self.found) > 1)
+        self.show_file(0)
+
+    def size_of(self, path: str) -> str:
+        return f"+{sum(c[1] for c in self.found[path])} −{sum(c[2] for c in self.found[path])}"
+
+    def show_file(self, row: int) -> None:
+        self.path = list(self.found)[row] if self.found and row >= 0 else ""
+        self.heading.setText(f"{self.path}   {self.size_of(self.path)}" if self.path else "")
+        self.view.setAccessibleName(self.path)
+        self.view.show_text("\n\n".join(without_names(c[0]) for c in self.found.get(self.path, [])))
+        self.undo_button.setEnabled(bool(self.path))
+
+    def undo_file(self) -> None:
+        done, text = self.undo(self.path)
+        self.mark.set("ok" if done else "fail")
+        self.mark.show()
+        self.said.setText(text)
+        self.load()
+
+
+class FoldButton(QPushButton):
+    """Opens and folds what is under it. The mark is drawn: a typed arrow did not fit and could not be seen."""
+
+    def __init__(self, text="", *, shown=False):
+        super().__init__(text)
+        self.setObjectName("codeFold")
+        self.setProperty("named", bool(text))
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        if not text:
+            self.setFixedSize(28, 28)
+        self.point(shown)
+
+    def point(self, shown: bool) -> None:
+        self.shown = shown
+        self.setAccessibleDescription("เปิดอยู่" if shown else "พับอยู่")
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        pen = QPen(self.palette().buttonText().color(), 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        painter.setPen(pen)
+        painter.translate(14 if self.text() else self.width() / 2, self.height() / 2)
+        if self.shown:
+            painter.rotate(90)
+        painter.drawPolyline([QPointF(-2, -4), QPointF(2, 0), QPointF(-2, 4)])
+
+
+class StepsFold(FoldButton):
+    """The steps of a finished turn as one line. What failed, asks or answers is never put behind it."""
+
+    def __init__(self, text: str, name: str, steps):
+        super().__init__(text)
+        self.steps = steps
+        self.setAccessibleName(name)
+        self.clicked.connect(lambda: self.open(not self.shown))
+        self.open(False)
+
+    def open(self, shown: bool) -> None:
+        for step in self.steps:
+            step.setVisible(shown)
+        self.point(shown)
 
 
 class Card(QFrame):
@@ -103,7 +288,7 @@ class Card(QFrame):
         self.setObjectName("codeCard")
         self.setProperty("state", state)
         self.column = QVBoxLayout(self)
-        self.column.setContentsMargins(14, 10, 14, 10)
+        self.column.setContentsMargins(16, 8, 12, 8)
         self.column.setSpacing(8)
 
     def mark(self, state: str) -> None:
@@ -113,10 +298,12 @@ class Card(QFrame):
 
 
 class UserCard(Card):
-    def __init__(self, text: str):
+    """What the user asked: the heading of a turn."""
+
+    def __init__(self, text: str, who="คุณ"):
         super().__init__("user")
-        self.column.addWidget(label("คุณ", muted=True))
-        body = label(text, strong=True)
+        body = label(text)
+        body.setAccessibleName(f"{who}: {text}")
         body.setWordWrap(True)
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         self.column.addWidget(body)
@@ -124,7 +311,8 @@ class UserCard(Card):
 
 class Thought(QLabel):
     def __init__(self, text: str):
-        super().__init__("✦ " + text)
+        super().__init__(text)
+        self.setTextFormat(Qt.TextFormat.PlainText)  # A model's words are never read as a page
         self.setObjectName("codeThought")
         self.setWordWrap(True)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -133,7 +321,9 @@ class Thought(QLabel):
 class Note(QLabel):
     def __init__(self, text: str):
         super().__init__(text)
+        self.setTextFormat(Qt.TextFormat.PlainText)
         self.setObjectName("codeNote")
+        self.setProperty("shell", text.startswith("$ "))  # What a command printed, in the code font
         self.setWordWrap(True)
 
 
@@ -142,10 +332,22 @@ class PlanCard(Card):
 
     def __init__(self, steps, done):
         super().__init__("plan")
-        self.heading = label("แผนงาน", strong=True)
-        self.column.addWidget(self.heading)
-        self.rows: list[QLabel] = []
+        self.heading = label("แผนงาน")
+        self.toggle = FoldButton(shown=True)
+        self.toggle.setAccessibleName("แสดงหรือพับแผนงาน")
+        self.toggle.clicked.connect(self.flip)
+        head = QHBoxLayout()
+        head.addWidget(self.heading, 1)
+        head.addWidget(self.toggle)
+        self.column.addLayout(head)
+        self.column.setSpacing(4)
+        self.rows: list[QWidget] = []
         self.update_plan(steps, done)
+
+    def flip(self) -> None:
+        self.toggle.point(not self.toggle.shown)
+        for row in self.rows:
+            row.setVisible(self.toggle.shown)
 
     def update_plan(self, steps, done) -> None:
         while self.rows:
@@ -154,10 +356,17 @@ class PlanCard(Card):
             row.deleteLater()
         for index, step in enumerate(steps):
             finished = index in done
-            row = QLabel(("☑  " if finished else "☐  ") + step)
-            row.setObjectName("codePlanDone" if finished else "codePlanStep")
-            row.setWordWrap(True)
+            row = QWidget()
+            line = QHBoxLayout(row)
+            line.setContentsMargins(0, 0, 0, 0)
+            line.setSpacing(8)
+            words = label(step)
+            words.setObjectName("codePlanDone" if finished else "codePlanStep")
+            words.setWordWrap(True)
+            line.addWidget(StatusIcon("ok" if finished else "todo"))
+            line.addWidget(words, 1)
             self.column.addWidget(row)
+            row.setVisible(self.toggle.shown)
             self.rows.append(row)
         self.heading.setText(f"แผนงาน  {len(done)}/{len(steps)}")
 
@@ -170,16 +379,22 @@ class ToolCard(Card):
     def __init__(self, step: int, tool: str, title: str, expanded=False):
         super().__init__("running")
         self.step, self.tool = step, tool
+        if tool not in {"edit", "run"}:  # Looking around changes nothing: a line is enough, not a card
+            self.setProperty("slim", True)
+            self.column.setContentsMargins(16, 0, 12, 0)
         head = QHBoxLayout()
         head.setSpacing(8)
         self.glyph = StatusIcon("running")
         self.title = label(title, strong=True)
         self.title.setWordWrap(True)
         self.status = label("", muted=True)
-        self.toggle = button("▾" if expanded else "▸", flat=True)
-        self.toggle.setFixedSize(26, 26)
+        self.toggle = FoldButton(shown=expanded)
         self.toggle.setAccessibleName("แสดงหรือซ่อนรายละเอียด: " + title)
         self.toggle.clicked.connect(self.flip)
+        room = self.toggle.sizePolicy()
+        room.setRetainSizeWhenHidden(True)
+        self.toggle.setSizePolicy(room)
+        self.toggle.hide()
         head.addWidget(self.glyph)
         head.addWidget(self.title, 1)
         head.addWidget(self.status)
@@ -191,7 +406,7 @@ class ToolCard(Card):
         self.body_layout.setSpacing(6)
         self.body.setVisible(expanded)
         self.column.addWidget(self.body)
-        self.output: QPlainTextEdit | None = None
+        self.output: Viewer | None = None
         self.decided = False  # The user's or the rules' answer is already in the status line
         self.asking = QWidget()
         row = QHBoxLayout(self.asking)
@@ -218,12 +433,28 @@ class ToolCard(Card):
         self.asking.hide()
         self.column.addWidget(self.asking)
 
+    def fold(self, shown: bool) -> None:
+        self.body.setVisible(shown)
+        self.toggle.point(shown)
+
+    def sync_toggle(self) -> None:
+        """The mark shows when there is something to open; what waits for a yes stays open and cannot be folded."""
+        self.toggle.setVisible(bool(self.body.findChildren(Viewer)) and self.asking.isHidden())
+
     def flip(self) -> None:
-        self.body.setVisible(not self.body.isVisible())
-        self.toggle.setText("▾" if self.body.isVisible() else "▸")
+        self.fold(self.body.isHidden())
+
+    def mouseReleaseEvent(self, event):
+        # The whole title line opens the step, not only the small mark at its end.
+        head = self.toggle.geometry().bottom() + 6
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() < head:
+            if not self.toggle.isHidden():
+                self.flip()
+        super().mouseReleaseEvent(event)
 
     def reply(self, allowed: bool) -> None:
         self.asking.hide()
+        self.sync_toggle()
         self.answered.emit(allowed)
 
     def show_output(self, text: str) -> None:
@@ -233,7 +464,8 @@ class ToolCard(Card):
             self.output = viewer(text, 240)
             self.body_layout.addWidget(self.output)
         else:
-            self.output.setPlainText(text)
+            self.output.show_text(text)
+        self.sync_toggle()
 
     def decision(self, state: str, warn=False) -> None:
         if state == "asking":
@@ -260,6 +492,7 @@ class ToolCard(Card):
             self.mark("running")
             self.glyph.set("running")
             self.status.setText("กำลังรัน…")
+        self.sync_toggle()
 
     def result(self, ok: bool, summary: str, output: str) -> None:
         if self.property("state") != "fail" or ok:
@@ -286,16 +519,16 @@ class EditCard(ToolCard):
             self.warn.setText("นี่คือไฟล์เทสต์ ตรวจให้ดีว่าไม่ได้แก้เพื่อให้เทสต์ผ่านเฉย ๆ (ควรแก้โค้ดที่ถูกทดสอบ)")
         self.status.setText(f"+{added} −{removed}")
         self.diff = viewer(
-            diff[:MAX_DIFF] + ("\n…" if len(diff) > MAX_DIFF else ""), 300, diff=True
+            without_names(diff)[:MAX_DIFF] + ("\n…" if len(diff) > MAX_DIFF else ""), 300, diff=True
         )
         self.body_layout.addWidget(self.diff)
+        self.sync_toggle()
 
     def decision(self, state: str, warn=False) -> None:
         super().decision(state, warn)
         if state in {"applied", "auto"}:
             # Once it is done the diff is a record: fold it so a long job stays readable (one click opens it again).
-            self.body.setVisible(False)
-            self.toggle.setText("▸")
+            self.fold(False)
             self.status.setText(
                 f"แก้แล้ว  +{self.added} −{self.removed}" + (" (อัตโนมัติ)" if state == "auto" else "")
             )
@@ -313,7 +546,7 @@ class EditCard(ToolCard):
 class CommandCard(ToolCard):
     def __init__(self, step: int, command: str):
         super().__init__(step, "run", "$ " + command, expanded=False)
-        self.title.setFont(mono(13))
+        self.title.setObjectName("codeCommand")
         self.command = command
 
 
@@ -324,7 +557,7 @@ class AskCard(Card):
 
     def __init__(self, question: str, options):
         super().__init__("ask")
-        text = label(question, strong=True)
+        text = label(question)
         text.setWordWrap(True)
         self.column.addWidget(text)
         row = QHBoxLayout()
