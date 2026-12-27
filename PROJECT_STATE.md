@@ -13,13 +13,13 @@
 - The settings page shows seven rows and folds the rest.
 - `thai_sounds.py`: "มาสเตอร์" keeps its s. Fairy's own speech engine heard "เมเตอร์" before and "master" now.
 
-**Measured** (processor only, no sound played). Rise and fall of the four sample sentences: 3.1 semitones in the style the user has now, 2.5 in the new one. Fairy's own speech engine understood the usual sentences equally well in every strength. Words that differ only in tone (ม้า หมา มา) are where evenness costs: likeness of what was heard over six sentences 0.93 now, 0.92 light, 0.90 in the app, 0.88 strong. That is why three quarters is the default.
+**Measured** (processor only, no sound played). Rise and fall of the four sample sentences: 3.1 semitones in the style the user has now, 2.5 in the new one. Fairy's own speech engine understood the usual sentences equally well in every strength. Words that differ only in tone (ม้า หมา มา) are where evenness costs: likeness of what was heard over six sentences 0.93 now, 0.92 light, 0.90 in the app, 0.88 strong. That is why three quarters is the default; the user heard all three and chose it too (level 2), and it is set as their reading style on this PC.
 
 **Tests.** `tests/test_speech_switch.py` is new; taking each part out in memory makes it fail. Whole suite on a clean copy with this change alone: 3,165 tests, two failed: a list of style names that did not have the new one, and a test of mine that compared two readings sample by sample although the voice has a little chance in it. Both tests corrected (the second measures the rise and fall now: 2.9 semitones as usual, 1.0 when asked for three tenths); the program did not change after that. The four modules concerned ran again on the clean copy (48 tests) and fourteen in the shared folder (185 tests), none failed. Ruff finds nothing in the changed files.
 
 **Not checked.** The user's ears; the real microphone, loudspeakers and Island on the screen (pictures were taken off the screen). With hand control and music both on, the Island's row holds seven names and "ฟังเสียง" and "เสียงพูด" may be cut short.
 
-**Next acceptance task.** Restart Fairy. Choose "ผู้ช่วย AI" and press "ลองฟัง". Call her, ask something, press "ปิดเสียง" while she speaks: she stops, and the next answer is text. Say "Fairy" and "เปิดเสียงพูด": she answers aloud again.
+**Next acceptance task.** Restart Fairy; "ผู้ช่วย AI" is chosen already. Call her, ask something, press "ปิดเสียง" while she speaks: she stops, and the next answer is text. Say "Fairy" and "เปิดเสียงพูด": she answers aloud again.
 
 ## A reading voice close to a person's (2026-12-27, Claude Code)
 

@@ -4,7 +4,7 @@ Next for the 3D model (`fairy-3d`, built since 2026-12-25): the user looks at it
 
 Next for spoken orders (an app opens while its order is still being said, since 2026-12-25): say "เปิด Notepad แล้วพิมพ์ว่าพรุ่งนี้ประชุมสิบโมงเช้า" to the running program with the real microphone. If that is right, let "เปิดเพลง... ใน Spotify" start Spotify early too.
 
-Next for the assistant's voice and the speech switch (since 2026-12-27, not released yet): with Fairy restarted, choose "ผู้ช่วย AI" under "เสียงและไมโครโฟน", call her by name, ask something, and press "ปิดเสียง" on the Island while she speaks; then say "Fairy" and "เปิดเสียงพูด". The user picks the strength by ear out of three samples; it is one line in `clear_voice.TUNES` and one in `voice_fx.shine`.
+Next for the assistant's voice and the speech switch (since 2026-12-27, not released yet): with Fairy restarted, call her by name, ask something, and press "ปิดเสียง" on the Island while she speaks; then say "Fairy" and "เปิดเสียงพูด". The user heard three strengths and chose the middle one, which is the one in the app.
 
 Next for the reading voice (Young clear, since 2026-12-27, not released yet): with Fairy restarted, listen to one long reply on the user's loudspeakers with the voice on and off, then switch it on where it is missing and let it download. Later, if asked: offer it on the installer's page.
 
