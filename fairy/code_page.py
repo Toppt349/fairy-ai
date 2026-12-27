@@ -145,6 +145,23 @@ def list_sessions(main, folder: str = "") -> list[dict]:
     return found
 
 
+def recent_projects(main, current: str) -> list[tuple[str, int]]:
+    """Up to three other projects that are still there, latest first, with when each was last used."""
+    found: dict[str, int] = {}
+    # shortcut: looks in the newest 40 sessions only, keep a list of projects if older ones are missed
+    for path in sorted(sessions_folder(main).glob("*.json"), reverse=True)[:40]:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            folder, used = str(data.get("folder") or ""), int(data.get("created") or 0)
+        except (OSError, ValueError, TypeError, AttributeError):
+            continue
+        if folder and folder not in found and folder != current and Path(folder).is_dir():
+            found[folder] = used
+            if len(found) == 3:
+                break
+    return list(found.items())
+
+
 def read_session(main, session_id: str) -> dict | None:
     if not session_id or not all(c.isalnum() or c == "-" for c in session_id):
         return None
@@ -480,11 +497,12 @@ class CodePage(QWidget):
         holder.setObjectName("feed")  # The same see-through look as the other pages
         self.feed = QVBoxLayout(holder)
         self.feed.setSpacing(8)
-        self.empty = Welcome()
+        self.empty = Welcome(main.t)
         self.empty.idea.connect(self.use_idea)
         self.empty.choose.connect(self.choose_folder)
-        self.feed.addWidget(self.empty)
-        self.feed.addStretch(1)
+        self.empty.use.connect(self.use_folder)
+        self.feed.addWidget(self.empty, 1)
+        self.feed.addStretch()
         self.scroll.setWidget(holder)
         right_column.addWidget(self.scroll, 1)
         self.thinking = Thinking(self)
@@ -653,9 +671,11 @@ class CodePage(QWidget):
             QListWidget#codeReviewFiles::item {{ padding: 8px; border-radius: 8px; }}
             QListWidget#codeReviewFiles::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QSplitter::handle {{ background: transparent; }}
-            QLabel#codeBadge {{ background: {rgba(c.accent, 0.16)}; border: 1px solid {rgba(c.accent, 0.45)}; border-radius: 18px; }}
+            QDialog QPlainTextEdit#codeView {{ border: 1px solid {glass_edge(c)}; }}
+            QLabel#codeReviewName {{ font-size: 18px; font-weight: 600; }}
+            QLabel#codeBadge {{ background: {c.hover}; border-radius: 16px; }}
             QLabel#codeWelcomeTitle {{ font-size: 24px; font-weight: 700; color: {c.text}; }}
-            QPushButton#codeIdea {{ border-radius: 14px; background: {glass(c)}; border: 1px solid {glass_edge(c)}; padding: 0px; min-height: 72px; max-height: 120px; }}
+            QPushButton#codeIdea {{ border-radius: 16px; background: {glass(c)}; border: 1px solid {glass_edge(c)}; padding: 0px; }}
             QLabel#codeIdeaTitle {{ background: transparent; color: {c.text}; font-size: 14px; font-weight: 700; }}
             QLabel#codeIdeaDetail {{ background: transparent; color: {c.muted}; font-size: 12px; }}
             QPushButton#codeIdea:hover {{ border-color: {rgba(c.accent, 0.7)}; background: {rgba(c.accent, 0.08)}; }}
@@ -786,13 +806,15 @@ class CodePage(QWidget):
     def choose_folder(self) -> bool:
         start = self.folder() or str(Path.home())
         picked = QFileDialog.getExistingDirectory(self, self.main.t("code_pick_folder"), start)
-        if not picked:
-            return False
-        self.main.store.set_preference("code_root", picked)
-        self.session = new_session(picked, self.session["mode"])
+        if picked:
+            self.use_folder(picked)
+        return bool(picked)
+
+    def use_folder(self, folder: str) -> None:
+        self.main.store.set_preference("code_root", folder)
+        self.session = new_session(folder, self.session["mode"])
         self.clear_feed()
         self.refresh_header()
-        return True
 
     def refresh_header(self) -> None:
         folder = self.folder()
@@ -800,6 +822,9 @@ class CodePage(QWidget):
         name = Path(folder).name if folder else t("code_pick_folder")
         self.folder_button.setText(" " + room.elidedText(name, Qt.TextElideMode.ElideMiddle, 180))
         self.folder_button.setToolTip(folder)
+        first = not self.empty.isHidden()  # The first page has its own button for the folder
+        self.folder_button.setVisible(bool(folder) or not first)
+        self.files_button.setVisible(bool(folder))
         self.folder_button.setAccessibleName(t("code_project", path=folder or t("code_no_folder_set")))
         git = code_tools.git_summary(folder) if folder else None
         self.branch.setVisible(git is not None)
@@ -819,7 +844,8 @@ class CodePage(QWidget):
         self.usage.setVisible(
             bool(self.tokens)
         )  # An empty label would still take room in the header
-        self.empty.show_for(Path(folder).name if folder else "")
+        if first:
+            self.empty.show_for(Path(folder).name if folder else "", recent_projects(self.main, folder))
         self.fill_tree(folder)
         self.fit_side()
         self.refresh_history()
@@ -1243,6 +1269,7 @@ class CodePage(QWidget):
 
     def add(self, widget) -> None:
         self.empty.hide()
+        self.folder_button.show()
         self.feed.insertWidget(self.feed.count() - 1, widget)
         self.turn_cards.append(widget)
 
@@ -1287,6 +1314,7 @@ class CodePage(QWidget):
         self.turn_cards = []
         self.plan = None
         self.empty.show()
+        self.scroll.verticalScrollBar().setValue(0)
         self.changes.hide()
 
     def start_over(self) -> None:

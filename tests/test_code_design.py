@@ -251,6 +251,54 @@ class UndoFileTests(PageCase):
         self.assertIn("2 ไฟล์", self.page.changes_text.text())
 
 
+class FirstPageTests(PageCase):
+    def used(self, name, day, *, there=True):
+        folder = self.project.parent / name
+        if there:
+            folder.mkdir(exist_ok=True)
+        session = code_page.new_session(str(folder), "ask")
+        session.update(id=f"202611{day:02}-100000-aaaa", created=1_700_000_000 + day, turns=[{"task": "x", "events": []}])
+        code_page.save_session(self.window, session)
+        return str(folder)
+
+    def test_the_latest_other_projects_are_offered_and_one_click_opens_them(self):
+        old, *newer = [self.used(name, day) for day, name in enumerate(("one", "two", "three", "four"), 1)]
+        self.used("gone", 9, there=False)
+        self.used("demo-app", 8)  # The one that is open
+        self.used("four", 7)
+        found = [folder for folder, _ in code_page.recent_projects(self.window, str(self.project))]
+        self.assertEqual(found, newer[::-1])
+        self.assertNotIn(old, found)
+        self.page.refresh_header()
+        welcome = self.page.empty
+        self.assertEqual([c.name.text() for c in welcome.recent], ["four", "three", "two"])
+        welcome.recent[1].click()
+        self.assertEqual(self.page.folder(), newer[1])
+        self.assertIn("three", welcome.subtitle.text())
+        self.assertIn("demo-app", [c.name.text() for c in welcome.recent])
+
+    def test_a_new_session_starts_at_the_top_of_the_first_page(self):
+        page, bar = self.page, self.page.scroll.verticalScrollBar()
+        self.window.resize(800, 600)
+        for day, name in enumerate(("one", "two", "three"), 1):
+            self.used(name, day)
+        for number in range(40):
+            page.note(str(number))
+        until(lambda: bar.value() > 300)
+        page.start_over()
+        until(lambda: 0 < bar.maximum() < 300)
+        self.assertEqual(bar.value(), 0)
+
+    def test_without_a_project_there_is_one_way_to_choose_it_and_never_none(self):
+        page = self.page
+        self.store.set_preference("code_root", "")
+        page.start_over()
+        self.assertFalse(page.empty.pick.isHidden())
+        self.assertTrue(page.folder_button.isHidden())
+        page.note("x")  # The first page is gone, so the header must offer the folder
+        self.assertFalse(page.folder_button.isHidden())
+
+
 class SideTests(PageCase):
     def wide(self):
         self.window.resize(1366, 768)
