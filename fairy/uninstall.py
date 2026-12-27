@@ -12,11 +12,12 @@ import sqlite3
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic, sleep
 
 from . import errorlog, paths, updates
 
 KINDS = {".gguf", ".bin", ".onnx", ".task", ".tflite", ".json", ".zip", ".pth", ".pt"}
-IN_USE = {32, 33, 1224}  # Windows' numbers for a file another program has open
+IN_USE = {32, 33}  # Windows' numbers for a file another program has open
 
 
 @dataclass(frozen=True)
@@ -39,17 +40,31 @@ def there(path: Path) -> bool:
 
 
 def erase(files) -> Removed:
-    """Delete files for good, and look at the disk to see which are gone."""
-    freed, left, busy = 0, [], False
+    """Delete files for good, and look at the disk to see which are gone.
+
+    Windows takes the name of a file away while a program still works from it, and keeps the room until that program ends.
+    So each file is emptied first, which does nothing then. An engine that just ended lets go within a second.
+    """
+    freed, left, busy, until = 0, [], False, monotonic() + 2
     for path in files:
         if not there(path):
             continue
-        size = 0
-        try:
-            size = path.stat().st_size
-            path.unlink()
-        except OSError as error:
-            busy = busy or getattr(error, "winerror", None) in IN_USE
+        info = os.lstat(path)
+        size, alone = info.st_size, info.st_nlink == 1 and not path.is_symlink()  # Else emptying it empties the other name's file too
+        while True:
+            try:
+                path.rename(path)  # Refused while a program has it open: then nothing is lost
+                if alone:
+                    os.truncate(path, 0)
+                in_use = alone and path.stat().st_size > 0
+                if not in_use:
+                    path.unlink()
+            except OSError as error:
+                in_use = getattr(error, "winerror", None) in IN_USE
+            if not in_use or monotonic() > until:
+                break
+            sleep(0.1)
+        busy = busy or in_use
         if there(path):
             left.append(path)
         else:

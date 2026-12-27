@@ -21,12 +21,27 @@ from tests import test_local_llm_ui as setup_ui
 MODEL = Installed("one", Path("one.gguf"), None, False)
 HOLD = "import sys; f = open(sys.argv[1], 'rb'); print('held', flush=True); sys.stdin.read()"
 
+# As llama.cpp: the file is mapped into memory and closed again.
+MAP = """
+import ctypes, sys
+from ctypes import wintypes as w
+k = ctypes.WinDLL("kernel32")
+k.CreateFileW.restype = k.CreateFileMappingW.restype = w.HANDLE
+k.MapViewOfFile.restype = ctypes.c_void_p
+file = w.HANDLE(k.CreateFileW(sys.argv[1], 0x80000000, 3, None, 3, 0, None))
+view = w.HANDLE(k.CreateFileMappingW(file, None, 2, 0, 0, None))
+assert k.MapViewOfFile(view, 4, 0, 0, 0)
+k.CloseHandle(view), k.CloseHandle(file)
+print("held", flush=True)
+sys.stdin.read()
+"""
+
 
 @contextmanager
-def held(path):
+def held(path, how=HOLD):
     """Another program has the file open."""
     child = subprocess.Popen(
-        [sys.executable, "-c", HOLD, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+        [sys.executable, "-c", how, str(path)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
     )
     try:
         child.stdout.readline()

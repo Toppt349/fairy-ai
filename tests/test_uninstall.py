@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from fairy import uninstall
 from fairy.model_files import Library, load_catalog
-from tests.test_local_manage import held
+from tests.test_local_manage import MAP, held
 
 
 class UninstallTests(unittest.TestCase):
@@ -103,6 +103,23 @@ class UninstallTests(unittest.TestCase):
         self.assertEqual(uninstall.noted(), [str(big)])
         self.assertEqual(self.clean()[1], [])
         self.assertFalse(big.exists() or uninstall.ledger().exists())
+
+    @unittest.skipUnless(os.name == "nt", "Windows keeps the room of a file a program works from")
+    def test_a_file_a_program_works_from_is_not_called_deleted(self):
+        model = self.put("models", "a.gguf")
+        with held(model, MAP):
+            done = uninstall.erase([model])
+            self.assertEqual((done.freed, done.left, done.busy), (0, (model,), True))
+            self.assertEqual(model.read_text(), "x")
+        self.assertEqual(uninstall.erase([model]).freed, 1)
+        self.assertFalse(model.exists())
+
+    def test_the_same_file_under_another_name_keeps_its_content(self):
+        model, other = self.put("models", "a.gguf"), self.root / "other.gguf"
+        os.link(model, other)
+        self.assertEqual(uninstall.erase([model]).left, ())
+        self.assertFalse(model.exists())
+        self.assertEqual(other.read_text(), "x")
 
     def test_odd_notes_never_delete_anything(self):
         docs = self.put("docs", "letter.docx")
