@@ -13,7 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPushButton
 
 from fairy import code_page, code_tools
-from fairy.code_cards import AskCard, EditCard, PlanCard, Thought, ToolCard, UserCard
+from fairy.code_cards import AskCard, EditCard, PlanCard, Thought, ToolCard, UserCard, Viewer
 from fairy.core import Profile, Provider
 from fairy.credentials import Credentials
 from fairy.providers import ChatProvider
@@ -394,7 +394,7 @@ class BoxTests(PageCase):
             "exec",
             lambda dialog: (
                 opened.append(
-                    dialog.findChildren(code_page.viewer("", 1).__class__)[0].toPlainText()
+                    dialog.findChildren(Viewer)[0].toPlainText()
                 )
                 or 0
             ),

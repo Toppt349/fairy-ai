@@ -657,7 +657,26 @@ STRINGS = {
     "code_side_close": ("ปิดแผงนี้", "Close this panel"),
     "code_undo_last": ("ย้อนล่าสุด", "Undo last"),
     "code_undo_last_tip": ("ย้อนกลับการแก้ไฟล์ล่าสุด (/undo)", "Undo the latest file change (/undo)"),
-    "code_review": ("ดู diff ทั้งหมด", "See all changes"),
+    "code_changed": (
+        "แก้แล้ว {count} ไฟล์  +{added} −{removed}",
+        "Changed files: {count}  +{added} −{removed}",
+    ),
+    "code_review": ("ตรวจทีละไฟล์", "Review files"),
+    "code_review_tip": (
+        "ดูว่าแต่ละไฟล์ถูกแก้ตรงไหน และย้อนเฉพาะไฟล์ที่เลือกได้ (/diff)",
+        "See what changed in each file, and undo only the file you pick (/diff)",
+    ),
+    "code_review_title": ("การแก้ไฟล์ในเซสชันนี้", "File changes in this session"),
+    "code_review_files": ("ไฟล์ที่แก้", "Changed files"),
+    "code_undo_file": ("ย้อนไฟล์นี้", "Undo this file"),
+    "code_undo_gone": (
+        "ย้อน {path} ไม่ได้ค่ะ ไม่พบสำเนาก่อนแก้ หรือไฟล์ไม่อยู่แล้ว",
+        "{path} cannot be undone: the copy from before the change, or the file itself, is gone.",
+    ),
+    "code_undo_wait": (
+        "รอให้ Fairy ทำงานเสร็จก่อน แล้วค่อยย้อนไฟล์ค่ะ",
+        "Wait until Fairy has finished, then undo the file.",
+    ),
     "desktop_code_look": ("กำลังดูโครงสร้างโปรเจกต์…", "Looking at the project…"),
     "desktop_code_read": ("กำลังอ่านไฟล์…", "Reading a file…"),
     "desktop_code_search": ("กำลังค้นในโค้ด…", "Searching the code…"),

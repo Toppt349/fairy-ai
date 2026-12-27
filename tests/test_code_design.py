@@ -9,8 +9,17 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QPushButton
 
 from fairy import code_page
-from fairy.code_cards import Card, CommandCard, EditCard, PlanCard, StepsFold, Thought, ToolCard
-from tests.test_code_page import FIX, PageCase, sample, until
+from fairy.code_cards import (
+    Card,
+    CommandCard,
+    EditCard,
+    PlanCard,
+    ReviewDialog,
+    StepsFold,
+    Thought,
+    ToolCard,
+)
+from tests.test_code_page import CALC, FIX, TEST, PageCase, sample, until
 
 ROLE = Qt.ItemDataRole.UserRole
 
@@ -138,12 +147,14 @@ class TurnTests(PageCase):
 
     def folded(self):
         """What the finished turn shows: its fold, the steps behind it, and the one that was refused."""
+        always = [c for c in self.cards(Card) if c.property("state") in {"fail", "answer"}]
+        self.assertEqual(len(always), 2)
+        until(lambda: not any(c.isHidden() for c in always))  # New widgets are shown by the event loop
         fold = self.cards(StepsFold)[0]
         steps = [*self.cards(ToolCard), *self.cards(PlanCard), *self.cards(Thought)]
         bad = [c for c in self.cards(CommandCard) if c.property("state") == "fail"]
         self.assertEqual(len(bad), 1)
         self.assertEqual({c for c in steps if c.isHidden()}, {*steps} - {*bad})
-        self.assertFalse(self.cards(Card)[-1].isHidden())
         self.assertIn("แก้ 1 ไฟล์", fold.text())
         fold.click()
         self.assertFalse(any(c.isHidden() for c in steps))
@@ -159,7 +170,6 @@ class TurnTests(PageCase):
         saved = self.page.session["id"]
         self.page.start_over()
         self.page.open_session(saved)
-        QTest.qWait(30)  # New widgets are shown by the event loop
         self.folded()
 
     def test_what_waits_for_a_yes_cannot_be_folded(self):
@@ -192,6 +202,53 @@ class TurnTests(PageCase):
         self.assertEqual(len(page.session["turns"]), 1)
         page.input.undo()
         self.assertEqual(page.input.toPlainText(), "กำลังเขียนอยู่")
+
+
+class UndoFileTests(PageCase):
+    def changed(self):
+        """Two files changed in one turn, calc.py twice."""
+        change = {"do": "edit", "path": "calc.py"}
+        self.model(
+            {**change, "old": "return a - b", "new": "return a + b"},
+            {"do": "edit", "path": "tests/test_calc.py", "old": "class T(", "new": "class AddTest("},
+            {**change, "old": "return x * 2", "new": "return x + x"},
+            FIX[5],
+        )
+        self.page.command("/mode edits")
+        self.ask("แก้สองไฟล์")
+        self.wait_done()
+        found = [path for path, *_ in self.page.applied_diffs()]
+        self.assertEqual(found, ["calc.py", "tests/test_calc.py", "calc.py"])
+        dialog = ReviewDialog(self.page, self.window.t, self.page.applied_diffs, self.page.undo_file)
+        self.addCleanup(dialog.deleteLater)
+        return dialog, self.project / "calc.py", self.project / "tests" / "test_calc.py"
+
+    def test_one_file_goes_back_and_the_other_stays(self):
+        dialog, calc, other = self.changed()
+        self.assertEqual(dialog.files.count(), 2)
+        self.assertIn("+    return a + b", dialog.view.toPlainText())
+        self.assertIn("+    return x + x", dialog.view.toPlainText())
+        dialog.undo_button.click()
+        self.assertEqual(calc.read_text(encoding="utf-8"), CALC)
+        self.assertIn("class AddTest(", other.read_text(encoding="utf-8"))
+        self.assertEqual(dialog.path, "tests/test_calc.py")
+        self.assertIn("1 ไฟล์", self.page.changes_text.text())
+        kept = code_page.read_session(self.window, self.page.session["id"])
+        self.page.open_session(kept["id"])
+        self.assertEqual([path for path, *_ in self.page.applied_diffs()], ["tests/test_calc.py"])
+        dialog.undo_button.click()  # Also after the session was opened again
+        self.assertEqual(other.read_text(encoding="utf-8"), TEST)
+        self.assertFalse(dialog.undo_button.isEnabled())
+        self.assertFalse(self.page.undo_button.isEnabled())
+
+    def test_a_file_the_user_edited_since_is_left_alone(self):
+        dialog, calc, _ = self.changed()
+        mine = calc.read_text(encoding="utf-8") + "# mine\n"
+        calc.write_text(mine, encoding="utf-8")
+        dialog.undo_button.click()
+        self.assertEqual(calc.read_text(encoding="utf-8"), mine)
+        self.assertEqual(dialog.said.text(), self.window.t("code_undo_changed", path="calc.py"))
+        self.assertIn("2 ไฟล์", self.page.changes_text.text())
 
 
 class SideTests(PageCase):

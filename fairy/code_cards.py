@@ -15,9 +15,12 @@ from PySide6.QtGui import (
     QTextFormat,
 )
 from PySide6.QtWidgets import (
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QListWidget,
+    QListWidgetItem,
     QPlainTextEdit,
     QPushButton,
     QTextEdit,
@@ -88,7 +91,9 @@ MAX_DIFF = 14_000
 
 
 class Viewer(QPlainTextEdit):
-    """Read-only code, as tall as its lines up to `limit`. The font and colours are in the page's stylesheet."""
+    """Read-only code, as tall as its lines up to `limit` (0: as tall as its place allows).
+
+    The font and colours are in the page's stylesheet."""
 
     def __init__(self, text: str, limit: int, diff=False):
         super().__init__()
@@ -108,6 +113,8 @@ class Viewer(QPlainTextEdit):
         self.fit()
 
     def fit(self) -> None:
+        if not self.limit:
+            return
         tall = self.fontMetrics().lineSpacing() * self.blockCount() + 28  # Its padding and the bar below
         self.setFixedHeight(min(self.limit, tall))
 
@@ -145,6 +152,85 @@ def without_names(diff: str) -> str:
     lines = diff.split("\n")
     named = len(lines) > 2 and lines[0].startswith("--- ") and lines[1].startswith("+++ ")
     return ("\n".join(lines[2:]) if named else diff).rstrip("\n")
+
+
+class ReviewDialog(QDialog):
+    """What this session changed, one file at a time, with a way back for the file on show."""
+
+    def __init__(self, parent, t, changes, undo):
+        super().__init__(parent)
+        self.t, self.changes, self.undo = t, changes, undo
+        self.setWindowTitle(t("code_review_title"))
+        room = parent.window().size()
+        self.resize(min(980, room.width() - 60), min(620, room.height() - 60))
+        column = QVBoxLayout(self)
+        column.setContentsMargins(20, 16, 20, 16)
+        column.setSpacing(12)
+        self.heading = label("", strong=True)
+        self.heading.setTextFormat(Qt.TextFormat.PlainText)
+        self.files = QListWidget()
+        self.files.setObjectName("codeReviewFiles")
+        self.files.setAccessibleName(t("code_review_files"))
+        self.files.setFixedWidth(220)
+        self.files.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.files.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.files.currentRowChanged.connect(self.show_file)
+        self.view = viewer("", 0, diff=True)
+        both = QHBoxLayout()
+        both.setSpacing(12)
+        both.addWidget(self.files)
+        both.addWidget(self.view, 1)
+        self.mark = StatusIcon("ok")
+        self.said = label("")
+        self.said.setWordWrap(True)
+        self.undo_button = button(t("code_undo_file"))
+        self.undo_button.clicked.connect(self.undo_file)
+        close = button(t("close"), primary=True)
+        close.setDefault(True)
+        close.clicked.connect(self.accept)
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        foot.addWidget(self.mark)
+        foot.addWidget(self.said, 1)
+        foot.addWidget(self.undo_button)
+        foot.addWidget(close)
+        column.addWidget(self.heading)
+        column.addLayout(both, 1)
+        column.addLayout(foot)
+        self.mark.hide()
+        self.load()
+
+    def load(self) -> None:
+        self.found: dict[str, list] = {}
+        for path, *change in self.changes():
+            self.found.setdefault(path, []).append(change)
+        self.files.blockSignals(True)
+        self.files.clear()
+        for path in self.found:
+            item = QListWidgetItem(f"{path}\n{self.size_of(path)}")
+            item.setToolTip(path)
+            self.files.addItem(item)
+        self.files.setCurrentRow(0)
+        self.files.blockSignals(False)
+        self.files.setVisible(len(self.found) > 1)
+        self.show_file(0)
+
+    def size_of(self, path: str) -> str:
+        return f"+{sum(c[1] for c in self.found[path])} −{sum(c[2] for c in self.found[path])}"
+
+    def show_file(self, row: int) -> None:
+        self.path = list(self.found)[row] if self.found and row >= 0 else ""
+        self.heading.setText(f"{self.path}   {self.size_of(self.path)}" if self.path else "")
+        self.view.setAccessibleName(self.path)
+        self.view.show_text("\n\n".join(without_names(c[0]) for c in self.found.get(self.path, [])))
+        self.undo_button.setEnabled(bool(self.path))
+
+    def undo_file(self) -> None:
+        done, text = self.undo(self.path)
+        self.mark.set("ok" if done else "fail")
+        self.mark.show()
+        self.said.setText(text)
+        self.load()
 
 
 class FoldButton(QPushButton):

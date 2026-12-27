@@ -20,7 +20,6 @@ from pathlib import Path
 from PySide6.QtCore import QBuffer, QElapsedTimer, QIODevice, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QTextCursor
 from PySide6.QtWidgets import (
-    QDialog,
     QFileDialog,
     QFrame,
     QHBoxLayout,
@@ -45,12 +44,12 @@ from .code_cards import (
     EditCard,
     Note,
     PlanCard,
+    ReviewDialog,
     StatusIcon,
     StepsFold,
     Thought,
     ToolCard,
     UserCard,
-    viewer,
 )
 from .code_examples import ExampleStore, build
 from .code_history import HistoryPanel, delete_session, on_keys, update_session
@@ -61,6 +60,7 @@ from .coder import CodeAgent, CodeError
 from .core import FairyError, Profile
 from .icons import icon
 from .providers import ChatProvider
+from .timeline import Entry
 from .widgets import ChatInput, RenderedMessage, Select, button, label
 from .worker import RequestWorker
 
@@ -649,6 +649,9 @@ class CodePage(QWidget):
             QListWidget#codeHistory::item {{ padding: 8px; border-radius: 8px; }}
             QListWidget#codeHistory::item:hover {{ background: {rgba(c.hover, 0.8)}; }}
             QListWidget#codeHistory::item:selected {{ background: {c.hover}; color: {c.text}; }}
+            QListWidget#codeReviewFiles {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 10px; padding: 4px; outline: 0; }}
+            QListWidget#codeReviewFiles::item {{ padding: 8px; border-radius: 8px; }}
+            QListWidget#codeReviewFiles::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QSplitter::handle {{ background: transparent; }}
             QLabel#codeBadge {{ background: {rgba(c.accent, 0.16)}; border: 1px solid {rgba(c.accent, 0.45)}; border-radius: 18px; }}
             QLabel#codeWelcomeTitle {{ font-size: 24px; font-weight: 700; color: {c.text}; }}
@@ -706,11 +709,11 @@ class CodePage(QWidget):
             (self.slash_button, "code_slash"),
             (self.at_button, "code_at"),
             (self.undo_button, "code_undo_last"),
+            (self.diff_button, "code_review"),
         ):
             item.setText(t(key))
             item.setToolTip(t(key + "_tip"))
         self.name_send()
-        self.diff_button.setText(t("code_review"))
         self.goto_button.setText(t("code_goto"))
         self.name_side()
         self.mic.setToolTip(t("voice_hold"))
@@ -879,7 +882,7 @@ class CodePage(QWidget):
 
     def has_undo(self) -> bool:
         workspace = self.main.code_workspace
-        return bool(workspace is not None and workspace.applied)
+        return workspace is not None and any(not (kept / "undone").exists() for kept in workspace.applied)
 
     def fill_tree(self, folder: str) -> None:
         if getattr(self, "tree_root", None) == folder and self.tree.topLevelItemCount():
@@ -1403,6 +1406,8 @@ class CodePage(QWidget):
 
         async def work(announce, approve):
             def emit(event):
+                if event.get("type") == "decision" and event["state"] in {"applied", "auto"} and workspace.applied:
+                    event["checkpoint"] = workspace.applied[-1].name  # The copy of the file from before this change
                 self.turn["events"].append(event)
                 announce(event)
 
@@ -1475,8 +1480,8 @@ class CodePage(QWidget):
             card.decision(event["state"], bool(event.get("warn")))
             if live:
                 self.wait_for(card if event["state"] == "asking" else None)
-            if event["state"] in {"applied", "auto"}:
-                self.mark_applied(event["id"])
+            if live and event["state"] in {"applied", "auto"}:
+                self.mark_applied(event)
                 self.refresh_changes()
         elif kind == "result" and (card := self.cards.get(event["id"])):
             card.result(bool(event.get("ok")), event.get("summary", ""), event.get("output", ""))
@@ -1533,54 +1538,40 @@ class CodePage(QWidget):
         self.cards[step] = card
         self.add(card)
 
-    def mark_applied(self, step: int) -> None:
+    def mark_applied(self, decision: dict) -> None:
         if self.turn is not None:
             for event in self.turn["events"]:
-                if event.get("type") == "tool" and event.get("id") == step:
+                if event.get("type") == "tool" and event.get("id") == decision["id"]:
                     event["applied"] = True
+                    event["checkpoint"] = decision.get("checkpoint", "")
+
+    def applied_edits(self) -> list[dict]:
+        """This session's file changes that are still in place, oldest first."""
+        return [
+            event
+            for turn in self.session["turns"]
+            for event in turn["events"]
+            if event.get("type") == "tool" and event.get("tool") == "edit" and event.get("applied")
+        ]
 
     def applied_diffs(self) -> list[tuple[str, str, int, int]]:
-        found = []
-        for turn in self.session["turns"]:
-            for event in turn["events"]:
-                if (
-                    event.get("type") == "tool"
-                    and event.get("tool") == "edit"
-                    and event.get("applied")
-                ):
-                    found.append(
-                        (
-                            event["path"],
-                            event.get("diff", ""),
-                            event.get("added", 0),
-                            event.get("removed", 0),
-                        )
-                    )
-        return found
+        return [
+            (e["path"], e.get("diff", ""), e.get("added", 0), e.get("removed", 0)) for e in self.applied_edits()
+        ]
 
     def refresh_changes(self) -> None:
         applied = self.applied_diffs()
         files = {path for path, *_ in applied}
         self.changes.setVisible(bool(applied))
         if applied:
-            self.changes_text.setText(
-                f"เปลี่ยนแล้ว {len(files)} ไฟล์  (+{sum(a for *_, a, _ in applied)} −{sum(r for *_, r in applied)})"
-            )
+            added, removed = sum(a for *_, a, _ in applied), sum(r for *_, r in applied)
+            self.changes_text.setText(self.main.t("code_changed", count=len(files), added=added, removed=removed))
 
     def show_diff(self) -> None:
-        applied = self.applied_diffs()
-        if not applied:
+        if not self.applied_edits():
             self.note("ยังไม่มีการแก้ไฟล์ในเซสชันนี้")
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle("การเปลี่ยนแปลงทั้งหมดในเซสชันนี้")
-        layout = QVBoxLayout(dialog)
-        text = "\n\n".join(diff for _, diff, _, _ in applied)
-        layout.addWidget(viewer(text, 560, diff=True))
-        close = button("ปิด", primary=True)
-        close.clicked.connect(dialog.accept)
-        layout.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
-        dialog.resize(820, 560)
+        dialog = ReviewDialog(self, self.main.t, self.applied_diffs, self.undo_file)
         dialog.exec()
         dialog.deleteLater()
 
@@ -1675,19 +1666,42 @@ class CodePage(QWidget):
             self.note(self.main.t("code_undo_changed" if changed else "code_nothing_to_undo", path=error.detail))
             return
         self.note(self.main.t("code_undone", path=path))
-        for turn in reversed(self.session["turns"]):  # Take the change out of the list of changes
-            for event in reversed(turn["events"]):
-                if (
-                    event.get("type") == "tool"
-                    and event.get("tool") == "edit"
-                    and event.get("applied")
-                    and event.get("path") == path
-                ):
-                    event["applied"] = False
-                    self.refresh_changes()
-                    self.refresh_header()
-                    return
+        for event in reversed(self.applied_edits()):  # Take the change out of the list of changes
+            if event["path"] == path:
+                event["applied"] = False
+                break
+        self.show_undone()
+
+    def undo_file(self, path: str) -> tuple[bool, str]:
+        """Take back this session's changes to one file, newest first: whether it all went, and what to say.
+
+        The timeline does the work: it leaves a file alone that somebody edited since."""
+        t = self.main.t
+        if self.runner is not None:
+            return False, t("code_undo_wait")
+        done, said = True, t("code_undone", path=path)
+        for event in reversed(self.applied_edits()):
+            if event["path"] != path:
+                continue
+            name = str(event.get("checkpoint") or "")
+            kept = Path(self.main.code_data_dir()) / "checkpoints" / name
+            if not name or Path(name).name != name:  # Saved before Fairy kept the copy's name
+                done, said = False, t("code_undo_gone", path=path)
+                break
+            if not (kept / "undone").exists():  # Else it was taken back from the timeline
+                result = self.main.timeline().undo(Entry(0, "code", path, True, kept))
+                if result != "done":
+                    changed = result == "changed"
+                    done, said = False, t("code_undo_changed" if changed else "code_undo_gone", path=path)
+                    break
+            event["applied"] = False
+        self.show_undone()
+        return done, said
+
+    def show_undone(self) -> None:
+        self.refresh_changes()
         self.refresh_header()
+        save_session(self.main, self.session)  # A session opened later must not list it as a change
 
     def show_side(self, which: str, on: bool) -> None:
         """The side panel shows the files or the history, never both; turning the shown one off closes it."""
