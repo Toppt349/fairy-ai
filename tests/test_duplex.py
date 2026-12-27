@@ -1,17 +1,21 @@
 """Regression tests for Full-Duplex barge-in, streaming TTS, and Co-Pilot live voice steering."""
 
 import math
+import sys
 import tempfile
+import threading
+import types
 import unittest
 from array import array
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import numpy as np
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from fairy import duplex, window_tools
+from fairy import duplex, live_audio, voice_audio, window_tools
 from fairy.core import Profile, Provider
 from fairy.credentials import Credentials
 from fairy.storage import Storage
@@ -170,7 +174,7 @@ class DuplexWorkerTests(unittest.TestCase):
         session, events = self._make_session(duplex_on=True)
         spoken_texts = []
 
-        def fake_speak(words, token, *how):
+        def fake_speak(words, token, *how, **told):
             spoken_texts.append(words)
             return True
 
@@ -225,6 +229,173 @@ class DuplexWorkerTests(unittest.TestCase):
 
         self.assertEqual(session.mode, "speaking")
         self.assertFalse(any(ev == "barge_in" for ev, _ in events))
+
+
+def talk(seconds, pitch, seed, rate=16000):
+    """A made-up voice (-0.5..0.5): syllables of harmonics under three formants, with short gaps."""
+    rng, parts, size = np.random.default_rng(seed), [], 0
+    while size < seconds * rate:
+        t = np.arange(int(rate * rng.uniform(0.12, 0.28))) / rate
+        phase = 2 * np.pi * pitch * (rng.uniform(0.9, 1.1) * t + rng.uniform(-0.3, 0.3) * t**2)
+        tops = rng.uniform((300, 900, 2200), (900, 2200, 3600))
+        sound = sum(np.sin(n * phase) * np.exp(-(((n * pitch - tops) / 180) ** 2)).sum() for n in range(1, 4000 // pitch))
+        parts += [sound * np.hanning(len(t)) ** 0.5 * rng.uniform(0.5, 1), np.zeros(int(rate * rng.uniform(0.02, 0.1)))]
+        size = sum(map(len, parts))
+    whole = np.concatenate(parts)[: int(seconds * rate)]
+    return whole / np.abs(whole).max() / 2
+
+
+class OwnVoiceTests(unittest.TestCase):
+    """Fairy's voice comes out of a pretend loudspeaker, through a pretend room, back into the microphone."""
+
+    LATE = 0.18  # Seconds the sound card holds a sound
+
+    def hear(self, seconds=5.0, echo=3000, air=0.05, person=None, louder=1.0, after=0.0, **kept):
+        """Play her voice for `seconds` and feed what the microphone would hear. (the session, its events with times)"""
+        rng = np.random.default_rng(1)
+        hers = talk(seconds, 230, 1, 24000)
+        mic = rng.normal(0, 40, int((seconds + after) * 16000))
+        if echo:
+            sound = np.interp(np.arange(int(seconds * 16000)) * 1.5, np.arange(len(hers)), hers)
+            sound = np.diff(sound, prepend=0) + 0.2 * sound  # A small loudspeaker has no bass
+            ring = rng.normal(0, 0.06, 4800) * 10 ** (-3 * np.arange(4800) / 4800)
+            ring[0] = 1
+            size = len(sound) + len(ring)
+            sound = np.fft.irfft(np.fft.rfft(sound, size) * np.fft.rfft(ring, size), size)
+            sound = np.concatenate([np.zeros(int((self.LATE + air) * 16000)), sound])[: len(mic)]
+            sound[int(2.2 * 16000) :] *= louder
+            mic[: len(sound)] += sound / sound[: int(2.2 * 16000)].std() * echo
+        if person:
+            words = talk(1.5, 120, 7)
+            mic[32000 : 32000 + len(words)] += words / words.std() * person  # From the second second on
+        blocks = mic.clip(-32000, 32000).astype("<i2")[: len(mic) // 480 * 480].reshape(-1, 480)
+        events, now = [], MagicMock(return_value=1000.0)
+        with patch("fairy.voice_worker.monotonic", now), patch("fairy.duplex.monotonic", now):
+            options = {"armed": True, "sensitivity": "normal", "duplex": True, "live_session": True, **kept}
+            session = Conversation(options, lambda name, value="": events.append((now.return_value - 1000, name, value)))
+            self.addCleanup(session.close)
+            session.local_asr = session.personal = None
+            session.decode = lambda pcm, generation, partial: (generation, "คำอื่น")
+            session.keyword = MagicMock(verdict=lambda pcm: "yes" if duplex.frame_rms(pcm) > 500 else "no")
+            with patch("fairy.voice_audio.speak", side_effect=lambda words, stop, **told: stop.wait(5)):
+                session.command("speak_reply", "ถ้าอยากให้แฟรี่หยุด ให้พูดว่าหยุดก่อน แล้วจะหยุดทันที")
+            stop, sent = session.interrupt, 0
+            self.addCleanup(stop.set)
+            for number, block in enumerate(blocks):
+                now.return_value = 1000 + 0.03 * (number + 1)
+                while sent < len(hers) and sent / 24000 <= 0.03 * number + self.LATE and not stop.is_set():
+                    session.own.played(hers[sent : sent + 1200], 24000)
+                    sent += 1200
+                if 0.03 * number > seconds and session.mode == "speaking":
+                    session.playback.put((stop, "done"))
+                session.tick()
+                session.feed(block.tobytes(), partial=False)
+        return session, events
+
+    @staticmethod
+    def when(events, *names):
+        return [round(at, 2) for at, name, _ in events if name in names]
+
+    def test_her_own_voice_does_not_interrupt_her(self):
+        for case in ({"echo": 1500}, {"echo": 6000}, {"air": 0.25}, {"louder": 2.0}, {"louder": 4.0}):
+            with self.subTest(case):
+                session, events = self.hear(**case)
+                self.assertEqual(self.when(events, "barge_in", "wake", "begin"), [])
+                self.assertEqual(session.mode, "speaking")
+
+    def test_a_person_speaking_over_her_is_noticed_soon(self):
+        for person in (2100, 3000, 6000):  # 3 dB below her echo, as loud, 6 dB above
+            with self.subTest(person):
+                session, events = self.hear(person=person)
+                self.assertTrue(2.0 < self.when(events, "barge_in")[0] < 2.8, events)
+                self.assertGreater(len(session.audio), 0)
+
+    def test_with_headphones_a_person_is_heard_as_if_she_were_silent(self):
+        with patch.object(duplex.OwnVoice, "played"):
+            _, silent = self.hear(echo=0, person=3000)
+        _, events = self.hear(echo=0, person=3000)
+        self.assertTrue(self.when(events, "barge_in"))
+        self.assertEqual(self.when(events, "barge_in"), self.when(silent, "barge_in"))
+
+    def test_the_name_counts_when_a_person_says_it_not_when_she_does(self):
+        _, events = self.hear(duplex=False)
+        self.assertEqual(self.when(events, "wake"), [])
+        _, events = self.hear(duplex=False, person=4000)
+        self.assertTrue(2.0 < self.when(events, "wake")[0] < 3.8, events)
+
+    def test_her_last_words_are_not_the_next_message(self):
+        for live in (True, False):
+            session, events = self.hear(air=0.6, after=2.0, duplex=False, live_session=live)
+            self.assertEqual(session.mode, "listening" if live else "armed")
+            self.assertEqual(self.when(events, "begin", "final", "wake"), [])
+
+    def cut(self, heard, seconds):
+        """Someone seems to speak over her after 2 s, for so long, and the speech model writes `heard`."""
+        events, now = [], MagicMock(return_value=1000.0)
+        with patch("fairy.voice_worker.monotonic", now), patch("fairy.voice_audio.speak", side_effect=lambda *_, **__: None):
+            session = Conversation({"armed": True, "sensitivity": "normal", "live_session": True}, lambda *e: events.append(e))
+            self.addCleanup(session.close)
+            session.command("speak_reply", "ถ้าอยากให้แฟรี่หยุด ให้พูดว่าหยุดก่อน แล้วจะหยุดทันที")
+            now.return_value = 1002.0
+            session.call_during_speech()
+            session.decode = lambda pcm, generation, partial: (generation, heard)
+            session.audio.extend((talk(max(0.5, seconds), 120, 7) * 20000).astype("<i2").tobytes())
+            now.return_value += seconds
+            session.finish()
+            session.job.result(5)
+            session.tick()
+        return events[-1]
+
+    def test_a_scrap_of_her_own_words_is_never_an_order(self):
+        for scrap in ("หยุดก่อน", "แฟรี่หยุด", "พูดว่าหยุดกอน"):
+            self.assertEqual(self.cut(scrap, 0.4), ("final", ""), scrap)
+        self.assertEqual(self.cut("เปิดเพลง", 0.4), ("final", "เปิดเพลง"))
+        self.assertEqual(self.cut("หยุดก่อน", 1.5), ("final", "หยุดก่อน"))  # Her sound was long gone: a person said it
+
+    def test_every_piece_is_told_before_it_is_played(self):
+        order = []
+
+        class Stream:
+            start = stop = close = lambda self: None
+
+            def __init__(self, **_):
+                pass
+
+            def write(self, piece):
+                order.append(("heard", len(piece)))
+
+        with (
+            patch.dict(sys.modules, {"sounddevice": types.SimpleNamespace(OutputStream=Stream)}),
+            patch.object(voice_audio, "spoken_audio", lambda *_: iter([(np.ones(2400, np.float32) * 0.1, 24000, 0.05)])),
+            patch.object(voice_audio, "release_soon"),
+        ):
+            voice_audio.speak("ทดสอบ", threading.Event(), played=lambda piece, rate: order.append(("told", len(piece))))
+        self.assertEqual(order, [("told", 1200), ("heard", 1200)] * 3)
+
+    def test_gemini_waits_for_the_sound_card_too(self):
+        io, stop = live_audio.LiveAudioIO(), threading.Event()
+        stream = MagicMock(latency=0.18)
+        stream.write.side_effect = lambda _: stop.set()
+        with patch.dict(sys.modules, {"sounddevice": types.SimpleNamespace(RawOutputStream=lambda **_: stream)}):
+            io.start_output()
+            with patch.object(live_audio, "monotonic", return_value=10.0):
+                io.play_output(b"\1\1" * 24000)  # Until 11.0
+            self.assertTrue(stop.wait(2))
+            io.close()
+        heard = []
+        io._speaking_until = 11.0
+        with (
+            patch.object(voice_audio, "open_input") as opened,
+            patch.object(live_audio, "monotonic", return_value=11.5) as now,
+        ):
+            loop = MagicMock(call_soon_threadsafe=lambda _, chunk: heard.append(chunk))
+            loop.create_task.side_effect = lambda task: task.close()
+            io.start_input(loop, None)
+            hear = opened.call_args.args[1]
+            hear(b"ab")
+            now.return_value = 11.6
+            hear(b"cd")
+        self.assertEqual(heard, [b"\0\0", b"cd"])
 
 
 class DuplexUiWiringTests(unittest.TestCase):
@@ -366,6 +537,25 @@ class DuplexUiWiringTests(unittest.TestCase):
             self.window.worker = None
             self.window.pending_steer = None
             self.window._live_session_active = False
+
+    def test_a_sound_that_was_no_words_does_not_hold_the_job(self):
+        from fairy.desktop_control import Command
+
+        window, job = self.window, MagicMock()
+        window._live_session_active = True
+        job.desktop, job.desktop_paused = (Command("agent", "click first"), window.t), False
+        job.toggle_desktop_pause.side_effect = lambda: setattr(job, "desktop_paused", not job.desktop_paused)
+        window.worker = job
+        try:
+            window.voice.handle_event("begin", "")
+            self.assertTrue(job.desktop_paused)
+            window.voice.handle_event("passed", "")
+            self.assertFalse(job.desktop_paused)
+            self.assertFalse(window.voice.commanding)
+            job.cancel.assert_not_called()
+        finally:
+            window.worker = None
+            window._live_session_active = False
 
     def test_voice_final_steers_active_worker_in_duplex_mode(self):
         self.store.set_preference("voice_duplex", "1")

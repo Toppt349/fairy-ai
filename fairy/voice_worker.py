@@ -14,7 +14,7 @@ from time import monotonic
 import httpx
 
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW
-from .duplex import BargeInDetector
+from .duplex import BargeInDetector, OwnVoice, frame_rms, repeats
 from .local_asr import LocalASR, asr_root
 from .tolerant import mend_heard
 from .voice_audio import (
@@ -71,6 +71,10 @@ class Conversation:
         self.fast_endpoint = self.live_session and bool(options.get("fast_endpoint", True))
         self.orders = self.fast_endpoint and bool(options.get("orders"))
         self.barge = BargeInDetector()
+        self.own = OwnVoice()
+        self.words, self.words_at = "", 0.0  # What Fairy says, and since when
+        self.saying, self.cut_at = "", 0.0  # What she was about to say when someone spoke over her, and when that was
+        self.leftover = False  # The phrase just heard was over before her own sound had left the room
         self.speaking_since = 0.0
         self.used_stt = False
         self.mode = ""
@@ -186,9 +190,11 @@ class Conversation:
             else (value,)
         )
 
+        self.words, self.words_at = words, monotonic()
+
         def play():
             try:
-                heard = speak(words, token, *how)
+                heard = speak(words, token, *how, played=self.own.played)
                 result = "voice_online_failed" if heard is False else "done"
             except Exception:
                 result = "voice_tts_error"
@@ -209,7 +215,8 @@ class Conversation:
             epoch, value = self.heard(job)
             if epoch == self.generation:
                 self.enter("review")
-                self.notify("final", "" if junk_transcript(value) else value)
+                own = self.leftover and repeats(value, self.saying)  # A second look, by the words
+                self.notify("final", "" if own or junk_transcript(value) else value)
         try:
             token, status = self.playback.get_nowait()
         except Empty:
@@ -284,7 +291,7 @@ class Conversation:
             self.early_job.cancel()
             self.early_job = None
 
-    def feed(self, block, partial=True):
+    def feed(self, block, partial=True, at=None):
         if (
             self.mode not in ("armed", "speaking", "listening", "calibrating")
             or monotonic() < self.mute_until
@@ -294,6 +301,9 @@ class Conversation:
             self.enter(self.mode if self.mode != "speaking" else "listening")
             self.notify("notice", "voice_overflow")
             return
+        mixed, over = block, self.own.over(block, at or monotonic())
+        if self.mode == "speaking" if over is None else over < 0.5 * frame_rms(block):
+            block = bytes(len(block))  # Her own voice from the loudspeaker is as good as silence
         self.report_level(block)
         data = self.endpoint.process(block)
         if data or self.endpoint.in_speech:
@@ -317,13 +327,15 @@ class Conversation:
         if self.mode in ("armed", "speaking", "calibrating"):
             # Cap memory on continuous background conversation.
             if self.mode == "speaking":
-                if self.duplex and self.barge.feed(
-                    block,
-                    in_speech=bool(self.endpoint.in_speech or data),
+                if self.duplex and over is not None and self.barge.feed(
+                    mixed,
+                    in_speech=bool(self.endpoint.in_speech or data or self.own.gain is not None),
                     elapsed=monotonic() - self.speaking_since,
                     ambient=self.ambient,
+                    loud=over,
                 ):
                     onset = self.barge.take_onset()
+                    self.cut_off()
                     self.enter("listening")
                     if onset:
                         self.audio.extend(onset)
@@ -412,8 +424,16 @@ class Conversation:
 
     def call_during_speech(self):
         """The name was called over Fairy's voice: stop talking at once and listen for what comes next."""
+        self.cut_off()
         self.enter("listening")  # Setting the interrupt token stops the playback
         self.notify("wake")
+
+    def cut_off(self):
+        """Someone speaks over Fairy: remember about where she was, 10 to 25 letters a second after up to 4 s of loading."""
+        self.cut_at = monotonic()
+        spoken = self.cut_at - self.words_at
+        self.saying = self.words[max(0, int(10 * (spoken - 4))) : int(25 * spoken)]
+        self.own.forget()
 
     def learn_room(self, block):
         """Between sounds, follow how loud the room is, so a request has to stand out from it."""
@@ -456,9 +476,11 @@ class Conversation:
         self.discard_early()
         self.audio.clear()
         self.quiet_frames = 0
+        self.notify("passed")
 
     def finish(self):
         pcm = bytes(self.audio)
+        self.leftover = monotonic() - 0.03 * self.quiet_frames - self.cut_at < 0.8
         if (
             self.armed
             and self.mode == "listening"
@@ -520,13 +542,13 @@ def main():
             emit("devices", list(inputs()))
             return
         options = json.loads(sys.stdin.buffer.readline())
-        frames = Queue(maxsize=640)
+        frames = Queue(maxsize=640)  # (when it was heard, the block)
         commands = Queue()
         dropped = Event()
 
         def capture(block):
             try:
-                frames.put_nowait(block)
+                frames.put_nowait((monotonic(), block))
             except Full:
                 dropped.set()
 
@@ -551,9 +573,9 @@ def main():
                     # replay buffered speaker output or old audio after switching mode.
                     queued = frames.qsize()
                     for _ in range(queued):
-                        block = frames.get_nowait()
+                        at, block = frames.get_nowait()
                         if action == "release":
-                            session.feed(block, partial=False)
+                            session.feed(block, partial=False, at=at)
                     session.command(action, value)
                 session.tick()
                 if (
@@ -570,12 +592,12 @@ def main():
                         frames.get_nowait()
                     session.feed(None)
                 try:
-                    block = frames.get(timeout=0.09)
+                    at, block = frames.get(timeout=0.09)
                 except Empty:
                     if not input_stopped and not stream.active:
                         raise OSError("microphone disconnected")
                     continue
-                session.feed(block, partial=frames.qsize() < 6)
+                session.feed(block, partial=frames.qsize() < 6, at=at)
     except (ImportError, FileNotFoundError):
         emit("error", "voice_setup")
     except Exception as exc:

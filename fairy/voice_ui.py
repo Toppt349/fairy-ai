@@ -680,6 +680,10 @@ class Voice(QObject):
                 return
             if event == "partial" and value:
                 self.main.update_copilot_mic("hearing", heard=value)
+            if event == "passed" and self.live_spoken_goal:  # Not words after all: the job must not wait for more
+                self.end_command()
+                self.finished_late()
+                return
             if event in ("partial", "standby"):
                 return
             if value == "voice_quiet":
