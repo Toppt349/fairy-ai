@@ -288,6 +288,9 @@ class FirstPageTests(PageCase):
         page.start_over()
         until(lambda: 0 < bar.maximum() < 300)
         self.assertEqual(bar.value(), 0)
+        for number in range(40):  # And the new conversation is followed again
+            page.note(str(number))
+        until(lambda: bar.value() > 300 and bar.value() == bar.maximum())
 
     def test_without_a_project_there_is_one_way_to_choose_it_and_never_none(self):
         page = self.page

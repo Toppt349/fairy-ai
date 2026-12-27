@@ -311,7 +311,7 @@ class UserCard(Card):
 
 class Thought(QLabel):
     def __init__(self, text: str):
-        super().__init__("✦ " + text)
+        super().__init__(text)
         self.setTextFormat(Qt.TextFormat.PlainText)  # A model's words are never read as a page
         self.setObjectName("codeThought")
         self.setWordWrap(True)

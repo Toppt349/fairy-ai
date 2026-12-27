@@ -1315,6 +1315,7 @@ class CodePage(QWidget):
         self.plan = None
         self.empty.show()
         self.scroll.verticalScrollBar().setValue(0)
+        self.following = True  # Moving the bar had turned it off, and the next request stayed out of sight
         self.changes.hide()
 
     def start_over(self) -> None:

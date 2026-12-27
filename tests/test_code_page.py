@@ -150,7 +150,7 @@ class RunTests(PageCase):
         self.assertTrue(edit.allow.isVisible() and edit.deny.isDefault())
         self.assertEqual(len(self.cards(UserCard)), 1)
         self.assertEqual(
-            [t.text() for t in self.cards(Thought)][:2], ["✦ ต้องหาบั๊กก่อน", "✦ อ่านไฟล์ที่มี add"]
+            [t.text() for t in self.cards(Thought)][:2], ["ต้องหาบั๊กก่อน", "อ่านไฟล์ที่มี add"]
         )
         plan = self.cards(PlanCard)[0]
         self.assertEqual(len(plan.rows), 3)
