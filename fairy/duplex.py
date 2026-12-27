@@ -217,7 +217,7 @@ class OwnVoice:
             self.blocks += 1
             # The first loud sound after a time without any echo: a person, or the headphones were taken off
             sudden = self.unheard and self.gain is None and rms >= BargeInDetector.MIN_RMS
-            if len(self.heard) >= (12 if sudden else 20) and (sudden or self.blocks % 5 == 0):
+            if len(self.heard) >= (12 if sudden else 30) and (sudden or self.blocks % 5 == 0):
                 self.learn()
             if self.gain is None:
                 return rms if self.unheard else None

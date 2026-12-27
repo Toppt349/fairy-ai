@@ -476,6 +476,7 @@ class Conversation:
         self.discard_early()
         self.audio.clear()
         self.quiet_frames = 0
+        self.notify("passed")
 
     def finish(self):
         pcm = bytes(self.audio)

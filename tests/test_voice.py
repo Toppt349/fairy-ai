@@ -258,6 +258,7 @@ class VoiceTests(unittest.TestCase):
                         session.feed(bytes(960))
                     if piece is not word:
                         self.assertEqual(session.mode, "listening", live)
+                        self.assertEqual(events[-1][0], "passed")
                         decode.assert_not_called()
                 self.settle(session, "transcribing")
                 decode.assert_called_once()

@@ -538,6 +538,25 @@ class DuplexUiWiringTests(unittest.TestCase):
             self.window.pending_steer = None
             self.window._live_session_active = False
 
+    def test_a_sound_that_was_no_words_does_not_hold_the_job(self):
+        from fairy.desktop_control import Command
+
+        window, job = self.window, MagicMock()
+        window._live_session_active = True
+        job.desktop, job.desktop_paused = (Command("agent", "click first"), window.t), False
+        job.toggle_desktop_pause.side_effect = lambda: setattr(job, "desktop_paused", not job.desktop_paused)
+        window.worker = job
+        try:
+            window.voice.handle_event("begin", "")
+            self.assertTrue(job.desktop_paused)
+            window.voice.handle_event("passed", "")
+            self.assertFalse(job.desktop_paused)
+            self.assertFalse(window.voice.commanding)
+            job.cancel.assert_not_called()
+        finally:
+            window.worker = None
+            window._live_session_active = False
+
     def test_voice_final_steers_active_worker_in_duplex_mode(self):
         self.store.set_preference("voice_duplex", "1")
         fake_worker = MagicMock()
