@@ -83,7 +83,14 @@ from .rich_text import show_markdown
 from .spring import Spring
 from .thai_text import plain, word_breaks
 from .widgets import append_sources, button, enable_source_links
-from .window_tools import live_control, live_muted, live_session_active, speaks, toggle_speech
+from .window_tools import (
+    live_control,
+    live_muted,
+    live_session_active,
+    speaks,
+    toggle_live_session,
+    toggle_speech,
+)
 
 CLOSED_HEIGHT = 38
 IDLE_WIDTH = 84  # Closed with nothing to tell: only the eye
@@ -795,7 +802,7 @@ class FairyIsland(QWidget):
             both.addLayout(strip)
         self.tool_buttons = []
         for name, glyph, tone, action in (
-            ("q_mic", "listen", OK, lambda: self.main.toggle_mic()),
+            ("q_mic", "listen", OK, lambda: self.press_listening()),
             ("q_speech", "volume", OK, lambda: toggle_speech(self.main)),
             ("q_control", "desktop", WARN, lambda: self.main.toggle_desktop_control()),
             ("q_more", "dots", INK.text, lambda: self.toggle_more()),
@@ -803,6 +810,7 @@ class FairyIsland(QWidget):
             ("q_hand", "hand", INK.accent, lambda: self.main.toggle_hand_control()),
             ("q_hand_pause", "pause", INK.accent, lambda: self.hand_control().toggle_pause()),
             ("q_music", "music", INK.violet, lambda: self.toggle_music_box()),
+            ("q_live", "spark", OK, lambda: toggle_live_session(self.main)),  # Last: it leaves the row while it is on
         ):
             chip = Switch(glyph, tone)
             self.strips[len(self.tool_buttons) > 3].addWidget(chip, 1)
@@ -935,7 +943,9 @@ class FairyIsland(QWidget):
                 status = t("mic_countdown", seconds=left)
             elif voice.state == "armed" and self.state == "idle":
                 status = t("mic_armed")
-        if music and self.state in ("idle", "complete") and not self.live:
+        if self.cloud_hears() and status == t("idle"):
+            status = t("mic_listening")
+        elif music and self.state in ("idle", "complete") and not self.live:
             status = "Fairy"
         elif self.state == "idle" and self.camera_live() and status == t("idle"):
             status = t("island_camera_live")  # Said in words too, not only by the rim's colour
@@ -1025,11 +1035,18 @@ class FairyIsland(QWidget):
         except FairyError:  # The app is shutting down and storage is closed
             aloud = False
         speech = "live_sound_off" if aloud else "live_sound_on"  # What a press does
+        live = live_session_active(self.main)  # Its stop stands in the first row, in the place of the name switch
         self.sound.setToolTip(t(speech + "_tip"))
         self.sound.setAccessibleName(t(speech + "_tip"))
         self.sound.setIcon(icon("volume" if aloud else "mute", INK.text, 18, dpr))
         for chip, name, text, checked in (
-            (self.q_mic, "island_n_mic", "island_q_mic", mic_on),
+            (
+                self.q_mic,
+                "tray_live_switch" if live else "island_n_mic",
+                "island_q_live_stop" if live else "island_q_mic",
+                mic_on or live,
+            ),
+            (self.q_live, "tray_live_switch", "island_q_live", False),
             (self.q_speech, "island_n_speech", speech + "_tip", aloud),
             (self.q_control, "island_q_control", "island_q_control", self.pref("desktop_control") == "1"),
             (self.q_more, "island_n_more", "island_q_more", self.more_on),
@@ -1059,9 +1076,13 @@ class FairyIsland(QWidget):
             glyph = "play" if chip is self.q_hand_pause and hands.controller.paused else chip.glyph
             if chip is self.q_speech and not aloud:
                 glyph = "mute"
+            if chip is self.q_mic and live:
+                glyph = self.q_live.glyph
             chip.setIcon(icon(glyph, chip.ink(), chip.iconSize().width(), dpr))
             chip.setEnabled(
-                idle or chip in (self.q_hand, self.q_hand_pause, self.q_music, self.q_speech, self.q_more)
+                idle
+                or (live and chip is self.q_mic)
+                or chip in (self.q_hand, self.q_hand_pause, self.q_music, self.q_speech, self.q_more)
             )  # Stopping is never blocked; the music box and her voice can be switched any time
         first, second = self.strips
         home = first if hands.enabled else second  # While the hand is in control, its stop is always in view
@@ -1071,6 +1092,7 @@ class FairyIsland(QWidget):
         self.q_hand.setVisible(self.more_on or hands.enabled)
         self.q_hand_pause.setVisible(self.more_on and hands.enabled)
         self.q_music.setVisible(self.more_on and bool(getattr(self.main, "music_on", False)))
+        self.q_live.setVisible(self.more_on and not live)
         # Asked of the buttons, not with itemAt(): PySide keeps what itemAt() gives after Qt has deleted it (the
         # hand's button changes rows), and the next object made at that address crashes the program.
         below = sum(second.indexOf(chip) >= 0 and not chip.isHidden() for chip in self.tool_buttons)
@@ -1169,6 +1191,8 @@ class FairyIsland(QWidget):
             return "", INK.text, said
         if said == "transcribing":
             return "", INK.text, "working"
+        if self.cloud_hears():
+            return "", INK.text, "listening"
         if self.state == "error":
             return t("error"), INK.danger, ""
         if self.state == "complete":
@@ -1672,6 +1696,13 @@ class FairyIsland(QWidget):
         self.files_button.setAccessibleName(self.main.t("island_files", n=count, names=names))
         self.arrange()
 
+    def press_listening(self):
+        """The first switch: waiting for the name, or the end of the live assistant while that is on."""
+        if live_session_active(self.main):
+            toggle_live_session(self.main)
+        else:
+            self.main.toggle_mic()
+
     def toggle_more(self):
         """Open or close the second row of switches."""
         self.more_on = not self.more_on
@@ -1837,6 +1868,7 @@ class FairyIsland(QWidget):
             and getattr(getattr(self.main, "voice", None), "state", "off")
             in ("off", "armed", "paused")
             and not self.camera_live()
+            and not self.cloud_hears()
         )
         asleep = bool(
             quiet
@@ -1906,7 +1938,8 @@ class FairyIsland(QWidget):
             return QColor(INK.danger)
         if not self.confirm_bar.isHidden():
             return QColor(AURA["control"])
-        if self.mic_hearing or (voice is not None and voice.state in ("listening", "transcribing")):
+        heard = voice is not None and voice.state in ("listening", "transcribing")
+        if self.mic_hearing or heard or self.cloud_hears():
             return QColor(AURA["listening"])
         if (self.main.worker and getattr(self.main.worker, "desktop", None)) or self.state.startswith(
             "desktop_"
@@ -1927,6 +1960,10 @@ class FairyIsland(QWidget):
         """The hand-control service, or an inert stand-in while the window is still being built."""
         camera = getattr(self.main, "camera", None)
         return camera.hands if camera is not None else NO_HANDS
+
+    def cloud_hears(self):
+        """Gemini Live is on: the microphone, and in Control mode the screen, leave this PC. `voice` knows nothing of it."""
+        return getattr(self.main, "gemini_live_worker", None) is not None
 
     def hand_gesture(self, state, text):
         """The eye answers what the hand really did (a click presses it, a drag looks along, a stop closes it)."""

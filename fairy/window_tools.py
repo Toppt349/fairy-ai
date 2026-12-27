@@ -248,9 +248,10 @@ def toggle_live_session(window, *, start_mic: bool = True, control: bool | None 
         for key, _ in LIVE_SESSION_PREFS:
             store.set_preference(key, "1")
         window._live_session_active = True
+        instead = ""  # Why this PC listens although Gemini Live was chosen
         if start_mic and voice is not None:
             from . import window_live
-            from .core import Provider
+            from .core import FairyError, Provider
 
             if (
                 store.preference(window_live.ENGINE, "") == "gemini"
@@ -265,14 +266,24 @@ def toggle_live_session(window, *, start_mic: bool = True, control: bool | None 
                 if window_live.toggle_gemini_live(window, realtime=True):
                     sync_live_button(window)
                     return True
+                try:
+                    key = window.credentials.read(store.profile(Provider.GEMINI))
+                except FairyError:
+                    key = ""
+                instead = "live_no_cloud" if key else "live_no_key"
             window_live.listen_here(window)
         sync_live_button(window)
         msg = window.t("mode_chat_hint")
         if window.control_only:
             msg = window.t("live_control_on", model=window.profile.model or window.t("unconfigured"))
+        if instead:
+            msg = window.t(instead)
         window.status.setText(msg)
         if hasattr(window, "island"):
-            window.island.say_notice(msg)
+            if instead:
+                window.island.say_notice(msg, 8000)  # Two things to read
+            else:
+                window.island.say_notice(msg)
         return True
 
     prev = getattr(window, "_live_session_prev", None) or {}

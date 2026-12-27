@@ -5,12 +5,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import shiboken6
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import QFont, QFontMetrics, QMouseEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidgetItem
 
+from fairy import window_live, window_tools
 from fairy.core import Failure, FairyError
-from fairy.island import REPLY_FRESH, REPLY_MAX_HEIGHT
+from fairy.island import AURA, REPLY_FRESH, REPLY_MAX_HEIGHT
 from fairy.island_view import Answer, soft_rect
 from fairy.providers import ChatProvider
 from fairy.thai_text import plain
@@ -97,7 +99,7 @@ class IslandSceneTests(unittest.TestCase):
         self.assertEqual(seen(), first)
         low = island.tall.target
         island.q_more.click()
-        self.assertEqual(seen(), [*first, island.q_web, island.q_hand])
+        self.assertEqual(seen(), [*first, island.q_web, island.q_hand, island.q_live])
         self.assertGreater(island.tall.target, low)
         QTest.qWait(50)  # Laid out and shown, as for a user
         island.q_more.click()
@@ -116,6 +118,95 @@ class IslandSceneTests(unittest.TestCase):
             self.assertEqual(island.q_hand.y(), island.q_mic.y())
         island.sync()
         self.assertEqual(seen(), first)
+
+    def live_ready(self):
+        self.chat_model()
+        self.store.set_preference("desktop_control", "1")
+        window, island = self.opened()
+        self.enterContext(patch.object(window.voice, "start"))  # No microphone and no model
+        self.enterContext(patch.object(window_live, "warm_models"))
+        return window, island
+
+    def test_the_live_assistant_starts_behind_more_and_its_stop_is_always_in_view(self):
+        window, island = self.live_ready()
+        island.q_more.click()
+        QTest.qWait(30)
+        spot = island.q_live.mapTo(island, island.q_live.rect().center())
+        QTest.mouseClick(island.q_live, Qt.MouseButton.LeftButton)
+        self.assertTrue(window_tools.live_session_active(window) and window.control_only)
+        window.voice.start.assert_called_once_with(True)
+        QTest.qWait(30)
+        under = island.childAt(spot)  # The notice moved the card: another switch can be there now
+        for kind in (QEvent.Type.MouseButtonDblClick, QEvent.Type.MouseButtonRelease):
+            at = QPointF(under.rect().center())
+            QApplication.sendEvent(
+                under,
+                QMouseEvent(kind, at, at, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier),
+            )
+        self.assertIs(under, island.q_control)
+        self.assertEqual(self.store.preference("desktop_control"), "1")  # A double-click must not forbid the control
+        island.expand(False)
+        island.expand(True)
+        self.assertFalse(island.more_on)
+        self.assertTrue(island.q_mic.isVisibleTo(island) and island.q_mic.isChecked())
+        self.assertEqual(island.q_mic.text(), window.t("tray_live_switch"))
+        self.assertEqual(island.q_mic.accessibleName(), window.t("island_q_live_stop"))
+        island.q_mic.click()
+        self.assertFalse(window_tools.live_session_active(window) or window.control_only)
+        self.assertEqual(island.q_mic.text(), window.t("island_n_mic"))
+        self.assertFalse(island.q_mic.isChecked())
+        self.assertFalse(island.q_live.isVisibleTo(island))
+        island.q_more.click()
+        self.assertTrue(island.q_live.isVisibleTo(island))  # Back in its place, off
+        self.assertFalse(island.q_live.isChecked())
+
+    def test_every_switch_has_room_for_its_name_with_hand_music_and_live_on(self):
+        window, island = self.live_ready()
+        window.music_on = True
+        hands = SimpleNamespace(
+            enabled=True, controller=SimpleNamespace(paused=False, label="ชี้"), island_can_resume=lambda: False
+        )
+        font = QFont(island.q_mic.font())
+        font.setPixelSize(12)
+        font.setWeight(QFont.Weight.Medium)
+        need = QFontMetrics(font).horizontalAdvance
+        with patch.object(island, "hand_control", return_value=hands):
+            island.toggle_more()
+            for live, count in ((False, 9), (True, 8)):
+                if live:
+                    window_tools.toggle_live_session(window)
+                    self.addCleanup(window_tools.toggle_live_session, window)
+                for scale in (90, 100, 125):
+                    with self.subTest(live=live, scale=scale):
+                        self.store.set_preference("island_scale", str(scale))
+                        island.configure()
+                        island.sync()
+                        QApplication.processEvents()
+                        chips = [chip for chip in island.tool_buttons if chip.isVisibleTo(island)]
+                        self.assertEqual(len(chips), count)
+                        for chip in chips:
+                            self.assertLessEqual(need(chip.text()), chip.width(), chip.text())
+                            self.assertTrue(island.rect().contains(QRect(chip.mapTo(island, QPoint()), chip.size())))
+
+    def test_the_closed_island_shows_that_gemini_live_hears(self):
+        """The microphone and the screen leave the PC then, and `voice` is off: only the eye was to be seen."""
+        window, island = self.opened()
+        island.expand(False)
+        self.assertEqual(island.face_picture, "")
+        window.gemini_live_worker = Mock()
+        self.addCleanup(setattr, window, "gemini_live_worker", None)
+        island.sync()
+        self.assertEqual((island.face_words, island.face_picture), ("", "listening"))
+        self.assertEqual(island.aura_for(window.voice).name(), AURA["listening"].lower())
+        self.assertIn(window.t("mic_listening"), island.summary.accessibleName())
+        window.motion_enabled = True
+        with patch.object(island, "idle_seconds", return_value=9999.0):
+            island.check_drowsy()
+            self.assertEqual(island.drowsy.target, 0.0)  # It does not doze while it listens
+        window.motion_enabled = False
+        window.gemini_live_worker = None
+        island.sync()
+        self.assertEqual(island.face_picture, "")
 
     def test_the_hands_button_changes_rows_without_leaving_deleted_items_behind(self):
         """PySide kept the button's old place after Qt had deleted it; a new thread at that address crashed Fairy."""
