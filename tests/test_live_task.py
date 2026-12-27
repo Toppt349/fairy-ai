@@ -483,6 +483,28 @@ class HandoverTests(unittest.TestCase):
                 self.assertEqual((gemini.call_count, local.call_count), (cloud, mic), (engine, agreed))
                 window_tools.toggle_live_session(self.main)
 
+    def test_it_says_why_this_pc_listens_when_gemini_live_was_chosen(self):
+        self.main.gemini_live_worker = None
+        self.store.set_preference(window_live.ENGINE, "gemini")
+        self.store.set_preference("web_mode", "auto")
+        island = self.main.island
+        for key, why in (("", "live_no_key"), ("made-up", "live_no_cloud")):
+            with (
+                self.subTest(why),
+                patch.object(self.main.credentials, "read", return_value=key),
+                patch.object(self.main, "confirm", return_value=False) as asked,
+                patch.object(self.main.voice, "start") as local,
+            ):
+                window_tools.toggle_live_session(self.main)
+                self.assertEqual((asked.call_count, local.call_count), (int(bool(key)), 1))
+                self.assertEqual((island.notice, self.main.status.text()), (self.main.t(why),) * 2)
+                self.assertGreaterEqual(island.notice_timer.interval(), 5000)  # Long enough to read
+                self.assertEqual(island.summary.text(), self.main.t(why))  # Not cut in the closed Island
+                self.main.voice.set_state("listening")  # The microphone opens a moment later
+                self.assertEqual(island.notice, self.main.t(why))
+                self.main.voice.set_state("off")
+                window_tools.toggle_live_session(self.main)
+
     def test_why_it_did_not_start_stays_on_screen(self):
         self.store.set_preference(window_live.ENGINE, "gemini")
         self.store.set_preference("web_mode", "auto")

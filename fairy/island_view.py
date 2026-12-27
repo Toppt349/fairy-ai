@@ -169,6 +169,7 @@ class Switch(QPushButton):
     """A round switch with its name under it, coloured while it is on."""
 
     CIRCLE = 36
+    pressed_last = 0  # Which switch, as its id()
 
     def __init__(self, glyph: str, tone: str):
         super().__init__()
@@ -185,6 +186,15 @@ class Switch(QPushButton):
     def ink(self) -> str:
         """The colour of the picture in the circle."""
         return INK.ink if self.isChecked() else INK.text
+
+    def mousePressEvent(self, event):
+        Switch.pressed_last = id(self)
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        """The first press can move the card: the second one must not reach the switch that came under the pointer."""
+        if Switch.pressed_last == id(self):
+            super().mouseDoubleClickEvent(event)
 
     def paintEvent(self, event):
         p = QPainter(self)

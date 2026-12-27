@@ -1507,7 +1507,7 @@ STRINGS = {
     "island_n_mic": ("รอเรียกชื่อ", "By name"),
     "island_n_speech": ("เสียงตอบ", "Voice"),
     "island_n_more": ("เพิ่มเติม", "More"),
-    "island_q_more": ("ปุ่มเพิ่มเติม: ค้นเว็บ ใช้มือ เพลง", "More switches: web, hand, music"),
+    "island_q_more": ("ปุ่มเพิ่มเติม: ค้นเว็บ ใช้มือ เพลง ผู้ช่วยสด", "More switches: web, hand, music, Live Co-Pilot"),
     "island_n_hand": ("ใช้มือ", "By hand"),
     "island_n_hand_pause": ("พักมือ", "Pause"),
     "island_n_hand_resume": ("คุมต่อ", "Resume"),
@@ -1515,6 +1515,11 @@ STRINGS = {
     "island_copy": ("คัดลอก", "Copy"),
     "island_copied": ("คัดลอกแล้ว", "Copied"),
     "island_q_mic": ("เปิดหรือปิดไมค์ที่รอให้เรียกชื่อ Fairy", "Turn on or off the microphone that waits for Fairy's name"),
+    "island_q_live": (
+        "เปิดผู้ช่วยสด: สั่งด้วยเสียงต่อเนื่อง ไมค์ฟังจนกว่าจะปิด",
+        "Start Live Co-Pilot: the microphone listens until you turn it off",
+    ),
+    "island_q_live_stop": ("ปิดผู้ช่วยสด", "Stop Live Co-Pilot"),
     "island_q_control": ("คุมจอ", "Screen"),
     "island_q_web": ("ค้นเว็บ", "Web"),
     "island_q_models": ("โมเดล", "Models"),
@@ -3077,6 +3082,14 @@ STRINGS = {
     "live_quota_out": (
         "โควตา Gemini Live หมด • ใช้ไมค์ในเครื่องกับ {model} ต่อให้แล้วค่ะ",
         "Gemini Live's quota is used up • Going on with this PC's microphone and {model}",
+    ),
+    "live_no_key": (
+        "ยังไม่มีคีย์ Gemini ไมค์ในเครื่องฟังแทนค่ะ",
+        "No Gemini key. This PC's mic listens.",
+    ),
+    "live_no_cloud": (
+        "ไม่ส่งเสียงไป Google ไมค์ในเครื่องฟังแทนค่ะ",
+        "No sound to Google. This PC's mic listens.",
     ),
     "live_session_on": (
         "เปิดโหมดผู้ช่วยสดครบชุดแล้ว — พูดคุยสวนทับเสียง ชี้ปุ่มบนจอ และเร่งความเร็วกลางทางได้เลย",
