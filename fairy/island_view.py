@@ -75,14 +75,16 @@ def island_style() -> str:
         QLineEdit#islandPrompt {{ background: transparent; border: none; font-size: 15px; padding: 0px 2px; }}
         QPushButton[round="true"] {{ background: transparent; border: 2px solid transparent; border-radius: 17px;
             padding: 0px; min-height: 30px; font-size: 13px; font-weight: 700; color: {p.accent}; }}
+        QPushButton[round="true"][filled="true"] {{ background: {FILL}; }}
         QPushButton[round="true"]:hover, QPushButton[round="true"]:checked {{ background: {FILL_UP}; }}
+        QPushButton[round="true"][filled="true"]:hover {{ background: {FILL_UP}; }}
         QPushButton[round="true"][tone="accent"] {{ background: {p.accent}; }}
         QPushButton[round="true"][tone="accent"]:hover {{ background: {p.accent_hover}; }}
         QPushButton[round="true"][tone="accent"]:disabled {{ background: {FILL}; }}
         QPushButton[round="true"]:focus {{ border: 2px solid {p.text}; }}
         QPushButton[quick="true"] {{ background: {FILL}; border-color: transparent; color: {p.text}; }}
-        QProgressBar::chunk {{ background: {WARN}; }}
-        QProgressBar {{ background: {FILL}; }}
+        QProgressBar::chunk {{ background: {WARN}; border-radius: 2px; }}
+        QProgressBar {{ background: {FILL}; min-height: 5px; max-height: 5px; border-radius: 2px; }}
     """
 
 
@@ -218,23 +220,33 @@ class Switch(QPushButton):
 
 
 class Answer(QPushButton):
-    """One answer to a question: its number in a circle and the whole answer, on as many lines as it needs."""
+    """One answer to a question: its number in a circle and the whole answer, on as many lines as it needs.
+
+    A short one stands beside others: one line, the number without its circle.
+    """
 
     LEFT, RIGHT, LEAST = 44, 12, 44
+    SIDE, SPACE = 12, 7  # Of a short one: the empty ends, and between number and words
 
-    def __init__(self, number: int, text: str, width: int):
+    @classmethod
+    def need(cls, number: int, text: str) -> int:
+        """The width a short one takes."""
+        metrics = QFontMetrics(letters(14, QFont.Weight.DemiBold))
+        words = metrics.horizontalAdvance(str(number)) + cls.SPACE + metrics.horizontalAdvance(word_breaks(text))
+        return words + 2 * cls.SIDE + 2
+
+    def __init__(self, number: int, text: str, width: int, *, short: bool = False):
         super().__init__()
+        self.short = short
         self.number, self.words = number, word_breaks(text)
         self.setProperty("big", True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(text)
         self.setAccessibleName(text)
-        self.letters = QFont(self.font())
-        self.letters.setPixelSize(14)
-        self.letters.setWeight(QFont.Weight.DemiBold)
+        self.letters = letters(14, QFont.Weight.DemiBold)
         room = QRectF(0, 0, width - self.LEFT - self.RIGHT, 4000).toRect()
         tall = QFontMetrics(self.letters).boundingRect(room, Qt.TextFlag.TextWordWrap, self.words).height()
-        self.tall = max(self.LEAST, tall + 14)
+        self.tall = self.LEAST if short else max(self.LEAST, tall + 14)
 
     def sizeHint(self) -> QSize:
         return QSize(super().sizeHint().width(), self.tall)
@@ -243,6 +255,15 @@ class Answer(QPushButton):
         super().paintEvent(event)
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if self.short:
+            metrics = QFontMetrics(self.letters)
+            number = metrics.horizontalAdvance(str(self.number)) + self.SPACE
+            left = (self.width() - number - metrics.horizontalAdvance(self.words)) / 2
+            p.setFont(self.letters)
+            for x, words, ink in ((left, str(self.number), INK.accent), (left + number, self.words, INK.text)):
+                p.setPen(QColor(ink))
+                p.drawText(QRectF(x, 0, self.width(), self.height()), Qt.AlignmentFlag.AlignVCenter, words)
+            return
         middle = QPointF(23, self.height() / 2)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(INK.accent))

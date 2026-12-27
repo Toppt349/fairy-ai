@@ -97,17 +97,27 @@ async def read_png_boxes(png: bytes, language: str = "en-US") -> list[OcrBox]:
     result = await engine.recognize_async(bitmap)
     boxes: list[OcrBox] = []
     for line in result.lines:
-        words = list(line.words)
-        if not words:
-            continue
-        left = min(w.bounding_rect.x for w in words)
-        top = min(w.bounding_rect.y for w in words)
-        right = max(w.bounding_rect.x + w.bounding_rect.width for w in words)
-        bottom = max(w.bounding_rect.y + w.bounding_rect.height for w in words)
-        text = (line.text or "").strip()
-        if text:
-            boxes.append(OcrBox(text, round(left), round(top), round(right - left), round(bottom - top)))
+        for words in pieces([(w.text, w.bounding_rect) for w in line.words]):
+            left = min(r.x for _, r in words)
+            top = min(r.y for _, r in words)
+            right = max(r.x + r.width for _, r in words)
+            bottom = max(r.y + r.height for _, r in words)
+            text = " ".join(text for text, _ in words).strip()
+            if text:
+                boxes.append(OcrBox(text, round(left), round(top), round(right - left), round(bottom - top)))
     return boxes
+
+
+def pieces(words):
+    """Windows reads a row of buttons as one line. Cut it where the gap is wider than the letters are high."""
+    parts = []
+    for text, box in words:
+        last = parts[-1][-1][1] if parts else None
+        if last and box.x - last.x - last.width <= max(last.height, box.height):
+            parts[-1].append((text, box))
+        else:
+            parts.append([(text, box)])
+    return parts
 
 
 async def scan_png_elements(

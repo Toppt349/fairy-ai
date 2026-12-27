@@ -65,7 +65,7 @@ EYE = 42
 MARGIN = 12  # Between the panel and the edges of the screen
 REOPEN = 0.4  # Seconds: the press on the icon that closed the panel must not open it again
 SIZES = (16, 20, 24, 28, 32, 40, 48, 64)  # What Windows asks for from 100% to 400%
-BUSY = ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify", "sums")
+BUSY = ("waiting", "streaming", "web_search", "web_read", "web_compare", "web_classify", "sums", "pondering")
 TONES = {
     "ready": INK.text, "think": INK.violet, "listen": OK, "control": WARN, "pause": WARN, "ask": WARN,
     "bad": INK.danger,

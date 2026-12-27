@@ -38,6 +38,7 @@ from . import (
     thinking3d,
     updates,
     window_live,
+    window_tools,
 )
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
@@ -479,6 +480,12 @@ class Settings(QWidget):
         control_note = label(t("control_model_note"), note=True)
         control_note.setWordWrap(True)
         form.addRow(control_note)
+        self.control_guide = desktop_choice(
+            control_model.GUIDE, [("", t("control_guide_auto")), *control_model.guides(shared().library)], ""
+        )
+        guide_note = label(t("control_guide_note"), note=True)
+        guide_note.setWordWrap(True)
+        form.addRow(guide_note)
         self.control_helper = desktop_choice(
             control_model.HELPER, [("", t("control_helper_off")), *control_model.helpers(store)], ""
         )
@@ -498,6 +505,9 @@ class Settings(QWidget):
         self.drive_speed = desktop_choice("drive_speed", [
             ("fast", t("drive_fast")), ("balanced", t("drive_balanced")), ("deliberate", t("drive_deliberate"))
         ], "balanced")
+        self.copilot_speed = desktop_choice("copilot_speed", [
+            (mode, window_tools.copilot_speed_label(mode, t.language == "en")) for mode in ("fast", "normal", "slow")
+        ], "normal")
         self.drive_edge = desktop_choice("drive_edge", [(n, n) for n in ("768","960","1280")], "1280")
         self.drive_json = desktop_choice("drive_json", [
             ("auto", t("drive_auto")), ("json", "JSON"), ("lines", "Freefall")
@@ -1400,11 +1410,13 @@ class Settings(QWidget):
             ("desktop_prompt", int(self.desktop_prompt.isChecked())),
             ("desktop_shared_mouse", int(self.desktop_shared_mouse.isChecked())),
             (control_model.KEY, self.control_model.currentData()),
+            (control_model.GUIDE, self.control_guide.currentData()),
             (control_model.HELPER, self.control_helper.currentData()),
             (window_live.ENGINE, self.live_engine.currentData()),
             ("drive_mode", self.drive_mode.currentData()),
             ("drive_json", self.drive_json.currentData()),
             ("drive_speed", self.drive_speed.currentData()),
+            ("copilot_speed", self.copilot_speed.currentData()),
             ("drive_edge", self.drive_edge.currentData()),
             ("desktop_hotkey", self.desktop_hotkey.currentData()),
             ("screen_hotkey", self.screen_hotkey.currentData()),

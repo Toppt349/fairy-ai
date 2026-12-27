@@ -1,5 +1,6 @@
 """Standalone navigation commands shared by chat and Freefall Drive."""
 
+import os
 import re
 from pathlib import PureWindowsPath
 
@@ -71,6 +72,29 @@ PATTERNS = (
 COMMANDS = tuple((keys, re.compile(pattern, re.I)) for keys, pattern in PATTERNS)
 
 
+def program(hwnd):
+    path = apps.process_path(apps.window_pid(hwnd))
+    return PureWindowsPath(path).name.casefold() if path else ""
+
+
+async def face(keys, name=""):
+    """Put the program these keys are for in front: the browser named, or the one used last. A typed order leaves Fairy's own
+    window there, and the keys were refused.
+
+    A new tab may also come up over another program, but not one with tabs of its own. "This tab" never does."""
+    allowed, front = SCOPES.get(keys), apps.foreground()
+    if not allowed or not name and (
+        program(front) in allowed
+        or apps.window_pid(front) != os.getpid() and (keys != "ctrl+t" or program(front) in EDITORS)
+    ):
+        return
+    hwnd = apps.program_window(apps.App(name, "")) if name else next(
+        (h for h, (_, path) in apps.app_windows().items() if PureWindowsPath(path).name.casefold() in allowed), None  # Front to back
+    )
+    if not hwnd or not await apps.bring_front(hwnd):
+        raise DesktopError("desktop_no_window")
+
+
 def check_focus(session, keys):
     """Bind the same HWND that Host.check rechecks immediately before dispatch."""
     hwnd = apps.foreground()
@@ -78,7 +102,6 @@ def check_focus(session, keys):
         raise DesktopError("desktop_target")
     session.target = hwnd
     if allowed := SCOPES.get(keys):
-        path = apps.process_path(apps.window_pid(hwnd))
-        if not path or PureWindowsPath(path).name.casefold() not in allowed:
+        if program(hwnd) not in allowed:
             raise DesktopError("desktop_target")
     session.check()

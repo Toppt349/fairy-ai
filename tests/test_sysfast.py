@@ -67,6 +67,8 @@ class Media(unittest.TestCase):
             ("skip", "next"),
             ("เพลงก่อนหน้า", "previous"),
             ("หยุดเพลง", "playpause"),
+            ("หยุดเพลงก่อน", "playpause"),
+            ("หยุดเพลงนี้ไว้ก่อน", "playpause"),
             ("เล่นต่อ", "playpause"),
             ("pause", "playpause"),
             ("ปิดเสียง", "mute"),

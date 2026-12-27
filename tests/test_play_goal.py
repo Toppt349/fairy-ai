@@ -83,6 +83,10 @@ class Choosing(unittest.TestCase):
         for unclear in ("กดเล่น", "กดเล่นเพลง", "กดเล่น Jazz"):
             self.assertIsNone(self.pick(unclear, *home), unclear)
 
+    def test_the_site_it_plays_in_is_not_the_name_of_what_to_play(self):
+        for goal in ("กดเล่นคลิปวิดีโอที่สองใน YouTube.", "กดเล่นคลิปใน YouTube"):
+            self.assertIsNone(self.pick(goal, ("hyperlink", "YouTube Home", ""), ("hyperlink", "Cat video", "")), goal)
+
     def test_without_a_play_button_the_list_is_opened_and_twins_are_left_to_the_model(self):
         self.assertEqual(self.pick("กดเล่นเพลงที่ถูกใจ", ("button", "Liked Songs Pinned", "")), ("open", 1))
         chill = ("button", "Chill Playlist • me", "")

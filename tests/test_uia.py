@@ -478,6 +478,39 @@ class Scan(unittest.TestCase):
         )
         self.assertTrue(parse_bounds(text))
 
+    def test_videos_on_a_page_are_counted_as_people_read_them(self):
+        def link(name, address, *box):
+            return SimpleNamespace(ControlTypeName="HyperlinkControl", Name=name, Address=address, BoundingRectangle=Rect(*box), GetChildren=list)
+
+        def node(kind, box, *children):
+            return SimpleNamespace(ControlTypeName=kind, Name="", BoundingRectangle=Rect(*box), GetChildren=lambda: children)
+
+        watch = "https://www.youtube.com/watch?v="
+        tree = node(
+            "WindowControl", (0, 0, 800, 700),
+            link("A bookmark", watch + "bookmark001", 10, 40, 90, 60),
+            node(
+                "DocumentControl", (0, 100, 800, 700),
+                node("ComboBoxControl", (200, 110, 500, 140)),
+                link("Scrolled away", watch + "scrolled001", 10, 105, 200, 135),
+                node("GroupControl", (0, 150, 800, 700),
+                    link("Third 5 minutes", watch + "third000001", 10, 500, 200, 520),
+                    link("Second 9 minutes", watch + "second00001&pp=x", 300, 298, 500, 340),  # Two lines, beside a title of one
+                    link("First 1 minute", watch + "first000001", 10, 300, 200, 320),
+                    link("1:23", watch + "first000001", 10, 200, 200, 290),
+                    link("2 seconds In this video you will learn everything there is", watch + "first000001&t=2s", 10, 350, 200, 370),
+                    link("A short", "https://www.youtube.com/shorts/short000001", 10, 400, 200, 420),
+                    link("Watch", watch + "advert00001", 10, 430, 90, 450),
+                    link("Next (SHIFT+n)", watch + "next0000001", 10, 460, 90, 480),
+                    link("The channel", "https://www.youtube.com/@channel", 10, 322, 200, 340),
+                    link("Below the edge", watch + "below000001", 10, 690, 200, 730),
+                ),
+            ),
+        )  # fmt: skip
+        with patch("fairy.uia._Cached.read", return_value=tree):
+            found = Internal(self.automation(None))._videos(7)
+        self.assertEqual(found, [("First 1 minute", (10, 300, 200, 320)), ("Second 9 minutes", (300, 298, 500, 340)), ("Third 5 minutes", (10, 500, 200, 520))])
+
     @patch("fairy.apps.app_windows", dict)
     def test_a_greyed_out_button_is_not_offered(self):
         from fairy.agent import screen_state

@@ -51,6 +51,8 @@ EFFORTS = ("none", "low", "medium", "high", "xhigh")
 # 690: at 256 it got one right, at 768 all three.
 THINKING = {"low": 256, "medium": 768, "high": 1536, "xhigh": 3072}
 ANSWER_ROOM = 1024  # Tokens kept free for the answer itself
+ALWAYS_THINK = ("gemini-3", "gemini-4")  # Google: "none" is not taken here, and without a level they think at length
+NOT_MINIMAL: set[str] = set()  # Models that refused the smallest level: low is the least they take
 RESTING: dict[tuple, float] = {}  # (endpoint, model, key) out of requests, and when to ask it again
 
 
@@ -228,7 +230,7 @@ class ChatProvider:
             params["after_id"] = cursor
 
     async def stream(
-        self, messages: list[Message], *, system: str | None = None, action_json: bool = False
+        self, messages: list[Message], *, system: str | None = None, action_json: bool | dict = False
     ) -> AsyncIterator[str]:
         if not self.profile.model:
             raise FairyError(Failure.MODEL)
@@ -281,6 +283,8 @@ class ChatProvider:
                 payload.update(temperature=0, max_tokens=256, response_format={"type": "json_object"})
                 if self.profile.provider is Provider.FAIRY:
                     payload.update(logprobs=True, top_logprobs=1)
+                    if isinstance(action_json, dict):  # The JSON schema of the answer; other servers may not know it
+                        payload["response_format"]["schema"] = action_json
             payload.pop("reasoning_effort", None)
         try:
             with safe_errors():
@@ -296,7 +300,11 @@ class ChatProvider:
                                 continue
                             if response.status_code in {400, 422}:
                                 # A server that does not know an option: ask again without it.
-                                if payload.pop("reasoning_effort", None):
+                                if (level := payload.pop("reasoning_effort", None)) == "minimal":
+                                    NOT_MINIMAL.add(self.profile.model)
+                                    payload["reasoning_effort"] = "low"
+                                    continue
+                                if level:
                                     self.effort = None
                                     self._effort_unsupported = True
                                     continue
@@ -348,6 +356,10 @@ class ChatProvider:
             return ""
         if provider in (Provider.CLAUDE, Provider.OLLAMA, Provider.FAIRY):
             return ""
+        if provider is Provider.GEMINI and self.effort == "none":
+            model = self.profile.model
+            if model.casefold().removeprefix("models/").startswith(ALWAYS_THINK):
+                return "low" if model in NOT_MINIMAL else "minimal"
         if provider is Provider.LM_STUDIO:
             return "none" if self.kind in ("other", "memory", "control", "desktop") else self.effort or "none"
         return self.effort

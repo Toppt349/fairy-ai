@@ -2,6 +2,44 @@
 
 ## 2026-12-27: Version 0.5.3
 
+- Fixed: one damaged line in the camera's own log kept Fairy's window from opening at all. The log is now read as far as it goes.
+- Fixed: the ring for "...อยู่ตรงไหน" sometimes stood around the wrong thing ("ปิดเสียง" circled Close) or beside the button. Chat, guide and Gemini Live now look for the real button first. When no button has that name, Fairy circles the likely one and says so.
+- Fixed: while unsure, screen control pressed the nearest thing ("Start" opened Settings, "1440p" went to full screen, an order for a video opened a PowerPoint file). Now it presses only when sure, or when a menu leads there. Otherwise it says which button was nearest.
+- New: a button that only the picture shows, as in games, is found by its English label. "กดตัว K" presses the key.
+- Fixed: the first answer after starting Fairy, opened from the Island while the chat was in view, showed one line only.
+- Changed: the open Dynamic Island is lower and says more. What needs your OK is the headline, and the button to allow it is red when the risk is high. The next question can be written right under an answer, which shows two more lines. Four switches stand in view, the others under "เพิ่มเติม"; "ฟังเสียง" is now "รอเรียกชื่อ" and "เสียงพูด" is "เสียงตอบ". Thinking takes one row, screen control one row of buttons, and short answers to a question stand side by side.
+- Changed: the speed of each step of screen control moved from the Island to the settings, under the speed of looking at the screen.
+- Fixed: in a long chat Fairy forgot what she herself had said earlier. A question about something said before ("ที่พักที่แนะนำไปตอนแรกชื่ออะไร") now finds that part of the chat and brings it to the model. "สรุปที่เราคุยกันมา" covers the whole chat.
+- New: with a model on this PC, a question about another chat ("แชทที่แล้ว…", "ที่เธอแนะนำไว้…") finds the exchange that fits, Fairy's answer included. Another chat is never sent to an online model.
+- Fixed: "อันนั้น" always meant the last thing said. Named with it ("ที่พักอันนั้น"), it is now the exchange about that thing.
+- Fixed: a question about something said in a chat was sometimes looked up on the web.
+- New: with thinking set to automatic, a model on this PC first works out questions with conditions, choices, causes or puzzles by themselves ("กำลังคิดโจทย์…"), then answers from that. Before, its thinking went into tone and wording. "คิดให้ดีก่อนตอบ" does this even with thinking off.
+- Changed: summaries put what matters first, say it once, keep to the number of points asked for, use the last agreement when people changed their minds, and guess no names.
+- Fixed: a long text with numbers in it, sent to be summed up, was taken for arithmetic, which cost up to half a minute.
+- Fixed: small models ended their answers by reciting how Fairy is described, or used her inner rules as headings.
+- New: a helper for screen control that works wholly on this PC. Say what you want, such as "อยากดูว่าเมื่อวานดูอะไรไปบ้าง", and a small local model finds the button that is meant. Choose the model under "ตัวช่วยคุมจอในเครื่อง" in the settings; automatic is the smallest Gemma 4.
+- Changed: Control mode also takes requests that name no button ("กลับไปหน้าหลัก"). When the helper is not sure, nothing is pressed and Fairy says so.
+- New, in Control mode: "เปิดวิดีโอแรกในแท็บใหม่", "กด “ชื่อลิงก์” ในแท็บใหม่" or "คลิกกลางที่ลิงก์นี้" presses the middle mouse button, so it opens in a new tab behind the page. Fairy counts the browser's tabs to see that it worked. "วิดีโอนี้" is the one under the mouse; with none there, the page opens in a second tab.
+- Fixed, in Control mode: "กดหยุดเพลงก่อน" pressed Pause and Play in turn, eight times. Fairy sees that Pause became Play and stops.
+- New, in Control mode: "กดเล่นคลิปวิดีโอที่สอง" counts the videos on the page as people read them, up to the 99th that is in view. Before, "...ใน YouTube" pressed the link "YouTube", and the pointing model took the third for the second.
+- Fixed: "เปิด YouTube ใน Chrome แล้วค้นหา ... และกดเล่น" lost the search and pressed Play on the page that was open. It plays the first video for those words, in the browser that is named. "...แล้วกดเล่นวิดีโอที่สอง" searches, then presses the second one.
+- Fixed: "เปิด YouTube แท็บใหม่" and "เปิดแท็บใหม่ YouTube" pressed a button called YouTube. Only "ในแท็บใหม่" was understood.
+- New, in Control mode: "ปิดแท็บ YouTube", "ลบแท็บที่ 2 ทิ้ง" closes the tab with that name or number. When several fit, Fairy closes none and lists them.
+- Changed: "กดแท็บใหม่", "เปิดหน้าแท็บใหม่", "เปิดแท็บใหม่ใน Chrome", "ลบแท็บนี้ทิ้ง" and the like are understood at once, with no model. "เปิดแท็บใหม่แล้วเข้า YouTube" opens it in one new tab.
+- Fixed: orders for browser tabs typed in Fairy's own window did not reach the browser. Fairy now brings the browser forward first.
+- Fixed: with a chat open, the window still grew down through the taskbar when it came back from full size or its corner was pulled.
+- Faster, in Control mode: orders of several steps with the model on this PC. Three named buttons took 14 s and now take 1.5 s; one button took 3 s and now takes less than one. After a press Fairy goes on as soon as the screen changes, and asks the model only when nothing changed.
+- New, in Control mode: orders in everyday words, such as "ไปหน้า Profile แล้วเข้า Settings แล้วเลือก Archive", are split into steps on this PC in about a second. Before, Fairy often pressed the right button and then went on to wrong ones.
+- Changed: "กดปุ่มที่ใช้พิมพ์เอกสาร" or "กดปุ่มสีแดง" ends after the right press.
+- Changed: while Fairy controls the screen, her model goes before other programs. With a busy processor its answers come about three times sooner.
+- Changed, in Gemini Live: an order in Control mode is sent on after half a second of silence, and a resting model wakes while you are still speaking.
+- Changed: the online helper for screen control thinks less and answers sooner, or is given up after 12 seconds.
+- Changed: chats in Control mode keep the order as their name.
+- Fixed: a press that changed nothing could end an order of several steps.
+- Changed: after "แฟรี่" or "Fairy", what you say is sent as soon as you finish; no Enter. Words already typed stay in the box. With the microphone button you still read them first, unless the switch "กดปุ่มไมค์แล้วพูดจบ ให้ส่งเลย" in the voice settings is on.
+- New, in Control mode: Fairy keeps going by herself. "เล่น XO ไปเรื่อยๆ", "เล่นหมากฮอส", "เล่นหมากรุกจนชนะ" plays move after move and game after game. Chess and draughts have to be at the start of a game.
+- New, in Control mode: "ทำแบบทดสอบนี้ให้จบ" or "กดคำตอบที่ถูกแล้วกดถัดไปไปเรื่อยๆ" answers page after page with the model on this PC. The button that hands the answers in is left to you unless you say "แล้วกดส่ง".
+- New, in Control mode: "กดถัดไปเรื่อยๆ" presses one button until it is gone, and "เล่นเกมนี้ไปเรื่อยๆ" goes on with any other game, though less surely.
 - New: a switch for Fairy's voice on the Island, "เสียงพูด", and "ปิดเสียง" beside a finished answer. Off stops her at once and she answers in text; the microphone goes on listening. Saying "ปิดเสียงพูด" or "เปิดเสียงพูด" to her does the same.
 - New: the reading style "ผู้ช่วย AI: เรียบ นิ่ง มีประกายดิจิทัล", an even voice with a light digital edge, made from Young clear.
 - Changed: with speech on, Fairy also says her short answers ("รับทราบค่ะ") when only "read every answer" was chosen. Before, those stayed silent.

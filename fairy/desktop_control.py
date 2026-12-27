@@ -11,10 +11,10 @@ import re
 import subprocess
 from contextlib import suppress
 from ctypes import wintypes
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import quote_plus, unquote_plus
 
 from . import arrange, desktop_engine, desktop_shortcuts, paths, play_media, sysfast, tolerant
 from .apps import (
@@ -37,6 +37,7 @@ from .apps import (
 from .apps import launch as launch_app
 from .desktop_errors import ControlError, DesktopError
 from .freefall.session import Host
+from .freefall.steps import TAB, going_on
 from .research import public_url
 
 LOG = logging.getLogger(__name__)
@@ -79,11 +80,18 @@ SHORTCUT_POLITE = re.compile(
 )
 SHORTCUT_COMMANDS = (
     *desktop_shortcuts.COMMANDS,
-    ("ctrl+t", re.compile(r"^(?:เปิดแท็[บป]ใหม่|(?:open\s+(?:a\s+)?)?new\s+tab)$", re.I)),
+    (
+        "ctrl+t",
+        re.compile(
+            rf"^(?:(?:(?:กด|ไป|เปิด|เพิ่ม|สร้าง|ปุ่ม|ที่|หน้า)\s*)*{TAB}\s*(?:ใหม่|เปล่า|เพิ่ม)(?:\s*(?:อีก|ขึ้นมา|มา))?(?:\s*(?:หนึ่ง|นึง|1)?\s*(?:แท็บ|หน้า|อัน)(?:หนึ่ง|นึง)?)?|"
+            rf"(?:เพิ่ม|เปิดอีก)\s*(?:หนึ่ง\s*)?{TAB}|(?:(?:click|press|open)\s+(?:a\s+|the\s+)?)?new\s+tab(?:\s+button)?)$", re.I
+        ),
+    ),
     (
         "ctrl+w",
         re.compile(
-            r"^(?:ปิดแท็[บป](?:นี้|ปัจจุบัน)?|close\s+(?:this\s+|the\s+|current\s+)?tab)$", re.I
+            rf"^(?:(?:กด\s*)?(?:ปิด|ลบ)\s*(?:หน้า\s*)?{TAB}\s*(?:(?:อัน|หน้า)?นี้|ปัจจุบัน|ที่(?:เปิด|ดู)อยู่)?\s*(?:ทิ้ง|ออก|ไป)*|"
+            rf"เอา{TAB}(?:นี้)?\s*(?:ออก|ทิ้ง)(?:ไป)?|close\s+(?:this\s+|the\s+|current\s+)*tab)$", re.I
         ),
     ),
     (
@@ -107,6 +115,15 @@ SHORTCUT_COMMANDS = (
     ("ctrl+c", re.compile(r"^(?:คัดลอก(?:ข้อความนี้|อันนี้)?|ก๊อปปี้|copy)$", re.I)),
     ("ctrl+v", re.compile(r"^(?:วาง(?:ข้อความ)?|paste)$", re.I)),
     ("ctrl+z", re.compile(r"^(?:ย้อนกลับการพิมพ์|undo(?:\s+typing)?)$", re.I)),
+)
+IN_PROGRAM = re.compile(r"(.+?)\s*(?:ใน|บน|\bin\b|\bon\b)\s*(?:the\s+)?(\S.*)", re.I)
+# "แถบงาน" is the taskbar and "ปิดแท็บอื่นทั้งหมด" is more than one: only a tab said by its name or number
+CLOSE_TAB = re.compile(
+    r"(?:กด\s*)?(?:ปิด|ลบ)\s*(?:หน้า\s*)?แท็?[บป](?!เล)\s*(?:ของ|ที่(?:ชื่อ|เป็น|เปิด)(?:ว่า)?|ชื่อ)?\s*(?P<name>.+?)\s*(?:อันนั้น|นั้น)?\s*(?:ทิ้ง|ออก|ไป)*|"
+    r"close\s+(?:the\s+)?(?P<said>.+?)\s+tab", re.I
+)
+NOT_ONE_TAB = re.compile(
+    r"^(?:อื่น|ทั้ง|ทุก|ที่เหลือ|ทาง|ด้าน|ซ้าย|ขวา|ข้าง|ถัดไป|ก่อน|ใหม่|นี้|นั้น|ไม่|แล้ว|ยัง|ได้|หรือ|มัน|เอง|หมด|(?:\d+|สอง|สาม|สี่|ห้า)\s*(?:แท็บ|อัน|หน้า)|(?:all|other|every|left|right|next|previous|this|that|current|new|my)\b)", re.I
 )
 # Without a word for the window only a Latin name counts: "ย่อรูปภาพ" is about a picture, "ย่อหน้า" is a paragraph
 WINDOW_COMMAND = re.compile(
@@ -209,11 +226,11 @@ class Command:
             )
         if self.action == "shortcut":
             return desktop_shortcuts.SCOPES.get(self.target) == desktop_shortcuts.BROWSERS
-        return self.action in {"website", "play"} or self.target.casefold() in BROWSERS
+        return self.action in {"website", "play", "tab"} or self.target.casefold() in BROWSERS
 
 
 CONTROL_VERB = re.compile(
-    r"^(?:กด|คลิก|แตะ|พิมพ์|ค้นหา|ไปที่|ไป|เข้า|เปิด|ปิด|เลือก|เลื่อน|ลาก|ย่อ|ขยาย|ปรับ|เพิ่ม|ลด|เล่น|หยุด|ดู|หา|สร้าง|บันทึก|ข้าม|ซูม|รีเฟรช|แคป|"
+    r"^(?:กด|คลิก|แตะ|พิมพ์|ค้นหา|ไปที่|ไป|เข้า|เปิด|ปิด|ลบ(?=\s*(?:หน้า\s*)?แท็?[บป](?!เล))|เลือก|เลื่อน|ลาก|ย่อ|ขยาย|ปรับ|เพิ่ม|ลด|เล่น|หยุด|ดู|หา|สร้าง|บันทึก|ข้าม|ซูม|รีเฟรช|แคป|"
     r"(?:open|go to|click|press|tap|type|search|play|pause|close|select|scroll|find|turn|set|watch|"
     r"visit|navigate|download|install)\b)\s*",
     re.I,
@@ -304,7 +321,10 @@ def ordered(text, spoken=False):
 
     spoken: the microphone also hears the room ("ไปกินข้าวกัน"), so only words for the screen itself count."""
     text = re.sub(r"^(?:ใน|บน)\s*[A-Za-z][\w.]*\s*[:,]?\s*(?:ให้)?\s*", "", LEAD.sub("", text.strip()))
-    return bool(SCREEN_VERB.match(text) or not spoken and CONTROL_VERB.match(text)) and not QUESTION.search(text)
+    if QUESTION.search(text):
+        return False
+    going = going_on(text)  # "ทำแบบทดสอบนี้", "เล่นหมากรุก": also when spoken, as nothing else sounds like it
+    return bool(SCREEN_VERB.match(text) or not spoken and CONTROL_VERB.match(text) or going and going[0] != "rounds")
 
 
 def agent_goal(text, apps):
@@ -323,6 +343,39 @@ def agent_goal(text, apps):
         if WEBSITES.get(key(word)) or resolve(word, apps)[0]:
             return text
     return None
+
+
+A_VIDEO = r"(?:คลิป|วิดีโอ|วีดีโอ|เพลง|อัน|ตัว|แรก)"
+# "เปิด YouTube แล้วค้นหา ... แล้วกดเล่น": what to do on the page. In "...และเล่นกีตาร์" it is still a part of the title
+ON_PAGE = re.compile(
+    r"\s*,?\s*(?:แล้วก็|แล้วค่อย|แล้ว|หลังจากนั้น|ต่อจากนั้น|จากนั้น|และ|,|\b(?:and )?then\b|\band\b)\s*(?P<there>(?:ช่วย)?"
+    rf"(?:กด(?!ดัน|ราคา|ขี่)|คลิก|เลื่อน(?=ลง|ขึ้น|หน้า)|เลือก\s*{A_VIDEO}|(?:เล่น|เปิด|ดู|ฟัง)\s*(?:{A_VIDEO}|เลย|$)"
+    r"|(?:click|press|scroll)\b|(?:select|play|open|watch)\s+(?:the|it|first)\b|play$).*)", re.I | re.S
+)
+PLAY_FIRST = re.compile(
+    r"(?:ช่วย)?(?!(?:กด|คลิก|เลือก)\s*(?:เลย|ให้)?$)(?:(?:กด|คลิก|เลือก|เล่น|เปิด|ดู|ฟัง)\s*)+(?:(?:คลิป|วิดีโอ|วีดีโอ|เพลง|อัน|ตัว|มัน)\s*)*"
+    r"(?:(?:ที่\s*)?(?:แรก|1|หนึ่ง)\s*)?(?:เลย|ให้)*"
+    r"|(?:click|press)?\s*(?:play|open|watch)(?:\s+(?:it|(?:the\s+)?first(?:\s+(?:one|video|clip|result))?))?", re.I
+)
+
+
+def on_page(text, aliases=None):
+    """(YouTube or a search there, what to do on that page) of a request that says both, or None."""
+    from .freefall.tabs import new_page  # It imports this module
+
+    text = POLITE.sub("", LEAD.sub("", text.strip()).strip())
+    cut = ON_PAGE.search(text)
+    while cut and ((head := text[: cut.start()]).count('"') % 2 or head.count("“") != head.count("”")):
+        cut = ON_PAGE.search(text, cut.start("there"))  # That one is inside a quoted title
+    site = cut and (website_command(head, aliases) or new_page(head))  # Also "ค้นหา ... ใน YouTube"
+    return (site, cut["there"]) if site and site.target == "YouTube" else None
+
+
+def play_first(text, aliases=None):
+    """"เปิด YouTube แล้วค้นหา ... แล้วกดเล่น" is the first video for these words, which needs no screen control. None for any other."""
+    site, there = on_page(text, aliases) or (None, "")
+    words = unquote_plus(site.value.partition("search_query=")[2]) if site else ""
+    return Command("play", words.strip(' “”"'), app_id=site.app_id) if words and PLAY_FIRST.fullmatch(there) else None
 
 
 IN_BROWSER = re.compile(r"^(.+?)\s*(?:บน|ใน|ผ่าน|\b(?:in|on)\b)\s*(?:เบราว์เซอร์|(?:the\s+)?browser\b)?\s*(.*)$", re.I)
@@ -349,12 +402,17 @@ def website_command(text, aliases=None):
     for part in FOLLOW_UP.finditer(destination):
         if part.start() == 0 or not part["search"]:
             continue
-        name = destination[: part.start()].strip()
+        name, browser = destination[: part.start()].strip(), ""
         shortcut = WEBSITES.get(key(tolerant.alias_value(name, aliases)))
+        if not shortcut and (place := IN_BROWSER.match(name)):  # "YouTube ใน Chrome"
+            shortcut = WEBSITES.get(key(tolerant.alias_value(place[1], aliases)))
+            browser = ALIAS_KEYS.get(key(place[2]), place[2].casefold())
+            if browser and browser not in BROWSERS:
+                continue
         query = POLITE.sub("", destination[part.end() :]).strip()
         if shortcut and shortcut[0] == "YouTube" and 0 < len(query) <= 300:
             return Command(
-                "website", "YouTube", shortcut[1] + "results?search_query=" + quote_plus(query)
+                "website", "YouTube", shortcut[1] + "results?search_query=" + quote_plus(query), app_id=browser
             )
     return None
 
@@ -443,6 +501,7 @@ CONFIDENT = {
     "shortcut",
     "window",
     "settings_uri",
+    "tab",
 }
 SLIP_VERBS = ("เปิด", "สลับไป", "รัน", "open", "launch", "start", "switch")
 
@@ -577,7 +636,24 @@ def shortcut_command(text: str):
         for keys, pattern in SHORTCUT_COMMANDS:
             if pattern.fullmatch(candidate):
                 return Command("shortcut", keys)
+        if (place := IN_PROGRAM.fullmatch(candidate)) and (plan := shortcut_command(place[1])) and plan.uses_browser:
+            browser = ALIAS_KEYS.get(key(place[2]), place[2].casefold())
+            if browser in BROWSERS or re.fullmatch(r"(?:web )?browser|เบราว์เซอร์|เบราเซอร์|บราวเซอร์|เว็บ", browser):
+                return replace(plan, app_id=browser if browser in BROWSERS else "")
     return None
+
+
+def tab_command(text):
+    """Closing a browser tab, this one or one said by its name or number. The browser itself lists them, so no model picks one."""
+    text = POLITE.sub("", LEAD.sub("", text.strip()).strip())
+    plan = shortcut_command(text)
+    if plan and plan.target == "ctrl+w":
+        return plan
+    match = CLOSE_TAB.fullmatch(text)
+    name = (match["name"] or match["said"]).strip(' “”"') if match else ""
+    if not name or len(name) > 80 or NOT_ONE_TAB.match(name) or QUESTION.search(text) or MORE_STEPS.search(text):
+        return None
+    return Command("tab", name)
 
 
 def window_command(text, apps=None, aliases=None):
@@ -649,14 +725,19 @@ def scroll_command(text):
 
 def _command(text, apps=None, aliases=None):
     text = LEAD.sub("", text.strip()).strip()
-    if plan := shortcut_command(text) or window_command(text, apps, aliases):
+    if plan := shortcut_command(text) or tab_command(text) or window_command(text, apps, aliases):
         return plan
-    if plan := website_command(text, aliases):
+    if plan := play_first(text, aliases):
+        return plan
+    more = on_page(text, aliases)  # Else "แล้วกดวิดีโอที่สอง" would be searched for too
+    if plan := not more and website_command(text, aliases):
         return plan
     if uri_hit := desktop_engine.settings_uri(POLITE.sub("", text)):
         return Command("settings_uri", uri_hit[0], uri_hit[1])
     if not sysfast.media_request(POLITE.sub("", text)) and (name := play_media.wanted(POLITE.sub("", text))):
         return Command("play", name)
+    if more:
+        return Command("agent", text)
     if APP_VERB.match(text) and not QUESTION.search(text):
         plan = app_command(text, installed.get() if apps is None else apps, aliases)
         if plan is not None:
@@ -1051,11 +1132,14 @@ async def execute(
     if plan.action == "play":
         notify("desktop_acting")
         address, title = await asyncio.to_thread(play_media.find, plan.target)
-        allow_front()
-        try:
-            (open_website or os.startfile)(address)
-        except OSError:
-            raise DesktopError("desktop_launch_failed", "YouTube") from None
+        if plan.app_id:  # "ใน Chrome"
+            await execute(replace(plan, action="website", target="YouTube", value=address), notify, launcher=launcher)
+        else:
+            allow_front()
+            try:
+                (open_website or os.startfile)(address)
+            except OSError:
+                raise DesktopError("desktop_launch_failed", "YouTube") from None
         if address.startswith(play_media.WATCH):
             return "desktop_play_result", title or plan.target
         return "desktop_play_search_result", plan.target
@@ -1130,6 +1214,12 @@ async def execute(
 
                 only_displays(session, displays)
                 return await drive.scroll(session, plan, notify, pause, cursor)
+            if plan.action == "tab":
+                from .freefall import tabs
+
+                return await tabs.close(session, plan.target, notify)
+            if plan.action == "shortcut":
+                await desktop_shortcuts.face(plan.target, plan.app_id)
             notify("desktop_observing")
 
             async def inspect():

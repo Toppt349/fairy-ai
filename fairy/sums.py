@@ -44,6 +44,12 @@ LOOKED_UP = re.compile(
     r"ล่าสุด|ตอนนี้|ปัจจุบัน|ข่าว|ค้นหา|ค้นเว็บ|อัตราแลกเปลี่ยน|วางขาย|เปิดตัว|ผลบอล|สเปก|\b(?:latest|current|news|exchange rate|released?)\b", re.I
 )
 CHANGED = re.compile(r"ถ้า|เปลี่ยน|เพิ่ม|ลด|แล้ว|แทน|\b(?:what if|instead|change)\b", re.I)
+# A long text to sum up or put another way has numbers in it, and none of them is to be worked out
+TEXT_WORK = re.compile(
+    r"^\W*(?:ช่วย|ขอ|รบกวน|ลอง)*\s*(?:สรุป|ย่อ|แปล|เรียบเรียง|เขียน|ตรวจคำ|แก้คำ|จับใจความ|summar|translat|rewrite|proofread)|"
+    r"(?:สรุป|ย่อ|แปล|เรียบเรียง|จับใจความ)(?:เป็นไทย)?(?:ให้|หน่อย|ที|ด้วย|\s)*$",
+    re.I,
+)
 FOREIGN = re.compile(r"ดอลลาร์|ดอลล่า|ยูโร|เยน|หยวน|ปอนด์|วอน|\b(?:usd|eur|jpy|cny|gbp|krw)\b", re.I)
 OPERATORS = {
     ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
@@ -179,7 +185,7 @@ def direct(prompt: str) -> str:
 def wanted(prompt: str) -> bool:
     """Whether a message is a sum to be worked out, with its numbers given."""
     text = figures(prompt.translate(THAI_DIGITS))
-    if len(text) > 1500 or LOOKED_UP.search(text):
+    if len(text) > 1500 or LOOKED_UP.search(text) or len(text) > 300 and TEXT_WORK.search(text):
         return False
     if FOREIGN.search(text) and not re.search(r"เรท|อัตรา|ละ\s*\d|=", text):
         return False  # The rate is not given

@@ -1,31 +1,39 @@
 """Point at something on the screen: Fairy draws a glowing ring and a label over a real control or text.
 
-Everything is local. The thing is found by its name through UI Automation in the top window of another program
-(never Fairy's own, never a password box, never a window whose title looks secret) and, if that finds nothing, by
-reading the text on a picture of the screen. No model is asked, nothing is saved or sent. A weak match is not drawn:
-"not found" is an honest answer, a guess is not.
+Everything is local. The thing is found by its name through UI Automation in the windows of other programs that can be
+seen (never Fairy's own, never a password box, never a window whose title looks secret) and, if that finds nothing, by
+reading the text on a picture of the screen. Last, the small text model on this computer may say which of those names is
+meant. Nothing is saved or sent. A weak match is not drawn: "not found" is an honest answer, a guess is not.
 
 This module has the words that make a command, the matching, the scan and the overlay window that ignores the mouse and
 keys. The window (`window.py`) asks the user once before the first use.
 """
 
 import asyncio
+import ctypes
 import math
 import re
 import time
-from dataclasses import dataclass
+from ctypes import wintypes
+from dataclasses import dataclass, replace
 from difflib import SequenceMatcher
+from types import SimpleNamespace
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from .memory import grams
 from .translating import target_language
+from .uia import _Cached
 
 SECONDS = 10  # The rings go away by themselves after this long
 THRESHOLD = 0.6  # Below this a match is not drawn
-SCAN_ELEMENTS = 600
+EQUAL = 0.04  # Only names that fit as well as the best one are drawn beside it
+SCAN_ELEMENTS = 3000
+WINDOWS = 5  # Read at most, from the top
+FEW = 12  # Names. A browser tells its page only some moments after it was first asked
+PRESSED = {"button", "edit", "check box", "radio button", "combo box", "list item", "menu item", "tab item", "hyperlink", "tree item"}
 SCAN_BUDGET = 1.2  # Seconds a slow window is given
 CYAN = QColor(61, 224, 255)
 INVISIBLE = re.compile("[​-‏⁠﻿]")
@@ -33,7 +41,9 @@ KIND_WORDS = {  # The word before a name says what kind of thing it is, which he
     "ปุ่ม": "button", "ช่อง": "edit", "เมนู": "menu item", "แท็บ": "tab item", "ลิงก์": "hyperlink",
     "ไอคอน": "button", "ตัวเลือก": "check box",
     "button": "button", "menu": "menu item", "tab": "tab item", "link": "hyperlink", "field": "edit",
+    "icon": "button", "box": "edit",
 }  # fmt: skip
+KIND_AFTER = re.compile(r"\s+(button|menu|tab|link|field|icon|box)$", re.I)  # "the Save button"
 KIND = re.compile(
     r"^(?:" + "|".join(sorted(map(re.escape, KIND_WORDS), key=len, reverse=True)) + r")\s*", re.I
 )
@@ -97,7 +107,7 @@ class Target:
     h: float
     name: str
     role: str = ""
-    source: str = "ui"  # "ui" (UI Automation) or "ocr" (read from the picture)
+    source: str = "ui"  # "ui" (UI Automation, in physical pixels until it is drawn) or "ocr" (read from the picture)
 
 
 def clean_name(text: str) -> str:
@@ -139,9 +149,12 @@ def query_parts(query: str) -> tuple[str, str]:
     text = clean_name(query)
     text = FILLER.sub("", text)
     role = ""
-    if found := KIND.match(text):
+    if (found := KIND.match(text)) and found.end() < len(text):  # "เมนู" alone is the name itself
         role = KIND_WORDS.get(found[0].strip().lower(), "")
         text = text[found.end() :]
+    elif found := KIND_AFTER.search(text):
+        role = KIND_WORDS[found[1].lower()]
+        text = text[: found.start()]
     return clean_name(text), role
 
 
@@ -149,19 +162,50 @@ def squash(text: str) -> str:
     return "".join(ch for ch in INVISIBLE.sub("", text or "").casefold() if ch.isalnum())
 
 
+def meanings(name: str) -> list[tuple[str, float]]:
+    """(another name the thing may have on the screen, how much it counts): its English or Thai name, or the Latin words said."""
+    from .agent import THAI_UI_MAP
+    from .copilot_guide import UI_SYNONYMS
+
+    said = " ".join(name.casefold().split())
+    known = dict.fromkeys((*THAI_UI_MAP.get(said, ()), *UI_SYNONYMS.get(said, ())))
+    found = [(word, 0.95 - 0.06 * place) for place, word in enumerate(w for w in known if w != said)]
+    if re.search("[ก-๙]", said) and (latin := re.findall(r"[a-z0-9][\w .&+/-]*[a-z0-9]", said, re.A)):
+        found.append((max(latin, key=len), 0.94))  # "Subscribe ของช่องนี้"
+    return found
+
+
+def within(name: str, seen: str) -> bool:
+    """The name stands in the other one, as a whole word where words have ends: no "ปิด" in "เปิด", no "save" in "autosaved".
+    But 1440p is in "1440p60 HD"."""
+    after = r"(?![^\W\d_])" if name[-1:].isalpha() else r"(?![^\W_])"
+    edges = r"(?<!เ){}" if re.search("[ก-๙]", name) else r"(?<![^\W_]){}" + after
+    return bool(re.search(edges.format(re.escape(name)), seen))
+
+
 def score(name: str, target: Target, role: str) -> float:
-    seen = squash(target.name)
+    said, label = " ".join(name.casefold().split()), " ".join(INVISIBLE.sub("", target.name).casefold().split())
+    name, seen = squash(name), squash(target.name)
     if not name or not seen:
         return 0.0
+    share = min(len(name), len(seen)) / max(len(name), len(seen))
     if name == seen:
         value = 1.0
-    elif len(name) >= 2 and (name in seen or (len(seen) >= 3 and seen in name)):
-        value = 0.75 + 0.2 * min(len(name), len(seen)) / max(len(name), len(seen))
+    elif len(name) >= 2 and within(said, label):
+        value = 0.75 + 0.2 * share
+        if re.match(re.escape(said) + r"\s*[(\[]", label):
+            value = 0.98  # "Mute (m)": the same name with its key
+    elif share >= 0.6 and within(label, said):
+        value = 0.75 + 0.2 * share
+    elif re.findall(r"\d+", said) != re.findall(r"\d+", label):  # 144p is not a misspelt 1440p
+        value = 0.0
     else:
         a, b = grams(name), grams(seen)
         overlap = len(a & b) / len(a | b) if a | b else 0.0
-        value = max(overlap, SequenceMatcher(None, name, seen).ratio() * 0.9)
-    if role and target.role == role:
+        alike = SequenceMatcher(None, name, seen).ratio()
+        # Under that "Save" is as good as "Share", and "ปิด" as "เปิด"
+        value = max(overlap, alike * 0.9 if alike >= 0.8 and min(len(name), len(seen)) > 4 else 0.0)
+    if value and role and target.role == role:
         value += 0.05
     return value
 
@@ -172,21 +216,44 @@ def overlaps(a: Target, b: Target) -> bool:
     return width > 0 and height > 0 and width * height > 0.5 * min(a.w * a.h, b.w * b.h)
 
 
-def match(query: str, targets, limit: int = 3) -> list[Target]:
-    """The best targets for the words, strongest first; ones too weak to trust are left out."""
+def match(query: str, targets, limit: int = 3, near=None) -> list[Target]:
+    """The best targets for the words, strongest first; ones too weak to trust or clearly weaker than the best are left out.
+    near: a point; of names that fit equally well the closest to it comes first."""
     name, role = query_parts(query)
-    name = squash(name)
+    names = [(name, 1.0), *meanings(name)]
+
+    def worth(target):
+        first = max((score(word, target, role) * counts, -place) for place, (word, counts) in enumerate(names))
+        return first[0]
+
+    def away(target):
+        return math.dist(near, (target.x + target.w / 2, target.y + target.h / 2)) if near else 0
+
     ranked = sorted(
-        ((score(name, target, role), target.source == "ui", target) for target in targets),
-        key=lambda row: (-row[0], not row[1]),
+        ((worth(target), target) for target in targets),
+        key=lambda row: (-row[0], row[1].source != "ui", row[1].role not in PRESSED, away(row[1]), row[1].w * row[1].h),
     )
+    if not ranked:
+        return []
+    best = ranked[0]
     chosen: list[Target] = []
-    for value, _, target in ranked:
-        if value < THRESHOLD or len(chosen) >= limit:
+    for value, target in ranked:
+        if value < max(THRESHOLD, best[0] - EQUAL) or len(chosen) >= limit:
             break
+        if best[1].role in PRESSED and target.role not in PRESSED and target.source == "ui":
+            continue  # A heading with the same words as the button
         if not any(overlaps(target, other) for other in chosen):
-            chosen.append(target)
+            chosen.append(narrow(target, name) if target.source == "ocr" else target)
     return chosen
+
+
+def narrow(line: Target, name: str) -> Target:
+    """The part of a line of text where the words stand. shortcut: every letter counts as equally wide."""
+    at = line.name.casefold().find(name.casefold())
+    if at < 0 or not name:
+        return line
+    letter = line.w / len(line.name)
+    return replace(line, x=line.x + at * letter, w=len(name) * letter)
 
 
 # -- finding things -----------------------------------------------------------------------------
@@ -196,7 +263,10 @@ def scan_ui(
     handle: int, library, clock=time.monotonic, budget: float = SCAN_BUDGET
 ) -> list[Target]:
     """Named, visible controls of one window through UI Automation, in physical pixels. Password boxes are skipped."""
-    root = library.ControlFromHandle(handle)
+    try:
+        root = _Cached.read(library, handle)  # In one call: 240 names in 0.1 s. One by one it was 130 in 1.2 s
+    except Exception:  # noqa: BLE001 - no bulk read here: walk control by control
+        root = library.ControlFromHandle(handle)
     found: list[Target] = []
     deadline = clock() + budget
 
@@ -253,7 +323,83 @@ def scan_window(handle: int) -> list[Target]:
     import uiautomation as auto
 
     with auto.UIAutomationInitializerInThread():
-        return scan_ui(handle, auto)
+        for _ in range(3):
+            if len(found := scan_ui(handle, auto)) >= FEW:
+                break
+            time.sleep(0.2)
+        return found
+
+
+def window_box(handle: int):
+    """(left, top, right, bottom) in physical pixels, or None."""
+    rect = wintypes.RECT()
+    if not ctypes.windll.user32.GetWindowRect(wintypes.HWND(handle), ctypes.byref(rect)):
+        return None
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def on_show(targets, box, above) -> list[Target]:
+    """The targets a person can see: cut to their window, not under the windows above it, and not nearly the whole window."""
+    if box is None:
+        return list(targets)
+    seen = []
+    for t in targets:
+        left, top = max(t.x, box[0]), max(t.y, box[1])
+        right, bottom = min(t.x + t.w, box[2]), min(t.y + t.h, box[3])
+        x, y = (left + right) / 2, (top + bottom) / 2
+        if right <= left or bottom <= top or any(b[0] <= x < b[2] and b[1] <= y < b[3] for b in above):
+            continue
+        if (right - left) * (bottom - top) <= 0.4 * (box[2] - box[0]) * (box[3] - box[1]):
+            seen.append(replace(t, x=left, y=top, w=right - left, h=bottom - top))
+    return seen
+
+
+def views(windows):
+    """What can be seen of each window from the top, in physical pixels. Secret windows are not read."""
+    above = []
+    for window in windows[:WINDOWS]:
+        box = window_box(window.handle)
+        if top_window([window])[0] is not None:
+            yield on_show(scan_window(window.handle), box, above)
+        if box:
+            above.append(box)
+
+
+def find(query: str, windows) -> tuple[list[Target], list[Target]]:
+    """(the targets for the words in the first window from the top that has them, everything that was read)."""
+    read: list[Target] = []
+    for seen in views(windows):
+        if found := match(query, seen):
+            return found, read
+        read += seen
+    return [], read
+
+
+def aim(name: str, label: str, point, windows, text=None) -> Target | None:
+    """The real thing a model means that points at a picture of the main screen, or None. Its text decides, then the control
+    under the point, because models miss by some percent. point: physical pixels. text(): lines read from that screen."""
+    seen = list(views(windows))
+    for words in filter(None, (name, label)):
+        for targets in seen:
+            if found := match(words, targets, near=point):
+                return found[0]
+    if name and text and (found := match(name, text(name), near=point)):
+        return replace(found[0], source="ui")
+    x, y = point
+    under = [t for targets in seen for t in targets if t.role in PRESSED and t.x <= x < t.x + t.w and t.y <= y < t.y + t.h]
+    return min(under, key=lambda t: t.w * t.h, default=None)
+
+
+async def meant(query: str, targets) -> list[Target]:
+    """What the small text model on this computer takes the words to mean, such as "Subscribe" for สมัครสมาชิก; [] when unsure."""
+    from .freefall import picker
+
+    pressed = list({t.name: t for t in reversed(targets) if t.role in PRESSED}.values())[::-1]
+    if not pressed or not (model := picker.installed()):
+        return []
+    marks = {number: SimpleNamespace(name=t.name, row="") for number, t in enumerate(pressed)}
+    answer = await picker.pick(model, f"กด “{query}”", [], marks)
+    return [pressed[answer[0]]] if answer and answer[1] >= picker.WISH else []
 
 
 def role_of(type_name: str) -> str:
@@ -291,20 +437,39 @@ def ocr_targets(lines, scale: float, origin=(0.0, 0.0)) -> list[Target]:
     ]
 
 
+def look_closer(query: str, read, lines=None) -> tuple[list[Target], list[Target]]:
+    """The second look, when no control has the name: at the text on the picture, then with the small model.
+    lines(): the text as targets, or None when no picture may be taken."""
+    return (match(query, lines()) if lines else []) or asyncio.run(meant(query, read)), read
+
+
+def main_screen_text(words: str) -> list[Target]:
+    """The lines of text on the main screen in physical pixels, without Fairy's own windows: they repeat what was asked."""
+    from PIL import ImageGrab
+
+    from . import apps, screen_ocr
+
+    if not (languages := screen_ocr.available_languages()):
+        return []
+    shot = ImageGrab.grab().convert("RGBA")
+    pixels = shot.tobytes("raw", "BGRA")
+    lines = screen_ocr.read(QImage(pixels, *shot.size, QImage.Format.Format_RGB32), ocr_language(words, languages))
+    return on_show(ocr_targets(lines, 1.0), (0, 0, *shot.size), apps.own_boxes())
+
+
 class ArWorker(QThread):
-    """Looks for the words off the Qt thread: UI Automation first, then the text on the picture."""
+    """Looks for the words off the Qt thread. look(): (targets, everything it read)."""
 
     done = Signal(list, str)  # targets, why none ("" when something was found)
 
-    def __init__(self, query: str, scan, ocr=None, parent=None):
+    def __init__(self, look, parent=None):
         super().__init__(parent)
-        self.query, self.scan, self.ocr = query, scan, ocr
+        self.look = look
+        self.read: list[Target] = []
 
     def run(self) -> None:
         try:
-            found = match(self.query, self.scan())
-            if not found and self.ocr is not None:
-                found = match(self.query, asyncio.run(self.ocr()))
+            found, self.read = self.look()
         except Exception as error:  # noqa: BLE001 - a locked window or a missing OCR must end in a plain answer
             self.done.emit([], type(error).__name__)
             return

@@ -53,12 +53,12 @@ class IslandBriefTests(unittest.TestCase):
         self.assertTrue(plain(island.words.text()).startswith("พักสายตา"))
         self.assertTrue(island.words.text().endswith("…"))
         self.assertFalse(
-            island.reply_card.isVisibleTo(island) or island.reply_row.isVisibleTo(island)
+            island.reply_card.isVisibleTo(island) or island.field.isVisibleTo(island)
         )
         self.assertTrue(island.reply_timer.isActive())
         QTest.mouseClick(island.words, Qt.MouseButton.LeftButton)
         self.assertTrue(
-            island.reply_card.isVisibleTo(island) and island.reply_row.isVisibleTo(island)
+            island.reply_card.isVisibleTo(island) and island.field.isVisibleTo(island)
         )
         self.assertGreater(island.tall.target, 200)
         self.assertLess(island.tall.target, 300)

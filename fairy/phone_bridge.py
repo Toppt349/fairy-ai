@@ -20,12 +20,13 @@ from functools import partial
 from PySide6.QtCore import QObject, QThread, QTimer, Signal
 from PySide6.QtWidgets import QApplication
 
-from . import auto_chart, errorlog, home_iot, routing, screen_ask, sysfast, window_tools
+from . import auto_chart, errorlog, home_iot, ponder, routing, screen_ask, sysfast, window_tools
 from . import memory as remembered
 from .attachments import MAX_FILES, AttachError
 from .attachments import load as load_attachment
 from .brevity import limit_for
 from .companion import jpeg_bytes
+from .context_anchor import with_dropped
 from .core import FairyError, Profile, chat_context
 from .desktop_control import WEBSITES, DesktopError, execute
 from .desktop_control import command as desktop_command
@@ -516,7 +517,7 @@ class PhoneBridge(QObject):
         """Save the phone's message in its own chat: (chat, reply id, what came before)."""
         store = self.main.store
         chat = self.conversation()
-        earlier = store.messages(chat, limit=30) if chat is not None else []
+        earlier = store.messages(chat, limit=400) if chat is not None else []
         if chat is None:
             chat = store.new_conversation(TITLE)
             store.set_preference("phone_conversation", str(chat))
@@ -583,6 +584,7 @@ class PhoneBridge(QObject):
             memory_context=main.memory_context(text, profile) if allowed else "",
         )
         api.effort = main.store.preference("think_effort", "")
+        api.ponders = profile.local and ponder.wanted(text, api.effort)
         research = None
         decision = decide(text, mode)
         if allowed and decision != "skip" and main.store.preference("web_consent", "0") == "1":
@@ -593,7 +595,7 @@ class PhoneBridge(QObject):
         said: list[str] = []
         attached = Files(documents, images, main.t, profile.local) if documents or images else None
         worker = ChatWorker(
-            api, chat_context(earlier, prompt), self, research=research, files=attached
+            api, with_dropped(earlier, chat_context(earlier, prompt), text), self, research=research, files=attached
         )
         worker.question = text
         worker.spare = main.spare_model(profile)

@@ -53,6 +53,10 @@ EXACT_ACTIONS = {
     "edit": (None, "SetFocus"),
 }
 
+VIDEO = re.compile(r"/(?:watch/?\?(?:.*&)?v=|videos?/)([\w-]{6,})")  # Not /shorts/: people count those apart
+# A moment in a video, an entry shown under a playlist, the player's own "Next (SHIFT+n)" and the button of an advertisement
+NO_TITLE = re.compile(r"^\d+(?::\d+)+|·\s*\d+(?::\d+)+$|shift\s*\+|^(?:watch(?: now)?|ดู(?:เลย|วิดีโอ)?|รับชม)$", re.I)
+MOMENT = re.compile(r"\d+\s*(?:second|minute|hour|วินาที|นาที|ชั่วโมง)", re.I)  # "2 seconds In this tutorial you will learn ..."
 ROW_TYPES = {"DataItemControl", "ListItemControl", "TreeItemControl"}
 _worker = threading.local()
 
@@ -161,7 +165,7 @@ class _Cached:
 
     def GetChildren(self):
         group = self.element.GetCachedChildren()
-        return [_Cached(self.ua, group.GetElement(i)) for i in range(group.Length)] if group else []
+        return [type(self)(self.ua, group.GetElement(i)) for i in range(group.Length)] if group else []
 
     def live(self):
         return self.ua.Control.CreateControlFromElement(self.element)
@@ -172,6 +176,13 @@ class _Cached:
     def GetSelectionItemPattern(self):
         if self.element.GetCachedPropertyValue(30036):
             return _pattern(self.live(), "GetSelectionItemPattern")
+
+
+class _Linked(_Cached):
+    """The same, with the address of every link."""
+
+    PROPERTIES = (*_Cached.PROPERTIES, 30045)
+    Address = property(lambda self: self.element.GetCachedPropertyValue(30045) or "")
 
 
 class Internal:
@@ -458,6 +469,141 @@ class Internal:
             else:
                 self._fail_until = self.clock() + 12.0
             return None
+
+    async def page(self):
+        """(role, whole name, rectangle, chosen) of every text and control in the front window, in reading order, or None.
+        Of a browser only what is on the page."""
+        if not enabled() or self.library() is None:
+            return None
+        try:
+            async with asyncio.timeout(3 * ACTION_SECONDS):  # A long page on a busy computer
+                return await asyncio.to_thread(self._guarded, self._page)
+        except Exception as error:  # noqa: BLE001 - not through _run: that writes what it got into the log
+            LOG.info("UIA page failed: %s", type(error).__name__)
+            return None
+
+    async def tabs(self, hwnd):
+        """([(name, rectangle)] of a browser's own tabs, [rectangle] of its page). Tabs a page draws itself do not count.
+        Both are empty when Windows cannot tell."""
+        if not enabled() or self.library() is None:
+            return [], []
+        try:
+            async with asyncio.timeout(3 * ACTION_SECONDS):
+                return await asyncio.to_thread(self._guarded, self._tabs, hwnd)
+        except Exception as error:  # noqa: BLE001 - not through _run: that writes what it got into the log
+            LOG.info("UIA tabs failed: %s", type(error).__name__)
+            return [], []
+
+    def _tabs(self, hwnd):
+        tabs, pages = [], []
+
+        def walk(parent):
+            for child in parent.GetChildren():
+                kind, box = child.ControlTypeName, child.BoundingRectangle
+                place = (box.left, box.top, box.right, box.bottom)
+                shown = box.right > box.left and box.bottom > box.top
+                if kind == "DocumentControl":
+                    pages.extend([place] * shown)
+                elif kind == "TabItemControl" and shown:
+                    tabs.append((INVISIBLE.sub("", " ".join((child.Name or "").split())), place))
+                else:
+                    walk(child)
+
+        walk(_Cached.read(self.library(), hwnd))
+        return sorted(tabs, key=lambda tab: (tab[1][1], tab[1][0])), pages
+
+    async def videos(self, hwnd):
+        """[(name, rectangle)] of the links to videos on a browser's page, in reading order. Empty when there are none or Windows
+        cannot tell."""
+        if not enabled() or self.library() is None:
+            return []
+        try:
+            async with asyncio.timeout(3 * ACTION_SECONDS):
+                return await asyncio.to_thread(self._guarded, self._videos, hwnd)
+        except Exception as error:  # noqa: BLE001 - not through _run: that writes what it got into the log
+            LOG.info("UIA videos failed: %s", type(error).__name__)
+            return []
+
+    def _videos(self, hwnd):
+        links, bars = {}, []
+
+        def walk(parent, page):
+            for child in parent.GetChildren():
+                kind, box = child.ControlTypeName, child.BoundingRectangle
+                if kind == "DocumentControl":
+                    walk(child, box)
+                elif kind != "HyperlinkControl":
+                    if page and kind in ("EditControl", "ComboBoxControl") and box.top - page.top < 80:
+                        bars.append(box.bottom)  # The search box in a bar that stays on top: titles scroll away under it
+                    walk(child, page)
+                # Half of it below the edge of the page cannot be pressed
+                elif page and box.right > box.left and page.top <= (box.top + box.bottom) // 2 < page.bottom and (video := VIDEO.search(child.Address)):
+                    name = INVISIBLE.sub("", " ".join((child.Name or "").split()))
+                    # A picture and a title may both lead to it: the title has the longer name
+                    if "&t=" in child.Address and MOMENT.match(name):
+                        continue
+                    if name and not NO_TITLE.search(name) and len(name) > len(links.get(video[1], ("",))[0]):
+                        links[video[1]] = name, (box.left, box.top, box.right, box.bottom)
+
+        walk(_Linked.read(self.library(), hwnd), None)
+        rows, covered = [], max(bars, default=0)
+        for name, box in sorted(links.values(), key=lambda link: link[1][1]):
+            if (box[1] + box[3]) // 2 <= covered:
+                continue
+            first = rows[-1][0][1] if rows else None
+            if first and min(first[3], box[3]) - box[1] > (box[3] - box[1]) // 2:
+                rows[-1].append((name, box))
+            else:
+                rows.append([(name, box)])
+        return [link for row in rows for link in sorted(row, key=lambda link: link[1][0])]
+
+    async def link_at(self, x, y):
+        """The name of the link at this pixel, or None when there is none."""
+        found = []  # Never the name through _run: that is logged
+        await self._run(lambda: found.extend(self._link_at(x, y)))
+        return found[0] if found else None
+
+    def _link_at(self, x, y):
+        control = self.library().ControlFromPoint(x, y)
+        for _ in range(8):  # The point gives the picture or text inside the link
+            if control is None:
+                break
+            if control.ControlTypeName == "HyperlinkControl":
+                return [" ".join((control.Name or "").split())]
+            control = control.GetParentControl()
+        return []
+
+    def _page(self):
+        front = self.library().GetForegroundControl()
+        tree = front and self._tree(front)
+        if tree is front:
+            return None
+        found, page, nodes = [], None, [tree]
+
+        def size(node):
+            box = node.BoundingRectangle
+            return (box.right - box.left) * (box.bottom - box.top)
+
+        while nodes:
+            node = nodes.pop()
+            if node.ControlTypeName == "DocumentControl" and (page is None or size(node) > size(page)):
+                page = node
+            nodes += node.GetChildren()
+
+        def walk(parent):
+            for child in parent.GetChildren():
+                role, box = ROLES.get(child.ControlTypeName), child.BoundingRectangle
+                if role and box.right > box.left and box.bottom > box.top and child.IsEnabled and not child.IsPassword:
+                    chosen = role in ("check box", "button") and child.ToggledOn
+                    if role in ("radio button", "list item") and (pattern := _pattern(child, "GetSelectionItemPattern")):
+                        chosen = bool(pattern.IsSelected)
+                    name = INVISIBLE.sub("", " ".join((child.Name or "").split()))
+                    found.append((role, name, (box.left, box.top, box.right, box.bottom), chosen))
+                if role not in ("button", "hyperlink"):  # Their texts are their names once more
+                    walk(child)
+
+        walk(page or tree)
+        return found
 
     def _snapshot(self):
         ua = self.library()

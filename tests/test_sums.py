@@ -54,6 +54,12 @@ class Working(unittest.TestCase):
         ):
             self.assertFalse(sums.wanted(text), text)
 
+    def test_a_long_text_to_sum_up_is_no_sum(self):
+        text = "ครัวเรือนเข้าร่วม 1,840 หลัง จาก 4,600 หลัง ขยะลดจาก 31 ตัน เหลือ 22 ตัน ใช้งบ 640,000 บาท " * 5
+        self.assertFalse(sums.wanted("สรุปให้หน่อย\n" + text))
+        self.assertFalse(sums.wanted(text + "\nช่วยสรุปให้หน่อย"))
+        self.assertTrue(sums.wanted("สรุปว่าซื้อ 3 ชิ้น ชิ้นละ 45 จ่ายกี่บาท"))
+
     def test_the_steps_a_model_wrote_are_worked_out_or_all_refused(self):
         found = sums.results("total = 3*250  # ราคารวม (บาท)\nanswer = total*(1-15/100)  # หลังลด (บาท)")
         self.assertEqual([number for _, number, _ in found], ["750", "637.50"])

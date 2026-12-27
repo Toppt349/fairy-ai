@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 
 from fairy import companion
 from fairy.appearance import SIDEBAR_NARROW, SIDEBAR_WIDE
+from fairy.brevity import sum_up_hint
 from fairy.core import Failure, FairyError, Profile, Provider
 from fairy.credentials import Credentials
 from fairy.island import REPLY_MAX_HEIGHT
@@ -133,6 +134,12 @@ class DesktopTests(unittest.TestCase):
         self.addCleanup(drop_stand_in)
         QTest.qWait(30)
         return window
+
+    def test_a_long_chat_does_not_make_the_window_taller(self):
+        window = self.window()
+        window.send(quick_prompt="ทดสอบ", local_text="1. คลิก\n" * 9)
+        until(lambda: window.layout().hasHeightForWidth())  # The chat asks for a height...
+        self.assertFalse(window.hasHeightForWidth())  # ...and Qt's Windows part must not hear of it
 
     def test_the_window_never_opens_or_stays_under_the_taskbar(self):
         window = self.window()
@@ -1016,7 +1023,7 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(window.island.state, "streaming")
         until(lambda: window.island.phase == 1)
         self.assertLess(window.island.height(), 255)
-        QTest.mouseClick(window.island.action, Qt.MouseButton.LeftButton)
+        QTest.mouseClick(window.island.halt, Qt.MouseButton.LeftButton)
         until(lambda: window.worker is None)
         self.assertEqual(window.island.state, "cancelled")
         self.assertEqual(window.island.reply.toPlainText(), "ทดสอบ ")
@@ -1558,6 +1565,7 @@ class DesktopTests(unittest.TestCase):
             island.q_hand_pause,
             island.q_music,
             island.q_speech,
+            island.q_more,
         )  # Stopping is never blocked; the music box and her voice can be switched
         self.assertFalse(
             any(chip.isEnabled() for chip in island.tool_buttons if chip not in stoppable)
@@ -1583,6 +1591,9 @@ class DesktopTests(unittest.TestCase):
         with patch(
             "fairy.window.titles.make", side_effect=AssertionError("asked although switched off")
         ):
+            window.name_chat(other)
+            window.store.set_preference("auto_title", "1")
+            window.control_only = True  # The next order waited up to 10 s for the model that wrote the name
             window.name_chat(other)
 
     def test_the_window_title_and_selection_go_to_the_model_only_when_asked_and_allowed(self):
@@ -2032,7 +2043,8 @@ class DesktopTests(unittest.TestCase):
         with patch.object(ChatProvider, "stream", fake_stream):
             self.assertTrue(window.send())
             until(lambda: window.worker is None)
-        self.assertEqual(sent, ["สรุปให้หน่อย\n[notes.txt]\nบรรทัดหนึ่ง\n[app.py]\nprint(1)"])
+        said = "สรุปให้หน่อย\n[notes.txt]\nบรรทัดหนึ่ง\n[app.py]\nprint(1)"
+        self.assertEqual(sent, [said + sum_up_hint("สรุปให้หน่อย")])
         self.assertEqual(window.attachments, [])
         self.assertFalse(window.attached_bar.isVisible())
 
@@ -2596,6 +2608,7 @@ class DesktopTests(unittest.TestCase):
             island_can_resume=lambda: False,
         )
         with patch.object(island, "hand_control", return_value=hands):
+            island.toggle_more()
             for scale in (90, 100, 125):
                 with self.subTest(scale=scale):
                     self.store.set_preference("island_scale", str(scale))
@@ -2636,8 +2649,8 @@ class DesktopTests(unittest.TestCase):
         )
         QTest.qWait(80)
         first, second = island.ask_bar.findChildren(QPushButton)
-        self.assertLessEqual(first.geometry().bottom(), second.y())
-        self.assertEqual(first.width(), second.width())
+        self.assertEqual(first.y(), second.y())  # Short ones side by side
+        self.assertLess(first.geometry().right(), second.x())
         with patch.object(window, "answer_question") as answer:
             QTest.keyClick(island, Qt.Key.Key_2)
         answer.assert_called_once_with("Edge")

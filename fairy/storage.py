@@ -739,6 +739,15 @@ class Storage:
         with self.transaction() as db:
             db.execute("DELETE FROM usage")
 
+    def other_turns(self, conversation: int | None, limit: int = 600) -> list[Message]:
+        """The newest finished messages of every other chat, oldest first."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT role, content FROM messages WHERE conversation IS NOT ? AND status = 'complete' ORDER BY id DESC LIMIT ?",
+                (conversation, limit),
+            ).fetchall()
+        return [Message(role, content) for role, content in reversed(rows)]
+
     def new_conversation(self, title: str) -> int:
         with self.transaction() as db:
             return db.execute(

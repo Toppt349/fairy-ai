@@ -37,6 +37,7 @@ class PointingInTheApp(unittest.TestCase):
             patch("fairy.window.screen_ask.window_targets", return_value=list(windows)),
             patch("fairy.ar_screen.scan_window", return_value=list(controls)),
             patch("fairy.window.screen_ocr.available_languages", return_value=[]),
+            patch("fairy.freefall.picker.installed", return_value=None),
         ]
         for item in patches:
             item.start()
@@ -58,6 +59,49 @@ class PointingInTheApp(unittest.TestCase):
             self.settle(window)
         self.assertEqual(len(window.ar_overlays), 1)
         window.clear_ar()
+
+    def test_a_question_where_something_is_circles_the_real_button_without_asking_or_a_picture(self):
+        shown = (Target(700, 0, 40, 30, "Close", "button"), Target(200, 500, 40, 30, "Mute (m)", "button"))
+        with (
+            patch("fairy.window.screen_ocr.available_languages", return_value=["en-US"]),
+            patch("fairy.window.screen_ask.grab", side_effect=AssertionError("a picture was taken")),
+        ):
+            window, ask, answer = self.point("ปุ่มปิดเสียงอยู่ตรงไหน", controls=shown)
+            self.assertEqual([x.name for x in window.ar_overlays[0].targets], ["Mute (m)"])  # It was Close
+            self.assertIn("Mute (m)", answer)
+            window.clear_ar()
+            window, ask, answer = self.point("ปุ่มส่งออกอยู่ตรงไหน", controls=shown)
+        self.assertEqual(window.ar_overlays, [])
+        self.assertIn("ไม่เจอ “ส่งออก”", answer)
+        ask.assert_not_called()
+
+    def test_what_the_small_model_means_is_told_as_a_guess(self):
+        async def pick(model, goal, done, marks, app=""):
+            return 1, 0.9
+
+        window = self.ready()
+        read = [SAVE, Target(300, 80, 80, 30, "Join now", "button")]
+        with patch("fairy.freefall.picker.pick", pick), patch("fairy.freefall.picker.installed", return_value="gemma"):
+            found, _ = ar_screen.look_closer("เข้าร่วม", read)
+        window.ar_found("เข้าร่วมอยู่ตรงไหน", "เข้าร่วม", OTHER, True, found, read)
+        self.settle(window)
+        self.assertIn("น่าจะเป็น “Join now”", self.store.messages(window.conversation)[-1].content)
+        self.assertEqual(window.ar_overlays[0].targets[0].name, "Join now")
+        window.clear_ar()
+
+    def test_the_text_is_read_on_the_screen_where_the_window_is(self):
+        window = self.ready()
+        looked = []
+        with (
+            patch("fairy.window.ar_screen.window_box", return_value=(10, 20, 211, 121)),
+            patch("fairy.window.screen_ask.grab", lambda screen: looked.append(screen)),
+            patch("fairy.window.physical_to_logical", lambda x, y: (x, y)),
+            patch("fairy.window.QApplication.screenAt", lambda point: (point.x(), point.y())),
+            patch("fairy.window.screen_ask.screen_under_cursor", side_effect=AssertionError("the screen with the mouse")),
+        ):
+            window.ar_read_screen([], "Start อยู่ตรงไหน", "Start", OTHER, [])
+        self.assertEqual(looked, [(110, 70)])
+        self.settle(window)
 
     def test_a_no_draws_nothing(self):
         window, _, answer = self.point("ชี้ปุ่ม Save", allow=False)

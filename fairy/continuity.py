@@ -15,6 +15,12 @@ REFERS_BACK = re.compile(
     r"we (?:talked|discussed)",
     re.I,
 )
+RECALLS = re.compile(  # "The hotel you recommended", "what I told you at first": said before, though not where
+    r"(?:ที่|เคย|ได้|เธอ|คุณ|fairy)\s*(?:แนะนำ|บอก|ตอบ|คิด|ตั้ง|เขียน|สรุป|คุย|ถาม|เล่า|เลือก|วางแผน)(?:ชื่อ)?(?:ให้)?(?:ไป|ไว้|มา)|"
+    r"(?:ที่)?เคย(?:แนะนำ|บอก|ตอบ|คุย|ถาม|เล่า)|ตอนแรก(?:ที่|ว่า|ชื่อ|สุด|$)|ไป ?ตอนแรก|จำได้(?:ไหม|มั้ย)|"
+    r"\b(?:you|i) (?:told|said|recommended|suggested|mentioned)\b|do you remember",
+    re.I,
+)
 JUST_NOW = re.compile(r"เมื่อกี้|ก่อนหน้านี้|just now|a moment ago", re.I)
 
 
@@ -50,8 +56,13 @@ def refers_back(prompt: str, new_chat: bool) -> bool:
     return bool(REFERS_BACK.search(prompt) or new_chat and JUST_NOW.search(prompt))
 
 
+def recalls(prompt: str) -> bool:
+    """Whether a message asks about something said before."""
+    return bool(REFERS_BACK.search(prompt) or RECALLS.search(prompt))
+
+
 def earlier_note(messages) -> str:
-    """What the user typed at the end of an earlier chat, for the model.
+    """What the user typed at the end of an earlier chat, for the model, when no words of the question lead anywhere.
 
     Fairy's replies are left out (they can quote the screen or web pages), and so is anything after a
     blank line, where the text of attached files goes.

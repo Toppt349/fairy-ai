@@ -75,6 +75,38 @@ CHOICE = r'"element"\s*:\s*"?\[?E?(\d+)', r'"x"\s*:\s*(\d)', r'"y"\s*:\s*(\d)'
 ABOUT = ("near", "row", "role", "label", "reason", "thought", "description")
 
 
+def answers(numbers=(), zoom=False, closeup=False):
+    """JSON schema of the replies Fairy can carry out, for its own engine. Left free, Holo sometimes ran on in broken JSON
+    until its room was used up: up to 25 s, and nothing done."""
+
+    def reply(action, optional=None, **fields):
+        return {
+            "type": "object", "properties": {"action": {"const": action}, **fields, **(optional or {})},
+            "required": ["action", *fields], "additionalProperties": False,
+        }
+
+    place, text = {"type": "integer", "minimum": 0, "maximum": 1000}, {"type": "string"}
+    wait = reply("wait", ms={"type": "integer", "minimum": 0, "maximum": MAX_WAIT_MS})
+    if closeup:
+        return {"anyOf": [reply("click", x=place, y=place), wait]}
+    how = {"button": {"enum": ["left", "right"]}, "clicks": {"enum": [1, 2]}}
+    size = {"type": "integer", "minimum": 10, "maximum": 500}
+    return {"anyOf": [
+        *([reply("click", how, element={"enum": list(numbers)})] if numbers else []),
+        reply("click", how, x=place, y=place),
+        reply("move", x=place, y=place),
+        reply("drag", x1=place, y1=place, x2=place, y2=place),
+        reply("scroll", x=place, y=place, delta_y={"type": "integer", "minimum": -2000, "maximum": 2000}),
+        reply("type", {"enter": {"type": "boolean"}}, text=text),
+        reply("hotkey", keys={"type": "array", "items": text, "minItems": 1, "maxItems": 5}),
+        reply("open", name=text),
+        wait,
+        reply("ask_user", message=text),
+        reply("done", summary=text),
+        *([reply("zoom", x=place, y=place, w=size, h=size)] if zoom else []),
+    ]}
+
+
 def shape(raw):
     """What a refused reply looked like, for the log: fields and kinds, never the text itself."""
     try:

@@ -16,6 +16,7 @@ from . import (
     home_iot,
     imagegen,
     mcp_bridge,
+    ponder,
     project_tasks,
     routines,
     sources_inline,
@@ -32,6 +33,7 @@ from .context_anchor import history_budget
 from .core import Failure, FairyError, Message, chat_context
 from .desktop_control import CONTROL_MARK, LOG, Command, DesktopError, execute
 from .documents import DocumentError, image_jpeg
+from .persona import without_recital
 from .providers import ChatProvider
 from .research import (
     ASKS_TO_SEARCH,
@@ -300,6 +302,8 @@ class ChatWorker(RequestWorker):
                 return
             if self.sources:
                 label(provider, "search")  # The answer is built from what the web returned
+        if getattr(provider, "ponders", False) and not (self.files or self.sources or context[-1].images):
+            context = await self.think_over(provider, context)
         try:
             provider = await self.answer_or_switch(provider, context)
         except FairyError as exc:
@@ -724,8 +728,29 @@ class ChatWorker(RequestWorker):
             label(provider, "chat")
         if not found:
             return context
+        provider.ponders = False
         self.research = None  # Its numbers were given; the web has nothing to add
         return [*context[:-1], replace(context[-1], content=context[-1].content + sums.note(found))]
+
+    async def think_over(self, provider, context):
+        """A hard question is worked out first, apart from Fairy's character; the working goes beside the question."""
+        self.research_step.emit("pondering")
+        chosen = provider.effort in ponder.LEVELS
+        if not chosen:
+            label(provider, "other")
+        working = ""
+        try:
+            await self.warm(provider)
+            async with asyncio.timeout(ponder.SECONDS * (3 if chosen else 1)):
+                working = await ponder.work(provider, context)
+        except (FairyError, TimeoutError):
+            pass  # It is answered in the ordinary way
+        label(provider, "chat")
+        if not working:
+            return context
+        if chosen:
+            provider.effort = "none"  # The thinking is done
+        return [*context[:-1], replace(context[-1], content=context[-1].content + ponder.note(working))]
 
     async def gather_evidence(self, provider, context):
         engine, mode, decision, budget, _ = self.research
@@ -830,6 +855,7 @@ class ChatWorker(RequestWorker):
         text = "".join(self.parts)
         if self.sources and self.inline_sources:
             return sources_inline.attach(text, [(item[0], item[1]) for item in self.sources])
+        text = without_recital(text, self.question)
         return clean_web_answer(text) if self.sources else text
 
     question = ""  # The user's own words, without anything added for the model

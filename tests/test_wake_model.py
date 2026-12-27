@@ -51,6 +51,14 @@ class WakeModelTests(unittest.TestCase):
                 self.main.voice.handle_event(event, "")
             main.assert_called_with(None)
 
+    def test_an_order_spoken_to_gemini_live_wakes_them_before_it_ends(self):
+        self.main.gemini_live_worker = Mock()
+        for control in (True, False):
+            with self.resting(control=control) as (main, _), patch.object(self.main, "update_copilot_mic"):
+                self.main.update_live_transcript("เปิด")
+            self.assertEqual(main.called, control)
+        self.main.gemini_live_worker = None
+
     def test_the_chat_needs_its_own_model_only(self):
         with self.resting(control=False) as (main, small):
             self.main.input.setPlainText("ก")

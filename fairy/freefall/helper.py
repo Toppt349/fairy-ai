@@ -14,7 +14,7 @@ from ..core import Message
 from .steps import KEYS, Step, direct
 
 CALLS = 3  # Per request
-SECONDS = 20
+SECONDS = 12  # It answers in a few seconds or not at all, and the user waits
 CONTROLS = 150
 SHARED = {"button", "menu item", "check box", "radio button"}
 CLICKED = re.compile(r"""click ([a-z ]+) ['"]""")

@@ -27,25 +27,6 @@ class CopilotGuidePureTests(unittest.TestCase):
         for non_guide in ("เปิด Notepad", "คลิกปุ่มบันทึก", "สวัสดี", "ช่วยสรุปไฟล์นี้"):
             self.assertEqual(copilot_guide.guide_target(non_guide), "", non_guide)
 
-    def test_match_elements_uses_bilingual_synonyms_and_role_hints(self):
-        elements = [
-            copilot_guide.Element("File", "menu item", 40, 30, "Notepad"),
-            copilot_guide.Element("Save", "button", 420, 90, "Notepad"),
-            copilot_guide.Element("Search", "edit", 300, 60, "Notepad"),
-            copilot_guide.Element("Settings", "button", 900, 50, "Notepad"),
-        ]
-        save_hits = copilot_guide.match_elements("ปุ่มบันทึก", elements)
-        self.assertEqual(len(save_hits), 1)
-        self.assertEqual(save_hits[0].name, "Save")
-
-        search_hits = copilot_guide.match_elements("ช่องค้นหา", elements)
-        self.assertEqual(len(search_hits), 1)
-        self.assertEqual(search_hits[0].name, "Search")
-
-        settings_hits = copilot_guide.match_elements("ตั้งค่า", elements)
-        self.assertEqual(len(settings_hits), 1)
-        self.assertEqual(settings_hits[0].name, "Settings")
-
     def test_mouse_takeover_guard_settle_jitter_and_trigger(self):
         guard = copilot_guide.MouseTakeoverGuard(threshold_px=55)
         guard.note_fairy_move(400, 300, now=10.0)
@@ -98,25 +79,6 @@ class CopilotGuideWindowTests(unittest.TestCase):
         self.window.show()
         self.addCleanup(self.window.close)
         QTest.qWait(30)
-
-    def test_run_copilot_guide_highlights_element_without_clicking(self):
-        fake_elements = [copilot_guide.Element("Save", "button", 320, 140, "Notepad")]
-        with patch.object(copilot_guide, "scan_visible_elements", return_value=("Notepad", fake_elements)):
-            reply = window_tools.run_copilot_guide(self.window, "ปุ่มบันทึก")
-        self.assertIn("Save", reply)
-        self.assertIn("ไม่ได้คลิกแทน", reply)
-        self.assertIsNotNone(self.window.copilot_overlay)
-        self.assertEqual(len(self.window.copilot_overlay.callouts), 1)
-        self.assertEqual(self.window.copilot_overlay.callouts[0].kind, "guide")
-        self.assertEqual(self.window.copilot_overlay.callouts[0].step, 1)
-        self.window.copilot_overlay.clear()
-
-    def test_a_thing_of_known_size_is_framed_in_logical_pixels(self):
-        known = copilot_guide.Element("Save", "button", 300, 150, "Notepad", 120, 60)
-        unknown = copilot_guide.Element("File", "menu item", 40, 30, "Notepad")
-        first, second = copilot_guide.build_callouts([known, unknown], physical_to_logical=lambda x, y: (x / 1.5, y / 1.5))
-        self.assertEqual((first.shape, first.x, first.y, first.width, first.height), ("box", 200, 100, 80, 40))
-        self.assertEqual(second.shape, "ring")
 
     def test_shared_mouse_disables_ui_takeover_poll(self):
         self.store.set_preference("desktop_shared_mouse", "1")
@@ -173,6 +135,9 @@ class CopilotGuideWindowTests(unittest.TestCase):
 
         # Cycle speed via Quick Tools / Palette helper
         self.assertEqual(window_tools.cycle_copilot_speed(self.window), "normal")
+        self.window.store.set_preference("copilot_speed", "slow")  # As the settings page saves it
+        self.window.load_preferences()
+        self.assertEqual(self.window.copilot_speed, "slow")
         items = window_tools.build_palette_items(self.window)
         self.assertTrue(any("ความเร็ว Co-Pilot" in it.title for it in items))
 

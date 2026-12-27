@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import httpx
 
 from fairy.core import DEFAULT_ENDPOINTS, Failure, FairyError, Message, Profile, Provider
+from fairy.freefall import local_vlm
 from fairy.local_llm import EngineError, Running
 from fairy.model_files import Installed
 from fairy.providers import ChatProvider
@@ -105,6 +106,25 @@ class FairyProviderTests(unittest.IsolatedAsyncioTestCase):
         api = self.api(Engine())
         api.tokens = [("7", -1.5)]
         self.assertEqual((await self.reply(api), api.tokens), ("ได้", []))  # Not those of an earlier action
+
+    async def test_only_fairys_own_engine_is_told_which_replies_fit(self):
+        """Left free, Holo ran on in broken JSON until its room was used up: up to 25 s, and nothing done."""
+        sent, shape = [], local_vlm.answers([1, 4])
+
+        def route(request):
+            sent.append(json.loads(request.content).get("response_format"))
+            return httpx.Response(200, text=REPLY)
+
+        cloud = Profile.checked(Provider.GROQ, DEFAULT_ENDPOINTS[Provider.GROQ], "m")
+        for api in (self.api(Engine(), route), ChatProvider(cloud, "k", httpx.MockTransport(route))):
+            [_ async for _ in api.stream([Message("user", "hi")], system="s", action_json=shape)]
+        self.assertEqual(sent[0], {"type": "json_object", "schema": shape})
+        self.assertNotIn("schema", sent[1] or {})
+        clicks = [r["properties"] for r in shape["anyOf"] if r["properties"]["action"]["const"] == "click"]
+        self.assertEqual(clicks[0]["element"], {"enum": [1, 4]})  # No control that is not on the list
+        kinds = lambda **k: {r["properties"]["action"]["const"] for r in local_vlm.answers(**k)["anyOf"]}  # noqa: E731
+        self.assertEqual(kinds(zoom=True) - kinds(), {"zoom"})
+        self.assertEqual(kinds(closeup=True), {"click", "wait"})
 
     async def test_act_uses_the_engine_too(self):
         def route(request):

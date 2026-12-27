@@ -48,11 +48,11 @@ class SwitchTests(app.Base):
             self.voice.voice_turn = True
             self.assertFalse(self.island.q_speech.isChecked())
             self.assertFalse(self.voice.should_speak_reply())
-            self.assertEqual(self.island.sound.text(), "เปิดเสียง")
+            self.assertEqual(self.island.sound.accessibleName(), self.main.t("live_sound_on_tip"))
             button.click()
             self.voice.voice_turn = False
             self.assertTrue(self.voice.should_speak_reply())  # Typed questions too, as before
-            self.assertEqual(self.island.sound.text(), "ปิดเสียง")
+            self.assertEqual(self.island.sound.accessibleName(), self.main.t("live_sound_off_tip"))
         self.prefer("1", "0")
         button.click()
         button.click()

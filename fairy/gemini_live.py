@@ -36,8 +36,10 @@ SYSTEM_PROMPT = (
     "You see live 720p screenshots of the user's desktop and communicate concisely in the user's language (Thai or English). "
     "Rules:\n"
     "1. Normalized coordinates: the screen spans (0, 0) at top-left to (1000, 1000) at bottom-right.\n"
-    "2. Teaching / Guide mode: when the user asks where a button or menu is, call `draw_overlay` "
-    "(shape: 'ring', 'box', or 'arrow') to point it out instead of clicking for them.\n"
+    "2. Teaching / Guide mode: when the user asks where something is, call `draw_overlay` to point it out instead of clicking for them. "
+    "Your coordinates are often a little off, so give in `name` the exact text of that control as it is written on the screen, in its own language, never your translation; "
+    "for an icon without text give the name the program has for it, such as Mute or การตั้งค่า. Fairy frames the real control with that name, also on a second screen that you do not see. "
+    "The answer says what was framed: when that is something else, call again with another name.\n"
     "3. Safety: NEVER delete files permanently, send messages/emails, submit payments, or enter passwords without asking first.\n"
     "4. Keep replies brief, natural, and actionable. If the user interrupts, immediately follow the new request.\n"
     "5. Only a tool acts; never say you did something you did not call a tool for. You cannot press or type anything yourself.\n"
@@ -45,6 +47,8 @@ SYSTEM_PROMPT = (
     "call `screen_task`. Fairy's screen agent does it and checks the result while you keep listening. "
     "The agent reads labels but translates badly, and you see the screen, so write `text` as plain steps joined with แล้ว: เปิด <program>, กด “<label>”, พิมพ์ “<text>”, กด enter, กดคีย์ <one key>. "
     "<label> is the exact text of the control on the screen, in its own language, never your translation; for the second video in a list it is that video's title. "
+    "For browser tabs `text` is one of: เปิดแท็บใหม่; กด “<label>” ในแท็บใหม่ (opens that link or video in a new tab); ปิดแท็บนี้; ปิดแท็บ “<title of the tab>”. "
+    "When the user says this video or this link and does not name it, `text` is เปิดวิดีโอนี้ในแท็บใหม่: Fairy takes the one under the mouse. "
     "Use a key where a program has a well-known one and the button is only an icon: full screen in YouTube is กดคีย์ f. "
     "To open one program, to play a song or playlist by name, and to calculate, `text` is the user's whole sentence unchanged, with the program's name in it. Add nothing that was not asked for. "
     "The agent is slower than you. After the call say only รับทราบค่ะ (or Got it) and be quiet until its [Fairy] note comes: never say that the job is going well or done. Then tell the user in a few words what the note says. "
@@ -67,9 +71,10 @@ TOOL_DECLARATIONS = [
                 "height": {"type": "NUMBER", "description": "Optional box height (0..1000)"},
                 "from_x": {"type": "NUMBER", "description": "Optional arrow start X (0..1000)"},
                 "from_y": {"type": "NUMBER", "description": "Optional arrow start Y (0..1000)"},
+                "name": {"type": "STRING", "description": "Exact text or name of the control on the screen, as rule 2 says"},
                 "label": {"type": "STRING", "description": "Short Thai/English badge label"},
             },
-            "required": ["shape", "x", "y", "label"],
+            "required": ["shape", "x", "y", "name", "label"],
         },
     },
     {
@@ -263,6 +268,8 @@ def build_setup_message(
             "generationConfig": {"responseModalities": ["AUDIO"]},
             "inputAudioTranscription": {},
             "outputAudioTranscription": {},
+            # An order is over sooner than Google's own guess; 500 ms is the least its guide advises
+            **({} if chat_only else {"realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 500}}}),
             # Without it a session with pictures ends after 2 minutes
             "contextWindowCompression": {"slidingWindow": {}},
             # Google ends a connection after about 10 minutes; with the handle the session goes on in the next one
@@ -348,6 +355,7 @@ def validate_tool_call(name: str, args: dict | None) -> tuple[bool, dict | str]:
             "height": _clamp_norm(data.get("height", 0)),
             "from_x": from_x,
             "from_y": from_y,
+            "name": " ".join(str(data.get("name") or "").split())[:80],
             "label": " ".join(str(data.get("label", "")).split())[:60],
         }
     if name == "click_screen":

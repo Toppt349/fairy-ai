@@ -132,6 +132,7 @@ class Conversation:
 
 
 HISTORY_CHARS = 12_000  # How much of the chat is sent with a new question
+TURNS = 60  # And of how many messages, however short they are
 UNFINISHED = "\n\n[คำตอบก่อนหน้านี้ยังไม่จบ ถูกตัดตรงนี้]"
 
 
@@ -166,7 +167,7 @@ def chat_context(messages: list[Message], prompt: str, *, max_chars: int = HISTO
     by itself (companion mode); that stays, unless the history had to be cut, and then a reply whose question was cut
     away goes too.
     """
-    recent = list(messages[-30:])
+    recent = list(messages[-TURNS:])
     keep = [m for m in recent if m.role == "user" or m.status == "complete"]
     budget = max(1000, max_chars) - len(prompt)
     if recent and recent[-1].role == "assistant":
@@ -187,7 +188,7 @@ def chat_context(messages: list[Message], prompt: str, *, max_chars: int = HISTO
             break
         history.insert(0, message)
         budget -= len(message.content)
-    if trimmed or len(messages) > 30:
+    if trimmed or len(messages) > TURNS:
         while history and history[0].role == "assistant":
             history.pop(0)
     return [*history, Message("user", prompt)]

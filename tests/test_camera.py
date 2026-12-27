@@ -170,6 +170,13 @@ class PrivacyTests(unittest.TestCase):
         self.prefs["camera_permission"] = "garbage"
         self.assertEqual(self.privacy.mode, "ask")
 
+    def test_a_damaged_audit_trail_is_read_as_far_as_it_goes(self):
+        self.audit.add("open", "test", "before")
+        with self.audit.path.open("ab") as file:
+            file.write(b"\xb8\xe0 half a line\n")
+        self.audit.add("close", "test", "after")
+        self.assertEqual([entry["detail"] for entry in self.audit.entries()], ["after", "before"])
+
     def test_the_audit_trail_keeps_the_newest_and_can_be_cleared(self):
         for number in range(15):
             self.audit.add("open", "test", f"n{number}")

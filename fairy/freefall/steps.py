@@ -32,7 +32,9 @@ RESULT = re.compile(r"^(?:เล่น|ฟัง|play\b)\s*\S", re.I)
 OPEN_THEN = re.compile(r"^((?:ช่วย)?เปิด(?:(?!แล้ว|กด|คลิก|พิมพ์).){1,40}?)\s+(?=กด|คลิก|พิมพ์)")
 KEYS = {"enter": "return", "เอนเทอร์": "return", "return": "return"}
 OTHER_KEYS = re.compile(r"(?:ctrl|alt|shift|win|esc|tab|f\d+|space|delete|backspace|ปุ่มลัด|คีย์)\b", re.I)
-KEY = re.compile(r"(?:คีย์|key)\s*([a-z0-9]|f\d{1,2}|space|esc|tab|up|down|left|right|page ?up|page ?down|home|end)")  # Not combinations: only the model's gate reads those
+KEY = re.compile(  # Not combinations: only the model's gate reads those. "ตัว X" and "ตัว O" are pieces of a game, and the closing cross
+    r"(?:(?:คีย์|key)\s*([a-z0-9]|f\d{1,2}|space|esc|tab|up|down|left|right|page ?up|page ?down|home|end)|ตัว(?:อักษร)?\s*([a-np-wyz]))(?:\s*เพื่อ.*)?", re.S
+)
 INTO = re.compile(r"^(.+?)\s*(?:ลงใน|ใน|ที่|\binto\b|\bin\b)\s*(?:the )?ช่อง\s*(.+)$|^(.+?)\s+(?:in|into) the (.+?) (?:box|field)$", re.I)
 SAYING = re.compile(r"^(?:คำว่า|ข้อความว่า|ข้อความ|ว่า)\s*")
 # "พิมพ์ชื่อ สมชาย" asks for สมชาย, not for the word ชื่อ. Without the space only the model can tell.
@@ -49,22 +51,140 @@ BY_LOOK = re.compile(  # Where it is, what it looks like, or work that no single
 )
 
 
+# Work that goes on by itself: games, a quiz, or the same thing again and again
+ONWARD = re.compile(
+    r"(?:(?<!ถัด)(?<!ต่อ)ไป)?เรื่อย\s*ๆ?|(?:อย่าง|แบบ)?ต่อเนื่อง|(?:โดย|แบบ)?ไม่(?:ต้อง)?หยุด|ซ้ำ\s*ๆ"
+    r"|(?:(?<!ถัด)(?<!ต่อ)ไป)?จน(?:กว่า)?\s*(?:เกม)?(?:จะ)?\s*(?:หมด|ครบ|สุด|ชนะ|(?:ฉัน|ผม|เรา|หนู)?\s*(?:จะ)?\s*(?:สั่ง|บอก)(?:ให้)?หยุด)"
+    r"|\buntil (?:it (?:ends|is over)|the end|(?:you|we) win|i (?:say|tell you to) stop|there (?:is|are) no\b.*)|over and over|again and again|non-?stop|continuously", re.I
+)
+KEEP = re.compile(r"\bkeep (?:on )?(click|press|play|do|answer|scroll)(?:ing)\b", re.I)
+WHOLE = re.compile(r"(?:จน|ให้)\s*(?:จบ|หมด|ครบ|เสร็จ)|ทุกข้อ|ทุกหน้า|\b(?:every|all)\b", re.I)
+# "พิมพ์ว่า ...", "ค้นหาวิธีเล่นหมากรุก": the words are a text, not the work
+AS_TEXT = re.compile(r"พิมพ์|เขียน|ค้น|วิธี|สอน|รอ(?!บ)|\b(?:type|write|search|how|wait|google)\b", re.I)
+GAMES = {
+    "thai chess": re.compile(r"หมากรุกไทย|makruk|thai chess", re.I),
+    "chess": re.compile(r"หมากรุก|\bchess\b", re.I),
+    "draughts": re.compile(r"หมากฮ[อ๊็]+[สตดซ]|\b(?:checkers|draughts|makhos)\b", re.I),
+    "xo": re.compile(r"(?<![a-z])(?:x\s*[-/]?\s*o|o\s*[-/]?\s*x)(?![a-z])|เอ็กซ์\s*โอ|โอ\s*เอ็กซ์|\btic[\s-]*tac[\s-]*toe\b", re.I),
+}
+PLAYS = re.compile(r"เล่น|เดินหมาก|เดินให้|แข่ง|\bplay\b", re.I)
+WATCHES = re.compile(r"เพลง|วิดีโอ|วีดีโอ|คลิป|หนัง|ยูทูบ|\b(?:song|music|video|clip|movie|youtube|spotify)\b", re.I)
+QUIZ_WORK = re.compile(
+    r"(?:ทำ|ตอบ|ลุย)\s*(?:แบบทดสอบ|แบบฝึกหัด|ข้อสอบ|ควิซ|คำถาม|โจทย์|quiz)|\b(?:answer|do|take|solve|finish|complete)\s+(?:the |this |these |all |my )*(?:quiz|questions?|test|exam)\b", re.I
+)
+ANSWERS = re.compile(r"(?:กด|เลือก|คลิก|ตอบ).{0,12}(?:คำตอบ|ข้อ(?:ที่)?ถูก|ถูก)|\b(?:click|press|choose|select|pick)\b.{0,16}\banswers?\b", re.I)
+NEXT_PAGE = re.compile(r"ถัดไป|หน้าต่อไป|ข้อต่อไป|\bnext\b", re.I)
+HAND_IN = re.compile(r"(?:แล้ว|จากนั้น|กด)\s*(?:ก็)?\s*(?:กด)?ส่ง|\b(?:and|then|press|click) submit\b", re.I)
+
+
+def going_on(goal):
+    """What kind of work that goes on by itself this is, or None.
+
+    ("game", which, "on" | "won" | ""), ("quiz", hand it in), ("press", name of the button) or ("rounds", the goal for one round)"""
+    plain = KEEP.sub(r"\1", goal)
+    said = QUOTED.sub("", plain)
+    onward = ONWARD.search(said) or plain != goal
+    game = next((k for k, p in GAMES.items() if p.search(said)), None) if PLAYS.search(said) and not WATCHES.search(said) else None
+    if not (onward or game or QUIZ_WORK.search(said) or ANSWERS.search(said)) or AS_TEXT.search(said):
+        return None
+    if game:
+        won = re.search(r"จน.*ชนะ|until .*win", said, re.I)
+        return "game", game, "won" if won else "on" if onward else ""
+    if QUIZ_WORK.search(said) or ANSWERS.search(said) and (onward or WHOLE.search(said) or NEXT_PAGE.search(said)):
+        return "quiz", bool(HAND_IN.search(said))
+    if not onward or WATCHES.search(said):  # "เล่นเพลงไปเรื่อยๆ": the player goes on by itself
+        return None
+    once = re.sub(r"\s{2,}", " ", ONWARD.sub(" ", plain)).strip()
+    step = parse(without_place(once)) if once else None
+    if step and step.kind == "click" and (NEXT_PAGE.fullmatch(step.target) or not BY_LOOK.search(step.target)):
+        return "press", step.target
+    return ("rounds", once) if once else None
+
+
+TAB = r"(?:แท็?[บป](?!เล)|แถบ)"  # Not แท็บเล็ต
+A_NEW_TAB = re.compile(  # "... ในหน้าแท็บใหม่". The preposition may go after "นี้" or a number
+    rf"(?:\s*(?:ไว้|ขึ้น|มา|(?<!ถัด)ไป)*\s*(?:ใน|ที่|บน|เป็น|ด้วย)|(?<=นี้)|(?<=แรก)|(?<=\d)|(?<=”))\s*(?:หน้า(?:ต่าง)?\s*)?{TAB}\s*(?:ใหม่|อื่น|แยก)"
+    r"|\s+(?:in|into|as) (?:an?other |a |the )?(?:(?:new|separate|background) )*tab\b", re.I
+)
+THING = r"(?:วิดีโอ|วีดีโอ|คลิป|หนัง|เพลง|ลิ้?ง[กค]์|อัน|ข่าว|บทความ|รูป|เรื่อง|เว็บ|ตัว)"
+NEW_TAB_FIRST = re.compile(rf"(?:ช่วย)?(?:เปิด|กด)\s*(?:หน้า)?\s*{TAB}\s*ใหม่\s*(?:ให้|เป็น|ของ|ไปที่|ที่)?\s*((?:หน้า)?{THING}.+)", re.I | re.S)
+MIDDLE = re.compile(  # The mouse's middle button. "คลิกตรงกลางจอ" is a place
+    r"(?:(?:ช่วย|ใช้|เอา|กด|คลิก)\s*)*(?:เมาส์\s*(?:(?:ปุ่ม|คลิก|กด|ตัว|ตรง)\s*)*กลาง|คลิกกลาง(?=\s*(?:ที่|ตรง))|ปุ่มกลาง\s*(?:ของ)?\s*เมาส์|(?:ปุ่ม)?ลูกกลิ้ง(?:เมาส์)?)"
+    r"\s*(?:คลิก|กด)?\s*(?:ที่|ตรง|บน)?\s*(?!(?:หน้า)?จอ|หน้าต่าง)(\S.*)|middle[- ]?click (?:on )?(?:the )?(.+)", re.I | re.S
+)
+GOES_TO = re.compile(r"(?:ช่วย)?(?:เปิด|กด|คลิก|เข้า|ไป|ดู|เล่น|เอา|(?:open|click|press|show|watch|play|go to)\b)\s*(?:ไป|ดู)?\s*(?:ที่(?!\s*\d))?\s*(.+)", re.I | re.S)
+# "เปิด YouTube แท็บใหม่" and "เปิดแท็บใหม่ YouTube", without the "ใน". Only for a website known by its name: tabs are talked about too
+SITE_NEW_TAB = re.compile(rf"((?:ช่วย)?เปิด.+?)\s*(?:หน้า\s*)?{TAB}\s*ใหม่|(?:ช่วย)?เปิด\s*(?:หน้า\s*)?{TAB}\s*ใหม่\s*(?:เป็น|ไปที่|ไป|เข้า)?\s*(\S.*)", re.I)
+THIS = re.compile(rf"(?:(?:หน้า|{THING})\s*)*(?:นี้|นั้น)|(?:this|that)(?: (?:one|link|video|clip|page|tab|article))?", re.I)
+THEN = re.compile(r"\s*(?:,\s*)?(?:แล้วก็|แล้วค่อย|แล้ว|หลังจากนั้น|ต่อจากนั้น|จากนั้น|และ|,|\b(?:and )?then\b|\band\b)\s*", re.I)
+
+
+def first_of(goal):
+    """(the first part, the rest) of a request joined with "แล้ว", "and then" and the like; no rest when it is one part."""
+    kept = [m.span() for m in QUOTED.finditer(goal)]
+    for hit in THEN.finditer(goal):
+        if hit.start() and not any(a < hit.start() < b for a, b in kept):
+            return goal[: hit.start()], goal[hit.end():]
+    return goal, ""
+
+
+def in_new_tab(goal):
+    """(what comes before, what to open) of a request to open something in a new browser tab, or None. goal: without polite endings."""
+    if first := NEW_TAB_FIRST.fullmatch(goal):
+        return "", first[1]
+    lead, last = "", goal
+    while (cut := first_of(last))[1] and GOES_TO.fullmatch(cut[1]):  # Else "แล้ว" is part of a title
+        lead, last = goal[: len(goal) - len(cut[1])], cut[1]
+    if middle := MIDDLE.fullmatch(last):
+        return lead, (middle[1] or middle[2]).strip()
+    phrases = list(A_NEW_TAB.finditer(last))
+    if not phrases or phrases[-1].end() != len(last.rstrip()):
+        return None
+    what = GOES_TO.fullmatch(A_NEW_TAB.sub("", last).strip())
+    return (lead, what[1]) if what else None
+
+
 def without_place(goal):
     """The request without the program it happens in and without polite endings."""
     return PLACE.sub("", ENDING.sub("", ALREADY_OPEN.sub("", goal.strip()))).strip()
 
 
-def translated(goal, marks, words):
+NUMBERS = {
+    "แรก": 1, "หนึ่ง": 1, "สอง": 2, "สาม": 3, "สี่": 4, "ห้า": 5, "สุดท้าย": 0,
+    "first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5, "last": 0,
+}
+VIDEO_NUMBER = re.compile(  # "กดเล่นคลิปวิดีโอที่สองในหน้า YouTube". With more words, such as a title, those decide
+    r"(?:ช่วย)?(?:(?:กด|คลิก|เปิด|เล่น|ดู|เลือก|เข้า|ไป)\s*)+(?:ที่|ตรง)?\s*(?:(?:คลิป|วิดีโอ|วีดีโอ|วิดิโอ)\s*)+(?:อัน|ตัว)?\s*(?:ที่)?\s*"
+    r"(?P<thai>\d{1,2}|แรก|หนึ่ง|สอง|สาม|สี่|ห้า)(?:\s*(?:ใน|บน|ของ|จาก)\s*(?:(?:หน้า|จอ|เว็บ|แรก|หลัก|นี้|youtube|ยูทูบ|ยูทูป|chrome|โครม)\s*)+)?[.!]?"
+    r"|(?:click|press|play|open|watch|select)\s+(?:on\s+)?(?:the\s+)?(?:(?P<said>first|second|third|fourth|fifth|\d{1,2}(?=st|nd|rd|th))(?:st|nd|rd|th)?\s+(?:video|clip)|(?:video|clip)\s+(?:number\s+)?(?P<number>\d{1,2}))"
+    r"(?:\s+(?:in|on)\s+(?:the\s+|this\s+)?(?:page|screen|youtube|chrome))?[.!]?", re.I
+)
+
+
+def video_number(goal):
+    """3 for "กดเล่นคลิปวิดีโอที่สาม", 0 when the request does not go by the place in the list."""
+    hit = VIDEO_NUMBER.fullmatch(ENDING.sub("", goal.strip())) or VIDEO_NUMBER.fullmatch(without_place(goal))
+    said = hit and (hit["thai"] or hit["said"] or hit["number"]).casefold()
+    return NUMBERS[said] if said in NUMBERS else int(said or 0)
+
+
+# "กดหยุดเพลงก่อน", "กดบันทึกเลย": no part of the button's name. But "เพลงก่อน" and "หน้าก่อน" alone are the one before
+FOR_NOW = re.compile(r"\s*(?:นี้)?\s*(?:ไว้)?\s*(?:(?<!(?<!หยุด)เพลง)(?<!หน้า)(?<!อัน)(?<!ตัว)(?<!ตอน)(?<!คลิป)(?<!วิดีโอ)ก่อน|เลย|[.!])+$")
+
+
+def translated(goal, marks, words, typing=False):
     """The one control whose name is the usual English one of the Thai word the request ends with, else None.
 
-    words: {Thai: English names}. The longest word counts: ยางลบ is an eraser, not ลบ."""
-    said = without_place(goal)
+    words: {Thai: English names}. The longest word counts: ยางลบ is an eraser, not ลบ. typing: as in direct()."""
+    said = FOR_NOW.sub("", without_place(goal))
     if not (thai := max((w for w in words if said.endswith(w)), key=len, default="")):
         return None
     for name in words[thai]:
         found = [n for n, e in marks.items() if e.name.casefold() == name] or [
             n for n, e in marks.items() if e.name.casefold().startswith(name + " ")
         ]
+        if typing and len(found) > 1:
+            found = [n for n in found if marks[n].role in EDITABLE]
         if found:
             return found[0] if len(found) == 1 else None
     return None
@@ -73,6 +193,21 @@ def translated(goal, marks, words):
 def by_name(goal):
     """One control does it, and the request says which by its name: no picture is needed to choose it."""
     return bool(BY_NAME.search(goal)) and not BY_LOOK.search(goal) and len(JOIN.split(goal)) <= 2
+
+
+# Typing, searching and other work that no press does
+NO_PRESS = re.compile(
+    r"^(?:ช่วย)?\s*(?:พิมพ์|เขียน|กรอก|ใส่(?!รูป)|ค้น|หา(?!ร)|เปิด)|เลื่อน|ลาก|วาด|ระบาย|คีย์|สรุป|แปล(?!ง)|คำนวณ|เท่า(?:ไหร่|ไร)|\w\.\w"
+    r"|^(?:please )?(?:type|write|enter|search|find|open)\b|\b(?:scroll|drag|draw|key|translate|calculate|summari[sz]e)\b", re.I
+)
+
+
+PRESS = re.compile(r"(?:^|แล้ว|จากนั้น|\s)(?:ช่วย)?(?:กด|คลิก|เลือก|สลับ)|\b(?:click|press|select|choose)\b", re.I)
+
+
+def wish(goal):
+    """Said as a wish ("อยากดูที่เคยดูไป"): no press, no name and no place. One control may do it, under another name."""
+    return not (PRESS.search(goal) or LOOKS.search(goal) or QUOTED.search(goal) or OFTEN.search(goal) or NO_PRESS.search(goal.strip()))
 
 
 @dataclass(frozen=True)
@@ -108,7 +243,7 @@ def parse(text):
     if bare in KEYS:
         return Step("press", text, value=KEYS[bare])
     if key := KEY.fullmatch(bare):
-        return Step("press", text, value=key[1].replace(" ", ""))
+        return Step("press", text, value=(key[1] or key[2]).replace(" ", ""))
     if OTHER_KEYS.match(bare):
         return Step("press", text)
     if RESULT.match(rest):
@@ -135,6 +270,20 @@ def asks_only_for(goal, item, words):
     return bool(step and step.kind == "click" and translated(goal, {1: item}, words))
 
 
+# Said by its look or place: only a control in sight has one, so no menu has to be opened first
+LOOKS = re.compile(
+    r"ที่\s*(?:\d|หนึ่ง|สอง|สาม|สี่|ห้า)|(?<!หน้า)แรก|สุดท้าย|ซ้าย|ขวา|บนสุด|ล่างสุด|มุม|สี(?:แดง|เขียว|น้ำเงิน|ฟ้า|เหลือง|ส้ม|ม่วง|ชมพู|ดำ|ขาว|เทา)|ไอคอน"
+    r"|(?:กด|คลิก|เลือก|ปุ่ม)รูป|\b(?:first|second|third|last|left|right|top|bottom|red|green|blue|yellow|icon)\b", re.I
+)
+OFTEN = re.compile(r"ทุก|ทั้ง|(?:\d+|สอง|สาม|สี่|ห้า|หลาย)\s*(?:ครั้ง|ที|รอบ|หน้า|อัน)|\b(?:all|every|each|twice|times)\b", re.I)
+
+
+def one_press(goal):
+    """The request asks for a single press, whatever it calls the control."""
+    step = parse(re.sub(r"^(?:ช่วย)?(?:เลือก|select\b|choose\b)", "กด", goal.strip(), flags=re.I))
+    return bool(step) and step.kind == "click" and len(JOIN.split(goal)) == 1 and not SEVERAL.search(goal) and not OFTEN.search(goal)
+
+
 def split(goal):
     """The steps of a plain chain in order, or [] when any part is something else or there is only one."""
     kept = []
@@ -153,6 +302,74 @@ def split(goal):
         return steps  # One control or key, named exactly, or a text in quotes
     # Later on, "open" may mean a switch or a menu: no single command would tell that it is complete.
     return steps if len(steps) > 1 and all(steps) and all(s.kind != "open" for s in steps[1:]) else []
+
+
+# More than one action, said in a way that split() does not read
+SEVERAL = re.compile(r"แล้ว|จากนั้น|และ|,|\S\s+(?:ไป|เข้า|เลือก|พิมพ์|ค้น)|\b(?:then|and)\b", re.I)
+# Work that is no press, text or program, or has a better way of its own; and conditions
+OTHER_WORK = re.compile(
+    r"(?<!เ)ปิด|เลื่อน|ลาก|วาด|ระบาย|ค้าง|คลิกขวา|ดับเบิล|ลบ|เล่น|ฟัง|ถ้า|อย่า|ไม่ต้อง|จน(?:กว่า|ถึง|จบ|หมด)|สรุป|อ่าน|บอก|แปล|คำนวณ|คีย์|เว็บ|\w\.\w"
+    r"|\b(?:scroll|drag|draw|hold|double|right|close|delete|play|listen|if|until|don't|not|read|tell|translate|key)\b", re.I
+)
+WRITTEN = re.compile(r"(เปิด|กด|พิมพ์)\s*(?:“([^”]+)”|(.+))")
+NO_LABEL = re.compile(r"เปิด|ปิด|กด|เลือก|พิมพ์|คลิก|วาง|ส่ง|ลบ", re.I)
+KIND_OF_PLACE = re.compile(r"^(?:เข้า|เมนู|ปุ่ม|แท็บ|ลิงก์)\s*")
+SEARCHES = re.compile(r"ค้น|search|find|google", re.I)
+ENTERS = re.compile(rf"enter|เอนเทอร์|{SEARCHES.pattern}", re.I)
+FILLER = re.compile(
+    r"ช่วย|แล้วก็|แล้ว|จากนั้น|และ|ไป|เข้า|ที่|หน้า|ห้อง|ช่อง|แท็บ|เมนู|ปุ่ม|ลิงก์|เปิด|กด|คลิก|เลือก|พิมพ์|คำว่า|ข้อความ|ว่า|ให้|หน่อย|อัน|ชื่อ|ค้นหา|หา"
+    r"|เอนเทอร์|ครับ|ค่ะ|คะ|นะ|เปลี่ยน|เป็น|การ|เว็บ|ใน|บน|ของ|ด้วย|ฉัน|ผม|open|click|press|select|choose|enter|type|search|then|and|goto|for|the|\W", re.I
+)
+
+
+def single(goal):
+    """A wish for one thing. "แล้ว" may also just end it, or belong to a word such as "ที่ดูไปแล้ว"."""
+    return not SEVERAL.search(re.sub(r"แล้ว(?=\s*(?:$|ขึ้น|มา|อยู่|ไหม|หรือ|ให้))", "", ENDING.sub("", goal.strip())))
+
+
+def unread(goal, plan):
+    """The request has several steps, and split() found none or took two for one."""
+    said = QUOTED.sub("", goal)
+    if len(goal) > 300 or OTHER_WORK.search(said):
+        return False
+    return any(step.loose is None and SEVERAL.search(step.target) for step in plan) if plan else bool(SEVERAL.search(said))
+
+
+def written(goal, lines):
+    """(steps, whether nothing was left out) from the small model's lines; ([], False) when a line is not the user's own words."""
+    def plain(text):
+        return re.sub(r"[\s“”\"']+", "", text).casefold()
+
+    said, at, left, found = plain(goal), 0, plain(goal), []
+    for line in lines:
+        hit = WRITTEN.fullmatch(line.strip())
+        words = hit and (hit[2] or hit[3]).strip()
+        if not words or hit[1] == "เปิด" and found:
+            return [], False
+        if hit[1] == "กด" and words.casefold() == "enter":
+            found.append(Step("press", "กด enter", value="return"))
+            continue
+        name = plain(words)
+        if said.find(name, at) < 0:
+            name = name.removeprefix("การ")
+        where = said.find(name, at)
+        if where < 0 and hit[1] == "กด" and name == "ค้นหา" and SEARCHES.search(goal):
+            where, name = at, ""
+        if where < 0 or NO_LABEL.fullmatch(words) or hit[1] == "พิมพ์" and words not in goal:
+            return [], False
+        at = where + len(name)
+        left = left.replace(name, " ", 1) if name else left
+        kind = {"เปิด": "open", "กด": "click", "พิมพ์": "type"}[hit[1]]
+        if kind == "click":
+            found.append(Step(kind, f"กด {words}", KIND_OF_PLACE.sub("", words) or words, words.casefold(), loose=frozenset()))
+        else:
+            found.append(Step(kind, f"{hit[1]} {words}", value=words))
+    order = goal
+    for step in found:
+        order = order.replace(step.value, " ") if step.kind == "type" else order
+    if any(step.kind == "press" for step in found) and not ENTERS.search(order):  # Enter would send a message unasked
+        return [], False
+    return (found, not FILLER.sub("", left)) if 1 < len(found) < 7 else ([], False)
 
 
 NEXT_APP = re.compile(r"\s*(?:,\s*)?(?:แล้วก็|แล้วค่อย|แล้ว|หลังจากนั้น|ต่อจากนั้น|จากนั้น|และ|,|(?:and )?then\b|and\b)\s*(?=(?:ช่วย)?(?:เปิด|open\b))", re.I)
@@ -183,7 +400,9 @@ def legs(goal, names_app):
 
 PLAY_WHAT = re.compile(r"(?:เล่น|ฟัง|\bplay\b)\s*(.+)$", re.I | re.S)
 PLAY_BUTTON = re.compile(r"^(?:play|เล่น)(?:\s|$)", re.I)
-ANY_MEDIA = {"play", "playlist", "song", "songs", "music", "video", "เพลง", "เพลย์ลิสต์", "เพลย์ลิส", "วิดีโอ"}
+ANY_MEDIA = {  # And the places it plays in: "the second clip in YouTube" went to the link "YouTube"
+    "youtube", "spotify", "chrome", "play", "playlist", "song", "songs", "music", "video", "เพลง", "เพลย์ลิสต์", "เพลย์ลิส", "วิดีโอ",
+}
 
 
 def play_button(goal, marks, tokens):
@@ -211,6 +430,16 @@ def play_button(goal, marks, tokens):
     return ("open", next(iter(lists))) if len(set(lists.values())) == 1 else None
 
 
+# Buttons that only open the way to more: pressed for something that is not in sight, they do no harm
+OPENS = re.compile(r"settings|preferences|menu|more|options|tools|guide|search|library|ตั้งค่า|เมนู|เพิ่มเติม|ตัวเลือก|เครื่องมือ|คู่มือ|ค้นหา|คลัง", re.I)
+
+
+def begins(label, name):
+    """The label is this name with something after it: "Mute (m)", "Save…", and "1440p60 HD" for 1440p. Not "Page 10" for "Page 1"."""
+    after = label[len(name) :][:1]
+    return label.startswith(name) and bool(after) and (not after.isalnum() and not "ก" <= after <= "๙" or after.isdigit() and name[-1:].isalpha())
+
+
 def direct(step, marks, typing=False, ready=False):
     """The command for a step the screen answers by name, or None: ask the model. marks: {number: element}.
 
@@ -224,7 +453,7 @@ def direct(step, marks, typing=False, ready=False):
             if (roles is None or e.role in roles) and e.name.casefold() in (name, "ช่อง" + name)
         ] or [
             n for n, e in marks.items()
-            if step.loose is not None and e.name.casefold().startswith(name + " ") and e.name not in step.loose
+            if step.loose is not None and name and begins(e.name.casefold(), name) and e.name not in step.loose
         ]
         if typing and len(found) > 1:
             found = [n for n in found if marks[n].role in EDITABLE]

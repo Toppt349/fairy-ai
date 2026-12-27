@@ -202,6 +202,12 @@ STRINGS = {
         "ใช้เมื่ออยู่ในโหมดคุมจอหรือผู้ช่วยสด โมเดลแชตไม่เปลี่ยน ถ้าเลือกโมเดลคลาวด์ ภาพหน้าจอจะถูกส่งไปให้ผู้ให้บริการนั้น โดย Fairy จะถามก่อน",
         "Used in Control mode and Live Co-Pilot; the chat model stays as it is. A cloud model receives pictures of your screen, and Fairy asks first.",
     ),
+    "control_guide": ("ตัวช่วยคุมจอในเครื่อง", "Screen control helper on this PC"),
+    "control_guide_auto": ("อัตโนมัติ (Gemma ตัวเล็กที่สุดในเครื่อง)", "Automatic (the smallest Gemma on this PC)"),
+    "control_guide_note": (
+        "อ่านคำสั่งที่พูดกว้าง ๆ เช่น “อยากดูคลิปที่เคยดูไป” แล้วบอกโมเดลคุมจอว่าต้องกดปุ่มชื่ออะไรบนจอ เหมือนที่ Gemini Live ทำ แต่ทำงานในเครื่องนี้ทั้งหมด ไม่ส่งอะไรออกไป ใช้ทั้งในโหมดคุมจอและผู้ช่วยสดแบบในเครื่อง แนะนำ Gemma 4 E2B ตัวที่ใหญ่กว่าตอบช้ากว่าและใช้แรมมากกว่า",
+        "Reads what you say loosely, such as “I want to see what I watched before”, and tells the control model which button on the screen is meant, as Gemini Live does. It works wholly on this PC and sends nothing out. Used in Control mode and in the local Live Co-Pilot. Gemma 4 E2B is recommended; a bigger model answers later and needs more memory.",
+    ),
     "control_helper": ("ตัวช่วยเมื่อคุมจอติด", "Helper when screen control is stuck"),
     "control_helper_off": ("ไม่ใช้", "None"),
     "control_helper_note": (
@@ -342,6 +348,75 @@ STRINGS = {
     "desktop_window_maximized": ("ขยายหน้าต่าง {value} แล้วค่ะ", "Maximized the {value} window."),
     "desktop_window_moved": ("ย้าย {value} แล้วค่ะ", "Moved {value}."),
     "desktop_window_split": ("แบ่งจอให้ {value} แล้วค่ะ", "Put {value} side by side."),
+    "desktop_no_button": (
+        "ยังไม่ได้กดอะไรค่ะ หาปุ่มที่ตรงกับ “{value}” บนหน้าจอนี้ไม่เจอ ลองบอกชื่อปุ่ม เช่น “กดค้นหา” ถ้าอยากคุยให้กด “คุย” ก่อน",
+        "Nothing was pressed. No button on this screen clearly fits “{value}”. Try the button's name, such as “click Search”. To talk, choose Chat first.",
+    ),
+    "desktop_tab_opened": ("เปิด “{value}” ไว้ในแท็บใหม่แล้วค่ะ", "Opened “{value}” in a new tab."),
+    "desktop_tab_copied": (
+        "เมาส์ไม่ได้ชี้อยู่ที่ลิงก์ Fairy จึงเปิดหน้านี้อีกแท็บให้ค่ะ ถ้าหมายถึงวิดีโออื่น ชี้เมาส์ไว้ที่วิดีโอนั้นแล้วสั่งใหม่ หรือบอกชื่อหรือลำดับของมัน",
+        "The mouse was not on a link, so this page is open in a second tab. If you meant another video, point the mouse at it and ask again, or say its name or number.",
+    ),
+    "desktop_tab_not_opened": (
+        "กด “{value}” ด้วยเมาส์ปุ่มกลางแล้ว แต่ไม่มีแท็บใหม่ขึ้นมาค่ะ ตรงนั้นอาจไม่ใช่ลิงก์",
+        "Pressed “{value}” with the middle mouse button, but no new tab came up. It may not be a link.",
+    ),
+    "desktop_tab_closed": ("ปิดแท็บ “{value}” แล้วค่ะ ถ้าอยากได้คืน บอกว่า “เปิดแท็บที่เพิ่งปิด”", "Closed the tab “{value}”. To get it back, say “reopen closed tab”."),
+    "desktop_tab_none": ("ไม่เจอแท็บ “{value}” ในเบราว์เซอร์ที่เปิดอยู่ค่ะ ยังไม่ได้ปิดอะไร", "There is no tab “{value}” in the open browser. Nothing was closed."),
+    "desktop_tab_several": (
+        "มีหลายแท็บที่ตรงกับที่บอกค่ะ ยังไม่ได้ปิดอะไร บอกชื่อให้ยาวขึ้น หรือบอกลำดับ เช่น “ปิดแท็บที่ 2”\n\n{value}",
+        "Several tabs fit that. Nothing was closed. Say more of the name, or its number, such as “close the second tab”.\n\n{value}",
+    ),
+    "desktop_tab_stays": (
+        "สั่งปิดแท็บ “{value}” แล้ว แต่แท็บยังอยู่ค่ะ หน้านั้นอาจกำลังถามว่าจะออกไหม ดูที่หน้าจอแล้วเลือกเองได้เลย",
+        "Asked the browser to close “{value}”, but it is still there. The page may be asking whether to leave. Please choose on the screen.",
+    ),
+    "desktop_game_board": ("กำลังหากระดาน…", "Looking for the board…"),
+    "desktop_game_waiting": ("รอฝั่งตรงข้ามเดิน…", "Waiting for the other side…"),
+    "desktop_game_won": ("จบเกมแล้วค่ะ Fairy ชนะใน {value} ตา", "The game is over. Fairy won in {value} moves."),
+    "desktop_game_lost_result": ("จบเกมแล้วค่ะ Fairy แพ้หลังเดินไป {value} ตา", "The game is over. Fairy lost after {value} moves."),
+    "desktop_game_drawn": ("จบเกมแล้วค่ะ เสมอกันหลังเดินไป {value} ตา", "The game is over. A draw after {value} moves."),
+    "desktop_games_result": ("เล่นจบแล้วค่ะ ชนะ-เสมอ-แพ้ {value} เกม", "Finished playing. Won-drawn-lost: {value}."),
+    "desktop_game_no_next": (
+        "เล่นจบแล้วค่ะ ชนะ-เสมอ-แพ้ {value} แต่เกมต่อไปไม่เริ่มเอง กดเริ่มเกมใหม่ในหน้านั้นก่อน แล้วสั่งให้เล่นต่อได้เลย",
+        "Finished playing. Won-drawn-lost: {value}. The next game did not begin by itself. Start one on the page, then ask again.",
+    ),
+    "desktop_game_no_board": (
+        "ไม่เห็นกระดานในหน้าต่างที่อยู่หน้าสุดค่ะ เปิดเกมให้เห็นกระดานเต็มๆ ก่อน แล้วสั่งใหม่อีกครั้ง",
+        "There is no board in the front window. Open the game with the whole board in sight, then ask again.",
+    ),
+    "desktop_game_middle": (
+        "เห็นกระดานแล้วค่ะ แต่ไม่ใช่ตอนเริ่มเกม หรือมีอะไรบังกระดานอยู่ หมากรุกกับหมากฮอสต้องให้ Fairy เล่นตั้งแต่ต้นเกม ลองกดเริ่มเกมใหม่แล้วสั่งอีกครั้ง",
+        "The board is there, but it is not the start of a game, or something covers it. Fairy has to play chess and draughts from the start. Start a new game, then ask again.",
+    ),
+    "desktop_game_lost": (
+        "Fairy อ่านกระดานต่อไม่ได้ค่ะ เกมอาจจบแล้ว หรือมีหน้าต่างบังกระดานอยู่",
+        "Fairy can no longer read the board. The game may be over, or something covers the board.",
+    ),
+    "desktop_game_stuck": (
+        "กระดานไม่รับตาที่ Fairy เดินค่ะ เกมอาจจบแล้ว ยังไม่ถึงตา หรือใช้กติกาแบบอื่น",
+        "The board did not take Fairy's move. The game may be over, it may not be Fairy's turn, or it has other rules.",
+    ),
+    "desktop_game_silent": ("ฝั่งตรงข้ามไม่เดินมานานแล้วค่ะ Fairy จึงหยุดรอ", "The other side has not moved for a long time, so Fairy stopped waiting."),
+    "desktop_game_thai_chess": (
+        "ตอนนี้ Fairy เล่นได้แค่หมากรุกสากล หมากฮอส และ XO ค่ะ หมากรุกไทยยังเล่นไม่เป็น",
+        "Fairy can play international chess, draughts and tic-tac-toe, but not Thai chess yet.",
+    ),
+    "desktop_quiz_done": ("ทำไปจนไม่มีข้อต่อไปแล้วค่ะ ข้อที่มี (?) คือ Fairy ไม่แน่ใจ\n\n{value}", "Went on until there was no next question. (?) marks an answer Fairy was not sure of.\n\n{value}"),
+    "desktop_quiz_send": (
+        "ตอบครบแล้วค่ะ เหลือปุ่มส่ง Fairy ไม่กดให้เองเพราะส่งแล้วแก้ไม่ได้ ตรวจคำตอบก่อนแล้วกดเองได้เลย ข้อที่มี (?) คือ Fairy ไม่แน่ใจ\n\n{value}",
+        "All answered. The button that hands it in is left to you, because that cannot be undone. Check the answers first. (?) marks one Fairy was not sure of.\n\n{value}",
+    ),
+    "desktop_quiz_none": (
+        "อ่านคำถามหรือปุ่มในหน้านี้ไม่ได้ค่ะ เปิดหน้านั้นไว้หน้าสุดแล้วสั่งใหม่ หรือบอกชื่อปุ่มตามที่เห็นบนจอ",
+        "Fairy could not read a question or that button here. Bring the page to the front and ask again, or say the button's name as shown.",
+    ),
+    "desktop_quiz_no_model": (
+        "ไม่มีโมเดลที่ตอบคำถามได้ค่ะ ติดตั้ง Gemma 4 ในหน้าโมเดลก่อน แล้วสั่งใหม่\n\n{value}",
+        "There is no model that can answer the questions. Install Gemma 4 on the models page first, then ask again.\n\n{value}",
+    ),
+    "desktop_pressed_on": ("กดซ้ำไปจนกดต่อไม่ได้แล้วค่ะ {value}", "Pressed it until there was nothing more to press: {value}"),
+    "desktop_rounds_done": ("ทำต่อเนื่องไป {value}", "Rounds done: {value}"),
     "desktop_no_screen": (
         "ไม่เจอจอที่บอกค่ะ ตอนนี้ต่ออยู่ {value} จอ (นับจอ 1 จากซ้ายสุด)",
         "That monitor is not there. Connected now: {value}, counted from the left.",
@@ -393,6 +468,7 @@ STRINGS = {
     ),
     "web_budget": ("เวลาค้นสูงสุด (วินาที)", "Research time limit (seconds)"),
     "sums": ("กำลังคำนวณ…", "Working out the sum…"),
+    "pondering": ("กำลังคิดโจทย์…", "Thinking it through…"),
     "web_classify": ("กำลังพิจารณาว่าต้องค้นหรือไม่…", "Checking whether to research…"),
     "web_search": ("กำลังค้นหาข้อมูล…", "Searching the web…"),
     "web_read": ("กำลังอ่านเว็บไซต์…", "Reading sources…"),
@@ -838,7 +914,7 @@ STRINGS = {
     ),
     "ar_ask_title": ("ให้ Fairy ชี้บนหน้าจอ?", "Let Fairy point on the screen?"),
     "ar_ask_body": (
-        "Fairy จะอ่านชื่อปุ่มและข้อความในหน้าต่างบนสุดของโปรแกรมอื่นในเครื่องนี้ เพื่อวาดวงเรืองแสงชี้ให้ดู "
+        "Fairy จะอ่านชื่อปุ่มและข้อความในหน้าต่างโปรแกรมอื่นที่เห็นอยู่บนจอเครื่องนี้ เพื่อวาดวงเรืองแสงชี้ให้ดู "
         "ไม่อ่านช่องรหัสผ่าน ไม่อ่านหน้าต่างของ Fairy เอง ไม่บันทึกและไม่ส่งอะไรออกจากเครื่อง "
         "ปิดได้ทุกเมื่อด้วยคำว่า “ปิดการชี้หน้าจอ”",
         "Fairy will read button names and text in the top window of another program on this PC to draw a glowing ring. "
@@ -862,6 +938,10 @@ STRINGS = {
         "I could not find “{what}” in {title}, so I am not guessing. Try the name exactly as shown.",
     ),
     "ar_found": ("ชี้ “{what}” ให้แล้วค่ะ (หายเองใน {n} วินาที)", "Pointing at “{what}” (gone in {n} s)."),
+    "ar_meant": (
+        "ไม่มีปุ่มชื่อ “{what}” ตรง ๆ แต่น่าจะเป็น “{name}” ที่วงให้ค่ะ",
+        "Nothing is called “{what}”, but it is probably “{name}”, which is circled.",
+    ),
     "ar_found_many": (
         "เจอ {count} จุดที่ตรงกับ “{what}” ชี้ให้ตามเลขค่ะ",
         "Found {count} matches for “{what}”, numbered on screen.",
@@ -1277,8 +1357,8 @@ STRINGS = {
         "Tap to dictate a phrase, or hold while speaking and release to finish",
     ),
     "voice_privacy": (
-        "พูด “Fairy” แล้วเว้นจังหวะก่อนถาม เสียงประมวลผลในเครื่องและไม่บันทึก ไมค์ปิดทุกครั้งที่เปิดแอป",
-        "Say “Fairy”, pause, then ask your question. Audio is processed on this device and never recorded. The microphone starts off each time.",
+        "พูด “Fairy” แล้วเว้นจังหวะก่อนสั่ง พูดจบแล้วส่งให้เลย เสียงประมวลผลในเครื่องและไม่บันทึก ไมค์ปิดทุกครั้งที่เปิดแอป",
+        "Say “Fairy”, pause, then ask. It is sent when you finish speaking. Audio is processed on this device and never recorded. The microphone starts off each time.",
     ),
     "voice_device": ("ไมโครโฟน", "Microphone"),
     "voice_default": ("ค่าเริ่มต้นของ Windows", "Windows default"),
@@ -1287,7 +1367,7 @@ STRINGS = {
     "voice_normal": ("ปกติ", "Normal"),
     "voice_high": ("สูง", "High"),
     "voice_arm": ("เปิดไมค์เพื่อรอคำปลุก", "Enable microphone for wake word"),
-    "voice_auto": ("ส่งคำถามอัตโนมัติเมื่อพูดจบ", "Send automatically after I finish speaking"),
+    "voice_auto": ("กดปุ่มไมค์แล้วพูดจบ ให้ส่งเลย", "Send at once when I speak with the microphone button"),
     "nav_fold": ("คลิกเพื่อพับ", "Click to fold"),
     "nav_unfold": ("คลิกเพื่อกาง", "Click to unfold"),
     "island_camera_live": ("กล้องเปิดอยู่", "Camera on"),
@@ -1404,7 +1484,7 @@ STRINGS = {
     "island_open_chat": ("เปิดแชต", "Open chat"),
     "island_answer": ("คำตอบ", "Answer"),
     "island_answering": ("กำลังตอบ", "Answering"),
-    "island_again": ("ถามต่อ", "Ask more"),
+    "island_ask_more": ("ถามต่อ…", "Ask more…"),
     "island_last_answer": ("ดูคำตอบล่าสุด", "Show the latest answer"),
     "island_prompt": ("ถาม Fairy…", "Ask Fairy…"),
     "island_own_answer": ("หรือพิมพ์คำตอบเอง…", "Or type your own answer…"),
@@ -1413,7 +1493,7 @@ STRINGS = {
     "island_controlling": ("กำลังคุมจอ", "Controlling"),
     "island_step": ("ขั้นที่ {n} จาก {total}", "step {n} of {total}"),
     "island_paused": ("พักอยู่", "Paused"),
-    "island_speed": ("ความเร็ว: {speed}", "Speed: {speed}"),
+    "island_stop": ("หยุด", "Stop"),
     "island_listen_stop": ("หยุดฟัง", "Stop listening"),
     "island_listen_hint": (
         "พูดจบแล้วเงียบไว้ เดี๋ยว Fairy ส่งให้เองค่ะ",
@@ -1424,15 +1504,17 @@ STRINGS = {
     "island_risk_high": ("ความเสี่ยงสูง", "High risk"),
     "island_approve": ("อนุญาต", "Allow"),
     "island_deny": ("ไม่ให้ทำ", "Don't"),
-    "island_n_mic": ("ฟังเสียง", "Listen"),
-    "island_n_speech": ("เสียงพูด", "Voice"),
+    "island_n_mic": ("รอเรียกชื่อ", "By name"),
+    "island_n_speech": ("เสียงตอบ", "Voice"),
+    "island_n_more": ("เพิ่มเติม", "More"),
+    "island_q_more": ("ปุ่มเพิ่มเติม: ค้นเว็บ ใช้มือ เพลง", "More switches: web, hand, music"),
     "island_n_hand": ("ใช้มือ", "By hand"),
     "island_n_hand_pause": ("พักมือ", "Pause"),
     "island_n_hand_resume": ("คุมต่อ", "Resume"),
     "island_n_music": ("เพลง", "Music"),
     "island_copy": ("คัดลอก", "Copy"),
     "island_copied": ("คัดลอกแล้ว", "Copied"),
-    "island_q_mic": ("เปิดหรือปิดการฟัง", "Toggle listening"),
+    "island_q_mic": ("เปิดหรือปิดไมค์ที่รอให้เรียกชื่อ Fairy", "Turn on or off the microphone that waits for Fairy's name"),
     "island_q_control": ("คุมจอ", "Screen"),
     "island_q_web": ("ค้นเว็บ", "Web"),
     "island_q_models": ("โมเดล", "Models"),
@@ -3023,6 +3105,7 @@ STRINGS = {
         "คุณขยับเมาส์เอง — Fairy หยุดและคืนการควบคุมให้แล้ว",
         "You moved the mouse — Fairy stopped and handed control back.",
     ),
+    "copilot_speed": ("ความเร็วของแต่ละขั้นตอนคุมจอ", "Speed of each step of screen control"),
     "tool_copilot_speed": ("ความเร็ว Co-Pilot", "Co-Pilot Speed"),
     "copilot_speed_fast": (
         "เร่งความเร็ว Co-Pilot เป็นเร็วสุดแล้ว",

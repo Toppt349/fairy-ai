@@ -3,9 +3,9 @@ from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
-from fairy import uia
+from fairy import ocr_elements, uia
 from fairy.agent import Element, screen_state
 from fairy.freefall import targeting
 from fairy.freefall.core.capture.gate import encode_jpeg
@@ -129,6 +129,65 @@ class TargetTests(unittest.IsolatedAsyncioTestCase):
                 await targeting.ocr_hints(frame(), "click Example", True),
                 ["OCR only 'Example' @(250,500)"],
             )
+
+    @unittest.skipUnless(targeting.readable("Start"), "Windows has no English text reader here")
+    async def test_a_button_that_a_game_draws_is_read_from_the_picture(self):
+        """Windows lists no "Start" in a game, and the nearest name on the list was pressed instead: Settings."""
+        def picture(*words):
+            image = Image.new("RGB", (800, 500), "white")
+            for (x, y), word in words:
+                ImageDraw.Draw(image).text((x, y), word, fill="black", font=ImageFont.truetype("arial.ttf", 36), anchor="mm")
+            return image
+
+        async def press(goal, image, own=()):
+            sample = frame()
+            sample.meta["foreground"] = 17
+            host = SimpleNamespace(target=17, displays=[], boxes=[(-800, 0, 0, 500)], check=lambda: None)
+            planner = Planner(SimpleNamespace(goal=goal, provider=SimpleNamespace()), host)
+            planner.coordinate_space = NORM1000
+
+            def place(hwnd, rect):
+                rect._obj.left, rect._obj.top, rect._obj.right, rect._obj.bottom = -800, 0, 0, 500
+                return 1
+
+            with (
+                patch("fairy.freefall.drive.provider_sees", return_value=True), patch("fairy.apps.foreground", return_value=17),
+                patch("fairy.freefall.drive.grab", return_value=image), patch("fairy.apps.own_boxes", return_value=list(own)),
+                patch("fairy.freefall.drive.ctypes.windll", SimpleNamespace(user32=SimpleNamespace(GetWindowRect=place))),
+            ):
+                return await planner.read_label(sample), await planner.read_label(sample)
+
+        level = picture(((200, 125), "Start"), ((600, 400), "Start over again"))
+        line, again = await press("กด “Start”", level)
+        x, y = map(int, line.split()[1:])
+        self.assertTrue(abs(x - 250) <= 12 and abs(y - 250) <= 12, line)
+        self.assertIsNone(again)  # Once: it did nothing the first time
+        self.assertIsNone((await press("กด “Start”", picture(((200, 125), "Start"), ((600, 400), "Start"))))[0])  # Which one?
+        self.assertIsNone((await press("กด “Quit”", level))[0])
+        self.assertIsNone((await press("กด “Start”", level, own=[(-700, 50, -500, 200)]))[0])  # Fairy's own words
+        self.assertIsNone((await press("กด “Delete”", picture(((200, 125), "Delete"))))[0])  # No check could stop that press
+
+    def test_a_row_of_buttons_is_not_one_label(self):
+        """Windows read "Patch notes Start Credits" as one line, so "Start" was not found."""
+        def at(x, width):
+            return SimpleNamespace(x=x, y=0, width=width, height=20)
+
+        words = [("Patch", at(0, 50)), ("notes", at(56, 50)), ("Start", at(400, 50)), ("Credits", at(800, 60))]
+        self.assertEqual([[text for text, _ in part] for part in ocr_elements.pieces(words)], [["Patch", "notes"], ["Start"], ["Credits"]])
+        self.assertEqual(ocr_elements.pieces([]), [])
+
+    def test_a_point_on_a_button_with_another_name_is_strange(self):
+        """No Start on the screen: the close-up ended on Downloads."""
+        host = SimpleNamespace(target=17, displays=[], boxes=[(-800, 0, 0, 500)], check=lambda: None)
+        with patch("fairy.freefall.drive.provider_sees", return_value=True):
+            planner = Planner(SimpleNamespace(goal="กด “Start”", provider=SimpleNamespace()), host)
+        planner.coordinate_space = NORM1000
+        planner.mark_elements = {
+            1: Element(-400, 250, "button", "Downloads", bounds=(-450, 225, -350, 275)),
+            2: Element(-100, 250, "button", "Start game", bounds=(-150, 225, -50, 275)),
+        }
+        for line, strange in (("click 530 510 left x1", True), ("click 860 510", False), ("click 100 100", False), ("wait 150", False)):
+            self.assertEqual(planner.strange(line, {}, frame()), strange, line)
 
     async def test_live_click_snaps_to_same_bounds(self):
         session = SimpleNamespace(target=7, call=AsyncMock())

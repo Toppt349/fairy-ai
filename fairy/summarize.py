@@ -134,7 +134,7 @@ def final_prompt(question, notes, coverage, images=0):
         " The notes cover only part of the file. Say so clearly and do not state facts about parts "
         "that were not read."
         if partial
-        else ""
+        else " Say nothing about these notes or how they were made."
     )
     return (
         f"{question}\n\n[Notes written from the attached files]\n{notes}\n\n[Coverage]\n{lines}\n"

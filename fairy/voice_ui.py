@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from . import (
     clear_voice,
+    control_model,
     copilot_guide,
     copilot_overlay,
     displays,
@@ -34,7 +35,7 @@ from .apps import App, installed, open_ahead
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
 from .desktop_control import LOG, Command, early_launch
 from .duplex import SentenceStream
-from .freefall import loose, picker
+from .freefall import loose
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .voice_audio import can_hear
@@ -83,6 +84,7 @@ class Voice(QObject):
         self.pressed_at = 0
         self.original = self.preview = None
         self.island_draft = False
+        self.called = False  # The talk began with the name, not with the microphone button: what is said is sent
         self.split = ("", "")  # The draft before and after the cursor when a phrase began
         self.target = None  # Another box that takes the words (the Code page), instead of the chat or the island
         self.pending = self.voice_turn = False
@@ -325,7 +327,7 @@ class Voice(QObject):
         self.finish_due = self.stopped = False
         self.queue.clear()
         self.cancel_draft()
-        self.pending = self.voice_turn = False
+        self.pending = self.voice_turn = self.called = False
         self.turn_result = None
         self.sentence_stream.reset()
         self.streamed_speech = False
@@ -398,6 +400,7 @@ class Voice(QObject):
             self.end_command()
             self.finish_due = False
         self.pressed_at = monotonic()
+        self.called = False
         if target is not self.target:
             self.cancel_draft()
         self.target = target
@@ -568,15 +571,26 @@ class Voice(QObject):
             self.reply(self.main.t("live_accepted"), shown)  # An order said aloud could be heard as the next one
         return sent
 
+    def send_beside(self, typed, value):
+        """Send what was said after the name. What was typed before stays in its box, not sent."""
+        self.write_draft(typed, len(self.split[0]))
+        self.live_submission = True
+        try:
+            sent = self.main.send(quick_prompt=value)
+        finally:
+            self.live_submission = False
+        if not sent:
+            self.write_draft(*self.join_speech(self.split[0], value, self.split[1]))
+
     def make_out(self, heard):
         """Not in the words of an order: the small model on this computer may know what is meant, or that nothing is."""
         if "".join(heard.split()) in "".join(self.own_words.split()):
             return self.run_next()
         self.loosely = heard
         title, program = loose.in_front()
+        name = control_model.guide(self.main.store)
 
         def work():
-            name = picker.installed()
             order = asyncio.run(loose.order(name, heard, title, program)) if name else ""
             with suppress(RuntimeError):  # Fairy was closed meanwhile
                 self.made_out.emit(heard, order)
@@ -739,6 +753,7 @@ class Voice(QObject):
             self.main.island.eye.react("wake")
             self.main.hero.eye.react("wake")
             self.cancel_draft()
+            self.called = True
             code_page = getattr(self.main, "code_page", None)
             on_code_page = code_page is not None and self.main.stack.currentWidget() is code_page
             self.target = code_page.dictation if on_code_page else None
@@ -807,24 +822,24 @@ class Voice(QObject):
                 self.write_draft(self.preview, caret)
                 self.pending = event == "final" and bool(value)
             if event == "final":
+                typed = self.original
                 auto = (
                     self.pending
                     and self.target is None  # A request to change code is always read first
-                    and not self.original
-                    and self.main.store.preference("voice_auto") == "1"
+                    and (self.called or not typed and self.main.store.preference("voice_auto") == "1")
+                    and not QApplication.activeModalWidget()
+                    and self.main.worker is None
+                    and (self.main.profile.model or self.main.model_free_prompt(value))
                 )
                 self.original = self.preview = None
                 if not value:  # Never let a spoken sentence vanish without a word
                     self.tell("voice_unclear")
-                elif self.pending:
+                elif self.pending and not auto:
                     self.say(self.main.t("voice_review"))
-                if (
-                    auto
-                    and not QApplication.activeModalWidget()
-                    and self.main.worker is None
-                    and (self.main.profile.model or self.main.model_free_prompt(self.draft_text()))
-                ):
-                    if self.island_draft:
+                if auto:
+                    if typed:
+                        self.send_beside(typed, value)
+                    elif self.island_draft:
                         self.main.island.submit()
                     else:
                         self.main.send()

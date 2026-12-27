@@ -27,7 +27,7 @@ GLINT = (0.577, 0.614)
 IRIS_RADIUS = 0.270
 PUPIL_RADIUS = 0.093
 GLINT_RADIUS = 0.065
-THINKING = ("waiting", "web_classify")
+THINKING = ("waiting", "web_classify", "pondering")
 WORKING = ("streaming", "web_search", "web_read", "web_compare")
 
 

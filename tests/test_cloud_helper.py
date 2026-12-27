@@ -114,6 +114,19 @@ class ReplyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(control_model.helper(store, SimpleNamespace(read=lambda profile: "")))
 
 
+    def test_the_local_helper_is_the_one_chosen_or_the_smallest_gemma(self):
+        prefs, here = {}, ["gemma-4-E2B", "Holo-3.1-4B", "gemma-4-E4B"]
+        store = SimpleNamespace(preference=lambda name, default="": prefs.get(name, default))
+        library = SimpleNamespace(
+            models=lambda: [SimpleNamespace(name=name) for name in here], find=lambda name: name if name in here else None,
+        )
+        self.assertEqual([value for value, _ in control_model.guides(library)], ["gemma-4-E2B", "gemma-4-E4B"])  # Holo reads Thai badly
+        with patch("fairy.freefall.picker.installed", return_value="gemma-4-E2B"):
+            for chosen, used in (("", "gemma-4-E2B"), ("gemma-4-E4B", "gemma-4-E4B"), ("deleted since", "gemma-4-E2B")):
+                prefs[control_model.GUIDE] = chosen
+                self.assertEqual(control_model.guide(store, library), used)
+
+
 class StuckTests(unittest.TestCase):
     """Through the real window, worker and control loop; the screen, the input and both models are stand-ins."""
 

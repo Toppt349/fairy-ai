@@ -1,12 +1,131 @@
 # Project state
 
+## Rings that missed, and presses made while unsure (2026-12-27, Claude Code)
+
+**What the user asked.** "แก้ต่อเลย" (the presses made when the model is unsure), and that the ring for "อยู่ตรงไหน" sometimes misses.
+
+**Rings.** There were three ways to a ring, each with its own finder. Now all three use `ar_screen.find` or `ar_screen.aim`.
+
+| Cause | Now |
+|---|---|
+| Names compared by likeness: "ปิดเสียง" circled Close, "Save" could be Share | Thai and English names of the whole thing said, whole words, numbers must agree; likeness only for names over four letters |
+| Gemini Live drew its own estimate of the place | It also gives the name; the real control (or the text read there) is circled. Without one, its point is drawn and it is told that this is an estimate |
+| Text was read from the screen under the mouse | The screen the window is on |
+| A slow reader that stopped at 130 names | The bulk reader: 240 names in 0.09 s on the same page |
+| No such name on the screen | The small model says which name is meant; Fairy says "น่าจะเป็น" |
+
+**Presses.** Measured first: 44 requests to the real small model (Gemma 4 E2B). When the button was not there it still named one, up to 0.86 sure; when it was there, 26 of 27 answers were right and at least 0.93 sure. The old rule pressed from 0.5, and below that too when nobody else had an answer.
+- `picker.FIRM` (0.9): pressed at once. Below it only when the button carries the name said, when it is 0.7 sure and a word of the request is in the name, or when it is a menu or a settings button and the small model says that it leads there (`steps.OPENS`, `picker.leads`).
+- When the small model finds no such button, the pointing model must be 0.9 sure too, unless a word of the request is in the name (`Planner.guessed`). It pressed Settings for "Start", 0.61 sure. The place where its close-up ends is looked at too (`Planner.strange`).
+- A way that led nowhere no longer ends the job (`Planner.ways`): with Search open, "Podcasts" counted as done.
+- Otherwise the helper is asked, if it is on. Without an answer nothing is pressed, and the report names the nearest button.
+- `Planner.read_label`: a label that Windows does not list, as in games, is looked for in the full-size picture and pressed when it stands there alone, once. Not for names that delete, send, pay or reveal. Rows of buttons are cut into single labels (`ocr_elements.pieces`). Windows on this PC reads English only.
+- `steps.begins`: "1440p" is "1440p60 HD" (looked up on YouTube's own menu), "Mute" is "Mute (m)", "Page 1" is not "Page 10".
+- "กดตัว K" presses the key. "ตัว X" and "ตัว O" stay pieces of a game.
+
+**Checked, no real screen.** The rings on made-up pages: 18 of 20 right with the real small model, the other two worded as "น่าจะเป็น". The presses ran through the real window and loop on drawn screens with both real models (Holo 3.1 4B and Gemma 4 E2B). The first try showed what the rules had missed: both models named the same wrong button for "OK" (Save) and for a budget file (the PowerPoint file), so two models agreeing proves nothing, and that rule was taken out again; the close-up of the pointing model ended on Downloads for "Start"; and Windows read a row of buttons as one line. With the final code 11 of 11 orders were right, 7.0 s each: four for a missing button pressed nothing and said so, seven for a button that was there pressed it, one of them a "Start" that only the picture showed. Of 102 loose requests the small model was right 67 times of 68 from 0.9 up, 14 of 21 from 0.7, and 3 of 13 below.
+
+**Tests.** The whole suite: 267 groups, 3,294 tests, 18:36 to 18:56. One failed, and this work had caused it: the hologram looks up windows with the same comparing of names and gave it a name without its spaces (`holo_windows.find_window`, fixed). After the last edits every group that touches screen control, rings, reading text or the main window ran again; none failed. Ruff finds nothing new in the changed files. Eighteen of the new rules taken out one at a time, in memory: a test failed each time. Changed on purpose: the test that an unsure choice is pressed when there is no helper. It is now told and not pressed.
+
+**Not checked.** The real screen, real Gemini Live, and a real game that Windows cannot read. The PC was busy with other programs during the trial, so its times say little about speed.
+
+**Next exact task.** Restart Fairy. In YouTube ask "ปุ่มปิดเสียงอยู่ตรงไหน" and "ปุ่มตั้งค่าอยู่ตรงไหน" and look whether the ring is on the button. Open a video and say "กด 1440p": the settings of the player should open, then the quality. Then say a button that is not there: nothing should be pressed.
+
+## Looking back in a chat, thinking, and summaries (2026-12-27, Claude Code)
+
+**What the user asked.** To tune the AI so that it is better at everything, thinks better and sums up better. Before that they had asked why the small model forgets what was said earlier in a chat. It went into 0.5.3 later the same day.
+
+**Why it forgot.** Old messages were cut to fit the model, and only the user's own old lines were brought back, never Fairy's answers. "อันนั้น" always meant the last answer. Another chat was not looked at, and now and then the web was searched instead.
+
+**What changed.**
+- `context_anchor.look_back`: the trimmed exchanges a question is about (rare runs of three letters, 86 ms for 600 messages) go beside the question. `outline` gives the whole chat for "สรุปที่เราคุยกันมา". 60 messages may go along instead of 30.
+- With a model on this PC only, a question about something said before also looks in other chats (`Storage.other_turns`). Nothing of another chat goes to an online model.
+- `ponder.py`: a model on this PC works a hard question out in a request of its own, without Fairy's character, then answers from that. Its thoughts were read: with the whole character before it, it thought about tone and wording and hardly about the question. It applies with thinking on automatic, to a chosen level, and to "คิดให้ดีก่อนตอบ" even with thinking off; not to short questions in the Island. If the PC is too slow (under 35 characters a second) it is given up after five seconds.
+- `brevity.sum_up_hint`: what matters first, once, the last agreement, the number of points asked for, no added-up numbers and no guessed names.
+- `persona.without_recital` and shorter inner rules: E2B ended 10 of 15 answers by reciting how Fairy is described and used the inner rules as headings.
+- `sums`: a long text to be summed up is no arithmetic (it cost 27 to 39 s).
+
+**Measured** (made-up questions, models on this PC, the real window off screen, nothing sent to Gemini; judged by reading the answers, one run each, so a difference of one means nothing).
+
+| Model E2B (the user's) | before | now |
+|---|---|---|
+| Ten questions never tuned on (`mind3`) | 4 right | 6 right |
+| Eleven others, looked at while tuning (`mind2`) | 5 right | 6 right |
+| First word of such an answer | mostly under 1 s | 5 to 16 s |
+| The four summaries in `mind2`: length | 567 to 1,318 characters | 413 to 649 |
+
+- Chat memory with E2B: 12 of 12 right on the first run; before, with E4B, it was wrong for what Fairy said early in a long chat, for more than 30 messages and for another chat. On a second run one of ten was wrong (the message was among 36 short ones sent along) and the two about another chat did not get their turn before the time limit. Messages further back than 12 are now pointed out as well (`NEAR`); after that the failed one and the two about another chat were right (one run each).
+- The first wording for summaries was short but dropped what had been agreed; the present one keeps it. One of the six now read still ended with a line about herself. The one of a file gave nothing within 200 s while other programs used the card; alone again it was right, in 102 s with the card still shared (31 s on a free one).
+- E4B: 6 of 11 before on `mind2`. With the present way the first five of `mind3` were right, then other programs filled the card, it took over 30 s, and the measurement was stopped. So whether E4B is better now is not known.
+
+**What it still cannot do.** E2B, the model the user has now, fails questions with a catch: whose name is already in the question, a flat bicycle tyre and a motorcycle taxi, washing a car 100 metres away. More thinking did not help it.
+
+**Tests.** The whole suite on the shared folder: 257 modules, 3,276 tests, one failed: a camera question was worked out because Fairy's own note in brackets looked like the user's words. Corrected; that module passes. The whole suite again on the final code, while other sessions were testing and editing: 257 modules, 3,294 tests, four tests failed, each in its own module.
+  - `test_desktop` (cancel from the Island) was not seen to fail again: 14 of 14 alone, 12 of them four at a time. The cause was not found; a busy PC is likely.
+  - `test_freefall_brain` (Calculator opened while speaking) failed once more in six runs alone. It waits for a half-second timer; the cause was not looked for.
+  - `test_holo_windows` failed with the `apps.py` and `ar_screen.py` that another session was editing and passed with the earlier ones. The module passes now.
+  - `test_minecraft_link` still fails in most runs. By reading, the test's stand-in mod disconnects after its last message while the test goes on as if it were connected. Neither the test nor the Minecraft files were changed in this work. Not corrected.
+
+`tests/test_ponder.py` is new.
+
+**Not checked.** The running program with the user's own chats; Gemini and other online models with the new summary wording.
+
+**The user's settings were not changed.** Thinking is off ("ปิด") and the model is E2B, so the extra step works only when they ask for it in words, until they choose automatic.
+
+## Four screen orders that went wrong: pause, "the second video", search and play, new tab (2026-12-27, Claude Code)
+
+**What the user asked.** To look for what is wrong with screen control, then "แก้เลย" for the four orders of that day whose causes were known.
+
+| Order | What happened | Now |
+|---|---|---|
+| "กดหยุดเพลงก่อน" | Pause and Play in turn, eight times | "ก่อน", "เลย" are no part of a name (`steps.FOR_NOW`), so the word list finds Pause and the press ends the job. When a model chose the button and is not clear whether it leads further, a button with another name in the same place has done its work (`Planner.turned`), except a menu. For one press, a button pressed before is not pressed again. |
+| "กดเล่นคลิปวิดีโอที่สองใน YouTube." | the link "YouTube" | `steps.video_number` reads the place, `uia.Internal.videos` lists the links to videos on the page in reading order, `Planner.counted` presses that one. No model. Shorts, advertisements, chapters and what is outside the page are not counted. Names of sites are no longer taken for what to play. |
+| "เปิด YouTube ใน Chrome แล้วค้นหา ... และกดเล่น" | the search was lost, Play pressed on the open page | `desktop_control.on_page` cuts between the search and what follows. Playing the first result needs no screen control (`play_first`, the browser named is kept); anything else goes on from the page of results. Also "ค้นหา ... ใน YouTube แล้วกดเล่น". |
+| "เปิด YouTube แท็บใหม่" | a button called YouTube | `steps.SITE_NEW_TAB`, only for a website known by its name. |
+
+**Checked, no real screen.** The reader of videos on real YouTube pages in Claude's own browser (results, scrolled results, a channel's grid): the order and the names were right, and each was in the list of controls. That showed three faults that are fixed: the "Watch" button of an advertisement, a link half below the edge, and "2 seconds In this video ..." taken for a title. The orders themselves ran through the real loop on made-up screens. New tests fail when a fix is taken out in memory. With the real small model (Gemma 4 E2B, processor only) and a Pause that becomes Play, 5 of 5 orders ended after the one right press, 2.7 to 5.4 s.
+
+**Tests.** The whole suite: 268 groups, 3,220 tests. Five groups did not load because the runner had not named the `tests` folder; run again with it they passed (55 tests). One test in `test_desktop` failed on the text for summaries, which another session was changing then; it passed later. After the last edit of `drive.py` the screen control modules ran again (159 tests), none failed. Ruff finds nothing in the changed files.
+
+**Not checked.** The real screen, YouTube in the user's own Chrome while signed in, and Thai names on its pages. With fewer videos in view than the number said, the pointing model chooses as before.
+
+**Next exact task.** Restart Fairy, open YouTube in Chrome and say: "กดเล่นคลิปวิดีโอที่สอง", "กดหยุดเพลงก่อน", "เปิด YouTube แท็บใหม่", "เปิด YouTube ใน Chrome แล้วค้นหาคำว่า รีวิวหูฟัง EP 10 และกดเล่น". Then the presses made when the model is unsure (ROADMAP.md).
+
+## The open Island: six cards made lower and clearer (2026-12-27, Claude Code)
+
+**What the user asked.** To look at the Dynamic Island and say what to improve; then "ทำทั้ง 6 จุด" after seeing now and suggested side by side (`docs/ui-audit/island-next.png`, local only).
+
+**Changed** (`fairy/island.py`, `fairy/island_view.py`; height before and after at 100%):
+- Permission (163, now 126): what Fairy wants to do is the headline (`confirm_label` stands in the heading). `risk_level="high"` makes the button to allow it red.
+- Answer (286, now 294): lines and lists closer together, so six lines instead of about four; more below fades out. The field for the next question is under the answer (`scene` stays "reply" while it is written), with round buttons for her voice and for the switches. Copy and chat are round buttons in the heading.
+- New question (135, the same): four switches; "เพิ่มเติม" (`toggle_more`) opens web, hand, pause and music in a second row, closed again the next time. While hand control is on, its switch moves to the first row, so its stop is always in view.
+- Thinking (175, now 78): one row with the seconds and a round stop (`halt`). The model's name is the tooltip. A note such as "loading the model" still gets its line.
+- Screen control (184, now 141): pause, the stop keys and "หยุด" in one row. The speed is now in Settings (`copilot_speed`), and still in the chat's tools and by voice.
+- Question (288, now 184 with three short answers): short answers side by side or two by two, long ones one under the other (`Answer.need`).
+
+The eye, the animations, the width and the closed capsule are as before.
+
+**Checked, off screen.** Every card drawn by the program and looked at, at 90, 100 and 125 percent, in Thai and English, and while it opens and changes (`docs/ui-audit/island-six-done.png`, local only). New tests in `test_island_scenes` (3) and additions in `test_island_confirm` and `test_copilot_guide`; changed on purpose: steps in `test_desktop`, `test_island_brief` and `test_speech_switch` that named the old buttons. Whole suite: 263 groups, 3,268 tests, 18 skipped, three failed, while two other sessions edited files during the run (how summaries are asked for, screen control steps). The three passed when run again on the later files, with every Island test (`test_dropped_files_become_chips_and_go_with_the_next_message`, `test_words_that_only_say_now_are_no_part_of_a_name`, `test_a_video_is_chosen_by_its_place_and_pressed_once`).
+
+**Two sizes put right the same day.** The user tried it and sent a picture: after "เพิ่มเติม" was closed the Island stayed 198 high instead of 135. The rows of switches kept their height from before one was hidden; `fit_card` now lets them measure again. Looking for the same elsewhere (24 changes of card, each compared with a settled one) found an older fault: the first answer after the start, opened by hand, was one line high; `expand` now measures it. Tests for both are in `test_island_scenes`.
+
+**Not checked.** Narrator; 150% scaling; the other cards on the user's screen. Way back: `docs/ui-audit/before-island-six.zip`.
+
+**Next exact task.** Start Fairy from this folder, ask something in the Island, write the next question under the answer, open "เพิ่มเติม", and give one screen order to see the pause and stop buttons.
+
 ## Version 0.5.3 (2026-12-27, Claude Code)
 
-**What the user asked.** To put the work on GitHub as a small version, and earlier the same day: only the old Fairy eye, never a new one.
+**What the user asked.** To put the work on GitHub as a small version, first the hearing and speaking, then the work of all sessions. Earlier the same day: only the old Fairy eye, never a new one.
 
-**What is in it.** The five commits about hearing and speaking since 0.5.2; CHANGELOG.md has the list. The 3D model's commit is on GitHub too but not in the program. Work that other sessions had not finished (Control mode, games, tabs, helpers) stays on this PC and is not in it.
+**What is in it.** Everything after 0.5.2; CHANGELOG.md has the list. The first commit with this number (7242586) held only hearing and speaking. The number stayed, as nothing had been published. The 3D model is on GitHub too but not in the program. The compiled files in `plugins/minecraft-mod/bin` are now ignored by Git.
 
-**Checked.** The whole suite ran on the same program files with the old number (3,165 tests, two failed because of the tests themselves; corrected and run again). After the new number the modules about versions, updates and the start ran.
+**Found by the whole suite and corrected.** One damaged line in `vision/audit.jsonl`, the camera's log, raised an error while the main window was being built, so Fairy did not open. `AuditLog.lines` now reads past the damage. It showed because test programs running side by side share one such log (`%LOCALAPPDATA%\python\vision`) and damaged it; the user's own log is whole. With the damaged log the Calculator test, noted below as failing now and then, failed 7 times of 7; after the correction it passed 7 of 7.
+
+**Checked, on a clean copy with exactly these files.** The whole suite: 257 modules, 3,269 tests, none failed, one module crashed (below). After the correction 11 modules that touch it: 371 tests, none failed. The new test in `test_camera` fails without the correction. `test_minecraft_link`, noted below as failing in most runs, passed in all six runs of it here; nothing was changed in it.
+
+**Known fault, not corrected, also in 0.5.2.** `test_handservice` ends with an access violation in about 1 of 11 runs on a busy PC (3 of 34). Two traces end in the same line: `AnalysisWorker.__init__` (`fairy/camera/analysis.py`), when `worker_restart_if_hands` makes a new thread while the old one is still ending, on switching hand control on or off. The same could close the running program. Cause not proven. Worth trying: keep the one thread and only make its hand tracker anew.
+
+**Not checked.** The real screen, microphone, loudspeakers and camera.
 
 **Not published yet.** The code is on GitHub. The release with the installer waits for the user's yes.
 
@@ -61,6 +180,139 @@
 **Not checked.** The user's ears and loudspeakers with the voice inside Fairy; the download itself through the new question (the files on this PC were copied in and passed Fairy's size and SHA-256 checks); other PCs. The installer's page does not offer this voice yet.
 
 **Next acceptance task.** Restart Fairy, open "เสียงและไมโครโฟน", press "ลองฟัง" with "เสียงอ่านเหมือนคนจริง" on and then off, and have her read one long reply. Then on a PC without the voice switch it on, agree to the download and listen again.
+
+## A helper on this PC tells the control model which button is meant (2026-12-27, Claude Code)
+
+**What the user asked.** Gemini Live makes screen control better, because it turns a loose sentence into the right button. The same without the cloud: a small local model, chosen in the settings, that puts things simply to the model that points.
+
+**What changed.**
+- Settings: "ตัวช่วยคุมจอในเครื่อง" under the model for screen control (`control_guide`). Automatic is the smallest Gemma 4 here. Holo is not offered: it reads Thai badly. The cloud helper stays a choice of its own, off until chosen.
+- `picker.PROMPT`: works out what is meant, and may answer 0, none of these. Six examples of another program are sent along.
+- `steps.wish`: an order that names no press, place or text ("อยากดูที่เคยดูไป"). For these the helper is asked first, before a picture is looked at. When it is sure (0.7), the job becomes the pressing of that one button and ends with it. A menu on the way (`picker.leads`) is pressed, and then it looks again. When it is unsure, Holo works as before.
+- Control mode takes such wishes even when they do not sound like an order ("กลับไปหน้าหลัก"), if the helper is there. It then has to be surer (0.85), else nothing is pressed and Fairy says so. In a live session this door stays shut, because the room is heard.
+
+**Measured** with the real models on made-up screens, no real mouse:
+
+| What | Before | Now |
+|---|---|---|
+| 10 wishes on screens the wording was not tuned on, whole orders with Holo: right | 4 | 7 |
+| The same, seconds an order | 9.4 | 4.7 |
+| Helper alone, 82 wishes on 14 screens: sure of / wrong among those | not measured this way | 77 / 4 |
+| Helper alone, 30 orders that name the button in Thai: right | not measured | 29 |
+
+Ten orders are few: take it as a direction. "Right" is one press, on the right button. Counting only the first press, it was 5 before. One order got worse: "เปลี่ยนไปใช้แบบวิทยาศาสตร์" pressed the menu before and is now asked about. "ไม่ให้เพื่อนได้ยินเสียงฉัน" chose Deafen instead of Mute both times. Of 53 bits of plain talk the helper was 0.85 sure of a button about once ("พรุ่งนี้ต้องตื่นเช้า" became Time & language). Qwen3-VL 2B got 17 of 47 and is not suited. Gemma E4B was not measured: too little free memory.
+
+**Checked.** Whole suite: 268 groups, 3,207 tests, none failed. One more test was added after that and passes: a wish for which the helper picks "Delete", "ลบ", "Buy now" or "ส่ง" presses nothing and leaves that step to the user. Other new tests are in `test_picker.py`, `test_input_modes.py`, `test_cloud_helper.py`, `test_live_task.py` and `test_freefall_brain.py`. Ruff finds nothing in the changed files.
+
+**Not checked.** The real screen, and the microphone.
+
+**Next exact task.** Restart Fairy. In Control mode with YouTube in front, type "อยากดูว่าเมื่อวานดูอะไรไปบ้าง", then "กลับไปหน้าหลัก", then say "วันนี้เหนื่อยจัง": the last one must press nothing.
+
+## Browser tabs: a new one, closing one, and a video in a new one (2026-12-27, Claude Code)
+
+**What the user asked.** To press the new tab button by saying so, to press with the middle of the mouse ("เปิดวิดีโอนี้ในหน้าแท็บใหม่ให้หน่อย"), and to delete the tab that is named ("ลบแท็บนี้ทิ้ง").
+
+**What was wrong.** "ลบแท็บนี้ทิ้ง" was not taken for an order. "กดแท็บใหม่" and "เปิดหน้าแท็บใหม่" went to the pointing model. A tab order typed in Fairy's own window was refused, because Fairy and not the browser was in front. There was no middle click at all.
+
+**What changed.**
+- `desktop_control`: more wordings for ctrl+t and ctrl+w, with "ใน Chrome" too, and a new command "tab" that closes a tab by name or number. `desktop_shortcuts.face` brings the browser used last to the front first. "This tab" never pulls a browser over another program.
+- `uia.Internal.tabs`: the browser's own tabs, read in one call. Tabs that a page draws, such as the ones on YouTube, are inside the document and do not count.
+- `freefall/tabs.py` (new): closes the one tab that fits, with the middle button on it. None or several: nothing is closed, and the names are listed. Afterwards the tabs are counted; a tab that stays is told, since the page may ask whether to leave.
+- `steps.in_new_tab` reads "... ในแท็บใหม่" and "คลิกกลางที่ ...". The last press of the job is then made with the middle button, and the tabs are counted. A plain button inside a page has no address: it is pressed as usual and the answer says so.
+- "วิดีโอนี้" is the link under the mouse. With none there, or with the mouse on Fairy, the page opens once more in a second tab.
+- "เปิดแท็บใหม่แล้วเข้า YouTube" and "ค้นหา ... ในแท็บใหม่" open the page itself, which brings its own tab. Rule 6 for Gemini Live knows these orders.
+
+**Checked.** 15 new tests in `tests/test_tabs.py`, 4 in `test_freefall_brain.py`, through the real window with a made-up screen. Whole suite: 3,198 tests, none failed; the control modules once more after the last change. Ruff finds nothing in the changed files. Read only, on the Chrome that was open: its one tab was found in 0.39 s.
+
+**Not checked.** No key or click went to a real browser: the user was at the PC. Firefox, Edge and Opera were not open.
+
+**Next exact task.** On the real screen in Control mode, with YouTube in front: "เปิดวิดีโอแรกในแท็บใหม่", then "ลบแท็บนี้ทิ้ง", then "ปิดแท็บ YouTube" with two YouTube tabs open.
+
+## The chat window under the taskbar: the real cause (2026-12-27, Claude Code)
+
+**What the user saw.** A picture, after the change of 2026-12-25: the window 1120 wide and still down through the taskbar.
+
+**The cause.** A layout with wrapped text has a height for its width, and `MainWindow` passed that on. On Windows, Qt then corrects every change of the window's size to at least that height (`closestAcceptableGeometry`). With a chat open this was 952 to 1177 pixels, with 1032 above the taskbar. So the window grew at "restore" after full size, or when its corner was pulled, but not in an empty chat. `keep_on_screen` could not help: Qt believed 1032, Windows kept 1161. The offscreen platform does not do this correction, so the tests of 2026-12-25 passed.
+
+**Changed.** `MainWindow.hasHeightForWidth` answers no. `keep_on_screen` stays, for a window left too low or carried to a smaller screen.
+
+**Checked.** With the real Windows platform, the window wholly see-through and out of the mouse's way, sizes read with `GetWindowRect`: with a chat, full size and back gave 1120 x 1161 before and 1120 x 730 now; forced to 1158, opened too low, and on the second monitor it stays within 1032. At 1120 x 730, 1120 x 560 and 800 x 455 the message box and the strip at the foot are inside. Whole suite: 260 groups, 3,179 tests, 18 skipped, none failed; another session changed files of screen control during the run.
+
+**Not checked.** The user's own window; 150% scaling. Version 0.5.2 has the fault, so a new version is needed for the installed Fairy.
+
+**Next exact task.** In a chat with several answers, press the square twice (full size and back): the message box must stay above the taskbar.
+
+## Screen control several times faster, and steps planned on this PC (2026-12-27, Claude Code)
+
+**What the user asked.** The live assistant must hand orders to the screen-control AI faster, above all to the local one; local control without Gemini Live must be fast and plan well; the online helper must help well; pressing must be several times faster. (The user wrote "ChatGPT Live". There is none in Fairy, only Gemini Live and the local live assistant.)
+
+**What was slow, from the user's own log.**
+- After every press the pointing model (Holo) was asked whether it had worked, 4 to 11 s each time, also when the screen had changed at once.
+- Three of Holo's 33 layers run on the processor, and the engine ran below other programs. With the processor full, one short answer took 17 s.
+- Of 18 orders with several steps in everyday Thai, 13 were not split. Holo got the whole order again and again, pressed the right thing and went on to wrong ones.
+- Holo wrote the name of each chat, up to 10 s, while the next order waited. At times it ran on in broken JSON for up to 25 s.
+- Gemini 3 does not take "no thinking" and then thinks at length: the helper took 18 to 20 s.
+
+**What changed.**
+- A press after which the screen changes counts as done. The model is asked only when nothing changes. This holds for "แม่นยำ (ตรวจผลทุกขั้น)" too.
+- While a screen job runs, the engine goes before other programs (`local_llm.hurried`), and back afterwards.
+- The small Gemma splits an order into steps in about a second (`picker.plan`, `steps.written`). A grammar lets it write only words the user said; Enter is never added to a message, and a plan that does not fit is not used. Named steps then need no picture. A menu that only leads to the thing does not count as the step.
+- One press described by look, place or use ("กดปุ่มที่ใช้พิมพ์เอกสาร") ends after the right press.
+- Holo can only answer with commands Fairy can carry out (`local_vlm.answers`).
+- Gemini Live: an order counts as over after 500 ms of silence, and resting models load while the user still speaks. No chat names are written in Control mode.
+- The helper asks Gemini for "minimal" thinking, or "low" if that is refused, and gives up after 12 s instead of 20.
+- Fixed on the way: a press that changed nothing could end a job of several steps.
+
+**Measured with the real local models on a made-up screen, "แม่นยำ", processor free, whole order from sending to the answer.**
+
+| Order | Before | Now |
+|---|---|---|
+| ไปหน้า Profile แล้วเข้า Settings แล้วเลือก Archive | wrong presses, stopped after 75 s | right, 3.7 s |
+| เข้า History แล้วเลือก Refresh | right, then 2 presses too many, 33.6 s | right, 1.9 s |
+| กด Filter แล้วกด History แล้วกด Print | right, 13.7 s | right, 1.5 s |
+| กดปุ่มที่ใช้พิมพ์เอกสารออกกระดาษ | right, then one press too many, 27.4 s | right, 4.6 s |
+| กดปุ่ม Import | right, 2.9 s | right, 0.8 s |
+
+One answer of Holo with a full processor: 16.8 s before, 4.3 to 5.4 s now. Holo on 12 made-up screens: 12 right, 2.35 s each. The planner on 24 orders: 21 exactly as wanted, the other 3 usable, 1.1 s each.
+
+**Tests.** The whole suite passed (3,174 tests). After the last changes to `drive.py`, `picker.py` and `steps.py`, every module that touches screen control or the window passed again (1,031 tests). Seven tests had expected a check by the model after a visible change. They now ask for that check on a screen that stands still, and for none on one that changes.
+
+**Not checked.** The real screen, Gemini Live with the shorter silence (a real session is needed), and a real answer of the Gemini helper (it costs one of 20 requests a day).
+
+**Limits.** A picture still costs about 2.5 s, so what has no name in Windows stays slower. A changed screen is not proof of the right result: the report says so. Orders to scroll, drag, draw, close, delete or play are not planned this way. When Holo itself ends a job, its closing words can be broken Thai. A smaller Holo file (Q4_K_M) might fit the card whole; the user has to agree to the download first.
+
+**Next exact task.** Restart Fairy, Control mode, a browser with YouTube in front: "ไปหน้าประวัติ แล้วเลือกวิดีโอแรก". Then the same by voice with Gemini Live, and look whether it cuts a slow sentence in two.
+
+## Called by name, a request is sent when it ends (2026-12-27, Claude Code)
+
+**What the user asked.** Not in the live session but when Fairy is called by name: send what was said at once when it ends.
+
+**What was wrong.** The words were only typed into the box and waited for Enter. The switch "voice_auto" sends them, but it was off, a live session puts it back to off at its end, and even when on it sent nothing while older words were in the box.
+
+**What changed.** In `voice_ui.py`, `Voice.called` is set by the name and cleared by the microphone button. While it is set, every finished phrase is sent, also the ones said in the minute after an answer. Words typed before stay in the box and are not sent. If a request cannot go out (consent refused, not an order in Control mode), its words stay in the box. The switch now speaks for the microphone button only and is named so. The Code page still never sends by itself, and an online model still asks for consent. No setting of the user was changed.
+
+**Checked.** New tests in `test_called_by_name` (6): sent from the chat and from the Island, the follow-up without the name, typed words that stay, words kept when consent is refused, the microphone button that still waits, and an order that begins a screen job. All 148 tests of `test_desktop` and the 18 other modules that touch the voice passed. The whole suite was not run again. Not checked: a real voice at the real microphone.
+
+**Limits.** A pause of more than half a second or so ends the request. In the minute after an answer, talk in the room can be sent as well; "พอแล้ว" ends it, and "คุยต่อเนื่อง" in the voice settings turns it off. In Chat mode an order for the screen is only talked about; the mode has to be "คุมจอ". While a job runs, only stop, status, pause and resume are taken after the name.
+
+**Next exact task.** Restart Fairy, turn the microphone on, choose "คุมจอ", say "แฟรี่", wait for the chime, say "เปิดเครื่องคิดเลข" and touch nothing.
+
+## Work that goes on by itself: games and quizzes (2026-12-27, Claude Code)
+
+**What the user asked.** That Fairy keeps going without an order for each step: press the right answer, go to the next page, and on and on; and play games such as chess, draughts and XO move after move.
+
+**What it does now, in Control mode, typed or spoken.**
+- "เล่น XO ไปเรื่อยๆ", "เล่นหมากฮอส", "เล่นหมากรุกจนชนะ", "play chess". Fairy finds the board in the picture, thinks with rules of her own, clicks, waits for the answer, and starts the next game with the button for it. No model and no Internet service is asked.
+- "ทำแบบทดสอบนี้ให้จบ", "กดคำตอบที่ถูกแล้วกดถัดไปไปเรื่อยๆ". Every question in sight is answered, then the page is checked, turned or scrolled. Sums are worked out exactly; the rest is answered by the bigger Gemma on this PC, or by the online model when that is the chosen one for screen control. The questions never go to the helper of screen control. An answer she is not sure of has (?) in the report. The last button, which hands the answers in, is left to the user unless the order says "แล้วกดส่ง".
+- "กดถัดไปเรื่อยๆ", "กดปุ่ม Next จนหมด": the same button until it is gone or nothing happens three times.
+- "เล่นเกมนี้ไปเรื่อยๆ" for any other game: the ordinary model loop, round after round, until three rounds do nothing. The online helper is asked in the first round only, because the free Gemini key has 20 requests a day.
+- Such work may last four hours instead of 15 minutes. A click or a key of the user stops it as before.
+
+**Checked, on real sites in a Chrome without a window, not on the real screen.** XO (playtictactoe.org): more than ten games in a row by itself. Chess (cardgames.io): won in 20 and in 31 moves, with a pawn made a queen. Draughts (cardgames.io): won one game, finished another and began the next by itself, with chains of two jumps. Draughts (checkers.online, "Medium"): up to 20 moves, then stopped because an advertisement covered the piece to move; that level is a strong opponent. A quiz page made for this in four forms (round buttons, plain buttons, one long page, with and without handing in): 5 of 5 right each time, read through Windows as in the real program. Twenty Thai and English questions: the bigger Gemma (E4B) 20 right, 3.3 s each; the small one (E2B) 19 right, 1.3 s each. The rules of chess and English draughts give the known numbers of positions. New tests: `test_boards` and `test_going_on`. The whole suite: 252 modules. All passed, three of them only on a second run: `test_duplex` and `test_early_opening` failed while another session was changing the voice files and passed after that; `test_desktop` ran into its limit of 300 s beside a second suite and passed in four parts.
+
+**Limits.** Chess and draughts must be at the start of a game: a crowned piece cannot be told from others. No Thai chess. What lies over the board stops the game; a box with "Not now", "Close" or "Reject all" over it is refused by itself. Some sites ask for the opponent before each game, so the next one does not begin. A question in a picture, a typed answer and several right answers are not handled. chess.com, lichess.org and Google showed a check for robots and were left alone; sites with human opponents forbid such help.
+
+**Next exact task.** With the user's yes, on the real screen in Control mode: open playtictactoe.org and say "เล่น XO ไปเรื่อยๆ"; stop it with a click. Then a quiz page with "ทำแบบทดสอบนี้ให้จบ".
 
 ## Words said close to the microphone were cut away (2026-12-27, Claude Code)
 

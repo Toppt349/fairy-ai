@@ -7,7 +7,8 @@ from types import SimpleNamespace
 
 import httpx
 
-from fairy.local_llm import EngineError, LocalEngine, pick_device, server_args
+from fairy import local_llm
+from fairy.local_llm import EngineError, LocalEngine, hurried, pick_device, server_args
 from fairy.model_files import Library, load_catalog
 
 LISTING = """Available devices:
@@ -101,6 +102,19 @@ class EngineTests(unittest.TestCase):
         self.assertNotIn("--mmproj", args)
         cpu = " ".join(server_args(Path("x.exe"), model, 1, None, True))
         self.assertIn("--device none -ngl 0 --no-mmproj-offload", cpu)
+
+    def test_a_screen_job_puts_the_engine_first_and_then_back(self):
+        """With a full processor one short answer took 17 s at low priority and 5 s at this one."""
+        above, below = (getattr(local_llm.subprocess, f"{name}_NORMAL_PRIORITY_CLASS", 0) for name in ("ABOVE", "BELOW"))
+        self.engine.ensure("one")
+        self.assertTrue(self.started[-1].options["creationflags"] & below)
+        with unittest.mock.patch.object(local_llm, "_rank") as rank:
+            with self.assertRaises(ZeroDivisionError), hurried(self.engine):
+                self.assertEqual(rank.call_args.args, (self.started[-1], above))
+                self.engine.ensure("two")  # Loaded during the job: first from the beginning
+                self.assertTrue(self.started[-1].options["creationflags"] & above)
+                1 / 0
+            self.assertEqual(rank.call_args.args, (self.started[-1], below))
 
     def test_thai_path_with_spaces_is_one_argument(self):
         self.engine.ensure("one")
@@ -323,6 +337,7 @@ class EngineTests(unittest.TestCase):
 
     def test_tight_vram_keeps_mmproj_on_cpu_and_caps_default_context(self):
         from unittest import mock
+
         from fairy.local_llm import (
             card_memory_from_listing,
             context_cap_for_vram,

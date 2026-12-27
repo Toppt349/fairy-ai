@@ -1,5 +1,6 @@
 """Geometry and local evidence shared by Drive providers. No input injection."""
 
+import asyncio
 import math
 import re
 from io import BytesIO
@@ -101,13 +102,43 @@ def same_patch(before, after, xy):
         return sum(diff.convert("L").histogram()[32:]) < 20
 
 
+def language_of(text):
+    return "th-TH" if re.search("[ก-๙]", text) else "en-US"
+
+
+def readable(text):
+    """Windows on this PC can read the writing of these words. Thai mostly needs a language pack."""
+    try:
+        from winrt.windows.globalization import Language
+        from winrt.windows.media.ocr import OcrEngine
+
+        return OcrEngine.is_language_supported(Language(language_of(text)))
+    except (ImportError, OSError):
+        return False
+
+
+async def label_spots(image, label):
+    """The middle, in pixels of the picture, of every line that is only this label, but for a sign or two around it."""
+    data = BytesIO()
+    image.convert("RGB").save(data, "BMP")
+    try:
+        async with asyncio.timeout(2):
+            boxes = await ocr_elements.read_png_boxes(data.getvalue(), language_of(label))
+    except Exception:  # noqa: BLE001 - no text reader: the picture goes to the pointing model
+        return []
+    wanted = re.sub(r"[\W_]", "", label.casefold())
+    return [
+        (box.x + box.width // 2, box.y + box.height // 2)
+        for box in boxes if re.sub(r"[\W_]", "", box.text.casefold()) == wanted and wanted
+    ]
+
+
 async def ocr_hints(frame, goal, normalized):
     """WinRT BitmapDecoder accepts JPEG. Only echo labels already in the user's request."""
     if not ocr_elements.available():
         return []
-    language = "th-TH" if re.search("[ก-๙]", goal) else "en-US"
     words = await ocr_elements.scan_png_elements(
-        frame.jpeg, element_cls=Element, language=language, limit=48, timeout_s=0.65
+        frame.jpeg, element_cls=Element, language=language_of(goal), limit=48, timeout_s=0.65
     )
     rows = []
     for word in words:

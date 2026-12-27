@@ -1,7 +1,9 @@
 import unittest
+from dataclasses import replace
 from unittest.mock import patch
 
-from fairy import gemini_live, window_tools
+from fairy import control_model, gemini_live, window_tools
+from fairy.core import Provider
 from fairy.desktop_control import Command
 from fairy.providers import ChatProvider
 from tests import test_desktop as desktop
@@ -73,6 +75,28 @@ class InputModes(unittest.TestCase):
             self.assertFalse(window.send())
             self.assertEqual(window.status.text(), window.t("mode_control_refused"))
             self.assertEqual(window.prompt(), talk)
+
+    def test_control_mode_takes_a_wish_when_the_model_here_can_tell_what_is_meant(self):
+        window = self.window()
+        window.freefall_btn.click()
+        window.profile = replace(window.profile, provider=Provider.FAIRY)
+        for guide, words, taken in (
+            ("gemma", "กลับไปหน้าหลัก", True), (None, "กลับไปหน้าหลัก", False), ("gemma", "ทำไมกดส่งไม่ได้", False), ("gemma", "วันนี้อากาศเป็นยังไง", False),
+        ):
+            with (
+                self.subTest(words, guide=guide), patch.object(control_model, "guide", return_value=guide),
+                patch.object(window, "memory_answer", side_effect=StopIteration) as sent,
+            ):
+                window.input.setPlainText(words)
+                if taken:
+                    with self.assertRaises(StopIteration):
+                        window.send()
+                    self.assertEqual(sent.call_args.args[2], Command("agent", words, "unclear"))
+                else:
+                    self.assertFalse(window.send())
+                    self.assertEqual(window.status.text(), window.t("mode_control_refused"))
+        with patch.object(control_model, "guide", return_value="gemma"), patch.object(window_tools, "live_control", return_value=True):
+            self.assertFalse(window.may_be_wish("กลับไปหน้าหลัก"))  # The room is heard
 
     def test_live_chat_has_no_screen_tools(self):
         setup = gemini_live.build_setup_message(

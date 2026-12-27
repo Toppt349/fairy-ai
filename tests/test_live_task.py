@@ -10,11 +10,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
-from fairy import gemini_live, live_audio, live_bridge, voice_audio, window_live, window_tools
+from fairy import (
+    ar_screen,
+    gemini_live,
+    live_audio,
+    live_bridge,
+    voice_audio,
+    window_live,
+    window_tools,
+)
 from fairy.agent import STEPS
 from fairy.core import Provider
 from fairy.gemini_live import LiveEvent, ToolCall
 from fairy.providers import ChatProvider
+from fairy.screen_ask import WindowTarget
 from fairy.settings import Settings
 from tests import test_desktop as desktop
 from tests import test_freefall_brain as brain
@@ -301,6 +310,32 @@ class LiveToolTests(unittest.IsolatedAsyncioTestCase):
             await self.receive(call, call)
         self.assertEqual((ran, self.answers()), (["a"], [{"ok": True, "n": 1}] * 2))
 
+    async def test_gemini_points_and_the_real_button_is_circled(self):
+        guesses, rings = [], []
+        self.worker.overlay_draw.connect(lambda *drawn: guesses.append(drawn[:3]))
+        self.worker.overlay_found.connect(rings.append)
+        self.worker._last_screen_size = 1920, 1080
+        controls = [ar_screen.Target(400, 300, 80, 30, "Save", "button"), ar_screen.Target(2500, 40, 90, 30, "Mute (m)", "button")]
+        with (
+            patch.object(live_bridge.screen_ask, "window_targets", return_value=[WindowTarget(5, 9, "Notes")]),
+            patch.object(ar_screen, "scan_window", return_value=controls),
+            patch.object(ar_screen, "window_box", return_value=None),
+            patch.object(ar_screen, "main_screen_text", return_value=[]),
+        ):
+            async def draw(**args):
+                ok, checked = gemini_live.validate_tool_call("draw_overlay", args)
+                return await self.worker._handle_tool(ToolCall("1", "draw_overlay", checked))
+
+            near = await draw(shape="ring", x=260, y=330, name="Save", label="ตรงนี้")
+            other = await draw(shape="ring", x=500, y=500, name="Mute", label="ปิดเสียง")
+            lost = await draw(shape="ring", x=700, y=700, name="Disk", label="ตรงนี้")
+            with patch.object(ar_screen, "scan_window", side_effect=OSError):
+                self.assertTrue((await draw(shape="ring", x=700, y=700, name="Save", label="x"))["ok"])
+        self.assertEqual(rings, controls)
+        self.assertEqual((near["on"], "other screen" in other["note"], "Mute" in str(other)), ("Save", True, False))
+        self.assertEqual(guesses, [("ring", 700, 700)] * 2)  # Only then its own point, and it is told so
+        self.assertIn("estimate", lost["note"])
+
     async def chain(self, *steps, fronts=7):
         done, lease = [], SimpleNamespace(status=AsyncMock(), target=None)
 
@@ -573,15 +608,19 @@ class HandoverTests(unittest.TestCase):
     def test_the_choices_are_saved_in_settings(self):
         from fairy import control_model
 
-        with patch.object(control_model, "helpers", return_value=[(Provider.GROQ.value, "Groq")]):
+        with (
+            patch.object(control_model, "helpers", return_value=[(Provider.GROQ.value, "Groq")]),
+            patch.object(control_model, "guides", return_value=[("gemma-4-E4B", "gemma-4-E4B")]),
+        ):
             dialog = Settings(self.main, self.store, self.vault, self.store.profile(Provider.LM_STUDIO).provider, self.main.t)
         self.addCleanup(dialog.deleteLater)
-        for box, value in ((dialog.live_engine, "gemini"), (dialog.control_helper, Provider.GROQ.value)):
+        for box, value in ((dialog.live_engine, "gemini"), (dialog.control_helper, Provider.GROQ.value), (dialog.control_guide, "gemma-4-E4B")):
             self.assertEqual(box.currentData(), "")  # Off until chosen
             box.setCurrentIndex(box.findData(value))
         dialog.apply_now()
         self.assertEqual(self.store.preference(window_live.ENGINE), "gemini")
         self.assertEqual(self.store.preference(control_model.HELPER), Provider.GROQ.value)
+        self.assertEqual(self.store.preference(control_model.GUIDE), "gemma-4-E4B")
 
 
 if __name__ == "__main__":

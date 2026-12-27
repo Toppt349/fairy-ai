@@ -15,6 +15,12 @@ from fairy.desktop_control import ordered
 from fairy.desktop_errors import DesktopError
 from fairy.freefall import drive, normal_close, picker, steps
 
+
+class AlmostEqual(float):
+    def __eq__(self, other):
+        return abs(self - other) < 1e-6
+
+
 MARKS = {1: Element(10, 10, "button", "Pencil"), 2: Element(50, 10, "button", "Eraser")}
 
 
@@ -59,7 +65,7 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
     def planner(self, pick, helped=None, done=()):
         """A run whose pointing model answers button 1 with little certainty."""
         agent = SimpleNamespace(
-            goal="เลือกที่ลบ", offline=False, steps=[], log=[], notify=Mock(), report=lambda *a: "",
+            goal="เลือกที่ลบ", offline=False, steps=[], log=[], notify=Mock(), report=lambda extra="": extra,
             drive_options={"picker": "gemma"}, provider=Mock(), language="th",
         )
 
@@ -132,9 +138,89 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
         planner.agent.provider.stream = Mock(side_effect=AssertionError("asked"))
         self.assertEqual(await self.line(planner), "click 50 10")
 
-    async def test_an_unsure_choice_waits_for_the_helper_and_is_pressed_when_there_is_none(self):
+    async def test_an_unsure_choice_waits_for_the_helper(self):
         self.assertEqual(await self.line(self.planner((2, 0.3), helped="click 7 7\n")), "click 7 7")
-        self.assertEqual(await self.line(self.planner((2, 0.3))), "click 50 10")
+        with self.assertRaises(DesktopError):  # The pointing model means the same one: both do so when the button is not there
+            await self.line(self.planner((1, 0.3)))
+
+    async def test_a_word_of_the_request_in_the_name_is_enough(self):
+        clip = {1: MARKS[1], 2: Element(50, 10, "hyperlink", "เกิดอะไรขึ้นกับ Honkai 30 นาที")}
+        for sure, line in ((0.71, "click 50 10"), (0.6, "")):
+            planner = self.planner((2, sure))
+            planner.agent.goal, planner.mark_elements = "กดคลิปเกม honkai", clip
+            if line:
+                self.assertEqual(await self.line(planner), line)
+            else:
+                with self.assertRaises(DesktopError):
+                    await self.line(planner)
+
+    async def test_the_pointing_model_must_be_surer_when_the_small_one_found_nothing(self):
+        """With no Start on the screen it pressed Settings and Downloads, 0.61 sure."""
+        for goal, sure, pressed in (("กด “Start”", 0.61, False), ("กด “Start”", 0.95, True), ("กด “Pencil 2”", 0.61, True)):
+            planner = self.planner(None)
+            planner.agent.goal, planner.plan = goal, steps.split(goal)
+            with patch.object(drive.local_vlm, "sureness", return_value=sure):
+                if pressed:
+                    self.assertTrue((await self.line(planner)).startswith("click 10 10"), goal)
+                else:
+                    with self.assertRaises(DesktopError) as caught:
+                        await self.line(planner)
+                    self.assertEqual(caught.exception.reason, "desktop_unsure")
+
+    async def test_a_close_up_that_ends_on_another_button_is_not_pressed(self):
+        for goal, end, pressed in (("กด “Start”", "click 50 10 left x1", False), ("กด “Eraser 2”", "click 50 10 left x1", True), ("กด “Start”", "click 90 90 left x1", True)):
+            planner = self.planner(None)
+            planner.agent.goal, planner.plan = goal, steps.split(goal)
+            planner.refine_click = AsyncMock(return_value=end + "\n")
+            planner.strange = Mock(side_effect=lambda line, *a: line.strip() == "click 50 10 left x1" and "Start" in goal)
+            with patch.object(drive.local_vlm, "sureness", return_value=0.7):
+                if pressed:
+                    self.assertEqual(await self.line(planner), end)
+                else:
+                    with self.assertRaises(DesktopError):
+                        await self.line(planner)
+                    planner.helped.assert_awaited_once()
+
+    async def test_a_way_that_led_nowhere_does_not_end_the_job(self):
+        """Search was pressed for "Podcasts", named again, and that counted as done."""
+        planner = self.planner((2, 0.95))
+        planner.agent.goal, planner.plan = "กด “Podcasts”", steps.split("กด “Podcasts”")
+        with patch.object(picker, "leads", AsyncMock(return_value=True)):
+            self.assertEqual(await self.line(planner), "click 50 10")
+            planner.advance("click")
+            planner.done.append("click button 'Eraser'")
+            with self.assertRaises(DesktopError):
+                await self.line(planner)
+
+    async def test_a_guess_that_nobody_agrees_with_is_told_and_not_pressed(self):
+        """In the user's own log "Start" became Settings, 1440p full screen and a video a PowerPoint file."""
+        for sure in (0.3, 0.6, 0.86):  # Up to here the small model was mostly wrong when the button was not there
+            planner = self.planner((2, sure))
+            with self.assertRaises(DesktopError) as caught:
+                await self.line(planner)
+            self.assertEqual(caught.exception.reason, "desktop_unsure")
+            self.assertIn("Eraser", caught.exception.value)
+            planner.helped.assert_awaited_once()
+        planner = self.planner(None)
+        planner.nearest = "Eraser"  # From an earlier look
+        with self.assertRaises(DesktopError) as caught:
+            await self.line(planner)
+        self.assertNotIn("Eraser", caught.exception.value)
+
+    async def test_a_menu_that_may_lead_there_is_pressed_without_much_certainty(self):
+        """1440p stands in no list until the settings of the player are open."""
+        marks = MARKS | {2: Element(50, 10, "button", "การตั้งค่า")}
+        for goal in ("กด “1440p”", "กดความละเอียดวิดีโอ"):
+            for sure, leads, line in ((0.65, True, "click 50 10"), (0.65, None, ""), (0.3, True, "")):
+                planner = self.planner((2, sure))
+                planner.agent.goal, planner.plan = goal, steps.split(goal)
+                planner.mark_elements = marks
+                with patch.object(picker, "leads", AsyncMock(return_value=leads)):
+                    if line:
+                        self.assertEqual((await self.line(planner), planner.leading), (line, True), goal)
+                    else:
+                        with self.assertRaises(DesktopError):
+                            await self.line(planner)
 
     async def test_the_control_pressed_last_is_not_pressed_again(self):
         self.assertTrue((await self.line(self.planner((2, 0.9), done=["click button 'Eraser'"]))).startswith("done "))
@@ -177,6 +263,81 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(drive, "SLOW_AFTER", 0.01):
             await self.line(planner)
         self.assertIn("desktop_agent_slow", self.notes(planner))
+
+    async def test_the_plan_and_the_way_there_come_from_the_small_model(self):
+        async def says(text, chance=0.9, ends="stop"):
+            with patch.object(picker, "_answer", AsyncMock(return_value=self.answer(text, chance) | {"finish_reason": ends})):
+                return await picker.plan("gemma", "x"), await picker.leads("gemma", "ประวัติ", "Guide")
+
+        self.assertEqual((await says("กด “ก”\nกด “ข”\n"))[0], ["กด “ก”", "กด “ข”"])
+        self.assertEqual((await says("กด “ก”\nกด “ข”\n", ends="length"))[0], [])  # Cut off
+        for text, chance, leads in (("2", 0.95, True), ("2", 0.6, None), ("1", 0.6, None), ("1", 0.95, False)):
+            self.assertIs((await says(text, chance))[1], leads)
+        with patch.object(picker, "_answer", AsyncMock(return_value=None)):  # Too late, or no model
+            self.assertEqual((await picker.plan("gemma", "x"), await picker.leads("gemma", "x", "y")), ([], None))
+
+    async def test_the_planner_can_only_write_the_users_own_words(self):
+        """Left free it wrote "โปรไฟล์" for "Profile" and invented programs, and 3 plans of 24 could not be used."""
+        with patch.object(picker, "_answer", AsyncMock(return_value=None)) as asked:
+            await picker.plan("gemma", 'กด  "A"')
+        rules = dict(line.split(" ::= ") for line in asked.call_args.kwargs["grammar"].splitlines())
+        self.assertEqual(rules["s"], "s0 | s1 | s3 | s4 | s5")  # Begins anywhere but at a space
+        self.assertEqual([rules[f"s{n}"] for n in (1, 2, 3, 5)], ['"ด" s2?', '" " s3?', '"\\"" s4?', '"\\""'])
+
+    def test_what_is_a_wish(self):
+        for goal in ("อยากดูที่เคยดูไป", "เอาคลิปที่เคยดูไปแล้วขึ้นมาให้หน่อย", "ไม่เอาเสียงแล้ว", "กลับไปหน้าหลัก", "เปลี่ยนสีตัวอักษร", "จะใส่รูปลงในเอกสาร", "ไม่อยากพิมพ์ ขอพูดเอา", "make the text bigger"):
+            self.assertTrue(steps.wish(goal) and steps.single(goal), goal)
+        for goal in ("กดปุ่ม OK", "เลือกยางลบ", "กด “ก”", "วิดีโอที่ 2", "เลื่อนลงอีกหน่อย", "พิมพ์คำว่า สวัสดี", "เปิดเครื่องคิดเลข", "ลากไฟล์นี้ไปไว้ในเอกสาร", "ค้นหาแมว", "ปิดทุกแท็บ", "open Notepad"):
+            self.assertFalse(steps.wish(goal), goal)
+        self.assertFalse(steps.single("ไปดูประวัติแล้วลบอันนั้น"))
+
+    async def test_none_of_the_buttons_is_an_answer_too(self):
+        for said, found in (("2", (2, 0.9)), ("0", None)):
+            with patch.object(picker, "_answer", AsyncMock(return_value=self.answer(said))) as asked:
+                found = found and (found[0], AlmostEqual(found[1]))
+                self.assertEqual(await picker.pick("gemma", "ลบรอยดินสอ", ["click button 'Pencil'"], MARKS, "Paint"), found)
+        messages = asked.call_args.args[1]
+        self.assertEqual([m["role"] for m in messages], ["system", *("user", "assistant") * len(picker.PICKED), "user"])
+        self.assertIn("Buttons:\n0 none of these\n1 Pencil\n2 Eraser\nSteps done: click button 'Pencil'\nRequest: ลบรอยดินสอ", messages[-1]["content"])
+
+    def wisher(self, pick, leads=False, **options):
+        """A run for a wish. The pointing model presses button 1, with certainty."""
+        planner = self.planner(pick)
+        planner.agent.goal = "อยากลบรอยดินสอ"
+        planner.agent.drive_options.update(options)
+        planner.unclear = options.get("unclear", False)
+        self.enterContext(patch.object(drive.local_vlm, "sureness", return_value=0.9))
+        self.leads = self.enterContext(patch.object(picker, "leads", AsyncMock(return_value=leads)))
+        return planner
+
+    async def test_a_wish_becomes_the_pressing_of_one_button(self):
+        planner = self.wisher((2, 0.8))
+        self.assertEqual(await self.line(planner), "click 50 10")
+        self.assertEqual(([s.text for s in planner.plan], planner.goal), (["กด “Eraser”"], "กด “Eraser”"))
+        self.assertTrue(planner.fulfils(MARKS[2]))
+        self.assertFalse(planner.fulfils(MARKS[1]))
+
+    async def test_a_menu_on_the_way_to_a_wish_is_pressed_and_then_it_looks_again(self):
+        planner = self.wisher((1, 0.8), leads=True)
+        self.assertEqual((await self.line(planner), planner.plan, planner.leading), ("click 10 10", [], True))
+        planner.done.append("click button 'Pencil'")
+        planner.advance("click")
+        self.assertTrue(planner.wishes())
+        planner.done.append("click button 'Eraser'")  # The thing itself: from here the picture tells
+        self.assertFalse(planner.wishes())
+
+    async def test_a_wish_of_two_things_does_not_end_with_the_first(self):
+        planner = self.wisher((2, 0.8))
+        planner.agent.goal = "เอายางลบมาแล้วลบตรงนั้น"
+        self.assertEqual((await self.line(planner), planner.plan), ("click 50 10", []))
+
+    async def test_an_unsure_wish_goes_to_the_pointing_model_unless_it_may_be_only_talk(self):
+        self.assertEqual(await self.line(self.wisher((2, 0.6))), "click 10 10 left x1")  # Its own choice
+        self.assertEqual(await self.line(self.wisher((2, 0.9), unclear=True)), "click 50 10")
+        for pick in ((2, 0.8), None):
+            with self.assertRaises(DesktopError) as caught:
+                await self.line(self.wisher(pick, unclear=True))
+            self.assertEqual(caught.exception.reason, "desktop_no_button")
 
     async def test_with_nobody_to_choose_it_still_says_so(self):
         with self.assertRaises(DesktopError) as caught:

@@ -156,6 +156,9 @@ def toggle_gemini_live(window, *, realtime=False) -> bool:
             )
         )
     )
+    worker.overlay_found.connect(
+        getattr(window, "_on_gemini_live_found", None) or (lambda target: on_gemini_live_found(window, target))
+    )
     worker.overlay_clear.connect(
         getattr(window, "_on_gemini_live_clear", None) or (lambda: on_gemini_live_clear(window))
     )
@@ -313,8 +316,17 @@ def on_gemini_live_overlay(
     window.copilot_overlay.show_callouts([callout], duration_ms=6000)
 
 
+def on_gemini_live_found(window, target) -> None:
+    """A ring around the real control that Gemini means, on whichever screen it is."""
+    if getattr(window, "closing", False):
+        return
+    on_gemini_live_clear(window)
+    window.draw_ar([target], target.name)
+
+
 def on_gemini_live_clear(window) -> None:
-    """Clear any active Copilot overlay callouts."""
+    """Take away what Gemini drew."""
+    window.clear_ar()
     overlay = getattr(window, "copilot_overlay", None)
     if overlay is not None:
         overlay.clear()
@@ -364,20 +376,21 @@ def on_gemini_live_task(window, goal: str) -> None:
         live.task_ended(f"The screen task did not start: {why}")
 
 
-def warm_models(name) -> None:
+def warm_models(name, store) -> None:
     """Load what the local live mode needs while the user begins to speak; the first order once waited 55 s for it."""
+    from .control_model import guide
     from .freefall import picker
     from .local_llm import shared
 
     pointing = picker.warm(name, shared())
-    if chooser := picker.installed():
+    if chooser := guide(store):
         picker.warm(chooser, after=pointing)  # Both at once fight for the disk and the memory
 
 
 def listen_here(window) -> None:
     """The local way of a live session: this PC's microphone and the model that is set."""
     if getattr(window, "control_only", False) and window.profile.provider is Provider.FAIRY:
-        warm_models(window.profile.model)
+        warm_models(window.profile.model, window.store)
     window.voice.start(True)
 
 

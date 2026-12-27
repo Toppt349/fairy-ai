@@ -155,7 +155,7 @@ async def dispatch(backend, check, boxes, tool, args):
         typing = tool == "Type"
         button = args.get("button", "left")
         clicks = args.get("clicks", 1)
-        if button not in ("left", "right") or type(clicks) is not int or clicks not in (1, 2):
+        if button not in ("left", "right", "middle") or type(clicks) is not int or clicks not in (1, 2):
             raise ValueError
         if typing:
             text = args["text"]

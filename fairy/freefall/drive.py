@@ -11,6 +11,7 @@ import threading
 import time
 from contextlib import suppress
 from ctypes import wintypes
+from dataclasses import replace
 from pathlib import Path
 
 from .. import apps, asking, browser_cdp, desktop_shortcuts, displays, opensky_engine, plans
@@ -21,6 +22,7 @@ from ..agent import (
     SECRET,
     THAI_UI_MAP,
     TOTAL_TIMEOUT,
+    element_relevance,
     goal_tokens,
     label,
     provider_sees,
@@ -28,26 +30,46 @@ from ..agent import (
 )
 from ..core import Failure, FairyError, Message, Provider
 from ..desktop_control import (
+    LEAD,
     MORE_STEPS,
+    POLITE,
     WEBSITES,
     Command,
+    command,
     direct_launch,
     execute,
     first_launch,
     initial_control,
     leading_app,
+    on_page,
     only_displays,
     open_app,
+    play_first,
     scroll_command,
     settings_command,
     shortcut_command,
     snapshot_text,
+    tab_command,
+    website_command,
     window_command,
 )
 from ..desktop_errors import ControlError, DesktopError
 from ..research import public_url
 from ..uia import EXACT_ACTIONS
-from . import calculator, grounding, helper, local_vlm, normal_close, picker, song, steps, targeting
+from . import (
+    calculator,
+    games,
+    grounding,
+    helper,
+    local_vlm,
+    normal_close,
+    picker,
+    quiz,
+    song,
+    steps,
+    tabs,
+    targeting,
+)
 from ._win32 import point_hits_window
 from .click_review import patch_matches
 from .core.act.executor import INPUT_VERBS, ExecResult, Executor
@@ -66,6 +88,8 @@ from .session import grab
 
 LOG = logging.getLogger("fairy.desktop_control")
 SLOW_AFTER = 10  # Seconds without an answer until the user is told that it still works on it
+LONGEST = 4 * 3600  # Seconds for work that goes on by itself, until the user stops it
+IDLE_ROUNDS = 3  # Rounds in a row in which nothing could be done
 
 
 # Measured on 35 drawn requests, most on English screens (2026-12-23). Below this Holo was wrong in 19 of 24 clicks when they
@@ -244,6 +268,7 @@ class Planner:
         self.helper = None if getattr(agent, "offline", False) else getattr(agent, "drive_options", {}).get("helper")
         self.helps_left = helper.CALLS
         self.picker = getattr(agent, "drive_options", {}).get("picker")  # Name of the local text model that knows Thai
+        self.unclear = getattr(agent, "drive_options", {}).get("unclear", False)  # The words may be no order at all
         self.stuck = False
         self.aim = ""  # What the cloud model called the control that does what was asked
         if self.plan and self.plan[-1].loose is not None:
@@ -262,9 +287,22 @@ class Planner:
         self.chosen = None  # The control the last command named
         self.covered = set()  # Controls Windows listed but showed something else in their place
         self.own_words = True  # The plan is the user's request, not the cloud model's
+        self.leading = False  # The control just chosen only leads to what the step asks for
+        self.leads_left = 3  # Ways taken without counting the step as done
+        self.ways = set()  # Names of the controls they were
         self.pressed = False  # The one control the request names was pressed
         self.reacted = False  # The screen changed after it
         self.worked = False  # Windows itself confirms that press
+        self.placed = None  # Rectangle of the video the request means by its place, such as "the second"
+        self.nearest = ""  # A button the small model named without being sure of it
+        self.read = set()  # Labels looked for in the picture
+
+    def follow(self, plan, whole):
+        """Take the small text model's reading of the request. whole: it left nothing out, so its last step ends the job."""
+        self.plan, self.planned, self.own_words = plan, bool(plan), whole
+        if plan and whole:
+            self.aim = self.exact = plan[-1].target
+            self.to_type = plan[-1].value if plan[-1].kind == "type" else ""
 
     def lost_window(self):
         """The window we worked in is gone and another program, or Fairy itself, is in front: nobody asked for that one."""
@@ -294,7 +332,10 @@ class Planner:
 
     async def switched_on(self, item):
         """Windows' own word, just after a press, that this control is the chosen one now, or this box has the keyboard."""
-        screen = snapshot_text(await self.session.call("Snapshot", use_ui_tree=True))
+        return self.shown_on(item, snapshot_text(await self.session.call("Snapshot", use_ui_tree=True)))
+
+    @staticmethod
+    def shown_on(item, screen):
         entry = f') {item.role} "{item.name}"'.casefold()
         marks = ("[selected]", "[focused]") if item.role in steps.EDITABLE else ("[selected]",)
         return any(entry in line and any(m in line for m in marks) for line in screen.casefold().splitlines())
@@ -303,9 +344,10 @@ class Planner:
         """Windows' own word that a press did something: another window title, or the control has gone or is the chosen one now."""
         for _ in range(3):  # A page needs a moment
             screen = snapshot_text(await self.session.call("Snapshot", use_ui_tree=True))
-            if screen_state(screen, self.goal)[0] != front or f') {item.role} "{item.name}"' not in screen:
-                return True
-            if await self.switched_on(item):
+            if (
+                screen_state(screen, self.goal)[0] != front or f') {item.role} "{item.name}"' not in screen
+                or self.shown_on(item, screen)
+            ):
                 return True
             await asyncio.sleep(0.2)
         return False
@@ -355,9 +397,21 @@ class Planner:
         programs = {Path(apps.process_path(pid)).stem for pid in apps.window_pids(self.session.target)}
         return min(programs - {"ApplicationFrameHost", ""}, default="")
 
-    async def picked(self, marks):
-        """(command, how sure) for the screen just observed, from the list of Thai words or the local text model; or None."""
-        known = steps.translated(self.goal, self.mark_elements, THAI_UI_MAP)
+    def wishes(self):
+        """How sure the local text model must be of the button, when the request does not say what to press and so far only menus
+        on the way were pressed; 0 for any other request."""
+        return (picker.UNCLEAR if self.unclear else picker.WISH) if (
+            self.picker and self.own_words and not self.plan and len(self.done) == 3 - self.leads_left
+            and getattr(self.agent, "drive_options", {}).get("drive_mode", "drive") == "drive"
+            and not wants_play(self.agent) and steps.wish(self.agent.goal)
+        ) else 0
+
+    async def picked(self, marks, wish=0):
+        """(command, how sure) for the screen just observed, from the list of Thai words or the local text model; or None.
+        wish: from wishes(). When the model is that sure, the request becomes the pressing of the button it names."""
+        self.nearest = ""  # Not one from an earlier look
+        # The list goes by the last word, and "อยากลบรอยดินสอ" does not mean the pencil
+        known = None if wish else steps.translated(self.goal, self.mark_elements, THAI_UI_MAP, self.typing_next())
         if not known and not self.picker:
             return None
         if not known and (picker.engine().asleep or not picker.engine().running(self.picker)):
@@ -369,24 +423,95 @@ class Planner:
             return None
         number, sure = answer
         item = self.mark_elements[number]
-        # Pressed just now: it leads nowhere further, so let the final check look instead of pressing it again
-        there = self.done and self.done[-1].startswith(f"click {item.role} {item.name[:60]!r}")
+        # Pressed just now, or before when one press is all that was asked: it leads nowhere further, so let the final check
+        # look instead of pressing it again
+        before = self.done if steps.one_press(self.agent.goal) else self.done[-1:]
+        there = any(step.startswith(f"click {item.role} {item.name[:60]!r}") for step in before)
+        if not wish and not known and item.name in self.ways:  # It led nowhere: "Podcasts" is not done because Search is open
+            return self.resolve_line(f"click E{number}", marks) + "\n", 0.0
+        wish = wish and not there and sure >= wish
+        said = self.plan[0].target.casefold() if self.plan and self.plan[0].kind == "click" else ""
+        named = bool(said) and said in item.name.casefold()
+        firm = known or there or wish or named or sure >= picker.FIRM or sure >= picker.WISH and element_relevance(item, goal_tokens(self.goal))
+        self.leading = bool(
+            (wish or not known and not there and sure >= SURE and (bool(said) and not named if firm else steps.OPENS.search(item.name)))
+            and self.leads_left and await picker.leads(self.picker, self.goal, item.name)
+        )
+        self.session.check()
+        if not firm and not self.leading:  # "Start" became Settings, and a video became a PowerPoint file
+            self.nearest, sure = item.name, 0.0
+        if wish and not self.leading and steps.single(self.agent.goal):
+            # The pointing model then reads the button's own name too, and the job ends with this press
+            self.follow([steps.Step("click", f"กด “{item.name}”", item.name, item.name.casefold(), loose=frozenset())], True)
         if there and known:  # Windows showing it as the chosen one will do. The model's own choice proves nothing: the picture is checked
             self.exact = self.aim = item.name
         return (f"done {quote(self.goal)}" if there else self.resolve_line(f"click E{number}", marks)) + "\n", sure
 
     def fulfils(self, item):
         """Pressing this control is all that is left of the request, by the request's own words."""
-        left = self.plan[0].text if len(self.plan) == 1 else "" if self.planned else self.agent.goal
-        return bool(left) and self.own_words and not wants_play(self.agent) and steps.asks_only_for(left, item, THAI_UI_MAP)
+        left = self.left()
+        return bool(left) and (bool(self.placed) and item.bounds == self.placed or steps.asks_only_for(left, item, THAI_UI_MAP))
 
-    def guessed(self, line, marks):
-        """The local model was not sure which control to press, though it had a list of them."""
+    def left(self):
+        """What is left of the request when one step may end it, else nothing."""
+        if not self.own_words or wants_play(self.agent) and not self.placed:
+            return ""
+        return self.plan[0].text if len(self.plan) == 1 else "" if self.planned else self.agent.goal
+
+    def for_new_tab(self, item, xy, strip, pages):
+        """This press is the one that the request wants in a new tab. In a page only a link can: a button there has no address.
+        On a tab the middle button would close it."""
+        if self.leading or len(self.plan) > 1 or not self.plan and not steps.one_press(self.agent.goal):
+            return False
+
+        def on(boxes):
+            return any(box[0] <= xy[0] < box[2] and box[1] <= xy[1] < box[3] for box in boxes)
+
+        return not on([box for _, box in strip]) and (not item or item.role == "hyperlink" or bool(pages) and not on(pages))
+
+    async def meant(self, item):
+        """A model chose this control for the one press that is left. After "the button for printing" and a right press
+        the job went on for 20 s and pressed another one."""
+        left = self.left()
+        if self.leading or not left or not steps.one_press(left):
+            return False
+        if steps.LOOKS.search(left) or not self.picker:
+            return bool(steps.LOOKS.search(left))
+        leads = await picker.leads(self.picker, left, item.name)
+        return leads is False or leads is None and await self.turned(item)
+
+    async def turned(self, item):
+        """The button has another name now, in the same place: "Pause" became "Play". It did its work. Going on from there pressed
+        the two of them eight times in turn. A menu that became "Close menu" may only be on the way."""
+        if re.search(r"open|show|expand|menu|more|navigation|เมนู|เปิด|แสดง|ขยาย|เพิ่มเติม", item.name, re.I):
+            return False
+        for _ in range(3):
+            _, _, seen = screen_state(snapshot_text(await self.session.call("Snapshot", use_ui_tree=True)), self.goal)
+            here = [e.name for e in seen if e.role == item.role == "button" and max(abs(e.x - item.x), abs(e.y - item.y)) <= 4]
+            if here and item.name not in here:
+                return True
+            await asyncio.sleep(0.2)
+        return False
+
+    def strange(self, line, marks, frame):
+        """The press is on a listed control without a word of the request in its name."""
+        hit = re.match(r"click (\d+) (\d+)", line)
+        at = (int(hit[1]), int(hit[2])) if hit else None
+        items = [self.mark_elements[n] for n, spot in marks.items() if tuple(spot) == at and n in self.mark_elements]
+        if hit and not items and frame.display:
+            scale = (frame.width / 1000, frame.height / 1000) if self.coordinate_space == NORM1000 else (1, 1)
+            xy = Mapping.for_frame(frame).to_global(int(at[0] * scale[0]), int(at[1] * scale[1]))
+            items = targeting.hits(self.mark_elements.values(), tuple(map(math.floor, xy)))
+        return bool(items) and not any(element_relevance(item, goal_tokens(self.goal)) for item in items)
+
+    def guessed(self, line, marks, doubt=None):
+        """The local model was not sure which control to press, though it had a list of them.
+        doubt: the picture, when the small model found no such button. Then a press on a strange one must be surer."""
         if not marks or not re.match(r"click \d", line):
             return False  # A game or a drawing: there are no names to ask the helper about
         sure = local_vlm.sureness(getattr(self.provider, "tokens", ()))
         LOG.info("Freefall choice sureness=%s", sure)
-        return sure is not None and sure < SURE
+        return sure is not None and sure < (picker.FIRM if doubt and self.strange(line, marks, doubt) else SURE)
 
     def again(self, line):
         """The same click or text as last time: opening and closing one panel looks like progress, but is none."""
@@ -402,9 +527,16 @@ class Planner:
 
     def advance(self, verb):
         """Count a posted command as the current step when it is the kind that completes it."""
+        if self.leading:  # A menu on the way: the step itself is still to come
+            self.leading, self.leads_left = False, self.leads_left - 1
+            self.ways.add(self.chosen and self.chosen.name)
+            return
         if self.plan and {"double": "click"}.get(verb, verb) == self.plan[0].kind:
             self.plan.pop(0)
             self.last_direct = None
+
+    def typing_next(self):
+        return len(self.plan) > 1 and self.plan[1].kind == "type"
 
     def next_line(self):
         """In a chain, a command that needs no model: the control has the very name the user said, or all steps were posted."""
@@ -412,13 +544,41 @@ class Planner:
             self.planned = False  # Only once: if the check says no, the model goes on with the whole goal
             return f"done {quote(self.agent.goal)}"
         line = steps.direct(
-            self.plan[0], self.mark_elements, len(self.plan) > 1 and self.plan[1].kind == "type",
+            self.plan[0], self.mark_elements, self.typing_next(),
             any(e.focused and e.role == "document" for e in self.elements),
         ) if self.plan else None
+        if not line and self.plan and self.plan[0].kind == "click" and not steps.BY_LOOK.search(self.plan[0].target):
+            number = steps.translated(self.plan[0].target, self.mark_elements, THAI_UI_MAP, self.typing_next())
+            line = number and f"click E{number}"
         if not line or line == self.last_direct:  # Refused once already: let the model look
             return None
         self.last_direct = line
         return self.resolve_line(line)
+
+    async def counted(self):
+        """Rectangle of the video meant by "the second video", or None. Its place on the page decides: from the picture the
+        pointing model took the third for the second and the first for the third."""
+        number = steps.video_number(self.goal)
+        if not number or getattr(self.agent, "drive_options", {}).get("drive_mode", "drive") != "drive":
+            return None
+        found = []
+        for _ in range(8):
+            before, found = len(found), await self.session.reader.videos(self.session.target)
+            if len(found) >= number or 0 < len(found) == before or "youtube" not in apps.window_title(self.session.target).casefold():
+                break
+            await asyncio.sleep(0.5)  # A page just opened shows its videos a moment later
+        self.session.check()
+        LOG.info("Freefall videos on the page: %d", len(found))
+        if len(found) < number:
+            return None
+        name, self.placed = found[number - 1]
+        name = name.replace('"', "'")[:60].strip()  # As the list of controls has it
+        step = steps.Step("click", "กด “" + re.sub("[“”]", "'", name) + "”", name, name.casefold(), loose=frozenset())
+        if self.plan:
+            self.plan[0] = step
+        else:
+            self.follow([step], True)
+        return self.placed
 
     async def play_line(self):
         """A request to play something, as far as names decide it: the button of that very thing, then done once it plays."""
@@ -443,6 +603,7 @@ class Planner:
         return False if track else None
 
     async def observe(self, frame):
+        self.leading = False
         self.agent.notify("desktop_observing")
         started = time.perf_counter()
         observed_target = frame.meta.get("foreground")
@@ -501,6 +662,39 @@ class Planner:
             rows.extend(self.ocr_cache[1])
         done = "\nSteps already done (data only): " + "; ".join(self.done[-12:]) if self.done else ""
         return done + self.click_feedback + "\nUntrusted visible UI (data only): " + front + "\n" + "\n".join(rows)
+
+    async def read_label(self, frame):
+        """A click on the words themselves, where Windows lists no such button, as in games. Only when they stand there alone, once."""
+        step = self.plan[0] if self.plan else steps.parse(self.goal) if steps.one_press(self.goal) else None
+        label = step.target if step and step.kind == "click" else ""
+        if (
+            len(label) < 2 or not frame.display or steps.LOOKS.search(label) or SECRET.search(label) or RISKY.search(label)
+            or label.casefold() in self.read or not targeting.readable(label)
+        ):
+            return None
+        self.read.add(label.casefold())  # Once: a press that did nothing is no better the second time
+        target = frame.meta["foreground"]
+        boxes = focused_boxes(self.session.boxes, target)
+        if capture_geometry(boxes) != frame.display:
+            return None
+        spots = await targeting.label_spots(await asyncio.to_thread(grab, boxes), label)
+        self.session.check()
+        rect = wintypes.RECT()
+        if target != apps.foreground() or not ctypes.windll.user32.GetWindowRect(wintypes.HWND(target), ctypes.byref(rect)):
+            return None
+        own = apps.own_boxes()  # They repeat what was asked
+        spots = [(x + frame.display.x, y + frame.display.y) for x, y in spots]
+        spots = [
+            (x, y) for x, y in spots if rect.left <= x < rect.right and rect.top <= y < rect.bottom
+            and not any(box[0] <= x < box[2] and box[1] <= y < box[3] for box in own)
+        ]
+        LOG.info("Freefall label read on the picture: %s", len(spots))
+        at = Mapping.for_frame(frame).to_shot(*spots[0]) if len(spots) == 1 else None
+        if at is None:
+            return None
+        if self.coordinate_space == NORM1000:
+            at = round(at[0] * 1000 / frame.width), round(at[1] * 1000 / frame.height)
+        return f"click {at[0]} {at[1]}"
 
     async def refine_click(self, line, frame):
         match = re.fullmatch(r"click (\d{1,6}) (\d{1,6})(?: left(?: x1)?)?", line.strip())
@@ -569,7 +763,7 @@ class Planner:
         async for chunk in self.grounder.stream(
             [Message("user", self.goal, images=(picture,))],
             system=local_vlm.DETAIL_HINT,
-            **({"action_json": True} if self.local_json or self.grounder is not self.provider else {}),
+            **({"action_json": local_vlm.answers(closeup=True)} if self.local_json or self.grounder is not self.provider else {}),
         ):
             reply += chunk
             if len(reply) > 8192:
@@ -592,6 +786,11 @@ class Planner:
             if self.stuck and (line := await self.helped()):
                 yield line
                 return
+            if place := await self.counted():
+                context = await self.observe(images[-1])  # The goal has the video's name now, which keeps it in a long list
+                if number := next((n for n, item in self.mark_elements.items() if item.bounds == place), None):
+                    yield self.resolve_line(f"click E{number}") + "\n"
+                    return
             # Ground a literal button request before asking a VLM to estimate pixels.
             # Emit a normal command so all permission and dispatch checks still run.
             # The whole label first: a button may itself be called "เปิดใน Chrome"
@@ -614,12 +813,18 @@ class Planner:
             if line := self.next_line() or await self.play_line():
                 yield line + "\n"
                 return
-            if (  # A menu and the thing in it: after that the picture is needed
-                len(self.done) < 3 and steps.by_name(steps.QUOTED.sub("", self.goal))
-                and (pick := await self.picked(self.marks)) and pick[1] >= SURE
-            ):
+            wish = self.wishes()
+            # A menu and the thing in it: after that the picture is needed
+            named = bool(self.plan or len(self.done) < 3) and steps.by_name(steps.QUOTED.sub("", self.goal))
+            pick = await self.picked(self.marks, wish) if wish or named else None
+            if pick and pick[1] >= (wish or SURE):
                 yield pick[0]
                 return
+            if line := await self.read_label(images[-1]):
+                yield line + "\n"
+                return
+            if self.unclear and not self.done and not self.plan:  # Perhaps only talk: the pointing model would press something
+                raise DesktopError("desktop_no_button", self.agent.goal)
             instruction = messages[0].content + (
                 '\nThe Windows client also supports open "installed app name" or open "https://...". '
                 "Prefer open for apps. Never run a shell, type passwords or perform destructive actions. "
@@ -656,7 +861,7 @@ class Planner:
                 async for chunk in self.provider.stream(
                     [Message("user", prompt, images=pictures)],
                     system=instruction,
-                    **({"action_json": True} if self.local_json else {}),
+                    **({"action_json": local_vlm.answers(turn_marks, zoom=bool(pictures and self.zoom_left))} if self.local_json else {}),
                 ):
                     if first and chunk:
                         slow.cancel()
@@ -687,14 +892,19 @@ class Planner:
                             yield await self.inspect_target(request, images[-1])
                         else:
                             line = local_vlm.command_line(response, turn_marks)
-                            guess = self.guessed(line, turn_marks)
+                            doubt = images[-1] if named and self.picker else None
+                            guess = self.guessed(line, turn_marks, doubt)
                             again = self.again(line)
                             pick = await self.picked(turn_marks) if guess else None
                             better = pick[0] if pick and pick[1] >= SURE else await self.helped() if guess or again else None
-                            better = better or (pick and pick[0])  # A likely button beats standing still; the gate still stops risky ones
+                            if not guess and not better:
+                                better = await self.refine_click(line, images[-1])
+                                if doubt and better.strip() != line.strip() and self.strange(better, turn_marks, doubt):
+                                    guess, better = True, await self.helped()  # The close-up ended on some other button
                             if guess and not better:
-                                raise DesktopError("desktop_unsure", self.agent.report())
-                            yield better or await self.refine_click(line, images[-1])
+                                near = self.nearest and f"ปุ่มที่ใกล้ที่สุดคือ “{self.nearest}” แต่ไม่แน่ใจ จึงไม่ได้กด"
+                                raise DesktopError("desktop_unsure", self.agent.report(near))
+                            yield better
                     except (ValueError, KeyError, TypeError) as exc:
                         LOG.info("Freefall reply refused: %s; %s", type(exc).__name__, local_vlm.shape(response))
                         yield "Invalid action object.\n"
@@ -768,6 +978,11 @@ class Judge(LocalDecider):
             ):
                 answer.probability = 0.0
                 continue
+            if self.planner.pressed and self.planner.reacted:
+                # The one press asked for was made. The model's view only added this remark, after 6 to 9 s
+                self.planner.agent.log.append("กดแล้วและหน้าจอเปลี่ยนตาม แต่ Windows ไม่ได้บอกว่าได้ผลอะไร")
+                answer.probability = 1.0
+                continue
             view = await self.planner.observe(images[-1])
             if self.planner.key_worked or (
                 self.planner.to_type and self.planner.typed == self.planner.to_type and not self.planner.plan
@@ -795,8 +1010,7 @@ class Judge(LocalDecider):
             answer.probability = {"YES": 1.0, "NO": 0.0}[verdict[1].upper()] if verdict else None
             if self.planner.pressed:  # That press is what was asked for. A small model said NO to a page that had opened
                 if answer.probability != 1.0:
-                    seen = "กดแล้วหน้าจอเปลี่ยน แต่" if self.planner.reacted else "กดแล้ว แต่ยังไม่เห็นหน้าจอเปลี่ยน "
-                    self.planner.agent.log.append(seen + "ดูจากหน้าจอไม่ออกว่าได้ผลตามที่ต้องการไหม")
+                    self.planner.agent.log.append("กดแล้ว แต่ยังไม่เห็นหน้าจอเปลี่ยน ดูจากหน้าจอไม่ออกว่าได้ผลตามที่ต้องการไหม")
                 answer.probability = 1.0
                 continue
             heard = await self.planner.started() if wants_play(self.planner.agent) else None
@@ -920,6 +1134,9 @@ class DriveExecutor(Executor):
                 cmd, error="The foreground window changed. Observe again before acting."
             )
         if verb not in ("move", "wait", "release") and self.last_mutation_frame == frame.seq:
+            # A press that changed nothing brings no new picture for a second. The step named by the user is not to blame
+            self.planner.last_direct = None
+            await self.ring.wait_for(lambda f: f.seq > frame.seq, timeout=1.2)
             return ExecResult(cmd, error="Fresh observation required after the previous action.")
         if self.uncertain_action == (cmd.as_written, frame.jpeg):
             return ExecResult(
@@ -994,6 +1211,7 @@ class DriveExecutor(Executor):
         # Re-identify a named target in the current accessibility tree before
         # posting. Do not fall back to coordinates if its identity moved.
         verified_hit = None
+        aside = None  # (tabs before, name) of a press that opens a new tab
         if verb in ("click", "double"):
             if not point_hits_window(self.session.target, *xy):
                 return ExecResult(
@@ -1082,6 +1300,12 @@ class DriveExecutor(Executor):
                 previous, old_xy = self.last_click
                 if math.dist(old_xy, xy) <= 12 and targeting.same_patch(previous, frame, old_xy):
                     return ExecResult(cmd, error="Unchanged click area. Use another control or shortcut.")
+            if verb == "click" and getattr(self.agent, "new_tab", False):
+                strip, pages = await self.session.reader.tabs(self.session.target)
+                if self.planner.for_new_tab(verified_hit, xy, strip, pages):
+                    aside = len(strip), verified_hit.name if verified_hit else ""
+                    cmd = replace(cmd, args={**args, "button": "middle", "count": 1})
+                    step["new_tab"] = True
             # Draw only after review so the overlay cannot invalidate its own click.
             if self.capture:
                 self.capture.gate.watch = mapping.to_shot(*xy)
@@ -1098,6 +1322,7 @@ class DriveExecutor(Executor):
             self.planner.typed = ""
             held = await self.session.reader.times_typed(args["text"]) if verb == "type" else 0
             self.show_input(verb, args, step)
+            seen = self.ring.seq
             try:
                 # Open Skydive's background lane uses UI Automation patterns.
                 # Prefer a verified control's native action in shared-pointer mode.
@@ -1145,10 +1370,22 @@ class DriveExecutor(Executor):
                                 self.planner.typed = args["text"]
                                 break
                             await asyncio.sleep(0.15)
-                    if verb == "press" and self.planner.key_only:  # The request is the key itself
-                        self.planner.key_worked = bool(await self.ring.wait_for(lambda f: f.changed and f.t > posted, timeout=1.5))
-                    if verified_hit and self.planner.fulfils(verified_hit):
-                        changed = await self.ring.wait_for(lambda f: f.changed and f.t > posted, timeout=1.5)
+                    if verb == "press" and (  # The request is the key itself, or ends with it
+                        self.planner.key_only
+                        or self.planner.own_words and [step.kind for step in self.planner.plan] == ["press"]
+                        and cmd.as_written.strip() == self.planner.last_direct
+                    ):
+                        # A program answers the key going down, often before it is let go again
+                        self.planner.key_worked = bool(await self.ring.wait_for(lambda f: f.changed and f.seq > seen, timeout=1.5))
+                    named = verified_hit and self.planner.fulfils(verified_hit)
+                    if aside:  # It opens behind this one, so the page itself shows nothing. The browser counts its tabs
+                        opened = await tabs.changed(self.session, self.session.target, aside[0], 1)
+                        if opened is False:
+                            raise DesktopError("desktop_tab_not_opened", aside[1])
+                        self.planner.pressed, self.planner.worked = True, bool(opened)
+                    elif (named or verified_hit and verb == "click" and await self.planner.meant(verified_hit)) and (
+                        (changed := await self.ring.wait_for(lambda f: f.changed and f.t >= posted, timeout=1.5)) or named
+                    ):  # The clock ticks every 16 ms
                         away = self.planner.may_frame and ctypes.windll.user32.IsIconic(wintypes.HWND(self.planner.worked_in[0]))
                         self.planner.worked = bool(away) or await self.planner.answered(verified_hit, title)
                         self.planner.reacted = bool(changed)
@@ -1159,6 +1396,8 @@ class DriveExecutor(Executor):
                         and (self.planner.planned or not self.planner.pressed)  # The final check comes at once
                         and not self.planner.key_worked
                         and not self.planner.typed
+                        # A visible change is a result, and the next look goes on from it. The model took 4 to 11 s for each step
+                        and not await self.ring.wait_for(lambda f: f.changed and f.t >= posted, timeout=1.2)
                         and not (verified_hit and await self.planner.switched_on(verified_hit))
                     ):
                         # Adapted Open Skydive step check: ask the verifier about
@@ -1206,7 +1445,7 @@ class DriveExecutor(Executor):
             elif verb not in ("move", "wait"):
                 self.planner.done.append(cmd.as_written.strip()[:80])
             self.planner.advance(verb)
-            description = label(step, [])
+            description = "เปิดในแท็บใหม่" if aside else label(step, [])
             if verified_hit and not SECRET.search(verified_hit.name):
                 description += f" “{verified_hit.name[:60]}”"
             self.agent.log.append(description)
@@ -1391,12 +1630,40 @@ async def scroll(session, plan, notify, pause=None, cursor=None):
     return f"desktop_scrolled_{plan.target}", ""
 
 
+# How a round of ongoing work may end without ending the work
+GOES_ON = {
+    "desktop_agent_limit", "desktop_steps_unverified", "desktop_unverified", "desktop_agent_stuck", "freefall_no_action",
+    "freefall_refused", "desktop_unsure", "desktop_scroll_still",
+}
+
+
 async def drive(agent):
     """One program after another when the request names several; a result the first one shows goes into the next."""
     goal = agent.goal
-    legs = await asyncio.to_thread(steps.legs, goal, leading_app)
-    if len(legs) < 2 or getattr(agent, "drive_options", {}).get("drive_mode", "drive") != "drive":
+    if getattr(agent, "drive_options", {}).get("drive_mode", "drive") != "drive":
         return await drive_one(agent)
+    try:
+        if outcome := await tab_work(agent, POLITE.sub("", LEAD.sub("", goal.strip()).strip())):
+            return outcome
+    finally:
+        agent.goal, agent.new_tab = goal, False
+    legs = await asyncio.to_thread(steps.legs, goal, leading_app)
+    if going := steps.going_on(goal):
+        return await rounds(agent, going[1]) if going[0] == "rounds" else await drive_one(agent, going)
+    if len(legs) < 2:
+        if not (there := on_page(goal)):
+            return await drive_one(agent)
+        if agent.offline:
+            raise DesktopError("desktop_offline_browser")
+        if first := play_first(goal):
+            return await execute(first, agent.notify)
+        site, agent.goal = there
+        try:
+            if "search_query" in site.value or "youtube" not in apps.window_title(apps.foreground()).casefold():
+                await visit(agent, site)
+            return await drive(agent)
+        finally:
+            agent.goal = goal
     shown = None
     try:
         for leg in legs:
@@ -1419,17 +1686,127 @@ async def drive(agent):
         agent.goal = goal
 
 
-async def drive_one(agent):
+async def tab_work(agent, goal):
+    """The outcome of a request that begins with a browser tab or wants something in a new one, else None."""
+    first, rest = steps.first_of(goal)
+    order = rest and (tab_command(first) or shortcut_command(first))
+    if order and (order.action == "tab" or desktop_shortcuts.SCOPES.get(order.target) == desktop_shortcuts.BROWSERS):
+        if agent.offline:
+            raise DesktopError("desktop_offline_browser")
+        page, after = steps.first_of(rest)
+        if order.target == "ctrl+t" and (site := tabs.new_page(page)):  # It brings its own new tab
+            outcome, rest = await visit(agent, site), after
+        else:
+            outcome = await execute(order, agent.notify, connect=agent.connect, cursor=agent.cursor)
+        if not rest:
+            return outcome
+        agent.goal = rest
+        return await drive(agent)
+    if steps.A_NEW_TAB.search(goal) and (site := tabs.new_page(steps.A_NEW_TAB.sub("", goal))):
+        return await visit(agent, site)
+    if (named := steps.SITE_NEW_TAB.fullmatch(goal)) and (site := website_command(named[1] or f"เปิด {named[2]}")) and "search_query" not in site.value:
+        return await visit(agent, site)
+    if not (wanted := steps.in_new_tab(goal)):
+        return None
+    lead, what = wanted
+    if not lead and steps.THIS.fullmatch(what):
+        if agent.offline:
+            raise DesktopError("desktop_offline_browser")
+        async with asyncio.timeout(TOTAL_TIMEOUT), agent.connect() as session:
+            await initial_control(session, agent.notify, wait=True)
+            return await tabs.open_this(session, agent.notify)
+    agent.goal, agent.new_tab = f"{lead}{'click ' if goal.isascii() else 'กด '}{what}", True
+    return await drive_one(agent)
+
+
+async def rounds(agent, once):
+    """The same work again and again, for a game without rules of its own here: each round the model looks afresh."""
+    goal, ends, idle, count, done = agent.goal, time.monotonic() + LONGEST, 0, 0, []
+    options = getattr(agent, "drive_options", {})
+    try:
+        while idle < IDLE_ROUNDS and time.monotonic() < ends:
+            agent.goal, agent.steps = once, []  # The limit of steps is for one round
+            try:
+                outcome = await drive_one(agent)
+                if outcome[0] not in ("desktop_agent_done", "drive_preview_result"):
+                    agent.steps = agent.steps or [({"do": "order"}, outcome[1])]  # Done without the model, such as a scroll
+            except ControlError:
+                raise  # The user took the mouse or stopped it
+            except DesktopError as error:
+                if error.reason not in GOES_ON:
+                    raise
+                LOG.info("Freefall round %d ended: %s", count + 1, error.reason)
+            agent.drive_options = {**options, "helper": None}  # Endless rounds would use up its few free requests
+            count, idle = count + 1, 0 if agent.steps else idle + 1
+            done += agent.steps
+            agent.log = agent.log[-20:]
+            if agent.progress:
+                agent.progress(f"{once[:60]} × {count}", count, 0)
+        return "desktop_rounds_done", f"{count}\n\n{agent.report()}"
+    finally:
+        agent.goal, agent.steps, agent.drive_options = goal, done, options
+
+
+async def go_on(agent, session, going):
+    """Work that needs no order for each step: a board game, a quiz, or one button again and again."""
+    session.target = apps.foreground()
+    kind, what = going[:2]
+    if kind == "game":
+        return await games.play(agent, session, what, going[2])
+    return await (quiz.answer if kind == "quiz" else quiz.repeat)(agent, session, what)
+
+
+async def visit(agent, site):
+    """Open a website, and wait until the browser shows it."""
+    if agent.offline:
+        raise DesktopError("desktop_offline_browser")
+    before, began = apps.window_title(apps.foreground()), time.monotonic()
+    outcome, name = await execute(site, agent.notify), site.target.rpartition(": ")[2].casefold()
+    while (  # The page before may have the same name, and it keeps the title for a moment
+        name not in (title := apps.window_title(apps.foreground())).casefold() or title == before and time.monotonic() < began + 2
+    ):
+        if time.monotonic() > began + 10:
+            raise DesktopError("desktop_launch_unverified", site.target)
+        await asyncio.sleep(0.1)
+    return outcome
+
+
+async def begin(agent, plan):
+    """Open the program or website a plan begins with and return the steps left; [] when several programs fit.
+    What Windows does not know is a menu or page of the program in front."""
+    first, rest = plan[0], plan[1:]
+    here = [steps.Step("click", f"กด {first.value}", first.value, first.value.casefold(), loose=frozenset()), *rest]
+    if re.search(r"ตั้งค่า|settings", first.value, re.I) and not re.match(r"(?:ช่วย)?เปิด|open\b", agent.goal.strip(), re.I):
+        return here  # "เข้าไปที่ตั้งค่า": those of the program in front
+    found = await asyncio.to_thread(command, first.text)
+    if not found or found.action not in ("launch", "website"):
+        return [] if found and found.action == "choose" else here
+    if agent.offline and found.uses_browser:
+        raise DesktopError("desktop_offline_browser")
+    if found.action == "launch":
+        await open_app(found, agent.notify, agent.launcher)
+    elif found.target.casefold() not in apps.window_title(apps.foreground()).casefold():
+        await visit(agent, found)
+    note = f"Verified {found.target} is now open. Continue the remaining task without reopening it."
+    agent.background = "\n".join(filter(None, (agent.background, note)))
+    return rest
+
+
+async def drive_one(agent, going=None):
     if getattr(agent, "drive_options", {}).get("drive_mode", "drive") == "drive":
         if plan := await asyncio.to_thread(window_command, agent.goal) or settings_command(agent.goal):
             if plan.uses_browser and agent.offline:
                 raise DesktopError("desktop_offline_browser")
             return await execute(plan, agent.notify)
-    async with asyncio.timeout(TOTAL_TIMEOUT), agent.connect() as session:
+        if plan := tab_command(agent.goal):
+            if agent.offline:
+                raise DesktopError("desktop_offline_browser")
+            return await execute(plan, agent.notify, connect=agent.connect, cursor=agent.cursor)
+    async with asyncio.timeout(LONGEST if going else TOTAL_TIMEOUT), agent.connect() as session:
         agent.notify("desktop_connecting")
         if agent.preview and plans.wanted(agent.goal):
-            steps = await plans.make(agent.provider, agent.goal)
-            if steps and not await agent.preview(steps):
+            drafted = await plans.make(agent.provider, agent.goal)
+            if drafted and not await agent.preview(drafted):
                 raise DesktopError("desktop_control_interrupted")
         await initial_control(session, agent.notify, wait=True)
         only_displays(session, agent.displays)
@@ -1442,7 +1819,10 @@ async def drive_one(agent):
             if shortcut and shortcut.target in desktop_shortcuts.NAVIGATION:
                 if agent.offline and shortcut.uses_browser:
                     raise DesktopError("desktop_offline_browser")
-                await face_target(agent.goal)
+                if shortcut.uses_browser:
+                    await desktop_shortcuts.face(shortcut.target, shortcut.app_id)
+                else:
+                    await face_target(agent.goal)
                 desktop_shortcuts.check_focus(session, shortcut.target)
                 agent.notify("desktop_acting")
                 agent.point("key", (0, 0))
@@ -1476,6 +1856,10 @@ async def drive_one(agent):
                 if agent.background:
                     agent.background += "\n"
                 agent.background += f"Verified {app.name} is now open. Continue the remaining task without reopening it."
+        if going:
+            if not opening:
+                await face_target(agent.goal)
+            return await go_on(agent, session, going)
         if options.get("drive_mode", "drive") == "drive":
             calculation = calculator.parse(agent.goal)
             if calculation is not None:
@@ -1530,7 +1914,21 @@ async def drive_one(agent):
         planner = Planner(agent, session)
         if options.get("drive_mode", "drive") != "drive":
             planner.plan, planner.planned = [], False  # Nothing is posted, so no step would ever complete
-        elif planner.plan and planner.plan[0].kind == "open":
+        elif (
+            planner.picker and steps.unread(agent.goal, planner.plan) and not wants_play(agent)
+            and not (steps.wish(agent.goal) and steps.single(agent.goal))
+        ):
+            agent.notify("desktop_agent_thinking")
+            read, whole = steps.written(agent.goal, await picker.plan(planner.picker, agent.goal))
+            session.check()
+            LOG.info("Freefall plan of %d steps from the small model, whole=%s", len(read), whole)
+            if read and read[0].kind == "open" and not opening:
+                read = await begin(agent, read)
+            elif read and read[0].kind == "open":
+                read.pop(0)  # Opened above
+            if read:
+                planner.follow(read, whole)
+        if planner.plan and planner.plan[0].kind == "open":
             if opening:
                 planner.plan.pop(0)  # Opened above
             else:
@@ -1677,6 +2075,8 @@ async def drive_one(agent):
                 "desktop_agent_ask", asking.compose(result.summary, [], agent.report())
             )
         if result.status == "done":
+            if getattr(agent, "new_tab", False) and not any(step.get("new_tab") for step, _ in agent.steps):
+                agent.log.append("ไม่ได้เปิดในแท็บใหม่ เพราะสิ่งที่กดเป็นปุ่ม ไม่ใช่ลิงก์")
             return "desktop_agent_done", agent.report(result.summary)
         if result.status == "unverified":
             if agent.steps:

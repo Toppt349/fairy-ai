@@ -179,6 +179,17 @@ class EarlierChat(unittest.TestCase):
         self.assertIn("เชียงใหม่", sent)
         self.assertEqual(saved[0].content, "เมื่อกี้เราคุยเรื่องอะไรกัน")  # The chat keeps the user's words
 
+    def test_what_fairy_answered_in_another_chat_is_found_by_its_words(self):
+        self.assertIn("เชียงใหม่สวย", self.sent("ที่เธอบอกไว้ว่าเชียงใหม่เป็นยังไงนะ")[0])
+        self.assertIn("เชียงใหม่สวย", self.sent("แชทที่แล้วเรื่องเชียงใหม่ว่าไงนะ")[0])
+
+    def test_another_chat_never_goes_to_an_online_model(self):
+        window = self.window()
+        chat, turn = self.store.begin_turn(None, "ฉันอยากไปเที่ยวเชียงใหม่")
+        self.store.finish_turn(turn, "เชียงใหม่สวยค่ะ", "complete")
+        online = Profile.checked(Provider.GEMINI, "https://generativelanguage.googleapis.com/v1beta", "m")
+        self.assertEqual(window.earlier_chat_note("แชทที่แล้วเรื่องเชียงใหม่", online, tail=True), "")
+
     def test_an_ordinary_question_does_not_carry_old_chats_along(self):
         self.assertNotIn("เชียงใหม่", self.sent("วันนี้ทำอะไรดี")[0])
 

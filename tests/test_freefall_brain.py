@@ -1,14 +1,16 @@
 """Exercise the actual chat -> worker -> Freefall loop without capturing or posting input."""
 
+import asyncio
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from PIL import Image
 
-from fairy.desktop_control import command, first_launch
+from fairy.desktop_control import Command, command, first_launch
 from fairy.displays import Display
 from fairy.freefall import drive as d
-from fairy.freefall import session
+from fairy.freefall import session, steps
 from fairy.providers import ChatProvider
 from tests import test_desktop as desktop
 
@@ -104,16 +106,27 @@ class BrainTests(unittest.TestCase):
         clicks = [(e.x, e.y) for e in self.events if e.kind == "mouse_down"]
         self.assertEqual(clicks, [(300, 205)])
 
-    def test_a_chain_runs_each_named_step_once_and_is_then_checked(self):
-        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) button "Save"'
-        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+    def chain(self):
+        self.events.clear()
+        self.calls.clear()
         window = self.window()
         window.input.setPlainText("Freefall: กดปุ่ม OK แล้วกด Save")
         window.send()
         desktop.until(lambda: window.worker is None)
         clicks = [(e.x, e.y) for e in self.events if e.kind == "mouse_down"]
         self.assertEqual(clicks, [(300, 205), (300, 350)])
-        self.assertTrue(self.calls and all(c.startswith("Verify") for c in self.calls), self.calls)
+
+    def test_a_chain_runs_each_named_step_once_and_is_checked_when_the_screen_stands_still(self):
+        """With each check by the model a press took 4 to 11 s, though the screen had answered at once."""
+        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) button "Save"'
+        for speed in ("balanced", "deliberate"):
+            self.store.set_preference("drive_speed", speed)
+            d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+            self.chain()
+            self.assertFalse(self.calls, speed)
+            d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), "white")
+            self.chain()
+            self.assertTrue(self.calls and all(c.startswith("Verify") for c in self.calls), self.calls)
 
     def test_thai_duplicate_named_button_does_not_guess(self):
         snapshot = session.uia.Internal.snapshot
@@ -200,7 +213,7 @@ class BrainTests(unittest.TestCase):
     def test_after_the_one_press_asked_for_nothing_else_is_pressed(self):
         """Pause was pressed, the model could not tell from the picture, and two other places were clicked after it."""
         self.store.set_preference("drive_speed", "deliberate")
-        asked = []
+        still, asked = d.grab.side_effect(None).getpixel((0, 0)) == (255, 255, 255), []
 
         async def stream(provider, messages, *, system=None):
             asked.append(system)
@@ -212,9 +225,10 @@ class BrainTests(unittest.TestCase):
             window.send()
             desktop.until(lambda: window.worker is None)
         self.assertEqual([(e.x, e.y) for e in self.events if e.kind == "mouse_down"], [(300, 205)])
-        self.assertEqual(len(asked), 1)  # The final check, and nobody was asked what to press next
-        self.assertTrue(asked[0].startswith("Verify the requested"))
-        self.assertIn("ดูจากหน้าจอไม่ออก", self.store.messages(window.conversation)[-1].content)
+        # Nobody was asked what to press next. The final check is for a screen that did not answer the press
+        self.assertEqual([a[:20] for a in asked], ["Verify the requested"] if still else [])
+        said = self.store.messages(window.conversation)[-1].content
+        self.assertIn("ดูจากหน้าจอไม่ออก" if still else "หน้าจอเปลี่ยนตาม แต่ Windows ไม่ได้บอก", said)
 
     def test_a_press_without_a_visible_change_is_told_and_ends_there_too(self):
         """On a slow PC the screen answered after more than 1.5 s, and another place was clicked meanwhile."""
@@ -276,7 +290,7 @@ class BrainTests(unittest.TestCase):
         window.input.setPlainText("Freefall: กดปุ่ม OK แล้วกด Save")
         window.send()
         desktop.until(lambda: window.worker is None)
-        self.assertEqual((presses(), len(self.calls)), (2, 1))  # Only the first step was looked at
+        self.assertEqual((presses(), len(self.calls)), (2, 0))
 
     def test_moved_named_control_is_not_clicked(self):
         self.instruction = "click E1"
@@ -353,7 +367,7 @@ class BrainTests(unittest.TestCase):
                 yield "YES"
 
         session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) button "Save"'
-        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), "white")  # Nothing to see: the model is asked
         window = self.window()
         with patch.object(ChatProvider, "stream", stream):
             window.input.setPlainText("Freefall: กดปุ่ม OK แล้วกด Save")
@@ -362,6 +376,248 @@ class BrainTests(unittest.TestCase):
         clicks = [(e.x, e.y) for e in self.events if e.kind == "mouse_down"]
         self.assertEqual(clicks, [(300, 205), (300, 350)])
         self.assertEqual(sum(c.startswith("Verify the individual") for c in calls), 2)
+
+    def test_a_key_that_ends_the_users_own_steps_needs_no_model_when_the_screen_answers(self):
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        window = self.window()
+        window.input.setPlainText("Freefall: กดปุ่ม OK แล้วกดคีย์ F5")
+        window.send()
+        desktop.until(lambda: window.worker is None)
+        self.assertIn("f5", [e.key for e in self.events if e.kind == "key_down"])
+        self.assertFalse(self.calls)
+
+    def order(self, text, plan, pick=None, leads=()):
+        """Give an order whose steps the small text model wrote; returns (names pressed or typed, the answer)."""
+        chooser = SimpleNamespace(asleep=False, running=lambda name: True, hurry=lambda on: None)
+        self.enterContext(patch.object(d.picker, "installed", return_value="gemma"))
+        self.enterContext(patch.object(d.picker, "warm"))
+        self.enterContext(patch.object(d.picker, "engine", return_value=chooser))
+        self.planned = self.enterContext(patch.object(d.picker, "plan", AsyncMock(return_value=plan)))
+        self.enterContext(patch.object(d.picker, "pick", AsyncMock(side_effect=pick or (lambda *a: None))))
+        if leads is not None:
+            self.enterContext(patch.object(d.picker, "leads", AsyncMock(side_effect=lambda model, want, name: name in leads)))
+        self.enterContext(patch.object(d, "read_track", AsyncMock(return_value=None)))
+        window = self.window()
+        start = window.start_worker
+
+        def with_chooser(*args):  # The stand-in model is no engine of Fairy's own, for which the window sets this
+            begin = window.worker.start
+            window.worker.start = lambda: (window.worker.drive_options.update(picker="gemma"), begin())
+            start(*args)
+
+        window.start_worker = with_chooser
+        window.input.setPlainText("Freefall: " + text)
+        window.send()
+        desktop.until(lambda: window.worker is None)
+        return [(e.x, e.y) for e in self.events if e.kind == "mouse_down"], self.store.messages(window.conversation)[-1].content
+
+    def test_steps_said_in_other_words_are_planned_here_and_need_no_picture(self):
+        """13 of 18 such requests went to the pointing model as a whole, one picture after another."""
+        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) button "Save"'
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        clicks, said = self.order("ไปหน้า OK แล้วเข้า Save", ["กด “OK”", "กด “Save”"])
+        self.assertEqual(clicks, [(300, 205), (300, 350)], said)
+        self.assertFalse(self.calls)
+
+    def in_a_new_tab(self, text, opens=True):
+        """(the mouse buttons pressed and where, the answer) for an order that wants something in a new tab of a browser."""
+        self.events.clear()
+        self.calls.clear()
+        strip = [("Home", (0, 0, 90, 30))]
+
+        def tabs(hwnd):
+            return strip * (1 + opens * sum(e.kind == "mouse_up" and e.button == "middle" for e in self.events)), [(0, 100, 800, 600)]
+
+        with patch.object(session.uia.Internal, "tabs", AsyncMock(side_effect=tabs)):
+            _, said = self.order(text, [])
+        return [(e.button, e.x, e.y) for e in self.events if e.kind == "mouse_down"], said
+
+    def test_a_link_opens_in_a_new_tab_with_the_middle_button(self):
+        """The tab comes up behind the page, so the page stands still. The browser's own tabs tell that it worked."""
+        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) hyperlink "Cat video"'
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), "white")
+        clicks, said = self.in_a_new_tab("เปิด “Cat video” ในแท็บใหม่ให้หน่อย")
+        self.assertEqual((clicks, self.calls), ([("middle", 300, 350)], []), said)
+        self.assertIn("เปิดในแท็บใหม่ “Cat video”", said)
+        clicks, said = self.in_a_new_tab("เปิด “Cat video” ในแท็บใหม่", opens=False)
+        self.assertEqual(clicks, [("middle", 300, 350)])  # Once: a second one could open it twice
+        self.assertIn("ไม่มีแท็บใหม่ขึ้นมา", said)
+
+    def test_only_the_last_step_goes_into_the_new_tab(self):
+        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) hyperlink "Cat video"\n │ ├── (300,450) hyperlink "Pets"'
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        with patch.object(session.uia.Internal, "invoke_exact", AsyncMock(return_value=False)):
+            clicks, said = self.in_a_new_tab("กด Pets แล้วเปิด “Cat video” ในแท็บใหม่")
+        self.assertEqual(clicks, [("left", 300, 450), ("middle", 300, 350)], said)
+
+    def test_a_button_in_a_page_is_pressed_as_usual_and_the_answer_says_so(self):
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        clicks, said = self.in_a_new_tab("เปิด “OK” ในแท็บใหม่")
+        self.assertEqual(clicks, [("left", 300, 205)], said)
+        self.assertIn("ไม่ได้เปิดในแท็บใหม่", said)
+
+    def test_the_middle_button_never_falls_on_a_tab(self):
+        planner = SimpleNamespace(leading=False, plan=[1], agent=SimpleNamespace(goal="กด X"))
+        strip, link, button = [("Home", (0, 0, 90, 30))], SimpleNamespace(role="hyperlink"), SimpleNamespace(role="button")
+        for item, xy, pages, wanted in (
+            (link, (300, 350), [(0, 100, 800, 600)], True), (None, (300, 350), [(0, 100, 800, 600)], True), (None, (40, 15), [(0, 100, 800, 600)], False),
+            (button, (300, 350), [(0, 100, 800, 600)], False), (button, (300, 60), [(0, 100, 800, 600)], True),  # A bookmark
+            (button, (300, 60), [], False),
+        ):
+            self.assertEqual(d.Planner.for_new_tab(planner, item, xy, strip, pages), wanted, (item, xy))
+        planner.leading = True  # A menu on the way
+        self.assertFalse(d.Planner.for_new_tab(planner, link, (300, 350), strip, []))
+
+    def test_a_menu_on_the_way_does_not_count_as_the_step(self):
+        """The menu was opened for "history", the step was ticked off, and the next one was looked for in the menu."""
+        snapshot = session.uia.Internal.snapshot
+        closed = snapshot.return_value.replace('"OK"', '"Guide"')
+        opened = closed + '\n │ ├── (300,350) button "History"\n │ ├── (300,450) button "First"'
+        snapshot.side_effect = lambda *a, **k: opened if self.events else closed
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+
+        def pick(model, goal, done, marks, app=""):
+            want = "First" if "First" in goal else "History"
+            return next(((n, 0.9) for n, e in marks.items() if e.name == want), (1, 0.9))
+
+        clicks, said = self.order("ไปหน้าประวัติ แล้วเข้า First", ["กด “ประวัติ”", "กด “First”"], pick, leads=("Guide",))
+        self.assertEqual(clicks, [(300, 205), (300, 350), (300, 450)], said)
+
+    def test_one_press_chosen_by_a_model_ends_the_job_when_it_is_the_thing_itself(self):
+        """"The button for printing" was pressed rightly after 4 s, and then the job looked on for 20 s and pressed another one."""
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        self.instruction = "click E1"
+        for said, leads, ends in (
+            ("กดปุ่มที่ใช้ยืนยัน", False, True), ("กดปุ่มสีเขียว", True, True),  # What has a colour is in sight already
+            ("กดปุ่มที่ใช้ยืนยัน", None, False), ("กดปุ่มที่ใช้ยืนยัน", True, False),  # Not clear, or a menu: look again, as before
+        ):
+            self.events.clear()
+            self.calls.clear()
+            with self.subTest(said, leads=leads), patch.object(d.picker, "leads", AsyncMock(return_value=leads)):
+                self.order(said, [], leads=None)
+                self.assertEqual(sum(e.kind == "mouse_down" for e in self.events), 1)
+                self.assertEqual(len(self.calls) == 1, ends, self.calls)
+
+    def test_a_video_is_chosen_by_its_place_and_pressed_once(self):
+        """"The second one in YouTube" pressed the link "YouTube". From the picture the third was taken for the second."""
+        def box(n):
+            return (250 * n + 10, 340, 250 * n + 210, 360)
+
+        def shown(title):
+            links = "".join(
+                f'\n │ ├── ({250 * n + 110},350) hyperlink "{name}" [bounds={",".join(map(str, box(n)))}]' for n, name in enumerate(("Cats", "Dogs “live”", "Cats"))
+            )
+            return self.screen.replace('button "OK"', 'hyperlink "YouTube Home"').replace("Demo", title) + links
+
+        snapshot = session.uia.Internal.snapshot
+        self.screen = snapshot.return_value
+        snapshot.side_effect = lambda *a, **k: shown("Dogs - YouTube" if self.events else "YouTube")
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        videos = [("Cats", box(0)), ("Dogs “live”", box(1)), ("Cats", box(2))]
+        self.enterContext(patch.object(session.uia.Internal, "invoke_exact", AsyncMock(return_value=False)))
+        self.enterContext(patch.object(session.uia.Internal, "videos", AsyncMock(return_value=videos)))
+        self.enterContext(patch.object(d.apps, "app_windows", return_value={123: ("YouTube - Google Chrome", "chrome.exe")}))
+        for goal, x in (("กดเล่นคลิปวิดีโอที่สองใน YouTube.", 360), ("กดเล่นคลิปวิดีโอที่สาม", 610), ("กดวิดีโอแรก", 110)):
+            self.events.clear()
+            self.calls.clear()
+            clicks, said = self.order(goal, [])
+            self.assertEqual((clicks, self.calls), ([(x, 350)], []), (goal, said))
+
+    def test_a_page_with_fewer_videos_is_left_to_the_pointing_model(self):
+        self.instruction = "click E1"
+        with patch.object(session.uia.Internal, "videos", AsyncMock(return_value=[("Cats", (0, 0, 9, 9))])):
+            self.order("กดเล่นคลิปวิดีโอที่สอง", [])
+        self.assertTrue(self.calls)
+
+    def test_pausing_does_not_start_the_song_again(self):
+        """Pause became Play, and the two were pressed eight times in turn."""
+        snapshot = session.uia.Internal.snapshot
+        page = snapshot.return_value
+        snapshot.side_effect = lambda *a, **k: page.replace('"OK"', '"Play"' if sum(e.kind == "mouse_down" for e in self.events) % 2 else '"Pause"')
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        self.enterContext(patch.object(session.uia.Internal, "invoke_exact", AsyncMock(return_value=False)))
+        for goal in ("กดหยุดเพลงก่อน", "กดปุ่มที่ใช้พักเพลงไว้"):  # By the word list, and by the small model
+            self.events.clear()
+            self.calls.clear()
+            with self.subTest(goal), patch.object(d.picker, "leads", AsyncMock(return_value=None)):
+                clicks, said = self.order(goal, [], lambda *a, **k: (1, 0.98), leads=None)
+                self.assertEqual((clicks, self.calls), ([(300, 205)], []), said)
+
+    def test_a_menu_that_can_be_closed_now_is_not_the_end(self):
+        """"Open menu" became "Close menu" in the same place: what was asked for may be in it."""
+        call = AsyncMock(side_effect=AssertionError("looked"))
+        planner = SimpleNamespace(goal="", session=SimpleNamespace(call=call))
+        for name in ("Open menu", "Show more", "เมนู", "แสดงเพิ่มเติม"):
+            self.assertFalse(asyncio.run(d.Planner.turned(planner, SimpleNamespace(role="button", name=name, x=1, y=1))), name)
+
+    def test_one_press_does_not_go_round_in_a_circle(self):
+        screen = session.uia.Internal.snapshot
+        screen.return_value += '\n │ ├── (300,350) button "Save"'
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        self.enterContext(patch.object(session.uia.Internal, "invoke_exact", AsyncMock(return_value=False)))
+        turn = iter([1, 2] * 9)
+        with patch.object(d.picker, "leads", AsyncMock(return_value=None)):
+            clicks, said = self.order("กดปุ่มที่ใช้ยืนยัน", [], lambda *a, **k: (next(turn), 0.9), leads=None)
+        self.assertEqual(clicks, [(300, 205), (300, 350)], said)
+
+    def test_a_wish_needs_no_picture_and_ends_after_the_right_press(self):
+        session.uia.Internal.snapshot.return_value += '\n │ ├── (300,350) button "History"'
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (len(self.events) * 40 % 256,) * 3)
+        clicks, said = self.order("เอาคลิปที่เคยดูไปแล้วขึ้นมาให้หน่อย", [], lambda model, goal, done, marks, app="": (len(marks), 0.9))
+        self.assertEqual((clicks, self.calls), ([(300, 350)], []), said)
+        self.planned.assert_not_awaited()  # "แล้ว" is part of the wish here, and no second step
+        self.assertIn("“History”", said)
+
+    def test_a_wish_never_presses_a_button_that_deletes_buys_or_sends(self):
+        """No picture is looked at for a wish, so the name alone has to stop it."""
+        screen = session.uia.Internal.snapshot.return_value
+        for name in ("Delete", "ลบ", "Buy now", "ส่ง"):
+            with self.subTest(name):
+                session.uia.Internal.snapshot.return_value = screen + f'\n │ ├── (300,350) button "{name}"'
+                clicks, said = self.order("ไม่อยากได้รูปนี้แล้ว", [], lambda model, goal, done, marks, app="": (len(marks), 0.95))
+                self.assertEqual(clicks, [])
+                self.assertIn("ขั้นนี้ให้คุณทำเอง", said)
+
+    def test_a_plan_with_other_words_than_the_users_is_not_followed(self):
+        clicks, _ = self.order("ไปหน้า OK แล้วเข้า Save", ["กด “OK”", "กด “Delete all”"])
+        self.assertEqual((len(clicks), self.calls[0][:6] != "Verify"), (1, True))  # The pointing model, as before
+
+    def test_a_plan_begins_with_the_program_and_never_opens_it_twice(self):
+        calc, made, begun = Command("launch", "Calculator", app_id="calc"), [], d.Planner.__init__
+
+        def init(planner, *args):
+            begun(planner, *args)
+            made.append(planner)
+
+        goal = "เปิดเครื่องคิดเลข แล้วกด OK แล้วเลือก Save"
+        with (
+            patch.object(d.Planner, "__init__", init),
+            patch.object(d, "first_launch", return_value=calc),
+            patch.object(d, "direct_launch", return_value=None),
+            patch.object(d, "open_app", AsyncMock()) as opened,
+            patch.object(d.apps, "app_windows", return_value={123: ("Calculator", "calc.exe")}),
+            patch.object(d.apps, "window_belongs", return_value=True),
+        ):
+            for lines in ([], ["เปิด เครื่องคิดเลข", "กด “OK”", "กด “Save”"]):  # The small model may be too slow to answer
+                made.clear()
+                self.order(goal, lines)
+                self.planned.assert_awaited_once()
+                self.assertNotIn("open", [step.kind for step in made[0].plan])
+            self.assertEqual(opened.await_count, 2)
+
+    def test_what_a_plan_opens_first(self):
+        first, rest = steps.Step("open", "เปิด ก", value="ก"), [steps.Step("click", "กด ข", "ข", "ข")]
+        found, page = Command("launch", "ก", app_id="a"), ["ก", "ข"]
+        for known, goal, kinds in ((found, "เปิด ก แล้วไป ข", ["ข"]), (Command("choose", "ก", ["ก1", "ก2"]), "เปิด ก แล้วไป ข", []),
+                                   (Command("missing", "ก"), "เข้า ก แล้วไป ข", page), (Command("agent", "เปิด ก"), "เปิด ก แล้วไป ข", page)):
+            agent = SimpleNamespace(goal=goal, offline=False, notify=Mock(), launcher=None, background="")
+            with patch.object(d, "command", return_value=known), patch.object(d, "open_app", AsyncMock()) as opened:
+                left = asyncio.run(d.begin(agent, [first, *rest]))
+            self.assertEqual(([s.target for s in left], opened.await_count), (kinds, known is found))
+        agent.goal = "เข้าไปที่ตั้งค่า แล้วไป ข"  # Those of the program in front, not of Windows
+        with patch.object(d, "command", side_effect=AssertionError("asked")):
+            left = asyncio.run(d.begin(agent, [steps.Step("open", "เปิด ตั้งค่า", value="ตั้งค่า"), *rest]))
+        self.assertEqual([s.target for s in left], ["ตั้งค่า", "ข"])
 
     def test_a_pause_while_the_user_speaks_does_not_end_the_job(self):
         """The user went on talking just before the press, and the whole job was dropped."""
@@ -417,6 +673,7 @@ class BrainTests(unittest.TestCase):
             yield "UNKNOWN"
 
         snapshot.side_effect = shown
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), "white")
         for self.works in (True, False):
             self.events.clear()
             asked.clear()
@@ -446,7 +703,7 @@ class BrainTests(unittest.TestCase):
             ),
         )
         self.assertEqual(kinds.count("mouse_up"), 1)
-        self.assertTrue(any(c.startswith("Verify") for c in self.calls))
+        self.assertEqual(len(self.calls), 1)  # Where to press. The screen answered, so nobody was asked about the result
 
     def test_live_calculator_uses_verified_native_lane(self):
         from fairy.window_tools import toggle_live_session
@@ -594,7 +851,7 @@ class BrainTests(unittest.TestCase):
         window.voice.handle_event("final", "click OK")
         desktop.until(lambda: window.worker is None, timeout=15)
         self.assertEqual(sum(e.kind == "mouse_down" for e in self.events), 1)
-        self.assertTrue(any(c.startswith("Verify") for c in self.calls))
+        self.assertEqual(len(self.calls), 1)
         self.assertEqual(window.input.toPlainText(), "existing unsent draft")
 
     def test_mismatched_capture_is_not_sent_to_model(self):

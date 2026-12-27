@@ -12,10 +12,12 @@ from dataclasses import replace
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, Failure, FairyError, Profile, Provider
 from .fullscreen import screen_covered
 from .hub import fit
+from .local_llm import shared
 from .providers import ChatProvider
 
 KEY = "control_model"
 HELPER = "control_helper"  # The cloud provider to ask, in words only, when a local control model is stuck; "" is none
+GUIDE = "control_guide"  # The local text model that tells the control model which button is meant; "" is the smallest Gemma
 AUTO, SAME = "auto", "same"
 HOLO = re.compile(r"holo[-_ ]?3", re.I)  # The family trained to point at a screen
 
@@ -95,6 +97,19 @@ def spare(liked: list[str], engine, asked: ChatProvider) -> ChatProvider | None:
     )
     other.kind, other.effort, other.calls = asked.kind, asked.effort, asked.calls  # One turn, one count
     return other
+
+
+def guides(library) -> list[tuple[str, str]]:
+    """(value, caption) of the models on this PC that can tell which button is meant. Holo reads Thai too badly for it."""
+    return [(m.name, m.name) for m in library.models() if not HOLO.search(m.name)]
+
+
+def guide(store, library=None) -> str | None:
+    """The model chosen for it, else the smallest Gemma, or None when there is none."""
+    from .freefall import picker
+
+    chosen = store.preference(GUIDE, "")
+    return chosen if chosen and (library or shared().library).find(chosen) else picker.installed(library)
 
 
 def helpers(store) -> list[tuple[str, str]]:

@@ -17,12 +17,10 @@ from . import (
     briefing,
     canvas,
     copilot_guide,
-    copilot_overlay,
     drop_magic,
     features,
     nav_order,
 )
-from .ai_cursor import physical_to_logical
 from .icons import icon
 from .mcp_ui import McpDialog
 from .palette import CommandPalette, PaletteItem
@@ -101,19 +99,6 @@ def toggle_duplex(window) -> bool:
     if hasattr(window, "island"):
         window.island.say_notice(msg)
     return new_state
-
-
-def run_copilot_guide(window, target: str) -> str:
-    """Scan the visible window (read-only), frame what was found on the screen, and return a short reply."""
-    win_title, elements = copilot_guide.scan_visible_elements()
-    matches = copilot_guide.match_elements(target, elements, limit=3)
-    if matches:
-        if getattr(window, "copilot_overlay", None) is None:
-            window.copilot_overlay = copilot_overlay.CopilotOverlay()
-        window.copilot_overlay.motion = window.motion_enabled
-        callouts = copilot_guide.build_callouts(matches, physical_to_logical=physical_to_logical)
-        window.copilot_overlay.show_callouts(callouts, duration_ms=6000)
-    return copilot_guide.format_guide_reply(target, matches, win_title, window.t.language)
 
 
 LIVE_SESSION_PREFS = (

@@ -11,7 +11,7 @@ from ctypes import wintypes
 from PySide6.QtCore import QThread, Signal
 
 from ..agent import RISKY, SECRET
-from ..ar_screen import THRESHOLD, Target, clean_name, score, squash
+from ..ar_screen import THRESHOLD, Target, clean_name, score
 
 SHOT_SECONDS = 1.5
 MAX_CARDS = 4
@@ -41,7 +41,7 @@ def start(worker) -> None:
 
 def find_window(query: str, windows, skip=()):
     """The window whose title best matches the words (a program name works: "Chrome"), or None."""
-    name = squash(clean_name(query))
+    name = clean_name(query)
     best, chosen = THRESHOLD, None
     for window in windows:
         title = clean_name(window.title)

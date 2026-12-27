@@ -1,10 +1,12 @@
 import asyncio
 import json
 import unittest
+from unittest.mock import patch
 
 import httpx
 
-from fairy.core import Message, Profile, Provider
+from fairy import providers
+from fairy.core import DEFAULT_ENDPOINTS, Message, Profile, Provider
 from fairy.providers import ChatProvider
 
 
@@ -66,6 +68,33 @@ class QuickReplyTests(unittest.TestCase):
         self.assertNotIn("reasoning_effort", sent[1])
         self.assertIn("stream_options", sent[1])  # Only the refused option is dropped
         self.assertIsNone(api.effort)
+
+
+class GeminiTests(unittest.TestCase):
+    def test_a_gemini_that_always_thinks_is_asked_for_the_least_it_takes(self):
+        """It refused "none" and then thought at length: the helper of screen control took 18 to 20 s."""
+        for takes, levels in ((("minimal",), ["minimal"]), (("low",), ["minimal", "low"]), ((), ["minimal", "low", None])):
+            sent = []
+
+            def route(request, takes=takes, sent=sent):
+                level = json.loads(request.content).get("reasoning_effort")
+                sent.append(level)
+                if level and level not in takes:
+                    return httpx.Response(400, json={"error": "unsupported reasoning_effort"})
+                return httpx.Response(200, text='data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')
+
+            profile = Profile.checked(Provider.GEMINI, DEFAULT_ENDPOINTS[Provider.GEMINI], "gemini-3.5-flash")
+
+            async def ask(route=route, profile=profile):
+                api = ChatProvider(profile, "k", httpx.MockTransport(route))
+                api.effort = "none"
+                return "".join([part async for part in api.stream([Message("user", "hi")])])
+
+            with patch.object(providers, "NOT_MINIMAL", set()):
+                self.assertEqual(asyncio.run(ask()), "ok")
+                self.assertEqual(sent, levels)
+                asyncio.run(ask())
+                self.assertEqual(sent[len(levels)], "low" if len(levels) > 1 else "minimal")  # The refusal is remembered
 
 
 if __name__ == "__main__":

@@ -84,6 +84,8 @@ class LiveModelChoice(unittest.TestCase):
         setup = gemini_live.build_setup_message("m")["setup"]
         self.assertEqual(setup["generationConfig"]["responseModalities"], ["AUDIO"])
         self.assertIn("contextWindowCompression", setup)
+        self.assertEqual(setup["realtimeInputConfig"]["automaticActivityDetection"], {"silenceDurationMs": 500})
+        self.assertNotIn("realtimeInputConfig", gemini_live.build_setup_message("m", chat_only=True)["setup"])  # A talk has pauses
 
 class GeminiLivePureTests(unittest.TestCase):
     def test_norm_to_screen_and_norm_callout_clamping(self):

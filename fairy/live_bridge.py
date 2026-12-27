@@ -15,6 +15,7 @@ from PySide6.QtCore import QThread, Signal
 
 from . import (
     apps,
+    ar_screen,
     copilot_overlay,
     desktop_control,
     displays,
@@ -22,6 +23,7 @@ from . import (
     live_audio,
     live_stream,
     routing,
+    screen_ask,
 )
 from .agent import RISKY, SECRET, goal_tokens, screen_state
 from .freefall import steps, targeting
@@ -43,6 +45,7 @@ class GeminiLiveWorker(QThread):
     text_delta = Signal(str)
     turn_done = Signal()
     overlay_draw = Signal(str, float, float, float, float, float, float, str)
+    overlay_found = Signal(object)  # ar_screen.Target: the real control
     overlay_clear = Signal()
     confirm_requested = Signal(str, str)  # action_summary, risk_level
     status_note = Signal(str)
@@ -496,6 +499,19 @@ class GeminiLiveWorker(QThread):
             self.overlay_clear.emit()
             return {"ok": True}
         if call.name == "draw_overlay":
+            sw, sh = self._last_screen_size
+            try:
+                found = sw and await asyncio.to_thread(
+                    ar_screen.aim, args["name"], args["label"], (args["x"] * sw / 1000, args["y"] * sh / 1000),
+                    screen_ask.window_targets(), ar_screen.main_screen_text,
+                )
+            except Exception:  # noqa: BLE001 - a window that closed or cannot be read: the model's own point is left
+                found = None
+            if found:
+                self.overlay_found.emit(found)
+                if found.x + found.w / 2 >= sw or found.y + found.h / 2 >= sh or min(found.x, found.y) < 0:
+                    return {"ok": True, "drawn": "box", "note": "It is on the user's other screen, which you do not see."}
+                return {"ok": True, "drawn": "box", "on": "a private name" if SECRET.search(found.name) else found.name}
             self.overlay_draw.emit(
                 args["shape"],
                 args["x"],
@@ -506,7 +522,10 @@ class GeminiLiveWorker(QThread):
                 args["from_y"],
                 args["label"],
             )
-            return {"ok": True, "drawn": args["shape"]}
+            return {
+                "ok": True, "drawn": args["shape"],
+                "note": "Nothing on the screen has that name, so this is only your own estimate: say that it is about there.",
+            }
         if call.name == "request_confirmation":
             if self._full_access:
                 return {"approved": False, "reason": "Sensitive action stopped in Full Access"}

@@ -1336,9 +1336,14 @@ class Agent:
     async def run(self):
         try:
             if self.use_freefall and type(self).loop is Agent.loop:
+                from .freefall import picker
                 from .freefall.drive import drive
+                from .local_llm import hurried
 
-                return await drive(self)
+                engine = getattr(self.provider, "local_engine", None)
+                chooser = picker.engine() if getattr(self, "drive_options", {}).get("picker") else None
+                with hurried(*(e for e in (engine, chooser) if e)):
+                    return await drive(self)
             return await self.loop()
         except TimeoutError:
             raise DesktopError("desktop_agent_limit", self.report()) from None

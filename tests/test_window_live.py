@@ -12,7 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 from PySide6.QtWidgets import QApplication
 
 from fairy import mcp_client, window_live
-from fairy.core import FairyError, Failure, Profile, Provider
+from fairy.core import Failure, FairyError, Profile, Provider
 
 
 class _FakeTranslator:
@@ -37,6 +37,8 @@ def _make_fake_window(*, language: str = "th", island_visible: bool = True, has_
         island=island,
         voice=voice,
         copilot_overlay=overlay,
+        draw_ar=MagicMock(),
+        clear_ar=MagicMock(),
         gemini_live_worker=None,
         _gemini_live_buf=[],
         closing=False,
@@ -165,6 +167,10 @@ class WindowLiveTests(unittest.TestCase):
         # Overlay rendering
         window_live.on_gemini_live_overlay(win, "arrow", 500, 500, 0, 0, 200, 200, "ชี้ตรงนี้")
         win.copilot_overlay.show_callouts.assert_called_once()
+        target = SimpleNamespace(name="Save")
+        window_live.on_gemini_live_found(win, target)
+        win.copilot_overlay.clear.assert_called_once()  # One ring at a time
+        win.draw_ar.assert_called_once_with([target], "Save")
 
         # Stop when running
         worker = MagicMock()

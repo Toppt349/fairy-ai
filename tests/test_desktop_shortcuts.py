@@ -50,6 +50,7 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.enterContext(patch("fairy.apps.foreground", return_value=17))
         self.enterContext(patch("fairy.apps.window_pid", return_value=8))
+        self.enterContext(patch("fairy.apps.app_windows", return_value={}))  # Never the browser that is really open here
         self.path = self.enterContext(
             patch("fairy.apps.process_path", return_value=r"C:\Apps\Chrome.EXE")
         )

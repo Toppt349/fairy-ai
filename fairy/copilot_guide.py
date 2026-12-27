@@ -1,8 +1,7 @@
 """Pure Qt-free Skydive-style On-Screen Guide (point without clicking) & Mouse Takeover guard.
 
-- `guide_target(prompt)`: detects Thai/English "where is / point to / highlight on screen" requests.
-- `match_elements(target, elements)`: bilingual Thai<->English UI element matcher.
-- `scan_visible_elements(...)`: fast bounded UIA scan of the active non-Fairy window (read-only).
+- `guide_target(prompt)`: detects Thai/English "where is / point to / highlight on screen" requests. `ar_screen` finds the thing
+  and draws the ring.
 - `MouseTakeoverGuard`: detects physical human mouse movement during a screen-control run so Fairy
   stops immediately and hands control back.
 """
@@ -14,9 +13,6 @@ import math
 import re
 import sys
 import time
-from dataclasses import dataclass
-
-from .copilot_overlay import Callout
 
 # Thai & English "point / show me where on screen without clicking" patterns.
 _GUIDE_TH_PREFIX = re.compile(
@@ -34,22 +30,6 @@ _GUIDE_EN = re.compile(
     r"(?:\s+(?:on\s+(?:the\s+)?screen|is|please))*[?？!！.\s]*$",
     re.I,
 )
-
-# Role hints inside the query
-_ROLE_HINTS = {
-    "ปุ่ม": "button",
-    "button": "button",
-    "ช่อง": "edit",
-    "box": "edit",
-    "input": "edit",
-    "field": "edit",
-    "เมนู": "menu item",
-    "menu": "menu item",
-    "แท็บ": "tab item",
-    "tab": "tab item",
-    "ลิงก์": "hyperlink",
-    "link": "hyperlink",
-}
 
 # Bilingual UI synonyms (lowercase)
 UI_SYNONYMS: dict[str, tuple[str, ...]] = {
@@ -74,6 +54,22 @@ UI_SYNONYMS: dict[str, tuple[str, ...]] = {
     "หน้าแรก": ("home", "หน้าแรก"),
     "คัดลอก": ("copy", "คัดลอก"),
     "วาง": ("paste", "วาง"),
+    "ปิดเสียง": ("mute", "ปิดเสียง"),
+    "เปิดเสียง": ("unmute", "เปิดเสียง"),
+    "เต็มจอ": ("full screen", "fullscreen", "เต็มหน้าจอ"),
+    "เต็มหน้าจอ": ("full screen", "fullscreen", "เต็มจอ"),
+    "รีเฟรช": ("reload", "refresh", "โหลดใหม่"),
+    "โหลดใหม่": ("reload", "refresh", "รีเฟรช"),
+    "ประวัติ": ("history", "ประวัติ"),
+    "ติดตาม": ("subscribe", "follow", "ติดตาม"),
+    "สมัครสมาชิก": ("subscribe", "sign up"),
+    "ถูกใจ": ("like", "ชอบ"),
+    "แจ้งเตือน": ("notifications", "การแจ้งเตือน"),
+    "โปรไฟล์": ("profile", "account"),
+    "เมนู": ("menu", "เมนู"),
+    "mute": ("mute", "ปิดเสียง"),
+    "full screen": ("fullscreen", "เต็มหน้าจอ", "เต็มจอ"),
+    "share": ("share", "แชร์"),
     "พิมพ์": ("print", "พิมพ์"),
     "save": ("save", "บันทึก", "เซฟ"),
     "settings": ("settings", "setting", "preferences", "options", "ตั้งค่า"),
@@ -89,24 +85,6 @@ UI_SYNONYMS: dict[str, tuple[str, ...]] = {
     "home": ("home", "หน้าแรก"),
 }
 
-_STRIP_LEAD = re.compile(r"^(?:ปุ่ม|เมนู|ช่อง|แท็บ|ไอคอน|ตัวเลือก|คำสั่ง|ลิงก์|the)\s*", re.I)
-_STRIP_TAIL = re.compile(r"\s*(?:button|icon|menu|box|field|tab|link)$", re.I)
-_STOP_WORDS = {"ปุ่ม", "เมนู", "ช่อง", "แท็บ", "ไอคอน", "ตัวเลือก", "บนจอ", "บนหน้าจอ", "the", "button", "icon", "box"}
-
-
-@dataclass(frozen=True)
-class Element:
-    """One visible UI element with physical screen coordinates."""
-
-    name: str
-    role: str
-    x: int
-    y: int
-    window: str = ""
-    width: int = 0
-    height: int = 0
-
-
 def guide_target(prompt: str) -> str:
     """Extract the UI target name if the user is asking Fairy to point/highlight on screen without clicking."""
     clean = " ".join((prompt or "").split())
@@ -119,167 +97,6 @@ def guide_target(prompt: str) -> str:
             if raw and len(raw) <= 60:
                 return raw
     return ""
-
-
-def _expanded_tokens(text: str) -> tuple[set[str], str]:
-    """Return (expanded search terms, preferred UI role or '')."""
-    low = text.lower().strip()
-    role = ""
-    for word, mapped in _ROLE_HINTS.items():
-        if word in low:
-            role = mapped
-            break
-    core = _STRIP_TAIL.sub("", _STRIP_LEAD.sub("", low)).strip() or low
-    terms = {core}
-    for part in re.split(r"[\s,/-]+", core):
-        if part and part not in _STOP_WORDS:
-            terms.add(part)
-    expanded = set(terms)
-    for term in list(terms):
-        for key, syns in UI_SYNONYMS.items():
-            if key in term or term == key:
-                expanded.update(syns)
-    return {t for t in expanded if len(t) >= 2}, role
-
-
-def match_elements(target: str, elements: list[Element], limit: int = 3) -> list[Element]:
-    """Rank visible UI elements matching `target` using bilingual synonyms and role hints."""
-    terms, wanted_role = _expanded_tokens(target)
-    if not terms:
-        return []
-    scored: list[tuple[int, Element]] = []
-    for elem in elements:
-        name_low = " ".join((elem.name or "").lower().split())
-        if not name_low or (elem.x <= 0 and elem.y <= 0):
-            continue
-        score = 0
-        for term in terms:
-            if name_low == term:
-                score = max(score, 120)
-            elif name_low.startswith(term) or term.startswith(name_low):
-                score = max(score, 90)
-            elif term in name_low:
-                score = max(score, 70)
-        if score == 0:
-            continue
-        if wanted_role and elem.role == wanted_role:
-            score += 18
-        elif elem.role in ("button", "menu item", "edit", "tab item", "hyperlink"):
-            score += 6
-        scored.append((score, elem))
-    scored.sort(key=lambda pair: (-pair[0], pair[1].y, pair[1].x))
-    return [elem for _, elem in scored[:limit]]
-
-
-def scan_visible_elements(
-    *,
-    skip_titles: tuple[str, ...] = ("Fairy AI",),
-    max_elements: int = 80,
-    budget_s: float = 0.8,
-) -> tuple[str, list[Element]]:
-    """Read-only UIA scan of the active target window (never clicks or moves the mouse)."""
-    try:
-        import uiautomation as ua
-    except ImportError:
-        return "", []
-    from .uia import ROLES
-
-    try:
-        front = ua.GetForegroundControl()
-        target_win = front
-        front_title = (getattr(front, "Name", "") or "").strip() if front is not None else ""
-        if any(skip.lower() in front_title.lower() for skip in skip_titles):
-            # Look for the top visible non-Fairy application window behind Fairy
-            root = ua.GetRootControl()
-            for child in root.GetChildren():
-                name = (getattr(child, "Name", "") or "").strip()
-                if not name or any(skip.lower() in name.lower() for skip in skip_titles):
-                    continue
-                if getattr(child, "IsOffscreen", False):
-                    continue
-                box = getattr(child, "BoundingRectangle", None)
-                if box and (box.right - box.left) >= 200 and (box.bottom - box.top) >= 120:
-                    target_win = child
-                    front_title = name
-                    break
-        if target_win is None:
-            return "", []
-        deadline = time.monotonic() + budget_s
-        found: list[Element] = []
-
-        def walk(ctrl, depth: int) -> None:
-            if len(found) >= max_elements or depth > 18 or time.monotonic() > deadline:
-                return
-            for child in ctrl.GetChildren():
-                if len(found) >= max_elements or time.monotonic() > deadline:
-                    return
-                if getattr(child, "IsOffscreen", False):
-                    continue
-                role = ROLES.get(getattr(child, "ControlTypeName", ""))
-                if role and role != "text":
-                    box = getattr(child, "BoundingRectangle", None)
-                    name = " ".join((getattr(child, "Name", "") or "").split())[:60]
-                    if name and box and box.right > box.left and box.bottom > box.top:
-                        found.append(
-                            Element(
-                                name=name,
-                                role=role,
-                                x=(box.left + box.right) // 2,
-                                y=(box.top + box.bottom) // 2,
-                                window=front_title,
-                                width=box.right - box.left,
-                                height=box.bottom - box.top,
-                            )
-                        )
-                if role != "button":
-                    walk(child, depth + 1)
-
-        walk(target_win, 0)
-        return front_title, found
-    except Exception:  # noqa: BLE001 - UIA can fail on elevated or closing windows
-        return "", []
-
-
-def build_callouts(matches: list[Element], *, physical_to_logical=None) -> list[Callout]:
-    """Convert matched UI elements into numbered guide Callouts, framed where their size is known."""
-    callouts: list[Callout] = []
-    for idx, elem in enumerate(matches, start=1):
-        lx, ly = physical_to_logical(elem.x, elem.y) if physical_to_logical else (elem.x, elem.y)
-        width, height = elem.width, elem.height
-        if width and height and physical_to_logical:
-            left, top = physical_to_logical(elem.x - width // 2, elem.y - height // 2)
-            width, height = round(2 * (lx - left)), round(2 * (ly - top))
-        shape = "box" if width > 0 and height > 0 else "ring"
-        callouts.append(
-            Callout(int(lx), int(ly), elem.name[:46], idx, "guide", shape, max(0, width), max(0, height))
-        )
-    return callouts
-
-
-def format_guide_reply(
-    target: str,
-    matches: list[Element],
-    window_title: str = "",
-    language: str = "th",
-) -> str:
-    """Short Thai/English reply explaining what Fairy highlighted on screen."""
-    en = language == "en"
-    if not matches:
-        if en:
-            where = f" in **{window_title}**" if window_title else ""
-            return f"I couldn't find `{target}`{where} on the visible window right now. Try opening the target window in front and ask again."
-        where = f" ในหน้าต่าง **{window_title}**" if window_title else ""
-        return f"ยังไม่เจอ `{target}`{where} บนหน้าจอตอนนี้ครับ ลองเปิดหน้าต่างที่ต้องการขึ้นมาแล้วถามใหม่อีกทีนะครับ"
-    lines = []
-    if en:
-        where = f" in **{window_title}**" if window_title else ""
-        lines.append(f"Highlighted **{len(matches)}** match(es) for `{target}`{where} on screen (guide-only, did not click):")
-    else:
-        where = f" ในหน้าต่าง **{window_title}**" if window_title else ""
-        lines.append(f"ชี้ตำแหน่ง `{target}`{where} บนหน้าจอให้แล้ว **{len(matches)} จุด** (ชี้ให้ดูอย่างเดียว ไม่ได้คลิกแทน):")
-    for idx, elem in enumerate(matches, start=1):
-        lines.append(f"{idx}. **{elem.name}** (`{elem.role}`)")
-    return "\n".join(lines)
 
 
 class _POINT(ctypes.Structure):

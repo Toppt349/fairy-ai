@@ -9,8 +9,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 from fairy.core import Failure, FairyError
-from fairy.island import REPLY_FRESH
-from fairy.island_view import soft_rect
+from fairy.island import REPLY_FRESH, REPLY_MAX_HEIGHT
+from fairy.island_view import Answer, soft_rect
 from fairy.providers import ChatProvider
 from fairy.thai_text import plain
 from tests import test_desktop as desktop
@@ -32,7 +32,7 @@ class IslandSceneTests(unittest.TestCase):
         return window, window.island
 
     def shown(self, island):
-        parts = ("field", "tool_strip", "reply_card", "reply_row", "ask_bar", "confirm_bar", "wave", "trouble", "foot")
+        parts = ("field", "tool_strip", "reply_card", "sound", "ask_bar", "confirm_bar", "wave", "trouble", "stop_hint")
         return {name for name in parts if getattr(island, name).isVisibleTo(island)}
 
     def test_each_moment_has_its_own_card(self):
@@ -53,10 +53,13 @@ class IslandSceneTests(unittest.TestCase):
         self.addCleanup(setattr, window, "worker", None)
         island.sync()
         self.assertEqual((island.shown, self.shown(island)), ("think", set()))
-        self.assertTrue(island.action.isVisibleTo(island))  # It can always be stopped
+        self.assertTrue(island.halt.isVisibleTo(island))  # It can always be stopped
+        self.assertLess(island.tall.target, 90)
+        island.halt.click()
+        window.worker.cancel.assert_called_once()
         window.worker.desktop = object()
         island.set_progress("กดปุ่มบันทึก", 3, 12)
-        self.assertEqual(self.shown(island), {"foot"})
+        self.assertEqual(self.shown(island), {"stop_hint"})
         self.assertEqual((island.progress.value(), island.progress.maximum()), (3, 12))
         self.assertTrue(island.pause.isVisibleTo(island) and island.action.isVisibleTo(island))
         window.worker = None
@@ -65,6 +68,71 @@ class IslandSceneTests(unittest.TestCase):
         self.assertEqual(self.shown(island), {"confirm_bar"})
         island.clear_confirmation()
         self.assertEqual(self.shown(island), {"field", "tool_strip"})
+
+    def test_the_next_question_is_written_under_the_answer(self):
+        self.chat_model()
+        window, island = self.opened()
+        island.begin_reply("ถาม")
+        island.append_reply("ตอบ")
+        island.finish_reply("complete", tail="")
+        island.read_on()
+        self.assertEqual(self.shown(island), {"reply_card", "field", "sound"})
+        self.assertEqual(island.entry.placeholderText(), window.t("island_ask_more"))
+        island.entry.setText("แล้วอีกข้อ")
+        island.sync()
+        self.assertEqual(island.shown, "reply")  # Writing does not take the answer away
+        with patch.object(window, "send", return_value=True) as send:
+            island.send.click()
+        send.assert_called_once_with(quick_prompt="แล้วอีกข้อ")
+        self.assertEqual(island.entry.text(), "")
+        island.again.click()  # On to the switches, which an answer has no room for
+        self.assertEqual(self.shown(island), {"field", "tool_strip"})
+
+    def test_four_switches_and_the_rest_behind_more(self):
+        self.chat_model()
+        window, island = self.opened()
+        seen = lambda: [chip for chip in island.tool_buttons if chip.isVisibleTo(island)]  # noqa: E731
+        first = [island.q_mic, island.q_speech, island.q_control, island.q_more]
+        self.assertEqual(seen(), first)
+        low = island.tall.target
+        island.q_more.click()
+        self.assertEqual(seen(), [*first, island.q_web, island.q_hand])
+        self.assertGreater(island.tall.target, low)
+        QTest.qWait(50)  # Laid out and shown, as for a user
+        island.q_more.click()
+        self.assertEqual((seen(), island.tall.target), (first, low))  # As small as before
+        island.q_more.click()
+        island.expand(False)
+        island.expand(True)
+        self.assertEqual(seen(), first)  # Closed again the next time
+        hands = SimpleNamespace(
+            enabled=True, controller=SimpleNamespace(paused=False, label="ชี้"), island_can_resume=lambda: False
+        )
+        with patch.object(island, "hand_control", return_value=hands):
+            island.sync()
+            self.assertIn(island.q_hand, seen())  # What stops the hand is never behind another press
+            island.details.layout().activate()
+            self.assertEqual(island.q_hand.y(), island.q_mic.y())
+        island.sync()
+        self.assertEqual(seen(), first)
+
+    def test_short_answers_stand_side_by_side_and_long_ones_do_not(self):
+        window, island = self.opened()
+        for options, rows in (
+            (("Spotify", "YouTube", "ไฟล์ในเครื่อง"), 1),
+            (("Google Chrome", "Microsoft Edge", "Firefox", "เปิดทุกตัว"), 2),
+            (("เปิดโฟลเดอร์ดาวน์โหลดแล้วเรียงไฟล์ตามวันที่แก้ไขล่าสุด", "ยกเลิก"), 2),
+        ):
+            with self.subTest(options=options):
+                island.show_question(SimpleNamespace(text="อันไหนคะ", note="", options=options))
+                island.grab()  # Lays it out
+                chips = island.ask_bar.findChildren(Answer)
+                self.assertEqual([chip.toolTip() for chip in chips], list(options))
+                self.assertEqual(island.ask_bar.layout().count(), rows)
+                for number, chip in enumerate(chips, 1):
+                    if chip.short:
+                        self.assertGreaterEqual(chip.width(), Answer.need(number, options[number - 1]))
+                island.clear_question()
 
     def test_a_failed_answer_says_why_and_can_be_tried_again(self):
         self.chat_model()
@@ -119,6 +187,17 @@ class IslandSceneTests(unittest.TestCase):
         QTest.qWait(60)
         self.assertGreater(island.reply.verticalScrollBar().maximum(), 0)
         self.assertEqual(island.reply.verticalScrollBar().value(), 0)
+
+    def test_an_answer_written_while_closed_is_opened_at_its_full_height(self):
+        window = self.window()
+        window.motion_enabled = False
+        island = window.island
+        island.begin_reply("ถาม")
+        island.append_reply("คำ " * 400)
+        island.finish_reply("complete", tail="")
+        self.assertFalse(island.expanded)  # The big chat is in view
+        island.expand(True)
+        self.assertEqual(island.reply.height(), REPLY_MAX_HEIGHT)  # Was one line high the first time
 
     def test_a_press_on_the_closed_capsule_opens_it_ready_to_type(self):
         window, island = self.opened()

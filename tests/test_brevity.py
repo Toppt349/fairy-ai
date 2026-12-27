@@ -6,9 +6,9 @@ from unittest.mock import patch
 
 from PySide6.QtWidgets import QApplication
 
-from fairy.brevity import Brake, full_hint, limit_for
+from fairy.brevity import Brake, full_hint, limit_for, sum_up_hint, takes_thought, thinks_first
 from fairy.core import Message, Profile, Provider
-from fairy.persona import Persona
+from fairy.persona import Persona, without_recital
 from fairy.providers import ChatProvider
 from fairy.worker import ChatWorker
 from tests import test_desktop as desktop
@@ -59,6 +59,51 @@ class Limits(unittest.TestCase):
 
     def test_the_detailed_setting_switches_it_off(self):
         self.assertEqual(limit_for("สวัสดี", "detailed"), 0)
+
+
+class ThinkingAndSummingUp(unittest.TestCase):
+    def test_conditions_choices_causes_and_puzzles_take_thought(self):
+        for text in (
+            "แอนสูงกว่าบี บีสูงกว่าซี ใครเตี้ยที่สุด",
+            "ควรซื้อบ้านหรือเช่าดีถ้าเงินเดือน 30,000",
+            "ช่วยเปรียบเทียบข้อดีข้อเสียของรถไฟฟ้ากับรถน้ำมัน",
+            "ไฟห้องน้ำดับ แต่ห้องอื่นติด น่าจะเป็นที่อะไร",
+            "should I rent or buy a flat this year?",
+            "ประชุมเก้าโมงครึ่ง เดินทาง 40 นาที ควรออกจากบ้านตอนไหน",
+            "กล่องแดงอยู่บนสุด กล่องดำอยู่ใต้กล่องขาว กล่องฟ้าอยู่ล่างสุด กล่องที่สองสีอะไร",
+        ):
+            self.assertTrue(takes_thought(text), text)
+
+    def test_talk_writing_and_summaries_are_answered_at_once(self):
+        for text in ("สวัสดี วันนี้เป็นไงบ้าง", "ขอบคุณนะ", "เปิดเพลงให้หน่อย", "เขียนกลอนวันเกิดให้เพื่อนหน่อยนะ", "สรุปบทความนี้ให้หน่อย ถ้ายาวควรตัดอะไรดี"):
+            self.assertFalse(takes_thought(text), text)
+
+    def test_asking_for_thought_counts_however_short(self):
+        for text in ("คิดดี ๆ นะ", "คิดก่อนตอบ", "think carefully"):
+            self.assertTrue(thinks_first(text) and takes_thought(text), text)
+
+    def test_how_to_sum_up_is_told_only_when_that_is_asked(self):
+        for text in ("สรุปให้หน่อย", "ช่วยย่อให้หน่อย", "จับประเด็นสำคัญ", "summarize this"):
+            self.assertTrue(sum_up_hint(text), text)
+        for text in ("สรุปว่าไปไหนดี", "สวัสดี", "สรุปกำไรเท่าไหร่"):
+            self.assertEqual(sum_up_hint(text), "", text)
+        self.assertIn("3 ข้อพอดี", sum_up_hint("สรุปเป็น 3 ข้อสั้น ๆ\n" + "ข่าวยาว " * 40))
+        self.assertIn("ไม่เกิน 6 ข้อ", sum_up_hint("สรุปข่าวนี้\n" + "ก " * 60 + "มี 9 ข้อ " + "ข " * 60))
+
+
+class Recital(unittest.TestCase):
+    said = "เปิดร้านวันที่ 12 ค่ะ\n\nFairy เป็น AI ผู้ช่วยระดับสูงที่วิเคราะห์ตามหลักฐานค่ะ\n\nตอบเสร็จแล้วค่ะ"
+
+    def test_a_line_that_only_describes_fairy_is_left_out(self):
+        self.assertEqual(without_recital(self.said, "สรุปให้หน่อย"), "เปิดร้านวันที่ 12 ค่ะ\n\nตอบเสร็จแล้วค่ะ")
+        self.assertEqual(without_recital("เก้าโมงค่ะ\n\nน้ำเสียง: รายงานผลค่ะ\n\nFairy วิเคราะห์จากข้อมูลที่ให้มาค่ะ", "สรุป"), "เก้าโมงค่ะ")
+        self.assertEqual(without_recital("ได้ค่ะ\n\nFairy เป็นแบบจำลองภาษาขนาดใหญ่ที่ตอบตามหลักฐานค่ะ", "ทำไงดี"), "ได้ค่ะ")
+
+    def test_it_stays_where_it_is_the_answer(self):
+        self.assertEqual(without_recital(self.said, "เธอคือใคร"), self.said)
+        self.assertEqual(without_recital("Fairy เป็น AI บน Windows ค่ะ", "อะไรนะ"), "Fairy เป็น AI บน Windows ค่ะ")
+        for line in ("Fairy วิเคราะห์แล้วค่ะ", "Fairy วิเคราะห์ว่าข้อมูลที่ให้มาผิดค่ะ", "Fairy สรุปยอดที่ให้มาได้ 40 บาทค่ะ"):
+            self.assertIn(line, without_recital("ดีค่ะ\n" + line, "ดีไหม"))
 
 
 class InFull(unittest.TestCase):

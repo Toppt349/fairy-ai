@@ -9,7 +9,7 @@ import secrets
 import socket
 import subprocess
 import threading
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from time import monotonic
@@ -160,6 +160,27 @@ def server_args(
     return args
 
 
+def _rank(process, rank: int) -> None:
+    """Set the engine's place among the programs that want the processor."""
+    with suppress(AttributeError, OSError, TypeError):  # Not on Windows, or a stand-in
+        ctypes.WinDLL("kernel32").SetPriorityClass(ctypes.c_void_p(int(process._handle)), rank)
+
+
+@contextmanager
+def hurried(*engines):
+    """Before other programs while the user waits for the screen to be worked, then back to the usual place.
+
+    A few of Holo's layers run on the processor. With it full, one short answer took 17 s at low priority and 5 at this one.
+    """
+    for engine in engines:
+        engine.hurry(True)
+    try:
+        yield
+    finally:
+        for engine in engines:
+            engine.hurry(False)
+
+
 def release_unused(process) -> None:
     """Give Windows back the RAM of a loaded model's file, whose layers are on the card now: Holo held 3.8 GB, then 1.0.
 
@@ -193,6 +214,12 @@ class LocalEngine:
         self.layers = self.read_speed = self.write_speed = None
         self.asleep = False  # Resting: the engine runs, but its model has to load again
         self.waker: threading.Thread | None = None
+        self.rank = self.rank_now = 0  # Windows priority class: the usual one, and the one while hurried
+
+    def hurry(self, on: bool) -> None:
+        self.rank_now = getattr(subprocess, "ABOVE_NORMAL_PRIORITY_CLASS", 0) if on else 0
+        if process := self.process:
+            _rank(process, self.rank_now or self.rank)
 
     def card_memory(self) -> int | None:
         """Bytes of memory on the NVIDIA card, when an installed engine can tell."""
@@ -359,6 +386,9 @@ class LocalEngine:
         ready, began = False, monotonic()
         self.layers = self.read_speed = self.write_speed = None
         self.asleep = False
+        self.rank = getattr(
+            subprocess, "BELOW_NORMAL_PRIORITY_CLASS" if settings.low_priority else "NORMAL_PRIORITY_CLASS", 0
+        )
         try:
             self.job = self.make_job()
             self.process = self.spawn(
@@ -377,12 +407,7 @@ class LocalEngine:
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
-                creationflags=NO_WINDOW
-                | (
-                    getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-                    if settings.low_priority
-                    else 0
-                ),
+                creationflags=NO_WINDOW | (self.rank_now or self.rank),
             )
             self.job.attach(self.process)
             if output := getattr(self.process, "stdout", None):

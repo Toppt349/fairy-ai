@@ -399,6 +399,24 @@ def app_windows():
     return found
 
 
+def own_boxes():
+    """Rectangles of Fairy's own windows in physical pixels. What lets every click through, such as a ring, covers nothing."""
+    boxes = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def visit(hwnd, _):
+        rect = wintypes.RECT()
+        if (
+            user32.IsWindowVisible(hwnd) and window_pid(hwnd) == os.getpid() and not user32.GetWindowLongW(hwnd, -20) & 0x20
+            and user32.GetWindowRect(hwnd, ctypes.byref(rect))
+        ):
+            boxes.append((rect.left, rect.top, rect.right, rect.bottom))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return boxes
+
+
 def foreground():
     return int(user32.GetForegroundWindow() or 0)
 

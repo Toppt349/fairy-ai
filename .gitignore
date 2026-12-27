@@ -8,6 +8,7 @@ __pycache__/
 build/
 dist/
 node_modules/
+/plugins/minecraft-mod/bin/
 /fairy-eye.png
 /docs/ui-audit/island-design.html
 /docs/ui-audit/island-design.png

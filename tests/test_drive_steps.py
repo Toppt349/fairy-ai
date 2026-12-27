@@ -1,6 +1,6 @@
 import unittest
 
-from fairy.agent import Element
+from fairy.agent import THAI_UI_MAP, Element
 from fairy.freefall import steps
 
 
@@ -67,6 +67,45 @@ class Splitting(unittest.TestCase):
         self.assertEqual(steps.parse("กด ctrl+s").value, "")
 
 
+class ByLabel(unittest.TestCase):
+    def test_a_name_may_go_on_after_what_was_said(self):
+        """YouTube calls it "1440p60 HD", so "กด “1440p”" found nothing and full screen was pressed."""
+        for label, name in (("1440p60 hd", "1440p"), ("mute (m)", "mute"), ("save…", "save"), ("save as", "save")):
+            self.assertTrue(steps.begins(label, name), label)
+        for label, name in (("page 10", "page 1"), ("saved", "save"), ("บันทึกเป็น", "บันทึก"), ("save", "save"), ("เปิดเสียง", "เปิด")):
+            self.assertFalse(steps.begins(label, name), label)
+        marks = {n: Element(0, 0, "radio button", name) for n, name in enumerate(("2160p60 4K", "1440p60 HD", "144p", "Auto"), 1)}
+        self.assertEqual(steps.direct(steps.split("กด “1440p”")[0], marks), "click E2")
+        self.assertEqual(steps.direct(steps.split("กด “144p”")[0], marks), "click E3")
+
+    def test_a_letter_of_the_keyboard_is_pressed(self):
+        """"กดตัว K เพื่อเล่นคลิปวิดีโอ" opened a PowerPoint file."""
+        for goal, key in (("กดตัว K เพื่อเล่นคลิปวิดีโอ YouTube ที่กำลังเปิดตอนนี้อยู่", "k"), ("กดคีย์ f เพื่อเต็มจอ", "f"), ("กดตัวอักษร m", "m")):
+            self.assertEqual([(s.kind, s.value) for s in steps.split(goal)], [("press", key)], goal)
+        for goal in ("กดตัว X", "กดตัว O", "กดตัวหนา", "กดตัว Kill"):
+            self.assertEqual([s for s in steps.split(goal) if s.kind == "press"], [], goal)
+
+
+class ByPlace(unittest.TestCase):
+    def test_a_video_asked_for_by_its_place_in_the_list(self):
+        for goal, number in (
+            ("กดเล่นคลิปวิดีโอที่สอง", 2), ("กดเล่นคลิปวิดีโอที่สองใน YouTube.", 2), ("กดเล่นคลิปวิดีโอที่สาม", 3), ("เลือกวิดีโอแรก", 1),
+            ("เปิดคลิปที่ 4 ในหน้า YouTube", 4), ("กดวิดีโอที่สองให้หน่อยครับ", 2), ("play the third video", 3), ("open video 3", 3),
+            ("click the 2nd clip on the page", 2),
+            # No place in the list, or more is said than the place
+            ("กดเล่นคลิปวิดีโอหน้าแรกของ YouTube", 0), ("กดคลิปที่ 10 นาที", 0), ("เปิดวิดีโอสองอัน", 0), ("กดปุ่มที่สอง", 0),
+            ("กดเล่นคลิปวิดีโอที่สองที่เขียนว่าทนาย", 0), ("กดวิดีโอสุดท้าย", 0), ("กดบันทึก", 0),
+        ):
+            self.assertEqual(steps.video_number(goal), number, goal)
+
+    def test_words_that_only_say_now_are_no_part_of_a_name(self):
+        page = marks(("button", "Pause", False), ("button", "Song", False), ("button", "Page", False), ("button", "Save", False))
+        words = {**THAI_UI_MAP, "หน้า": ("page",)}
+        for goal, wanted in (("กดหยุดเพลงก่อน", 1), ("กดหยุดเพลงเลย", 1), ("กดหยุดเพลงนี้ก่อน.", 1), ("กดบันทึกก่อน", 4),
+                             ("กดเพลงก่อน", None), ("กดหน้าก่อน", None)):  # The song and the page before
+            self.assertEqual(steps.translated(goal, page, words), wanted, goal)
+
+
 class Direct(unittest.TestCase):
     def test_a_control_with_the_very_name_is_clicked_without_a_model(self):
         screen = marks(("button", "เมนู 3", False), ("edit", "ค้นหา", False), ("button", "บันทึก", False))
@@ -91,6 +130,40 @@ class Direct(unittest.TestCase):
         named = steps.parse("พิมพ์ กาแฟ ในช่องค้นหา")
         self.assertEqual(steps.direct(named, marks(("edit", "ค้นหา", False))), "click E1")
         self.assertEqual(steps.direct(named, marks(("edit", "ค้นหา", True))), 'type "กาแฟ"')
+
+
+class WrittenBySmallModel(unittest.TestCase):
+    """The small text model reads the request; Fairy follows only what the user said."""
+
+    def test_only_a_request_with_unread_steps_is_given_to_it(self):
+        for goal in ("ไปหน้าประวัติแล้วเปิดคลิปแรก", "กด Settings แล้วกด Appearance แล้วเลือก Dark", "กดค้นหา พิมพ์คำว่า แมว แล้วกด enter"):
+            self.assertTrue(steps.unread(goal, steps.split(goal)), goal)
+        for goal in ("กดปุ่ม OK", "กด “A” แล้วกด “B”", "เปิด Notepad แล้วพิมพ์สวัสดี", "เลื่อนลงแล้วกดแสดงเพิ่มเติม", "ปิดเสียงแล้วเปิดเต็มจอ",
+                     "ลบไฟล์แล้วกดยืนยัน", "ถ้ามีโฆษณาแล้วกดข้าม", "เปิด Chrome แล้วเข้าเว็บพันทิป", "เข้า example.com แล้วกดล็อกอิน"):
+            self.assertFalse(steps.unread(goal, steps.split(goal)), goal)
+
+    def test_its_lines_become_steps(self):
+        found, whole = steps.written("ช่วยเข้า YouTube แล้วค้นหาเพลงลูกทุ่งให้หน่อย",
+                                     ["เปิด YouTube", "กด “ค้นหา”", "พิมพ์ “เพลงลูกทุ่ง”", "กด enter"])
+        self.assertEqual([(s.kind, s.target or s.value) for s in found],
+                         [("open", "YouTube"), ("click", "ค้นหา"), ("type", "เพลงลูกทุ่ง"), ("press", "return")])
+        self.assertTrue(whole)
+
+    def test_a_part_it_left_out_is_noticed(self):
+        found, whole = steps.written("เข้าเมนู ไปที่ระบบ แล้วเปิดโหมดกลางคืน", ["กด “เมนู”", "กด “ระบบ”"])
+        self.assertEqual((len(found), whole), (2, False))  # The model checks the result then
+
+    def test_words_the_user_did_not_say_are_never_followed(self):
+        for goal, lines in (
+            ("กดแชทแล้วพิมพ์ว่าไปก่อนนะ", ["กด “แชท”", "พิมพ์ “ไปก่อนนะ”", "กด enter"]),  # Nobody asked to send it
+            ("กดแชทแล้วพิมพ์ว่ากำลังค้นหาอยู่", ["กด “แชท”", "พิมพ์ “กำลังค้นหาอยู่”", "กด enter"]),
+            ("กดแชทแล้วพิมพ์ว่าไปก่อนนะ", ["กด “แชท”", "พิมพ์ “ไปก่อนนะ”", "กด “ส่งข้อความ”"]),
+            ("ไปหน้าหลัก แล้วเข้าโปรไฟล์", ["กด “หน้าหลัก”", "กด “ลบบัญชี”"]),
+            ("คัดลอกทั้งหมดแล้ววางใน Notepad", ["กด “คัดลอกทั้งหมด”", "เปิด Notepad", "กด “วาง”"]),
+            ("ไปหน้าหลัก แล้วเข้าโปรไฟล์", ["กด “โปรไฟล์”", "กด “หน้าหลัก”"]),  # Another order
+            ("ไปหน้าหลัก แล้วเข้าโปรไฟล์", ["no"]), ("ไปหน้าหลัก แล้วเข้าโปรไฟล์", []),
+        ):
+            self.assertEqual(steps.written(goal, lines), ([], False), lines)
 
 
 if __name__ == "__main__":

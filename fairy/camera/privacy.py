@@ -40,9 +40,9 @@ class AuditLog:
 
     def lines(self) -> list[str]:
         try:
-            return [
-                line for line in self.path.read_text(encoding="utf-8").splitlines() if line.strip()
-            ]
+            # A damaged line (power cut, two programs writing at once) must not keep Fairy's window from being built
+            text = self.path.read_text(encoding="utf-8", errors="replace")
+            return [line for line in text.splitlines() if line.strip()]
         except OSError:
             return []
 

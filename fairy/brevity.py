@@ -50,6 +50,60 @@ def exact_hint(prompt: str) -> str:
     return f"\n\n(ความยาวที่ผู้ใช้กำหนดคือ “{found[0].strip()}” ทำตามนั้นพอดี ไม่มีหัวข้อ คำนำ หรือประโยคปิดท้ายเพิ่ม)"
 
 
+SUM_UP = re.compile(
+    r"สรุป(?!ว่า|แล้ว|คือ|กำไร|ราคา|ยอด)|ย่อ(?:ความ|ให้|หน่อย)|จับใจความ|ใจความสำคัญ|ประเด็นสำคัญ|\bsummar(?:y|i[sz]e)|\btl;?dr\b", re.I
+)
+LEAD = "ประโยคแรกบอกผลลัพธ์หรือปัญหาที่ใหญ่ที่สุดเลย แล้วตามด้วยข้อ ๆ ไม่เกิน 6 ข้อ"
+SUM_UP_HINT = (
+    f"\n\n(วิธีสรุป: {LEAD} เรียงจากสำคัญมากไปน้อย แต่ละข้อเป็นประโยคเดียวที่รวมเรื่องที่เกี่ยวกันไว้ด้วยกัน "
+    "อ่านเนื้อหาให้จบก่อน แล้วเก็บให้ครบทั้งผลลัพธ์ ปัญหา ตัวเลข วันที่ คนรับผิดชอบ ข้อควรระวัง และเรื่องที่ยังค้าง "
+    "ถ้าคนเสนอหลายทาง ให้บอกทางที่ตกลงกันสุดท้าย เรื่องปกติที่ไม่มีผลอะไรให้ข้าม พูดแต่ละเรื่องครั้งเดียว "
+    "ใส่เฉพาะสิ่งที่มีในเนื้อหา ตัวเลขให้ลอกมาตรง ๆ ห้ามบวกลบเอง งานที่ไม่ได้บอกว่าใครทำห้ามเดาชื่อ "
+    "ไม่ต้องมีคำนำ หัวข้อ หรือประโยคปิดท้าย)"
+)
+
+
+ITEMS = re.compile(r"(\d+|หนึ่ง|สอง|สาม|สี่|ห้า)\s*(?:ข้อ|ประเด็น|หัวข้อ)|\b(\d+|two|three|four|five)\s+(?:points|bullets|items)\b", re.I)
+
+
+def sum_up_hint(prompt: str) -> str:
+    """How to sum up, for the model only: small ones list trifles first and say the same thing twice."""
+    if not SUM_UP.search(prompt or ""):
+        return ""
+    count = ITEMS.search(prompt[:80]) or ITEMS.search(prompt[-80:])  # The order, not the text it is about
+    if not count:
+        return SUM_UP_HINT
+    return SUM_UP_HINT.replace(LEAD, f"ตอบ {count[1] or count[2]} ข้อพอดีตามที่ผู้ใช้สั่ง ไม่มีประโยคนำ")
+
+
+THINK_FIRST = re.compile(r"คิด(?:ให้)?(?:ดี|รอบคอบ|ละเอียด|ก่อนตอบ|หนัก)|ใช้ความคิด|\bthink (?:hard|carefully|it through|first)", re.I)
+REASONING = re.compile(
+    r"วิเคราะห์|เปรียบเทียบ|ข้อดี.{0,8}ข้อเสีย|วางแผน|จัดตาราง|จัดลำดับ|ก่อนหลัง|เงื่อนไข|ตรรกะ|ปริศนา|ปัญหาเชาวน์|พูดจริง|โกหก|"
+    r"สาเหตุ|เพราะอะไร|น่าจะ(?:เป็น|เกิด)|ทำไม(?!เธอ|คุณ)|ถ้า.{4,}(?:ไหม|อะไร|เท่า|กี่|ใคร|ยังไง|อย่างไร)|"
+    r"ควร.{0,40}(?:หรือ|ไหม|ไหน|เมื่อไ|กี่|ก่อน|ดี)|เลือก.{0,30}(?:ไหน|ให้|ดี)|อันไหน|ตัวไหน|คุ้ม|(?:สูง|เตี้ย|มาก|น้อย|เร็ว|ช้า|หนัก|เบา|แก่|เด็ก)กว่า|"
+    r"(?:ติดกับ|ทางซ้าย|ทางขวา|คนที่|อันดับ).{0,60}ใคร|"
+    r"\b(?:analy[sz]e|compare|pros and cons|trade-?offs?|which (?:one|is)|why|what if|should i|logic|puzzle|plan)\b",
+    re.I,
+)
+
+
+# "นิยายอยู่บนสุด การ์ตูนอยู่ใต้ตำรา พจนานุกรมอยู่ล่างสุด ชั้นที่สามเป็นอะไร": three things told, then asked about
+FACTS_THEN_QUESTION = re.compile(r"^(?:[^\s?]{6,}\s+){3,}[^?]*(?:ใคร|อะไร|ไหน|กี่|เท่าไ|ยังไง)[^\s]{0,12}\??$")
+
+
+def thinks_first(prompt: str) -> bool:
+    """Whether the user asks outright for thinking."""
+    return bool(THINK_FIRST.search(prompt or ""))
+
+
+def takes_thought(prompt: str) -> bool:
+    """Whether an answer gets better when a local model thinks before it: conditions, choices, causes, puzzles."""
+    text = " ".join((prompt or "").split())
+    if thinks_first(text):
+        return True
+    return len(text) >= 25 and not SUM_UP.search(text) and bool(REASONING.search(text) or FACTS_THEN_QUESTION.search(text))
+
+
 def limit_for(prompt: str, detail: str) -> int:
     """How many characters an answer to this may run to before it is wound up; 0 means no limit."""
     text = " ".join(prompt.split())

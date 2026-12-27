@@ -193,7 +193,7 @@ class InTheWindow(unittest.TestCase):
             window_tools.toggle_live_session(window)
             window.chat_mode_btn.click()
             self.assertEqual(start.call_count, 2)
-            warm.assert_called_once_with("Holo-3.1-4B")  # Not for the chat
+            warm.assert_called_once_with("Holo-3.1-4B", self.store)  # Not for the chat
         self.assertTrue(window_tools.live_session_active(window))
         self.assertFalse(window.control_only)
         self.assertEqual(window.profile, CHAT)

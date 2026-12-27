@@ -3,7 +3,8 @@ import os
 import unittest
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
+from urllib.parse import quote_plus
 
 from fairy.apps import App
 from fairy.desktop_control import (
@@ -359,6 +360,40 @@ class DesktopControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(plan("เปิด file:///C:/Windows/test.txt"), Command("unsupported"))
         self.assertEqual(plan("เปิด https://127.0.0.1/"), Command("unsupported"))
         self.assertIsNone(plan("YouTube คืออะไร"))
+
+    async def test_a_search_with_more_to_do_on_the_page_keeps_both_parts(self):
+        """The search was lost, and "Play" was pressed on whatever page was open."""
+        for prompt, action, target, browser in (
+            ("เปิด YouTube ใน Chrome แล้วค้นหาคำว่า รีวิวหูฟัง EP 10 และกดเล่น", "play", "รีวิวหูฟัง EP 10", "google chrome"),
+            ("เปิด YouTube แล้วค้นหาแมว แล้วกดวิดีโอแรก", "play", "แมว", ""),
+            ("เปิด YouTube แล้วค้นหา “รักแล้วกดไลก์” แล้วกดเล่น", "play", "รักแล้วกดไลก์", ""),
+            ("open YouTube and search for lofi beats and play it", "play", "lofi beats", ""),
+            ("ค้นหาแมวใน YouTube แล้วกดเล่น", "play", "แมว", ""),
+            ("เข้า YouTube แล้วค้นหาแมว แล้วกดเล่น", "play", "แมว", ""),
+        ):
+            command = plan(prompt)
+            self.assertEqual((command.action, command.target, command.app_id), (action, target, browser), prompt)
+        for prompt in (
+            "เปิด YouTube แล้วค้นหาแมวแล้วกดเล่นวิดีโอที่สอง", "เปิด YouTube แล้วค้นหาแมว แล้วเลื่อนลง", "เปิด YouTube แล้วค้นหาแมว แล้วกดเลย",
+            "เปิด Spotify แล้วค้นหา sunflower แล้วกดเล่น", "ค้นหาแมวใน Google แล้วกดเล่น",
+        ):
+            self.assertEqual(plan(prompt).action, "agent", prompt)
+        for prompt, query in (("เปิด YouTube ใน Chrome แล้วค้นหาแมว", "แมว"), ("เปิด YouTube ค้นหาวิธีทำขนมและเปิดร้าน", "วิธีทำขนมและเปิดร้าน"),
+                              ("เปิด YouTube ค้นหาคนเล่นเกมแล้วกดดัน", "คนเล่นเกมแล้วกดดัน")):  # Part of the title
+            command = plan(prompt)
+            self.assertEqual((command.action, command.value), ("website", "https://www.youtube.com/results?search_query=" + quote_plus(query)), prompt)
+
+    async def test_a_song_plays_in_the_browser_that_was_named(self):
+        asked = []
+
+        async def launcher(app, url=None, query=None):
+            asked.append((app.name, url))
+            return "Cats - YouTube - Google Chrome"
+
+        address = "https://www.youtube.com/watch?v=abcdefghijk"
+        with patch("fairy.play_media.find", return_value=(address, "Cats")):
+            result = await execute(Command("play", "แมว", app_id="google chrome"), lambda _: None, connect=self.unused(), launcher=launcher)
+        self.assertEqual((result, asked), (("desktop_play_result", "Cats"), [("google chrome", address)]))
 
     async def test_a_site_opens_in_the_browser_that_was_named(self):
         for prompt, name, browser in (

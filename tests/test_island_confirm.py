@@ -45,6 +45,9 @@ class IslandConfirmTests(unittest.TestCase):
         self.assertTrue(island.expanded)
         self.assertFalse(island.confirm_bar.isHidden())
         self.assertEqual(plain(island.confirm_label.text()), "ลบไฟล์ temp.txt")
+        self.assertTrue(island.confirm_label.isVisibleTo(island))
+        self.assertIn("ความเสี่ยงสูง", plain(island.kind.text()))
+        self.assertEqual(island.approve_btn.property("tone"), "stop")  # Red, not the inviting blue
         self.assertEqual(island.approve_btn.text(), "✓ อนุมัติ")
         self.assertEqual(island.deny_btn.text(), "✕ ยกเลิก")
 
@@ -59,7 +62,10 @@ class IslandConfirmTests(unittest.TestCase):
     def test_deny_click_invokes_callback_false_and_hides_bar(self):
         island = self.ready_island()
         results = []
+        island.ask_confirmation("ลบ", risk_level="high")
         island.ask_confirmation("รันคำสั่ง PowerShell", risk_level="medium", callback=results.append)
+        self.assertEqual(island.approve_btn.property("tone"), "accent")
+        self.assertNotIn("ความเสี่ยงสูง", plain(island.kind.text()))
         self.assertTrue(island.expanded)
         self.assertFalse(island.confirm_bar.isHidden())
 
