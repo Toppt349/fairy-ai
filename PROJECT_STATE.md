@@ -129,7 +129,9 @@ The eye, the animations, the width and the closed capsule are as before.
 
 **Not checked.** The real screen, microphone, loudspeakers and camera.
 
-**Not published yet.** The code is on GitHub. The release with the installer waits for the user's yes.
+**Published** on 2026-12-27 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.3. Fairy's own update check offers it to 0.5.2, and the file there is the one built here. Raise `__version__` before the next build.
+
+**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.3 with chats, settings and voice. Then the rare crash of hand control above.
 
 ## An AI assistant's voice, and one switch for speaking (2026-12-27, Claude Code)
 
