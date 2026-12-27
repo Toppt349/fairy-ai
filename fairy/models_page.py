@@ -559,10 +559,12 @@ class Models(QObject):
     def listing(self, files, whole=False) -> str:
         """How much goes and from where; `whole`: each file with its full path."""
         files = [*files[-1:], *files[:-1]]  # The model itself first
-        names = [f"• {breakable(p if whole else p.name)}" for p in files[:SHOWN]]
+        whole = whole or len({p.anchor for p in files}) > 1  # On two drives they share no folder
+        home = None if whole else Path(os.path.commonpath([p.parent for p in files]))
+        names = [f"• {breakable(p.relative_to(home) if home else p)}" for p in files[:SHOWN]]
         names += ["…"] if len(files) > SHOWN else []
         size = self.t("models_room", size=size_words(total(files)), count=len(files))
-        where = [] if whole else [self.t("models_place", folder=breakable(files[0].parent))]
+        where = [self.t("models_place", folder=breakable(home))] if home else []
         return "\n".join([size, *where, *names])
 
     def drop(self, model, delete=True) -> None:

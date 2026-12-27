@@ -16,6 +16,7 @@ from fairy.core import DEFAULT_ENDPOINTS, Profile, Provider
 from fairy.local_llm import preload, server_args
 from fairy.local_settings import EngineSettings, load_settings, save_settings
 from fairy.model_files import Installed, Library, extras, load_catalog
+from fairy.thai_text import ZWSP
 from tests import test_local_llm_ui as setup_ui
 
 MODEL = Installed("one", Path("one.gguf"), None, False)
@@ -375,6 +376,11 @@ class MyModelsTests(unittest.TestCase):
         self.assertEqual(list(setup_ui.buttons(other)), [page.t("search_folder_open")])
         setup_ui.buttons(mine)[page.t("models_uninstall")].click()
         self.assertEqual(calls, [True])  # It let go of them first
+        asked = "".join(self.main.asked[-1]).replace(ZWSP, "").splitlines()
+        home = self.library.root / "models" / reading.repo / reading.revision
+        self.assertIn(page.t("models_place", folder=home), asked)
+        for item in reading.files:  # Each where it really is
+            self.assertIn(f"• {Path(item.name)}", asked)
         self.assertFalse(any(path.exists() for path in files))
         self.assertTrue(stranger.exists())
         self.assertEqual(len(setup_ui.rows(page.models.others)), 1)
