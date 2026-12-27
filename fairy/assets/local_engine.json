@@ -102,5 +102,24 @@
         "sha256": "e76620f83d5f5b69efd3d87e3dc180c1bd21df9fbebacfd4335e5e1efcc018da"
       }
     ]
+  },
+  "reading": {
+    "repo": "wayu-ai/wayu-paxa-tts-edge",
+    "revision": "8196688df56a8d08ccfa186505343adff412ab6b",
+    "license": "CC BY-NC 4.0",
+    "files": [
+      {
+        "name": "model.pth",
+        "url": "https://huggingface.co/wayu-ai/wayu-paxa-tts-edge/resolve/8196688df56a8d08ccfa186505343adff412ab6b/model.pth",
+        "bytes": 327183435,
+        "sha256": "eb26ac6f7da4c651389b28793d0ab59be8fa7e3e7cc5d350278b2a8d0a4d7370"
+      },
+      {
+        "name": "voices/f_young_clear.pt",
+        "url": "https://huggingface.co/wayu-ai/wayu-paxa-tts-edge/resolve/8196688df56a8d08ccfa186505343adff412ab6b/voices/f_young_clear.pt",
+        "bytes": 525907,
+        "sha256": "ac1b78525ed2e3ebd21ddc19736307b5ad30f4036bfd46e679b2b80ab1364f56"
+      }
+    ]
   }
 }

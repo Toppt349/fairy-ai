@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- New: a reading voice close to a person's, "Young clear". Switch it on under "เสียงและไมโครโฟน"; Fairy asks before she downloads it (328 MB, once). It runs on the processor, not the graphics card, and what it reads stays on the PC. It says English words inside Thai sentences too. For personal, non-commercial use (CC BY-NC 4.0). Without it, or if it fails, the older voice reads as before.
+- Changed: when Fairy reads a whole reply she makes the next sentence while she says the present one, so there is no silence between them.
 - Fixed: the install window did not have the model that turns speech into text chosen, so many PCs were left without it. It is now chosen whenever there is room for it.
 - New: on a PC without that model, the microphone button asks whether to download it (Whisper turbo, 1.62 GB) and fetches it. Before, Fairy listened first and then pointed to the README. This also helps PCs that get Fairy as an update, where the install window does not ask about AI.
 - Fixed: two pictures of the screen taken within one second had the same file name, so Fairy could answer that her own picture was damaged.

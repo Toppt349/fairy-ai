@@ -170,7 +170,7 @@ class DuplexWorkerTests(unittest.TestCase):
         session, events = self._make_session(duplex_on=True)
         spoken_texts = []
 
-        def fake_speak(words, token, style, speed, online):
+        def fake_speak(words, token, *how):
             spoken_texts.append(words)
             return True
 

@@ -174,20 +174,21 @@ class Conversation:
         from .voice_audio import speak
 
         self.interrupt = token = Event()
-        words, style, speed, online = (
+        words, *how = (
             (
                 value.get("text", ""),
                 value.get("style", "natural"),
                 value.get("speed", 1.0),
                 value.get("online", ""),
+                value.get("clear", True),
             )
             if isinstance(value, dict)
-            else (value, "natural", 1.0, "")
+            else (value,)
         )
 
         def play():
             try:
-                heard = speak(words, token, style, speed, online)
+                heard = speak(words, token, *how)
                 result = "voice_online_failed" if heard is False else "done"
             except Exception:
                 result = "voice_tts_error"
@@ -505,6 +506,7 @@ def main():
                             heard.get("style", "natural"),
                             heard.get("speed", 1.0),
                             heard.get("online", ""),
+                            heard.get("clear", True),
                         )
                         is False
                     ):

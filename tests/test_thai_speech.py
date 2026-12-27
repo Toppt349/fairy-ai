@@ -164,6 +164,7 @@ class VoiceEngineTests(unittest.TestCase):
             patch.dict(sys.modules, {"sounddevice": sounddevice}),
             patch.object(voice_audio, "thai_audio", thai),
             patch.object(voice_audio, "windows_audio", windows),
+            patch.object(voice_audio, "clear_audio", lambda *a: None),
             patch.object(voice_audio, "release_soon", lambda *a: None),
         ):
             voice_audio.speak("ราคา 5 บาท. Hello world", stopper, "calm", 1.5)
@@ -208,6 +209,7 @@ class VoiceEngineTests(unittest.TestCase):
             patch.dict(sys.modules, {"sounddevice": types.SimpleNamespace(OutputStream=Stream)}),
             patch.object(voice_audio, "thai_audio", lambda piece, style, speed=1.0: None),
             patch.object(voice_audio, "windows_audio", nothing),
+            patch.object(voice_audio, "clear_audio", lambda *a: None),
             patch.object(voice_audio, "release_soon", lambda *a: None),
         ):
             voice_audio.speak("Hello", threading.Event())  # Skipped, no error

@@ -206,7 +206,9 @@ class FairyStartTests(SetupCase):
         self.downloads = mock.Mock(spec=Downloads, worker=None, main=self.main)
         self.downloads.start = lambda *job: self.jobs.append(job)
         self.downloads.say = lambda text, tone="muted": self.said.append(text)
-        for name in ("setup", "setup_ready", "setup_trouble", "model_ready", "trouble", "hearing"):
+        for name in (
+            "setup", "setup_ready", "setup_trouble", "model_ready", "trouble", "hearing", "offer",
+        ):  # fmt: skip
             setattr(self.downloads, name, getattr(Downloads, name).__get__(self.downloads))
 
     def test_the_model_that_hears_is_fetched_only_after_a_yes(self):
@@ -278,7 +280,8 @@ class CatalogueTests(SetupCase):
         catalog = load_catalog()
         self.assertEqual([m.key for m in catalog.models], ["e2b", "e4b", "holo"])
         groups = [(m.revision, (m.file, m.mmproj)) for m in catalog.models]
-        for revision, files in (*groups, (catalog.speech.revision, catalog.speech.files)):
+        voices = [(v.revision, v.files) for v in (catalog.speech, catalog.reading)]
+        for revision, files in (*groups, *voices):
             self.assertRegex(revision, r"^[0-9a-f]{40}$")
             for item in files:
                 self.assertRegex(item.sha256, r"^[0-9a-f]{64}$")

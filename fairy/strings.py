@@ -411,6 +411,7 @@ STRINGS = {
     "nav_usage": ("การใช้งาน", "Usage"),
     "nav_memory": ("ความจำ", "Memory"),
     "voice_style": ("สไตล์เสียงอ่านคำตอบ", "Reading voice style"),
+    "voice_clear": ("เสียงอ่านเหมือนคนจริง (Young clear ทำในเครื่อง)", "A voice close to a person's (Young clear, on this PC)"),
     "voice_online": ("ใช้เสียงออนไลน์ของ Microsoft (เหมือนคนกว่า)", "Use Microsoft's online voice (more natural)"),
     "voice_online_note": (
         "ข้อความที่ Fairy อ่านจะถูกส่งให้ Microsoft Azure ด้วยคีย์ของคุณ อาจมีค่าใช้จ่ายเมื่อเกินโควตาฟรี ถ้าใช้ไม่ได้จะกลับไปใช้เสียงในเครื่อง",
@@ -2375,6 +2376,19 @@ STRINGS = {
         "This PC has no speech-to-text model yet, so the microphone cannot be used.\n\n"
         "Whisper turbo ({size}) will be downloaded from {source} (licence {licence})\ninto {folder}.\n\n"
         "This is needed once. After that your voice is turned into text on this PC.",
+    ),
+    "reading_title": ("โหลดเสียงอ่านเหมือนคนจริงไหม", "Download the voice close to a person's?"),
+    "reading_missing": (
+        "เครื่องนี้ยังไม่มีเสียงอ่านเหมือนคนจริง",
+        "The voice close to a person's is not on this PC yet.",
+    ),
+    "reading_confirm": (
+        "ต้องดาวน์โหลดเสียง Young clear ของ Wayu Paxa TTS Edge {size} จาก {source}\nเก็บที่ {folder}\n\n"
+        "สัญญาอนุญาต {licence}: ใช้ส่วนตัวได้ ห้ามใช้เชิงพาณิชย์ และอย่าทำให้คนเข้าใจว่าเป็นเสียงบันทึกของคนจริง\n\n"
+        "โหลดครั้งเดียว ใช้หน่วยประมวลผลหลัก ไม่ใช้การ์ดจอ ข้อความที่อ่านไม่ออกจากเครื่องนี้",
+        "Young clear of Wayu Paxa TTS Edge ({size}) will be downloaded from {source}\ninto {folder}.\n\n"
+        "Licence {licence}: for personal, non-commercial use, and never passed off as a recording of a real person.\n\n"
+        "This is needed once. It runs on the processor, not the graphics card, and what it reads stays on this PC.",
     ),
     "local_progress": (
         "ความคืบหน้าการดาวน์โหลด",

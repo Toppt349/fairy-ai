@@ -57,13 +57,9 @@ def wanted(library: Library, catalog: Catalog, plan: dict) -> list[tuple[str, li
     for part, model in models.items():
         files = absent(library, engine, model, (model.file, model.mmproj))
         parts.append((part, [pair for pair in files if pair[0] != engine.file]))
-    if plan.get("voice") and not library.speech(catalog.speech):
-        parts.append(
-            (
-                "voice",
-                [(item, library.target(catalog.speech, item)) for item in catalog.speech.files],
-            )
-        )
+    for part, voice in (("voice", catalog.speech), ("reading", catalog.reading)):
+        if plan.get(part) and not library.speech(voice):
+            parts.append((part, [(item, library.target(voice, item)) for item in voice.files]))
     return [(part, files) for part, files in parts if files]
 
 

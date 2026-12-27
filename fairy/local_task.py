@@ -114,21 +114,27 @@ class Downloads(Job):
 
     def hearing(self) -> None:
         """The microphone was wanted and nothing here turns speech into text: ask, then fetch the model that does."""
+        self.offer("hearing", "voice", shared().catalog.speech)
+
+    def reading(self) -> None:
+        """The voice that sounds like a person was switched on and is not here: ask, then fetch it."""
+        self.offer("reading", "reading", shared().catalog.reading)
+
+    def offer(self, words: str, part: str, speech) -> None:
         t, engine = self.main.t, shared()
-        speech = engine.catalog.speech
         if self.main.store.preference("web_mode") == "offline":
-            return self.say(t("hearing_missing") + " " + t("local_offline"), "danger")
+            return self.say(t(words + "_missing") + " " + t("local_offline"), "danger")
         if self.worker is not None:
-            return self.say(t("hearing_missing") + " " + t("local_busy"), "danger")
+            return self.say(t(words + "_missing") + " " + t("local_busy"), "danger")
         body = t(
-            "hearing_confirm",
+            words + "_confirm",
             size=size_words(sum(item.bytes for item in speech.files)),
             source=urlsplit(speech.files[0].url).hostname,
             licence=speech.license,
             folder=engine.library.folder,
         )
-        if self.main.confirm(t("hearing_title"), body, t("local_download")):
-            setup_ai.save({**setup_ai.saved(), "voice": True})  # Goes on at the next start if it is cut short
+        if self.main.confirm(t(words + "_title"), body, t("local_download")):
+            setup_ai.save({**setup_ai.saved(), part: True})  # Goes on at the next start if it is cut short
             self.setup()
 
     def setup_ready(self, installed) -> None:

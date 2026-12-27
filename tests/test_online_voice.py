@@ -61,7 +61,7 @@ class Sending(unittest.TestCase):
                 raise OSError("no network")
             return [0.0], 24000
 
-        def on_pc(text, style, speed):
+        def on_pc(text, style, speed, clear):
             local.append(text)
             yield [0.0], 22050, 0
 

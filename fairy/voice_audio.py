@@ -6,9 +6,10 @@ import json
 import os
 import threading
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import online_voice, thai_speech, voice_fx
+from . import errorlog, online_voice, thai_speech, voice_fx
 from .credentials import Credentials
 
 RATE = 16000
@@ -324,14 +325,14 @@ _idle = None
 _gate = threading.Lock()
 
 
-def thai_speaker():
-    """The Thai voice, loaded once and kept while Fairy keeps talking."""
+def thai_speaker(kind=ThaiSpeaker):
+    """The voice in use, loaded once and kept while Fairy keeps talking."""
     global _speaker
     with _gate:
         if _idle is not None:
             _idle.cancel()
-        if _speaker is None:
-            _speaker = ThaiSpeaker()
+        if not isinstance(_speaker, kind):
+            _speaker = kind()
         return _speaker
 
 
@@ -361,6 +362,21 @@ def thai_audio(text, style, speed=1.0):
     return audio.clip(-0.95, 0.95), 22050
 
 
+def clear_audio(text, style, speed=1.0):
+    """(samples, rate) from the voice that sounds like a person, or None when it is not here or fails."""
+    from . import clear_voice
+
+    try:
+        speaker = thai_speaker(clear_voice.ClearVoice)
+        length = STYLES.get(style, STYLES["natural"])[1]
+        return speaker.render(text, clamp_speed(speed) / length), clear_voice.RATE
+    except FileNotFoundError:
+        return None
+    except Exception as exc:  # noqa: BLE001 - whatever it is, the older voice goes on reading
+        errorlog.note(exc)
+        return None
+
+
 async def windows_audio(text, language, speed=1.0):
     import numpy as np
     from winrt.windows.media.speechsynthesis import SpeechSynthesizer, VoiceGender
@@ -385,10 +401,21 @@ async def windows_audio(text, language, speed=1.0):
             ) / 32768, wav.getframerate()
 
 
-def local_audio(text, style, speed):
+def local_audio(text, style, speed, clear=True):
     """(samples, rate, seconds of quiet after) for each short piece, made on this PC."""
     stretch = thai_speech.timing(style) / clamp_speed(speed)  # Quicker reading pauses less too
-    for piece, pause, language in thai_speech.pieces(thai_speech.prepare(text)):
+    text = thai_speech.prepare(text)
+    if clear and style != "blip":
+        phrases = thai_speech.phrases(text)
+        for index, (phrase, pause) in enumerate(phrases):
+            audio = clear_audio(phrase, style, voice_fx.speed(style, clamp_speed(speed)))
+            if audio is None:  # What is left is said by the older voice
+                text = "\n".join(phrase for phrase, _ in phrases[index:])
+                break
+            yield (*audio, pause * stretch)
+        else:
+            return
+    for piece, pause, language in thai_speech.pieces(text):
         if style == "blip":
             audio = voice_fx.blips(piece, clamp_speed(speed))
         else:
@@ -403,7 +430,7 @@ def local_audio(text, style, speed):
         yield (*audio, pause * stretch)
 
 
-def spoken_audio(text, style, speed, region, failed):
+def spoken_audio(text, style, speed, region, failed, clear=True):
     """The online voice when it was chosen; what it cannot say is said by the voice on this PC."""
     if region and style != "blip":
         chunks = online_voice.pieces(text)
@@ -419,10 +446,22 @@ def spoken_audio(text, style, speed, region, failed):
             yield (*audio, 0.1)
         else:
             return
-    yield from local_audio(text, style, speed)
+    yield from local_audio(text, style, speed, clear)
 
 
-def speak(text, interrupted, style="natural", speed=1.0, online=""):
+def ahead(pieces):
+    """Make each piece while the one before it is heard, so that reading has no gaps."""
+    maker = ThreadPoolExecutor(1)
+    try:
+        coming = maker.submit(next, pieces, None)
+        while (piece := coming.result()) is not None:
+            coming = maker.submit(next, pieces, None)
+            yield piece
+    finally:
+        maker.shutdown(wait=False, cancel_futures=True)  # Stopping must not wait for a piece half made
+
+
+def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True):
     """Read a reply aloud; False when the online voice was wanted and could not be used.
 
     Numbers and known English words are said in Thai first by the local voice, and the text is
@@ -432,7 +471,7 @@ def speak(text, interrupted, style="natural", speed=1.0, online=""):
 
     stream, rate_now, failed = None, 0, []
     try:
-        for samples, rate, pause in spoken_audio(text, style, speed, online, failed):
+        for samples, rate, pause in ahead(spoken_audio(text, style, speed, online, failed, clear)):
             if interrupted.is_set():
                 return not failed
             samples = voice_fx.change(style, samples, rate)

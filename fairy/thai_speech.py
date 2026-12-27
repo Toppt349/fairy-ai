@@ -182,6 +182,19 @@ def pieces(text: str) -> list[tuple[str, float, str]]:
     return out
 
 
+def phrases(text: str) -> list[tuple[str, float]]:
+    """(phrase, seconds of quiet after it) for a voice that says Thai and English words and reads the marks itself."""
+    out: list[tuple[str, float]] = []
+    for sentence in SENTENCE.findall(text):
+        if re.search(f"[{THAI}A-Za-z]", sentence):
+            chunks = cut(sentence.strip())
+            out += [(chunk, 0.0) for chunk in chunks[:-1]]
+            out.append((chunks[-1], PAUSES.get(chunks[-1][-1], PAUSES[""])))
+        elif out and "\n" in sentence:
+            out[-1] = (out[-1][0], max(out[-1][1], PAUSES["\n"]))
+    return out
+
+
 def timing(style: str) -> float:
     """How much the pauses between pieces are stretched for a speaking style."""
     return {"calm": 1.25, "bright": 0.8}.get(style, 1.0)

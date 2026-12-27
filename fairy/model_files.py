@@ -59,7 +59,7 @@ class Model:
 
 @dataclass(frozen=True)
 class Speech:
-    """The model that hears: one folder of files."""
+    """The model that hears, or the voice that reads: one folder of files."""
 
     repo: str
     revision: str
@@ -72,6 +72,7 @@ class Catalog:
     engine: Engine
     models: tuple[Model, ...]  # The first is the one the settings recommend
     speech: Speech | None = None
+    reading: Speech | None = None  # The voice that sounds like a person
 
 
 @dataclass(frozen=True)
@@ -97,15 +98,17 @@ def load_catalog(path: Path = CATALOG) -> Catalog:
         for m in data["models"]
     )
     file = RemoteFile(**engine["file"])
-    heard = data["speech"]
-    speech = Speech(
-        heard["repo"],
-        heard["revision"],
-        heard["license"],
-        tuple(RemoteFile(**item) for item in heard["files"]),
+    speech, reading = (
+        Speech(
+            part["repo"],
+            part["revision"],
+            part["license"],
+            tuple(RemoteFile(**item) for item in part["files"]),
+        )
+        for part in (data["speech"], data["reading"])
     )
     return Catalog(
-        Engine(engine["build"], engine["variant"], engine["license"], file), models, speech
+        Engine(engine["build"], engine["variant"], engine["license"], file), models, speech, reading
     )
 
 

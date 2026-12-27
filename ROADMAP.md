@@ -4,6 +4,8 @@ Next for the 3D model (`fairy-3d`, built since 2026-12-25): the user looks at it
 
 Next for spoken orders (an app opens while its order is still being said, since 2026-12-25): say "เปิด Notepad แล้วพิมพ์ว่าพรุ่งนี้ประชุมสิบโมงเช้า" to the running program with the real microphone. If that is right, let "เปิดเพลง... ใน Spotify" start Spotify early too.
 
+Next for the reading voice (Young clear, since 2026-12-27, not released yet): with Fairy restarted, listen to one long reply on the user's loudspeakers with the voice on and off, then switch it on where it is missing and let it download. Later, if asked: offer it on the installer's page.
+
 Next for speech close to the microphone (2026-12-27, not released yet): with the mouth almost on the microphone, dictate three sentences with the microphone button and three in the live assistant. Every one must appear, also after a breath into the microphone first.
 
 Next for the model that hears (chosen in the install window and offered by the microphone button since 2026-12-27, not released yet): on a PC without it, press the microphone, say yes, wait for the 1.62 GB, then dictate one sentence.

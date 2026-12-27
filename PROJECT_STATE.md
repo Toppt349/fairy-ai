@@ -1,5 +1,36 @@
 # Project state
 
+## A reading voice close to a person's (2026-12-27, Claude Code)
+
+**What the user asked.** An AI voice like a real person's that needs little of the graphics card. After hearing six samples the user chose "Young clear" of [Wayu Paxa TTS Edge](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge).
+
+**What changed.**
+- `clear_voice.py`: the voice through ONNX Runtime on the processor, four threads. No PyTorch, no graphics card. `assets/voice/plan.onnx` and `speak.onnx` hold the calculation and point into the author's own `model.pth`, which is read as raw bytes and never unpickled. Nothing is converted on the user's PC.
+- `thai_sounds.py`: text to the sounds the voice was taught with, rewritten from TLTK (Thai) with misaki's word list (English). Tables in `assets/voice/reading.npz` (2.6 MB). `tools/convert_voice.py` makes all three files, in an environment of its own.
+- "โอเคค่ะ" was read "โอคะเค่": one TLTK rule never checked whether two consonants may stand together. Fixed, and ค่ะ, คะ, ครับ, นะคะ at the end always begin a word of their own.
+- `voice_audio.py`: clear voice, then the older Thai voice, then Windows. If the clear voice fails in the middle, the older one goes on from that phrase. `ahead` makes the next piece while one is heard. In live talk each sentence is still an order of its own to the voice process, so there a sentence begins after about 1.4 s, as before.
+- Settings: "เสียงอ่านเหมือนคนจริง" (`voice_clear`). On, once the voice is here. Switched on without it, Fairy asks and downloads (`Downloads.reading`, pinned revision, sizes and SHA-256 in `local_engine.json`).
+
+**Measured** on this PC while the user played a game, through `speak()` with a pretend loudspeaker. No sound was played.
+
+| What | Young clear | Older voice |
+|---|---|---|
+| First sentence ready, voice not loaded yet | 3.2 s | 3.2 s |
+| First sentence ready, voice loaded | 1.4 s | 1.5 s |
+| Memory of the voice process while reading | 548 MB | 320 MB |
+| The same once the voice is let go, 30 s after the last word | 90 MB | 85 MB |
+
+- Against the original in PyTorch: same length, sound alike 0.992 to 0.996 (the original against itself 0.991 to 0.993). The original needs 1.8 GB.
+- The new reader against TLTK on 900 pieces of Fairy's own texts: 890 the same. The other ten are spaces TLTK leaves in and two readings of ours that are better.
+- 76,740 odd texts (random letters, marks, half words): no error, 0.27 s at most.
+- Fairy's own speech engine heard 17 usual sentences, with numbers, times and English names. 13 of 17 (one of them wholly English) came back word for word. The other four had one word written another way: ไฟล์ as ไฟ, มาสเตอร์ as มาสเตย์, เดสก์ท็อป as เดทท็อป, Deadlock as เดล็อก. Of the four sentences tried with the older voice, all four came back wrong.
+
+**Tests.** `tests/test_clear_voice.py` is new. Whole suite on a clean copy with this change alone: 3,154 tests, one failed, a stand-in for `speak` in `test_duplex.py` that did not take the new choice. Corrected. After that and a last change to where a phrase is cut, the eleven voice and download modules ran again, on the clean copy and in the shared folder: 161 tests each, none failed. Taking the fixes out in memory makes the tests fail. Ruff finds nothing in the changed files.
+
+**Not checked.** The user's ears and loudspeakers with the voice inside Fairy; the download itself through the new question (the files on this PC were copied in and passed Fairy's size and SHA-256 checks); other PCs. The installer's page does not offer this voice yet.
+
+**Next acceptance task.** Restart Fairy, open "เสียงและไมโครโฟน", press "ลองฟัง" with "เสียงอ่านเหมือนคนจริง" on and then off, and have her read one long reply. Then on a PC without the voice switch it on, agree to the download and listen again.
+
 ## Words said close to the microphone were cut away (2026-12-27, Claude Code)
 
 **What the user saw.** With the mouth at the microphone, speech is sometimes not turned into text, as if the noise filter cuts too much.

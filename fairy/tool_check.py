@@ -89,12 +89,15 @@ def speech_to_text():
 
 
 def thai_voice():
+    from .clear_voice import folder
     from .voice_audio import voice_files
 
+    if folder():
+        return OK, "มีเสียงอ่านเหมือนคนจริง (Young clear)"
     try:
         voice_files()
     except Exception:  # noqa: BLE001 - not downloaded
-        return OFF, "ยังไม่มีเสียงไทยเสริม ใช้เสียงของ Windows", "ติดตั้งจากหน้าตั้งค่าเสียง"
+        return OFF, "ยังไม่มีเสียงไทยเสริม ใช้เสียงของ Windows", "เปิดเสียงอ่านเหมือนคนจริงในหน้าเสียงและไมโครโฟน"
     return OK, "มีเสียงไทยในเครื่อง"
 
 

@@ -45,8 +45,34 @@ The voice extra and downloaded models are installed separately. This checkout co
 | python-pptx | Writes the .pptx presentations (optional `deck` extra). MIT. [python-pptx](https://github.com/scanny/python-pptx); it brings lxml (BSD), Pillow (HPND) and XlsxWriter (BSD). |
 | Wikipedia, Wikimedia Commons, World Bank Open Data, OpenAlex | Read through their public APIs for presentations: Wikipedia text CC BY-SA 4.0, only freely licensed Commons pictures (CC BY, CC BY-SA, CC0, public domain) with credits, World Bank data CC BY 4.0, OpenAlex data CC0. Each deck lists what it used and the licence on its sources slide. |
 | Optional Thai female voice | VIZINTZOR Thai fine-tune of Meta MMS, converted by tranhuyluyen. CC BY-NC 4.0. The optional download is for noncommercial use. [Voice card and attribution](https://huggingface.co/tranhuyluyen/piper-voices-thai) |
+| Optional reading voice "Young clear" | Wayu Paxa TTS Edge by Wayu / Paxa Labs. Weights CC BY-NC 4.0: credit the authors, non-commercial use only. Downloaded from Hugging Face at a pinned revision, checked against pinned SHA-256 values, only after the user confirms. Not redistributed. `fairy/assets/voice/plan.onnx` and `speak.onnx` describe the calculation of its network (Kokoro, Apache-2.0) and point into that download for the weights; about a hundred of its 82 million trained numbers stand in them. It is a made-up voice and must not be passed off as a recording of a real person. [Model](https://huggingface.co/wayu-ai/wayu-paxa-tts-edge) · [Kokoro](https://github.com/hexgrad/kokoro) |
+| TLTK 1.16 and misaki 0.9.4 | `fairy/thai_sounds.py` is a rewrite of TLTK's way of reading Thai; `fairy/assets/voice/reading.npz` holds TLTK's tables (MIT, text below) and misaki's American English word list (Apache-2.0, repacked: lower case, one reading a word). Neither package is installed. [TLTK](https://pypi.org/project/tltk/) · [misaki](https://github.com/hexgrad/misaki) · [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) |
 | FLEURS | Three Thai test recordings used locally for evaluation. CC BY 4.0. [Google FLEURS dataset](https://huggingface.co/datasets/google/fleurs) |
 | Hand-gesture control | The ideas of webcam mouse control (a One-Euro filter, an active zone, pinch distances measured in hand sizes, hold timings and cooldowns) were studied in the MIT-licensed [hand-gesture-control](https://github.com/Khansuhai/hand-gesture-control) by Khansuhai. No code was copied; Fairy's implementation is its own. |
+
+## TLTK (tables and method of reading Thai)
+
+MIT License
+
+Copyright (c) 2018-2026 Dept of Linguistics, Chulalongkorn University
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## cryptography (optional, `phone` extra)
 

@@ -20,7 +20,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from . import copilot_guide, copilot_overlay, displays, online_voice, routing, screen_ask, voice_fx
+from . import (
+    clear_voice,
+    copilot_guide,
+    copilot_overlay,
+    displays,
+    online_voice,
+    routing,
+    screen_ask,
+    voice_fx,
+)
 from .apps import App, installed, open_ahead
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
 from .desktop_control import LOG, Command, early_launch
@@ -161,6 +170,8 @@ class Voice(QObject):
         spoken = {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
         if region := self.online_region():
             spoken["online"] = region
+        if store.preference("voice_clear", "1") == "0":
+            spoken["clear"] = False
         return spoken
 
     def online_region(self) -> str:
@@ -1049,6 +1060,7 @@ class VoiceOptions(QDialog):
                     "text": t("voice_try_words"),
                     "style": style.currentData(),
                     "speed": pace.currentData(),
+                    "clear": clear.isChecked(),
                     **({"online": region} if (region := voice.online_region()) else {}),
                 }
             )
@@ -1083,6 +1095,10 @@ class VoiceOptions(QDialog):
         layout.addWidget(duplex)
         layout.addWidget(fast_endpoint)
         layout.addWidget(duck)
+        clear = Toggle(t("voice_clear"))
+        here = clear_voice.folder() is not None
+        clear.setChecked(here and store.preference("voice_clear", "1") == "1")
+        layout.addWidget(clear)
         layout.addLayout(style_form)
         online = Toggle(t("voice_online"))
         online.setChecked(store.preference("voice_online") == "1")
@@ -1203,6 +1219,7 @@ class VoiceOptions(QDialog):
                 ("duplex", str(int(duplex.isChecked()))),
                 ("fast_endpoint", str(int(fast_endpoint.isChecked()))),
                 ("duck", str(int(duck.isChecked()))),
+                ("clear", str(int(clear.isChecked() or not here))),
                 ("style", style.currentData()),
                 ("speed", str(pace.currentData())),
             ):
@@ -1214,6 +1231,8 @@ class VoiceOptions(QDialog):
                     main._toggle_live_session()
                 voice.stop()
             self.accept()
+            if clear.isChecked() and not here:
+                main.downloads.reading()
 
         apply.clicked.connect(save)
         row.addWidget(apply)
