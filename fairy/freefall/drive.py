@@ -288,6 +288,8 @@ class Planner:
         self.may_frame = bool(FRAMING.search(agent.goal))
         self.worked_in = None  # (window, process) of the last action
         self.began_in = 0  # The program in front at the first look
+        self.unread = False  # The last look gave no names
+        self.named_in = set()  # Programs whose names were read in this job
         self.chosen = None  # The control the last command named
         self.covered = set()  # Controls Windows listed but showed something else in their place
         self.own_words = True  # The plan is the user's request, not the cloud model's
@@ -531,7 +533,7 @@ class Planner:
     def guessed(self, line, marks, doubt=None):
         """The local model was not sure which control to press, though it had a list of them.
         doubt: the picture, when the small model found no such button. Then a press on a strange one must be surer."""
-        if not marks or not re.match(r"click \d", line):
+        if not re.match(r"click \d", line) or not marks and not (self.unread and apps.window_pid(apps.foreground()) in self.named_in):
             return False  # A game or a drawing: there are no names to ask the helper about
         sure = local_vlm.sureness(getattr(self.provider, "tokens", ()))
         LOG.info("Freefall choice sureness=%s", sure)
@@ -634,14 +636,21 @@ class Planner:
         if not observed_target or observed_target != apps.foreground():
             raise ControlError("desktop_target")
         self.programs = self.programs or apps.window_pids(observed_target)
-        raw = await self.session.call("Snapshot", use_ui_tree=True)
-        if self.session.target != observed_target or apps.foreground() != observed_target:
-            raise ControlError("desktop_target")
-        if self.lost_window():
-            raise DesktopError("desktop_window_gone", self.agent.report())
-        self.began_in = self.began_in or apps.window_pid(observed_target)
-        self.screen = snapshot_text(raw)
-        front, _, self.elements = screen_state(self.screen, self.goal)
+        for again in (False, True):
+            raw = await self.session.call("Snapshot", use_ui_tree=True)
+            if self.session.target != observed_target or apps.foreground() != observed_target:
+                raise ControlError("desktop_target")
+            if self.lost_window():
+                raise DesktopError("desktop_window_gone", self.agent.report())
+            self.began_in = self.began_in or apps.window_pid(observed_target)
+            self.screen = snapshot_text(raw)
+            front, _, self.elements = screen_state(self.screen, self.goal)
+            if self.elements or self.unread or again:
+                break
+            await asyncio.sleep(0.6)  # A busy program answered too late. A game never answers: it is asked twice only once
+        self.unread = not self.elements
+        if self.elements:
+            self.named_in.add(apps.window_pid(observed_target))
         frame.meta["browser_binding"] = getattr(self.session, "browser_binding", None)
         LOG.info("Freefall observation_ms=%.1f", (time.perf_counter() - started) * 1000)
         mapping = Mapping.for_frame(frame)
@@ -920,7 +929,7 @@ class Planner:
                             doubt = images[-1] if named and self.picker else None
                             guess = self.guessed(line, turn_marks, doubt)
                             again = self.again(line)
-                            pick = await self.picked(turn_marks) if guess else None
+                            pick = await self.picked(turn_marks) if guess and turn_marks else None
                             better = pick[0] if pick and pick[1] >= SURE else await self.helped() if guess or again else None
                             if not guess and not better:
                                 better = await self.refine_click(line, images[-1])

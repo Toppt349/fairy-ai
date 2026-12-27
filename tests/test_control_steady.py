@@ -1,9 +1,10 @@
 """What ended a screen-control job though nothing was wrong: a slow check, a window that changed, a press Windows did not confirm."""
 
 import asyncio
+import math
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from PIL import Image
 
@@ -332,6 +333,54 @@ class Neighbours(Steady):
         row = (300, 205, "list item", "Report", (200, 190, 400, 220))
         delete = (272, 205, "button", "Delete", (262, 190, 282, 220))
         self.assertEqual(self.press(row, delete, order="click the star", at=(250, 205)), [])
+
+
+class Unread(Steady):
+    """The names of the controls could not be read in time, though the program has them."""
+
+    NAMED = tree((300, 205, "button", "OK"), (600, 400, "button", "Other"), (100, 100, "button", "More"), (700, 100, "button", "Help"))
+
+    def setUp(self):
+        super().setUp()
+        self.store.set_preference("drive_json", "json")
+        self.enterContext(patch.object(session.browser_cdp, "cdp_snapshot", AsyncMock(return_value=None)))
+        self.looks = 0
+
+    def order(self, text, read, sure=0.1):
+        """read(number of the look): what the scan gives. The model points at an empty place, this sure of it."""
+        self.events.clear()
+        self.looks = 0
+
+        def look(*a, **k):
+            self.looks += 1
+            return read(self.looks)
+
+        async def stream(provider, messages, *, system=None, action_json=False):
+            if system.startswith("Verify"):
+                yield "YES"
+                return
+            provider.tokens = [('{"action":"click","x":', 0.0), ("7", math.log(sure)), ('50,"y":660}', 0.0)]
+            yield '{"action":"click","x":750,"y":660}' if len(self.presses()) < text.count("กด") else '{"action":"done","summary":"x"}'
+
+        session.uia.Internal.snapshot.side_effect = look
+        d.grab.side_effect = lambda _: Image.new("RGB", (800, 600), (60 * len(self.presses()),) * 3)
+        return super().order(text, stream)
+
+    def test_one_failed_look_is_repeated_and_the_named_button_pressed(self):
+        self.order("กดปุ่ม OK", lambda look: self.NAMED if look > 1 else None)
+        self.assertEqual(self.presses(), [(300, 205)])
+
+    def test_no_unsure_press_where_names_were_read_before(self):
+        """A program that has names, and gives none for the rest of the job: the picture alone must then be sure."""
+        said = self.order("กดปุ่ม OK แล้วกดดาว", lambda look: None if self.presses() else self.NAMED)
+        self.assertEqual(self.presses(), [(300, 205)])
+        self.assertIn("ไม่แน่ใจ", said)
+
+    def test_a_game_that_never_gives_names_is_played_as_before(self):
+        """Its picture is all there is. Only the first look is taken twice, so its play is not slower."""
+        self.order("กดดาว", lambda look: None)
+        self.assertEqual(len(self.presses()), 1)
+        self.assertEqual(self.looks, 4)  # Before, the third
 
 
 class FinalCheck(Steady):
