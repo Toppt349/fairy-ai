@@ -102,6 +102,7 @@ class FairyBrain(Brain):
 
     empty_turns = 0
     stale_retries = 0
+    decide_seconds = 30.0  # The final check by a model on this PC: 8 of 14 unclear ends were 8 s into it (2026-12-27)
     gave_up = False  # A step kept failing: the run is stuck, nobody interrupted it
 
     def _after_repeat(self, changes0, result):
@@ -999,6 +1000,7 @@ class Judge(LocalDecider):
             ):
                 answer.probability = 1.0 if line.startswith("done") else 0.0  # Else the rest is in the plan
                 continue
+            self.planner.agent.notify("desktop_verifying")  # Again: the look above said something else
             pics = (images[-1].jpeg,) if self.planner.vision else ()
             reply = ""
             async for part in self.planner.provider.stream(
@@ -1326,7 +1328,8 @@ class DriveExecutor(Executor):
             try:
                 # Open Skydive's background lane uses UI Automation patterns.
                 # Prefer a verified control's native action in shared-pointer mode.
-                result = await self.try_pointer_free_click(cmd, verified_hit)
+                began = self.clock.now()
+                native = result = await self.try_pointer_free_click(cmd, verified_hit)
                 if result is None and verified_hit is not None:
                     result = await super().execute(cmd, frame, click_point=xy)
                 elif result is None:
@@ -1347,6 +1350,8 @@ class DriveExecutor(Executor):
                 # ring records unchanged observations without storing another JPEG.
                 posted = result.posted_t
                 if posted is not None and verb != "open":
+                    # A press through Windows returns after half a second or more: the screen may have answered meanwhile
+                    since = began if native else posted
                     observed = await self.ring.wait_for(
                         lambda f: max(f.t, f.meta.get("verified_t", f.t)) > posted,
                         timeout=1.2,
@@ -1384,7 +1389,7 @@ class DriveExecutor(Executor):
                             raise DesktopError("desktop_tab_not_opened", aside[1])
                         self.planner.pressed, self.planner.worked = True, bool(opened)
                     elif (named or verified_hit and verb == "click" and await self.planner.meant(verified_hit)) and (
-                        (changed := await self.ring.wait_for(lambda f: f.changed and f.t >= posted, timeout=1.5)) or named
+                        (changed := await self.ring.wait_for(lambda f: f.changed and f.t >= since, timeout=1.5)) or named
                     ):  # The clock ticks every 16 ms
                         away = self.planner.may_frame and ctypes.windll.user32.IsIconic(wintypes.HWND(self.planner.worked_in[0]))
                         self.planner.worked = bool(away) or await self.planner.answered(verified_hit, title)
@@ -1397,7 +1402,7 @@ class DriveExecutor(Executor):
                         and not self.planner.key_worked
                         and not self.planner.typed
                         # A visible change is a result, and the next look goes on from it. The model took 4 to 11 s for each step
-                        and not await self.ring.wait_for(lambda f: f.changed and f.t >= posted, timeout=1.2)
+                        and not await self.ring.wait_for(lambda f: f.changed and f.t >= since, timeout=1.2)
                         and not (verified_hit and await self.planner.switched_on(verified_hit))
                     ):
                         # Adapted Open Skydive step check: ask the verifier about
