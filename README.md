@@ -2,7 +2,9 @@
 
 แอปแชต AI สำหรับ Windows ที่ใช้ภาษาไทยเป็นค่าเริ่มต้น เลือกโมเดลในเครื่องหรือออนไลน์ได้จากหน้าตั้งค่า และค้นประวัติย้อนหลังได้
 
-[▶ วิดีโอแนะนำ 30 วินาที](https://github.com/Toppt349/fairy-ai/releases/download/v0.5.4/fairy-ai-30s.mp4) (ไฟล์ MP4 32.5 MB กดแล้วดาวน์โหลด)
+https://github.com/user-attachments/assets/cbfc0c1e-72ad-4e0e-80df-a96d6fe0b922
+
+[ดาวน์โหลดวิดีโอตัวเต็ม](https://github.com/Toppt349/fairy-ai/releases/download/v0.5.4/fairy-ai-30s.mp4) (MP4 32.5 MB)
 
 ## ติดตั้ง
 
