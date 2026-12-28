@@ -13,8 +13,6 @@ Next for the six jobs of 2026-12-28 (settings, code page, uninstalling, Live Co-
 
 Next for thinking, summaries and looking back in a chat (since 2026-12-27, in version 0.5.3): in the running program, in a real long chat, "ที่แนะนำไปตอนแรกชื่ออะไร"; then the same question about it in a new chat; then "คิดให้ดีก่อนตอบ ..." with thinking off, and a long article with "สรุปเป็น 3 ข้อ". Then, with the graphics card free, `gemma-4-E4B-it-Q4_K_M` on the same made-up questions, to see whether it is worth switching to.
 
-Next for the 3D model (`fairy-3d`, built since 2026-12-25): the user looks at it in Blender and says what should differ. Then, if wanted, facial expressions and a VRM file with springs for hair and skirt.
-
 Next for spoken orders (an app opens while its order is still being said, since 2026-12-25): say "เปิด Notepad แล้วพิมพ์ว่าพรุ่งนี้ประชุมสิบโมงเช้า" to the running program with the real microphone. If that is right, let "เปิดเพลง... ใน Spotify" start Spotify early too.
 
 Next for the helper of screen control on this PC (since 2026-12-27, in version 0.5.3): on the real screen in Control mode, with YouTube in front, "อยากดูว่าเมื่อวานดูอะไรไปบ้าง", "กลับไปหน้าหลัก", then "วันนี้เหนื่อยจัง", which must press nothing. Then the same through the local Live Co-Pilot.

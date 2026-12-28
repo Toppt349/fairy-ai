@@ -483,6 +483,8 @@ One answer of Holo with a full processor: 16.8 s before, 4.3 to 5.4 s now. Holo 
 
 ## A 3D model of the character, in a folder of its own (2026-12-25 to 2026-12-27, Claude Code)
 
+**Removed (2026-12-28).** GPT-6.3 Astra worked on a copy of this folder. The user compared both models and chose that one, so `fairy-3d` is gone from this repository. Its scripts stay in the Git history (last in `1838a7d`). The chosen model lives in a folder of its own outside this repository. What follows is how the removed one was made.
+
 **What the user asked.** A 3D model of the character on their turnaround sheet, as close to the picture as possible, that can take bones, in a separate folder only for 3D.
 
 **What there is.** `fairy-3d/export/` holds `fairy.blend`, `fairy.glb` and `fairy.fbx`: 1.73 m tall, 5 meshes with 442,815 triangles (nearly half are the drawn outlines), 4 painted textures and 150 bones. The body has the bone names of Unity's humanoid; hair and skirt have chains of their own. In Blender the skirt goes along with the legs. Scripts make all of it from the two pictures of the user; `fairy-3d/README.md` tells the order. Fairy herself does not use the model.
@@ -513,7 +515,7 @@ One answer of Holo with a full processor: 16.8 s before, 4.3 to 5.4 s now. Holo 
 
 **Not checked.** Unity, Unreal, Godot and web viewers. There are no facial expressions, no VRM file and no springs for hair and cloth.
 
-**Next exact task.** The user looks at the third round in `fairy-3d/export/fairy.blend` from the sides, from behind and from below, and says what should look different.
+**Next exact task.** None in this repository.
 
 ## An app opens while its order is still being said (2026-12-25, Claude Code)
 

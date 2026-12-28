@@ -25,6 +25,7 @@
 - Fixed: screen control stops before "โพสต์", "เผยแพร่", "ตอบกลับ", "ไม่บันทึก" and "ปิดเครื่อง", as it did before Post and Publish, and now also before "Don't save", "Discard" and "Shut down".
 - New: the chat uses the tools of other programs (MCP servers) that you switched on, one per message and only after a yes in a window that names the tool. Switching a server on tests it. `npx`, Windows folders and long answers now work.
 - Fixed: a reminder for a date whose hour is over is set for next year, not for a week later. A date in a past year is refused in words, and a reminder in another year shows its year.
+- Removed: the folder `fairy-3d` with the 3D model from 0.5.2. The program never used it; its scripts stay in the Git history.
 
 ## 2026-12-27: Version 0.5.4
 
