@@ -24,7 +24,7 @@
 | 1 Full auto deleted outside the project unasked | Asks about paths outside, code inside the command, `npx` and other installs | `code_tools.is_risky_command` |
 | 2 Fairy did not close when the Minecraft port was taken | The link cleans up also when it could not start | `minecraft_link.py` |
 | 3 Thai buttons that publish were pressed | In `RISKY`, with "Don't save", "Discard" and "Shut down"; "ดูโพสต์" and "ดูการตอบกลับ" still pass | `agent.py` |
-| 4 `npm test` was not found | Found through the PATH; `& | < > ^ % ! "` are refused for `.cmd` files | `code_tools.py` |
+| 4 `npm test` was not found | Found through the PATH; signs that the shell of a `.cmd` file would act on, such as `&` and `%`, are refused | `code_tools.py` |
 | 5 The chat never heard of MCP tools | Told of them, asks in a window that names the tool, then answers from the result | `mcp_client.py`, `mcp_bridge.py`, `mcp_ui.py` |
 | 6 Stop and time limit left the command running | Ends it with all it started, within about a second | `Workspace.run`, `ProcessJob` |
 | 7 A reminder on the wrong day | Next year for a date whose hour is over; a past year is refused in words | `schedule.py` |
