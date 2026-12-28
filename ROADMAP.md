@@ -1,5 +1,14 @@
 # Roadmap
 
+Next for the six jobs of 2026-12-28 (settings, code page, uninstalling, Live Co-Pilot on the Island, own voice, screen control; not released yet), with Fairy restarted from this folder:
+1. Own voice, with loudspeakers and the real microphone: ask for a long answer and stay silent; she must finish. Then speak over her after three seconds; she must stop. Then clap during a screen job; it must go on. The same once with Gemini Live.
+2. Island > "เพิ่มเติม" > "ผู้ช่วยสด", say "เปิดเครื่องคิดเลข", then end it with the green switch.
+3. Settings > "โมเดล AI" > "หน้าที่": the line under "มองจอและกดปุ่ม" names the model that then really controls the screen.
+4. Note the free disk space, uninstall a model that can be downloaded again right after chatting with it, and compare.
+5. Screen control on real programs: Calculator "กดปุ่ม 7 แล้วกดปุ่ม 8", Notepad "กดเมนูไฟล์ แล้วกดบันทึกเป็น".
+6. Code page, on a small test project in "ถามก่อนแก้": a change to two files, "ตรวจทีละไฟล์", undo one; the other stays.
+7. Outside tools, with the user's yes to the download by `npx`: + > "ตั้งค่าด่วน & ขั้นสูง" > "จัดการ MCP Server ภายนอก", add `@modelcontextprotocol/server-filesystem` with one test folder, switch it on, then ask in the chat for a file in that folder. The window must name the tool before anything is read.
+
 Next for thinking, summaries and looking back in a chat (since 2026-12-27, in version 0.5.3): in the running program, in a real long chat, "ที่แนะนำไปตอนแรกชื่ออะไร"; then the same question about it in a new chat; then "คิดให้ดีก่อนตอบ ..." with thinking off, and a long article with "สรุปเป็น 3 ข้อ". Then, with the graphics card free, `gemma-4-E4B-it-Q4_K_M` on the same made-up questions, to see whether it is worth switching to.
 
 Next for the 3D model (`fairy-3d`, built since 2026-12-25): the user looks at it in Blender and says what should differ. Then, if wanted, facial expressions and a VRM file with springs for hair and skirt.

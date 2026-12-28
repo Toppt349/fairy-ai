@@ -1,5 +1,48 @@
 # Project state
 
+## Six jobs at once: settings, code page, uninstalling, Island, own voice, screen control (2026-12-28, Claude Code)
+
+**What the user asked.** Split the work among agents ("swarm"): settings and the choice of models easier to use, a redesigned code page, proof that deleting a model really removes it, the live assistant under "เพิ่มเติม" on the Island, steadier screen control, and Fairy no longer stopping because the microphone hears her own voice.
+
+**How.** Six branches from 1b5a9a7, one job each, joined without conflicts. The joined code was then read and tested again as a whole. Not released: the version is still 0.5.4.
+
+| Job | Now | Where |
+|---|---|---|
+| Settings | First tab "หน้าที่": one row per job, with the model really used; one question about what Fairy may do on the screen | `roles.py`, `settings.py` |
+| Uninstalling | Engines closed, files checked after deleting, space given back is told; a file in use stays in the list | `uninstall.py`, `model_files.py` |
+| Island | "ผู้ช่วยสด" under "เพิ่มเติม"; its stop is the first switch while it is on | `island.py` |
+| Own voice | The sound is compared with what is being played, then the words with what was said | `duplex.py`, `voice_worker.py` |
+| Screen control | Final check up to 30 s; goes on after an unconfirmed press, a new dialog of the same program, one failed answer or picture; `clear_of_risk` | `freefall/drive.py`, `freefall/session.py` |
+| Code page | Modes explained in the message box, one-row header, folded turns, undo of a single file | `code_page.py`, `code_cards.py` |
+
+**Corrected after joining.** An order to stop was dropped when Fairy had just said that word herself; `STOPS` now always passes. The vision file of a model deleted outside Fairy could not be removed. Two buttons deleted unfinished downloads; one is left. The uninstaller still promised that models are deleted, though it now asks. README and hints named places that had moved.
+
+**Seven findings of the audit, fixed the same day on the user's word ("แก้ 1 ถึง 7").** Each began with a test that failed on the old code.
+
+| Finding | Now | Where |
+|---|---|---|
+| 1 Full auto deleted outside the project unasked | Asks about paths outside, code inside the command, `npx` and other installs | `code_tools.is_risky_command` |
+| 2 Fairy did not close when the Minecraft port was taken | The link cleans up also when it could not start | `minecraft_link.py` |
+| 3 Thai buttons that publish were pressed | In `RISKY`, with "Don't save", "Discard" and "Shut down"; "ดูโพสต์" and "ดูการตอบกลับ" still pass | `agent.py` |
+| 4 `npm test` was not found | Found through the PATH; `& | < > ^ % ! "` are refused for `.cmd` files | `code_tools.py` |
+| 5 The chat never heard of MCP tools | Told of them, asks in a window that names the tool, then answers from the result | `mcp_client.py`, `mcp_bridge.py`, `mcp_ui.py` |
+| 6 Stop and time limit left the command running | Ends it with all it started, within about a second | `Workspace.run`, `ProcessJob` |
+| 7 A reminder on the wrong day | Next year for a date whose hour is over; a past year is refused in words | `schedule.py` |
+
+**Checked, off screen, without the graphics card.** The whole suite passed on the joined code with the seven fixes below: 3,422 tests in 279 parts, 611 s. Ten modules that open the changed screens leave no deleted layout items behind (the crash of 0.5.3). `ruff check` shows the same 14 old findings, none new. No eye artwork was changed.
+
+**Known limits.**
+- The first reply after a start or an interruption needs about 1 to 1.5 s of speaking over before she stops. Calling the name over loudspeakers with "พูดแทรก" off is weak: 8 of 36 calls were heard in the test of that job, off the real microphone.
+- Code sessions saved before this work cannot undo single files. Recent projects come from the newest 40 sessions only.
+- `tools/code_snapshots.py` was neither updated nor run.
+- In the mode "ทำเองอัตโนมัติ" a script that Fairy wrote inside the project runs without a question, whatever it does.
+- One outside (MCP) tool per message. The chat knows the tools a server had when it was last tested; press "ทดสอบ" after an update of the server.
+- Findings 8 to 14 of the audit (files emptied by a power cut while saving, old installers left behind, no way back from a backup .zip, unused code and others) are open; the user has not asked for them.
+
+**Not checked.** Loudspeakers and the real microphone, Gemini Live, real programs under screen control, a real model being uninstalled, a real MCP server from the internet (only a small one of our own), the packed installer.
+
+**Next exact task.** The seven trials at the top of ROADMAP.md, own voice first.
+
 ## The crash when hand control is switched on (2026-12-27, Claude Code, version 0.5.4)
 
 **What the user asked.** "แก้เลย": correct the rare crash noted under version 0.5.3.

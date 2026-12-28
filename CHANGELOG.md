@@ -1,5 +1,30 @@
 # Changelog
 
+## Not released yet
+
+- New: Settings > AI models opens on "หน้าที่": choose the AI for each job (chat, looking at the screen, hearing, reading aloud) and see which one is really used and what is missing. "ใช้ค่าที่แนะนำสำหรับเครื่องนี้" fills it in and never switches an online service on or off.
+- Changed: screen control asks one question about what Fairy may do. Permissions given before stay as they were.
+- Changed: a downloaded model no longer takes over the chat. Fields and Thai labels are no longer cut in a small window.
+- New: uninstalling a model closes Fairy's engines, removes the model and its vision file, and tells the space given back. A file still in use is never called deleted; it stays in the list with "ลบส่วนที่เหลือ".
+- New: the question before deleting shows files, size, jobs and the model that takes over. Reading voice, old engines and unfinished downloads can be removed under "AI อื่นในเครื่อง".
+- Changed: removing Fairy asks before deleting the models she downloaded; the default keeps them.
+- New: "ผู้ช่วยสด" under "เพิ่มเติม" on the Dynamic Island. While it is on, its stop is the first switch. The closed Island shows when Gemini Live listens, and Fairy says when this PC's microphone is used instead.
+- Fixed: Fairy no longer stops, or holds a running job, because the microphone hears her own voice. A person speaking over her still stops her, and an order to stop always counts.
+- Changed: the Code page is redesigned: a clear first page with recent projects, modes explained in the message box, a one-row header, a side panel that closes.
+- Changed: finished turns on the Code page fold; failures stay in view and offer "ลองอีกครั้ง", which never sends by itself.
+- New: review changes on the Code page file by file and undo a single file; files edited since are left alone.
+- Fixed: a reopened code session shows its real mode, and undone changes stay undone.
+- Fixed: screen control gave up when its final check took longer than 8 seconds; it now waits up to 30.
+- Fixed: screen control goes on when Windows does not confirm a press (never pressed twice), when a dialog of the same program opens, and after one failed model answer or picture.
+- Changed: screen control presses the right button beside a risky one; the risky one stays refused. It reads the button names again when a look gave none.
+- Fixed: on the Code page, "ทำเองอัตโนมัติ" could delete files outside the project without asking. It now asks about every path outside the project and about code written into a command (`python -c`, `node -e`). Scripts inside the project still run without a question.
+- Fixed: the Code page could not run `npm` and similar tools on Windows. Installing with them, and `npx`, asks first.
+- Fixed: stopping a job on the Code page, and its time limit, now end the running command and every program it started at once.
+- Fixed: Fairy could not be closed while another program used the port of the Minecraft link.
+- Fixed: screen control stops before "โพสต์", "เผยแพร่", "ตอบกลับ", "ไม่บันทึก" and "ปิดเครื่อง", as it did before Post and Publish, and now also before "Don't save", "Discard" and "Shut down".
+- New: the chat uses the tools of other programs (MCP servers) that you switched on, one per message and only after a yes in a window that names the tool. Switching a server on tests it. `npx`, Windows folders and long answers now work.
+- Fixed: a reminder for a date whose hour is over is set for next year, not for a week later. A date in a past year is refused in words, and a reminder in another year shows its year.
+
 ## 2026-12-27: Version 0.5.4
 
 - Fixed: Fairy could close by herself after hand control was switched on (only in 0.5.3).
