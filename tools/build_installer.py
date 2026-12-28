@@ -22,6 +22,7 @@ STAGE = ROOT / "build" / "package"
 SKIP_LIB = ("test", "idlelib", "tkinter", "turtledemo", "ensurepip", "lib2to3", "site-packages")
 SKIP_PACKAGES = (
     "pip", "pip-*", "ruff", "ruff-*", "__editable__*", "fairy_ai*", "PyWin32.chm", "pythonwin", "__pycache__",
+    "direct_url.json",  # pip notes there which folder of this PC a wheel came from
 )  # fmt: skip
 SKIP_QT = (
     "qml", "metatypes", "typesystems", "include", "doc", "support", "scripts", "glue", "*.lib",
