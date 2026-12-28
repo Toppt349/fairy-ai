@@ -1,5 +1,17 @@
 # Project state
 
+## Version 0.5.5 (2026-12-28, Claude Code)
+
+**Published** with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.5 (`dist\FairyAI-Setup-0.5.5.exe`, 313 MB, built from commit 711e841). In it: the idle Island, orders carried on to their end, and the six jobs and seven audit fixes of 2026-12-28.
+
+**Checked.** The whole suite before the version was raised: 3,464 tests in 378 parts, none failed. Every packed file is the one in Git, plus the old eye picture. All 307 modules load with the packed Python; Fairy starts from it off screen, the Island shows, an idle scene plays, no `errors.log`. Fairy's own update check offers it to 0.5.4 and 0.5.2, and her own download of it is the file built here.
+
+**Corrected on the way.** Eleven `direct_url.json` files of pip named a folder of this PC with the Windows user name. `tools/build_installer.py` leaves them out now. The installers published before were not searched for it.
+
+**Not checked.** Running the installer; pressing update in an installed Fairy; the real screen, mouse and microphone. Idle scenes do not play while music plays, as the Island shows the music then.
+
+**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.5 with chats, settings and voice. Raise `__version__` before the next build.
+
 ## Games, quizzes and stories are carried on to their end (2026-12-28, Claude Code)
 
 **What the user asked.** Whether screen control is stable; it does not feel continuous. A game or a quiz should be played to its end from one order. Tested by a "swarm": one agent plays, one checks that it is really over, one finds the ways to say it.
@@ -248,7 +260,7 @@ The eye, the animations, the width and the closed capsule are as before.
 
 **Published** on 2026-12-27 with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.3. Fairy's own update check offers it to 0.5.2, and the file there is the one built here. Raise `__version__` before the next build.
 
-**Next exact task.** In the installed Fairy, press update and see that she comes back as 0.5.4 with chats, settings and voice.
+**Next exact task.** See version 0.5.5 above.
 
 ## An AI assistant's voice, and one switch for speaking (2026-12-27, Claude Code)
 
