@@ -15,9 +15,9 @@ from . import asking
 from .agent import parse_action
 from .code_tools import (
     REFUSED,
-    WARNED,
     Change,
     WorkspaceError,
+    is_risky_command,
     is_safe_command,
     runs_code,
     syntax_check,
@@ -367,8 +367,7 @@ class CodeAgent:
                     "Error (readonly): this session is read-only, so only plain tests and checks can run.",
                     ok=False,
                 )
-            risky = bool(WARNED.search(command))
-            # Full auto skips the question for ordinary commands only; deleting, installing, network and git changes still ask
+            risky = is_risky_command(command)  # Full auto skips the question for ordinary commands only
             skip = self.mode == "auto" and not risky and not self.ask_tests
             if not skip:
                 self.notify("code_ask_command", command)
@@ -383,7 +382,7 @@ class CodeAgent:
                 )
         self.send(type="decision", id=step, state="running")
         self.notify("code_run", command)
-        code, output = self.workspace.run(command)
+        code, output = await self.workspace.run_beside(command)
         self.commands.append((command, code))
         self.dirty = False
         self.fails = self.fails + 1 if code else 0

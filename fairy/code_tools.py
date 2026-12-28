@@ -6,19 +6,23 @@ nothing is deleted. A change is only a proposal until it is applied; applying sa
 so it can be undone. Commands run without a shell, with a time limit and a trimmed environment.
 """
 
+import asyncio
 import difflib
 import hashlib
 import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from .attachments import SECRET_NAME
+from .local_asr import ProcessJob
 
 IGNORED = {
     ".git", ".venv", "venv", "env", "node_modules", "__pycache__", ".mypy_cache", ".ruff_cache",
@@ -67,10 +71,15 @@ REFUSED = re.compile(
     re.I,
 )
 WARNED = re.compile(
-    r"\b(?:del|rm|rmdir|rd|move|mv|pip install|pip uninstall|npm install|npm i|git (?:push|reset|checkout|clean|rebase|"
+    r"\b(?:del|rm|rmdir|rd|move|mv|pip install|pip uninstall|npx|pnpx|(?:npm|pnpm|yarn|bun) (?:install|i|ci|add|exec|x|"
+    r"dlx|update|publish)|git (?:push|reset|checkout|clean|rebase|"
     r"merge|commit)|curl|wget|invoke-webrequest|powershell|cmd|setx|taskkill|kill)\b",
     re.I,
 )
+# Code written into the command itself (python -c, node -e): nobody can tell from its words what it does.
+INLINE_CODE = re.compile(r"\s-(?:[a-z]{0,3}c|p?e|p(?=\s+[\"'])|-eval|-print)(?![\w-])", re.I)
+# Windows starts .cmd files, such as npm's, through its shell, which would act on these signs.
+SHELL_SIGNS = re.compile(r"[&|<>^%!\"]")
 
 
 def is_secret(relative: str) -> bool:
@@ -146,6 +155,14 @@ def is_safe_command(command: str) -> bool:
         or OUTSIDE_PATH.search(word)
         or (word and is_secret(re.split(r"[:=]", word)[-1]))
         for word in words
+    )
+
+
+def is_risky_command(command: str) -> bool:
+    """What even full auto asks about: it deletes, installs, goes online, changes git, leaves the project or carries code."""
+    text = normalize_command(command)
+    return bool(WARNED.search(text) or INLINE_CODE.search(text)) or any(
+        OUTSIDE_PATH.search(word.strip("\"'")) for word in text.split()
     )
 
 
@@ -428,7 +445,15 @@ class Workspace:
                 return str(candidate)
         return sys.executable
 
-    def run(self, command: str, seconds: int = COMMAND_SECONDS) -> tuple[int, str]:
+    async def run_beside(self, command: str) -> tuple[int, str]:
+        """`run` in a thread: a stop ends the command, and every program it started, at once."""
+        stop = threading.Event()
+        try:
+            return await asyncio.to_thread(self.run, command, stop=stop)
+        finally:
+            stop.set()
+
+    def run(self, command: str, seconds: int = COMMAND_SECONDS, stop=None) -> tuple[int, str]:
         """Run one command in the folder with no shell; (exit code, output trimmed to MAX_OUTPUT)."""
         text = normalize_command(command)
         if REFUSED.search(text):
@@ -443,6 +468,9 @@ class Workspace:
             args[0] = self.interpreter()
             if args[1:2] == ["-3"]:
                 del args[1]
+        args[0] = shutil.which(args[0]) or args[0]  # npm is npm.cmd, which Windows does not look for by itself
+        if args[0].casefold().endswith((".cmd", ".bat")) and any(SHELL_SIGNS.search(a) for a in args[1:]):
+            raise WorkspaceError("shell", 'one command at a time, without & | < > ^ % ! or " in it')
         env = {
             k: v
             for k, v in os.environ.items()
@@ -451,21 +479,30 @@ class Workspace:
         env.pop("OPENBLAS_NUM_THREADS", None)  # Set for Fairy herself, in fairy/__init__.py
         env["PYTHONIOENCODING"] = "utf-8"
         try:
-            done = subprocess.run(
-                args, cwd=self.root, env=env, capture_output=True, stdin=subprocess.DEVNULL,
-                timeout=seconds, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            process = subprocess.Popen(
+                args, cwd=self.root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )  # fmt: skip
-            output = (done.stdout + done.stderr).decode("utf-8", errors="replace")
-            code = done.returncode
-        except subprocess.TimeoutExpired as error:
-            output = ((error.stdout or b"") + (error.stderr or b"")).decode(
-                "utf-8", errors="replace"
-            )
-            output += f"\n(stopped after {seconds} seconds)"
-            code = -1
         except OSError as error:
             raise WorkspaceError("notfound", f"{args[0]}: {error.strerror or error}") from error
-        output = output.strip()
+        job, late, until = ProcessJob(), "", time.monotonic() + seconds
+        try:
+            job.attach(process)
+        except OSError:
+            pass  # Over already
+        while True:
+            try:
+                printed = b"".join(process.communicate(timeout=0.1))
+                break
+            except subprocess.TimeoutExpired:
+                if not late and (time.monotonic() > until or stop is not None and stop.is_set()):
+                    late = f"\n(stopped after {seconds} seconds)"
+                    job.close()  # Ends all it started too: one of them would hold the output open
+                    process.kill()
+        if not late:
+            job.release()
+        code = -1 if late else process.returncode
+        output = (printed.decode("utf-8", errors="replace") + late).strip()
         if len(output) > MAX_OUTPUT:
             output = output[:3000] + "\n... (middle cut) ...\n" + output[-(MAX_OUTPUT - 3000) :]
         return code, output

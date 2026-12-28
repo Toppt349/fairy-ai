@@ -471,7 +471,7 @@ def wire_chat_mcp(window, worker) -> bool:
     Returns True when at least one enabled MCP server is wired; otherwise performs
     a safe no-op and returns False.
     """
-    if window is None or worker is None:
+    if window is None or worker is None or getattr(worker, "offline", False):
         return False
     registry = getattr(window, "mcp_registry", None)
     if registry is None:

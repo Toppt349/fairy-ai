@@ -103,6 +103,9 @@ class McpBridgeTests(unittest.TestCase):
         self.assertIn("notes.list", note)
         self.assertIn('[[MCP: server.tool {"key":"value"}]]', note)
         self.assertIn("approve", note.lower())
+        schema = {"properties": {"path": {}, "head": {}}, "required": ["path"]}
+        note = mcp_bridge.capabilities_note([mcp_client.McpTool("fs", "read", "Read a file", schema)])
+        self.assertIn("fs.read(path, head?): Read a file", note)  # A model cannot guess what a tool wants
 
     def test_execute_mcp_call_checks_enabled_and_approval_gate(self):
         srv = mcp_client.McpServer("demo", sys.executable, (str(self.script),), enabled=False)

@@ -35,6 +35,7 @@ class McpDialog(QDialog):
         self.motion_enabled = parent.motion_enabled
         self.registry = registry or mcp_client.McpRegistry(registry_path())
         self.probe_worker: RequestWorker | None = None
+        self.to_test: list[mcp_client.McpServer] = []
         en = parent.t.language == "en"
         self.en = en
         self.setWindowTitle("MCP Servers" if en else "จัดการ MCP Server")
@@ -124,7 +125,11 @@ class McpDialog(QDialog):
             row.setSpacing(10)
             info = QVBoxLayout()
             info.setSpacing(2)
-            info.addWidget(label(srv.name))
+            if srv.tools:
+                known = f"{len(srv.tools)} tools" if self.en else f"{len(srv.tools)} เครื่องมือ"
+            else:
+                known = "not tested yet" if self.en else "ยังไม่ได้ทดสอบ"
+            info.addWidget(label(f"{srv.name} · {known}"))
             cmd_text = " ".join((srv.command, *srv.args))
             command = label(cmd_text, muted=True)
             command.setWordWrap(True)
@@ -145,11 +150,12 @@ class McpDialog(QDialog):
 
     def add_server(self) -> None:
         try:
-            args = tuple(shlex.split(self.args_input.text().strip())) if self.args_input.text().strip() else ()
+            words = shlex.shlex(self.args_input.text(), posix=True, punctuation_chars=False)
+            words.whitespace_split, words.commenters, words.escape = True, "", ""  # D:\docs is a folder
             srv = mcp_client.McpServer(
                 self.name_input.text().strip(),
                 self.cmd_input.text().strip(),
-                args,
+                tuple(words),
                 enabled=False,
             )
             self.registry.upsert(srv)
@@ -164,25 +170,39 @@ class McpDialog(QDialog):
 
     def toggle_server(self, name: str, enabled: bool) -> None:
         self.registry.set_enabled(name, enabled)
+        if enabled and (server := self.registry.find(name)):
+            self.test_server(server)  # The chat knows only the tools a test has found
 
     def remove_server(self, name: str) -> None:
         self.registry.remove(name)
         self.refresh_list()
 
     def test_server(self, server: mcp_client.McpServer) -> None:
-        if self.probe_worker is not None and self.probe_worker.isRunning():
+        if self.probe_worker is not None:
+            self.to_test.append(server)
             return
-        self.status_label.setText(f"Testing {server.name}..." if self.en else f"กำลังทดสอบเชื่อมต่อ {server.name}…")
-        worker = RequestWorker(mcp_client.probe_server(server, timeout=10.0), self)
+        self.status_label.setText(
+            f"Testing {server.name}... The first time can take a minute."
+            if self.en
+            else f"กำลังทดสอบเชื่อมต่อ {server.name}… ครั้งแรกอาจนานถึงหนึ่งนาที"
+        )
+        worker = RequestWorker(mcp_client.learn(self.registry, server, timeout=60.0), self)
         worker._server_name = server.name
         worker.outcome.connect(self._on_probe_done)
         worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(self._next_test)
         self.probe_worker = worker
         worker.start()
+
+    def _next_test(self) -> None:
+        self.probe_worker = None
+        if self.to_test:
+            self.test_server(self.to_test.pop(0))
 
     def _on_probe_done(self, state: str, result) -> None:
         name = getattr(self.sender(), "_server_name", "")
         if state == "complete" and isinstance(result, list):
+            self.refresh_list()
             names = ", ".join(t.name for t in result[:5])
             if self.en:
                 self.status_label.setText(f"{name}: connected ({len(result)} tools: {names})")
@@ -192,10 +212,3 @@ class McpDialog(QDialog):
             self.status_label.setText(
                 f"{name}: connection failed." if self.en else f"{name}: เชื่อมต่อไม่สำเร็จ ตรวจสอบคำสั่งอีกครั้ง"
             )
-
-    def closeEvent(self, event) -> None:
-        if self.probe_worker is not None and self.probe_worker.isRunning():
-            self.probe_worker.blockSignals(True)
-            self.probe_worker.cancel()
-            self.probe_worker.wait(2000)
-        super().closeEvent(event)

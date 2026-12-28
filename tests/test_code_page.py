@@ -225,8 +225,8 @@ class RunTests(PageCase):
     def test_auto_mode_edits_and_runs_ordinary_commands_without_asking(self):
         self.page.mode.setCurrentIndex(self.page.mode.findData("auto"))
         self.assertEqual(self.store.preference("code_mode"), "auto")
-        write = "python -c \"open('made.txt','w').write('1')\""
-        self.model(FIX[1], FIX[2], {"do": "run", "command": write}, {"do": "done", "say": "เสร็จ"})
+        (self.project / "make.py").write_text("open('made.txt', 'w').write('1')")
+        self.model(FIX[1], FIX[2], {"do": "run", "command": "python make.py"}, {"do": "done", "say": "เสร็จ"})
         self.ask("แก้บั๊ก")
         self.wait_done()
         self.assertIn("return a + b", self.source())

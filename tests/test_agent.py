@@ -432,6 +432,18 @@ class AgentTests(unittest.TestCase):
                 self.assertEqual(err.exception.reason, "desktop_agent_risky")
                 self.assertEqual(desktop.actions(), [])
 
+    def test_buttons_that_publish_or_throw_work_away_are_risky_in_both_languages(self):
+        for name in (
+            "โพสต์", "เผยแพร่", "ตอบกลับ", "กดโพสต์", "ไม่บันทึก", "Don't save", "Don’t Save", "Discard changes",
+            "ปิดเครื่อง", "Shut down",
+        ):  # fmt: skip
+            self.assertTrue(agent.RISKY.search(name), name)
+        for name in (
+            "ดูโพสต์", "โพสต์ของ Somchai", "โพสต์ที่บันทึกไว้", "ดูการตอบกลับ 5 รายการ", "เผยแพร่แล้ว", "บันทึก", "ตกลง",
+            "ปิดเครื่องคิดเลข", "ปิดเครื่องมือ", "ปิดเครื่องเล่นเพลง", "เปิดเครื่องคิดเลข",
+        ):  # fmt: skip
+            self.assertIsNone(agent.RISKY.search(name), name)
+
     def test_bad_replies_repeats_and_step_limit_end_the_turn(self):
         with self.assertRaises(DesktopError) as err:
             drive(FakeModel("I would like to", "hmm", "ok"))

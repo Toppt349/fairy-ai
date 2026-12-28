@@ -1706,6 +1706,15 @@ class DesktopTests(unittest.TestCase):
             send.assert_not_called()  # No consent for this online model yet
             self.assertTrue(window.store.jobs()[1].enabled)
 
+    def test_a_reminder_for_a_day_that_is_over_is_refused_in_words(self):
+        window = self.window()
+        window.input.setPlainText("เตือนฉัน 5 มกราคม 2563 9 โมงเช้า ให้จ่ายค่าไฟ")
+        window.send()
+        until(lambda: window.worker is None)
+        self.assertEqual(window.store.jobs(), [])
+        said = window.store.messages(window.conversation)[-1].content
+        self.assertIn("05/01/2020 09:00 ผ่านไปแล้ว", said)
+
     def test_reminders_can_be_listed_and_all_removed_by_words(self):
         window = self.window()
         for text in ("เตือนฉันทุกวัน 08:00 ให้กินยา", "ดูเตือนทั้งหมด"):

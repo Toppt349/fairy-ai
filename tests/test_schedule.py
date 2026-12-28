@@ -60,6 +60,22 @@ class Request(unittest.TestCase):
         daily = schedule.request("เตือนฉันทุกเที่ยงคืน ให้นอน", NOW)
         self.assertEqual((daily.hour, daily.once_at), (0, None))
 
+    def test_a_date_whose_hour_is_over_is_next_years_and_a_past_year_stays_past(self):
+        now = datetime(2026, 12, 27, 14, 0)  # a Sunday
+        for said, when in (
+            ("27 ธันวาคม 9 โมงเช้า", datetime(2027, 12, 27, 9, 0)),
+            ("27 ธันวาคม 20:00", datetime(2026, 12, 27, 20, 0)),
+            ("5 มกราคม 9 โมงเช้า", datetime(2027, 1, 5, 9, 0)),
+            ("วันอาทิตย์ 9 โมงเช้า", datetime(2027, 1, 3, 9, 0)),
+            ("5 มกราคม 2569 9 โมงเช้า", datetime(2026, 1, 5, 9, 0)),
+        ):
+            self.assertEqual(schedule.request(f"เตือนฉัน {said} ให้จ่ายค่าไฟ", now).once_at, when, said)
+        leap = datetime(2028, 2, 29, 14, 0)  # Next year has no such day
+        self.assertIsNone(schedule.request("เตือนฉัน 29 กุมภาพันธ์ 9 โมงเช้า ให้จ่ายค่าไฟ", leap))
+        job = Job("remind", "x", 9, 0, once_at=datetime(2027, 12, 27, 9, 0))
+        self.assertEqual(schedule.describe(job, now), "27/12/2027 09:00")
+        self.assertEqual(schedule.describe(job, datetime(2027, 1, 1)), "27/12 09:00")
+
     def test_a_scheduled_question_needs_its_own_word(self):
         job = schedule.request("ตั้งเวลา ทุกเช้า 8 โมง สรุปข่าวให้", NOW)
         self.assertEqual((job.kind, job.text, job.hour), ("ask", "สรุปข่าวให้", 8))
@@ -117,8 +133,8 @@ class Running(unittest.TestCase):
         self.assertEqual(schedule.due([done], NOW + timedelta(days=2)), [])
 
     def test_describe(self):
-        self.assertEqual(schedule.describe(Job("remind", "x", 8, 5)), "ทุกวัน 08:05")
-        self.assertEqual(schedule.describe(Job("remind", "x", 9, 0, weekday=0)), "ทุกวันจันทร์ 09:00")
+        self.assertEqual(schedule.describe(Job("remind", "x", 8, 5), NOW), "ทุกวัน 08:05")
+        self.assertEqual(schedule.describe(Job("remind", "x", 9, 0, weekday=0), NOW), "ทุกวันจันทร์ 09:00")
 
 
 class Stored(unittest.TestCase):

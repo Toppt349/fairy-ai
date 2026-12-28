@@ -1,5 +1,6 @@
 import asyncio
 import json
+import socket
 import tempfile
 import threading
 from pathlib import Path
@@ -8,6 +9,7 @@ from unittest.mock import patch
 from PySide6.QtTest import QTest
 from websockets.asyncio.client import connect
 
+from fairy.minecraft_link import ModLink
 from fairy.minecraft_mod import Pairing
 from tests.test_minecraft_page import MinecraftCase, until
 
@@ -77,3 +79,13 @@ class LinkTests(MinecraftCase):
         self.assertIn("ไม่สำเร็จ", heard[-1])  # An unexpected error is said, not swallowed
         self.page.shutdown()  # Closing Fairy while a game hangs on must leave no running thread behind
         self.assertTrue(link.isFinished())
+
+    def test_fairy_still_closes_when_another_program_had_the_port(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        with socket.create_server(("127.0.0.1", 0)) as taken:
+            link = ModLink(lambda: None, port=taken.getsockname()[1], pairing=Pairing(Path(folder.name)))
+            link.start()
+            self.assertTrue(link.wait(10_000))
+        link.stop()  # Its loop is closed: this raised, and closing Fairy ended half way
+        link.ask("x")

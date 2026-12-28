@@ -392,7 +392,7 @@ def pick_audio_to_summarize(window) -> None:
 
 def open_mcp_dialog(window) -> None:
     """Open the external MCP server management dialog."""
-    dialog = McpDialog(window)
+    dialog = McpDialog(window, window.mcp_registry)
     dialog.exec()
 
 

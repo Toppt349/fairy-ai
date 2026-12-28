@@ -266,8 +266,11 @@ Examples:
 
 RISKY = re.compile(
     r"\b(?:delete|remove|erase|format|uninstall|pay|purchase|buy|checkout|place order|send|"
-    r"submit|confirm|sign out|log ?out|empty|reset|transfer|donate)\b|"
-    r"ลบ|ถอนการติดตั้ง|ชำระ|จ่าย|ซื้อ|สั่งซื้อ|ยืนยัน|ส่ง|ออกจากระบบ|ล้าง|รีเซ็ต|โอน|บริจาค",
+    r"submit|confirm|sign out|log ?out|empty|reset|transfer|donate|don.?t save|discard|shut ?down)\b|"
+    r"ลบ|ถอนการติดตั้ง|ชำระ|จ่าย|ซื้อ|สั่งซื้อ|ยืนยัน|ส่ง|ออกจากระบบ|ล้าง|รีเซ็ต|โอน|บริจาค|ไม่บันทึก|"
+    r"ปิดเครื่อง(?!คิดเลข|มือ|เล่น|หมาย)|"
+    # As something to do, not "ดูโพสต์", "โพสต์ของ …" or "ดูการตอบกลับ 5 รายการ"
+    r"(?:^\W*|แล้ว|ช่วย|ให้|กด|ปุ่ม)\s*(?:โพสต์|เผยแพร่|ตอบกลับ)(?!ของ|ที่บันทึก|ที่ถูกใจ|ทั้งหมด|ล่าสุด|แล้ว)",
     re.I,
 )
 SECRET = re.compile(r"password|passcode|pin\b|cvv|card number|รหัสผ่าน|รหัส|บัตร|พาสเวิร์ด", re.I)

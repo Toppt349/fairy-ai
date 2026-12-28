@@ -66,13 +66,16 @@ class ProcessJob:
         self.handle = api.CreateJobObjectW(None, None)
         if not self.handle:
             raise ctypes.WinError(ctypes.get_last_error())
-        limits = JobLimits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        if not api.SetInformationJobObject(
-            self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)
-        ):
+        if not self.limit(0x2000):  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
             error = ctypes.WinError(ctypes.get_last_error())
             self.close()
             raise error
+
+    def limit(self, flags):
+        limits = JobLimits(flags=flags)
+        return self.api.SetInformationJobObject(
+            self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)
+        )
 
     def attach(self, process):
         if not self.api.AssignProcessToJobObject(self.handle, int(process._handle)):
@@ -80,6 +83,11 @@ class ProcessJob:
 
     def close(self):
         self.api.CloseHandle(self.handle)
+
+    def release(self):
+        """Close without ending the programs that still run."""
+        self.limit(0)
+        self.close()
 
 
 def wav_payload(pcm):

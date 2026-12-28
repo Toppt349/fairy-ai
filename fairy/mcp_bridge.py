@@ -54,16 +54,26 @@ def capabilities_note(tools: list[mcp_client.McpTool]) -> str:
     for item in tools[:MAX_PROMPT_TOOLS]:
         desc = " ".join(str(item.description or "").split())[:120]
         entry = f"- {item.server}.{item.name}"
+        keys, needed = item.schema.get("properties"), item.schema.get("required")
+        if isinstance(keys, dict) and keys:
+            must = needed if isinstance(needed, list) else ()
+            takes = ", ".join(key if key in must else f"{key}?" for key in keys)
+            entry += f"({' '.join(takes.split())[:160]})"
         if desc:
             entry += f": {desc}"
         lines.append(entry)
     lines.append(
         'To call an external MCP tool, reply with exactly one line and nothing else: '
         '[[MCP: server.tool {"key":"value"}]] '
-        "(omit the JSON object if no arguments are needed). "
+        "(the keys are the names in brackets, ? marks optional ones; omit the JSON object if no arguments are needed). "
         "Fairy will ask the user to approve before running the tool."
     )
     return "\n".join(lines)
+
+
+def registry_note(registry: mcp_client.McpRegistry) -> str:
+    """What the chat model is told: the tools of every server the user switched on."""
+    return capabilities_note([tool for srv in registry.load() if srv.enabled for tool in srv.tools])
 
 
 async def execute_mcp_call(
