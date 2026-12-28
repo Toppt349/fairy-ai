@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 2026-12-28: Version 0.5.5
 
 - New: screen control goes on until a game, a quiz or a story is over: "เล่นเกมนี้ให้จบไปเลย", "กดอันนี้ให้จบ", "ตอบคำถามให้หมด", "กดถัดไปจนจบ". It presses start, answers, goes to the next page or level, waits for loading, tries again after a wrong answer and closes a box in the way. "จบแล้ว" is only said with the words on the screen that show it.
 - New: in a quiz it types short answers and ticks several right ones. What follows the end is done after it: "เล่นเกมนี้ให้จบแล้วปิดแท็บนี้". The button that hands the answers in is still left to you.

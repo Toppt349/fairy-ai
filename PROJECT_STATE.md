@@ -54,7 +54,7 @@ It ends within about a quarter of a second when the user types, the pointer come
 
 **What the user asked.** Split the work among agents ("swarm"): settings and the choice of models easier to use, a redesigned code page, proof that deleting a model really removes it, the live assistant under "เพิ่มเติม" on the Island, steadier screen control, and Fairy no longer stopping because the microphone hears her own voice.
 
-**How.** Six branches from 1b5a9a7, one job each, joined without conflicts. The joined code was then read and tested again as a whole. Not released: the version is still 0.5.4.
+**How.** Six branches from 1b5a9a7, one job each, joined without conflicts. The joined code was then read and tested again as a whole. Released in version 0.5.5.
 
 | Job | Now | Where |
 |---|---|---|
