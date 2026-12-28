@@ -117,6 +117,24 @@ class PickerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(steps.by_name("เปิดลิงก์ ข่าววันนี้"))
         self.assertFalse(steps.by_name("เปิดลิงก์ https://example.com/news"))  # Nothing on the page is to be pressed
 
+    def test_a_title_in_quotes_is_the_whole_order(self):
+        """The video had opened, and Fairy waited 17 s for a helper and said that she could not tell whether it worked."""
+        for said, name in (
+            ("จะเป็นยังไง ถ้าคุณได้พลังของสัตว์ทุกตัวที่คุณเอาชนะ?", "จะเป็นยังไง ถ้าคุณได้พลังของสัตว์ทุกตัวที่คุณเอาชนะ? 38 นาที"),  # ทุก, ตัวที่
+            ("ฟังเสียงตัวเองในภาษาไทย", "ฟังเสียงตัวเองในภาษาไทย 1 นาที"),  # The สี of เสียง
+            ("เพลงรักแล้วรักเลย", "เพลงรักแล้วรักเลย 4 นาที"),
+            ("ถ้ามนุษย์โบราณที่แข็งแกร่งที่สุด กลับมาตื่นในยุคนี้", "ถ้าคุณเป็นมนุษย์โบราณที่แข็งแกร่งที่สุด แล้วตื่นมาในยุคนี้ 20 นาที"),  # From memory
+            ("ถ้าทุกคนต้องแอบทำให้คุณใจเย็น? | Miko", "ถ้าทุกคนต้องแอบทำให้คุณใจเย็น? 30 นาที"),
+        ):
+            for role in ("hyperlink", "button"):
+                self.assertTrue(steps.asks_only_for(f"กด “{said}”", Element(9, 9, role, name), {}), said)
+            self.assertTrue(steps.one_press(f"กด “{said}”"), said)
+        other = Element(9, 9, "hyperlink", "ถ้าทุกคนต้องแอบทำให้คุณใจเย็น? 30 นาที")
+        for goal in ("กด “ถ้ามนุษย์โบราณที่แข็งแกร่งที่สุด กลับมาตื่นในยุคนี้”", "กด “Page 1”", "กด “ถ้าทุกคนต้องแอบทำให้คุณใจเย็น?” แล้วกด “แชร์”"):
+            self.assertFalse(steps.asks_only_for(goal, other, {}), goal)
+        self.assertFalse(steps.asks_only_for("กด “Page 1”", Element(9, 9, "button", "Page 10"), {}))
+        self.assertFalse(steps.one_press("กดทุกปุ่ม"))
+
     async def test_choosing_the_pencil_is_not_a_drawing(self):
         answer = SimpleNamespace(name="step_done", probability=None)
         planner = self.planner(None)

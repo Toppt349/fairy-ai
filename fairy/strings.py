@@ -466,6 +466,11 @@ STRINGS = {
         "There is no model that can answer the questions. Install Gemma 4 on the models page first, then ask again.\n\n{value}",
     ),
     "desktop_pressed_on": ("กดซ้ำไปจนกดต่อไม่ได้แล้วค่ะ {value}", "Pressed it until there was nothing more to press: {value}"),
+    "desktop_finished": ("ทำจนจบแล้วค่ะ หน้าจอขึ้นว่า {value}", "Went on to the end. The screen shows {value}"),
+    "desktop_looks_finished": (
+        "ดูจากภาพแล้วน่าจะจบแล้วค่ะ แต่ไม่มีตัวหนังสือบนจอที่อ่านยืนยันได้\n\n{value}",
+        "From the picture it looks finished, but there is no text on the screen that confirms it.\n\n{value}",
+    ),
     "desktop_rounds_done": ("ทำต่อเนื่องไป {value}", "Rounds done: {value}"),
     "desktop_no_screen": (
         "ไม่เจอจอที่บอกค่ะ ตอนนี้ต่ออยู่ {value} จอ (นับจอ 1 จากซ้ายสุด)",

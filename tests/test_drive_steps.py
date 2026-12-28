@@ -41,7 +41,8 @@ class Splitting(unittest.TestCase):
 
     def test_one_control_or_key_named_exactly_needs_no_model(self):
         page = marks(("button", "Full screen (f)", False), ("hyperlink", "Cats 2 by Ann 5 minutes", False), ("button", "Full page", False))
-        for goal, line in (("กด “Full screen”", "click E1"), ("คลิก \"cats 2\"", "click E2"), ("กดคีย์ f", "press f"), ("กด “Full”", None)):
+        for goal, line in (("กด “Full screen”", "click E1"), ("คลิก \"cats 2\"", "click E2"), ("กดคีย์ f", "press f"), ("กด “Full”", None),
+                           ("กด “Cats 2 | Ann”", "click E2"), ("กด “Dogs | Cats 2”", None)):  # The channel said with the title
             self.assertEqual(steps.direct(steps.split(goal)[0], page), line, goal)
         self.assertEqual(kinds("เปิด Spotify แล้วกด “Liked Songs”")[1], ("click", "liked songs"))
 

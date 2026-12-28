@@ -1,5 +1,7 @@
 # Roadmap
 
+Next for work that goes on to its end (games, quizzes, stories, since 2026-12-28, not released yet), with Fairy restarted from this folder and the user's yes: on the real screen in Control mode a quiz page with "ทำแบบทดสอบนี้ให้จบ", then a simple web game with "เล่นเกมนี้ให้จบไปเลย". It must stop at the end by itself; stop one of them halfway with a click.
+
 Next for Fairy's own time on the Island (since 2026-12-28, not released yet), with Fairy restarted from this folder: Settings > the page with the Island's switches > "ดูท่าของ Fairy ทีละท่า", ten presses, one for each scene. Then move the mouse, circle it fast three times, and leave the PC alone for the minutes set for sleeping. The user says which scenes stay, and whether they come too often or too rarely (`Whims` in `idle_acts.py`).
 
 Next for the six jobs of 2026-12-28 (settings, code page, uninstalling, Live Co-Pilot on the Island, own voice, screen control; not released yet), with Fairy restarted from this folder:

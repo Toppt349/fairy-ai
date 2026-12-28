@@ -2,6 +2,10 @@
 
 ## Not released yet
 
+- New: screen control goes on until a game, a quiz or a story is over: "เล่นเกมนี้ให้จบไปเลย", "กดอันนี้ให้จบ", "ตอบคำถามให้หมด", "กดถัดไปจนจบ". It presses start, answers, goes to the next page or level, waits for loading, tries again after a wrong answer and closes a box in the way. "จบแล้ว" is only said with the words on the screen that show it.
+- New: in a quiz it types short answers and ticks several right ones. What follows the end is done after it: "เล่นเกมนี้ให้จบแล้วปิดแท็บนี้". The button that hands the answers in is still left to you.
+- Fixed: a quiz was called finished on a loading page, before "See results" or under a cookie box, and a finished one could be begun again.
+- Fixed: 'กด “title | channel”' was refused as a risky press, and a right press on a video was called unconfirmed after a long wait. "กดคีย์ ctrl+w" and "กด Ctrl + T" work like "ปิดแท็บนี้" and "เปิดแท็บใหม่".
 - New: Fairy has a life of her own on the closed Dynamic Island. She looks after the pointer anywhere on the screen and now and then plays a small scene in her own character: juggles her glint, rolls into the wall, gets a visit from a butterfly, peeks from the corners, yawns and falls asleep, looks at the sky of the hour, and greets you when you are back. It stops at once when you type, come to the Island, or she has work. Settings > Appearance has the switch and a button that shows the scenes one by one.
 - New: Settings > AI models opens on "หน้าที่": choose the AI for each job (chat, looking at the screen, hearing, reading aloud) and see which one is really used and what is missing. "ใช้ค่าที่แนะนำสำหรับเครื่องนี้" fills it in and never switches an online service on or off.
 - Changed: screen control asks one question about what Fairy may do. Permissions given before stay as they were.

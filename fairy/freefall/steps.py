@@ -5,6 +5,7 @@ Only plain "open / click / type / press key" chains are split. Anything else sta
 
 import re
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 
 from .core.commands import quote
 
@@ -13,6 +14,7 @@ JOIN = re.compile(
     rf"\s*(?:,\s*)?(?:แล้วก็|แล้วค่อย|แล้ว|หลังจากนั้น|ต่อจากนั้น|จากนั้น|และ|,|(?:and )?then\b|and\b)\s*(?=(?:ช่วย)?{VERB})", re.I
 )
 QUOTED = re.compile(r"“[^”]*”|\"[^\"]*\"")
+CHANNEL = re.compile(r"\s+[|·•]\s+[^|·•]{1,40}$")  # "ชื่อคลิป | ชื่อช่อง": the page has the two apart
 STEP = re.compile(rf"(?:ช่วย|please )?\s*({VERB})\s*(.+)", re.I | re.S)
 ENDING = re.compile(r"\s*(?:หน่อย|ให้หน่อย|ให้ที|ด้วย|ครับ|ค่ะ|คะ|นะ|please)+\s*$", re.I)
 LINK = r"ลิ้?ง[กค]์|ลิ้ง"
@@ -52,15 +54,39 @@ BY_LOOK = re.compile(  # Where it is, what it looks like, or work that no single
 
 
 # Work that goes on by itself: games, a quiz, or the same thing again and again
+# Speech recognition puts spaces between Thai words ("เล่น เกม นี้ ให้ จบ"). What stands in quotes keeps its own
+GAP = re.compile(rf"({QUOTED.pattern})|(?<=[ก-๙])\s+(?=[ก-๙])")
+# Without an end: only the user stops it
 ONWARD = re.compile(
-    r"(?:(?<!ถัด)(?<!ต่อ)ไป)?เรื่อย\s*ๆ?|(?:อย่าง|แบบ)?ต่อเนื่อง|(?:โดย|แบบ)?ไม่(?:ต้อง)?หยุด|ซ้ำ\s*ๆ"
-    r"|(?:(?<!ถัด)(?<!ต่อ)ไป)?จน(?:กว่า)?\s*(?:เกม)?(?:จะ)?\s*(?:หมด|ครบ|สุด|ชนะ|(?:ฉัน|ผม|เรา|หนู)?\s*(?:จะ)?\s*(?:สั่ง|บอก)(?:ให้)?หยุด)"
-    r"|\buntil (?:it (?:ends|is over)|the end|(?:you|we) win|i (?:say|tell you to) stop|there (?:is|are) no\b.*)|over and over|again and again|non-?stop|continuously", re.I
+    r"(?:(?<!ถัด)(?<!ต่อ)ไป)?เรื่อยๆ?|(?:อย่าง|แบบ)?ต่อเนื่อง|(?:โดย|แบบ)?ไม่(?:ต้อง)?หยุด|ซ้ำๆ|รัวๆ|(?<!กด)ยาว(?:ๆ|ไป)"
+    r"|จน(?:กว่า)?(?:ฉัน|ผม|เรา|หนู)?(?:จะ)?(?:สั่ง|บอก)(?:ให้)?หยุด|\buntil i (?:say|tell you to) stop|over and over|again and again|non-?stop|continuously", re.I
 )
-KEEP = re.compile(r"\bkeep (?:on )?(click|press|play|do|answer|scroll)(?:ing)\b", re.I)
-WHOLE = re.compile(r"(?:จน|ให้)\s*(?:จบ|หมด|ครบ|เสร็จ)|ทุกข้อ|ทุกหน้า|\b(?:every|all)\b", re.I)
-# "พิมพ์ว่า ...", "ค้นหาวิธีเล่นหมากรุก": the words are a text, not the work
-AS_TEXT = re.compile(r"พิมพ์|เขียน|ค้น|วิธี|สอน|รอ(?!บ)|\b(?:type|write|search|how|wait|google)\b", re.I)
+KEEP = re.compile(r"\bkeep (?:on )?(click|press|play|do|go|answer|scroll)(?:ing)\b", re.I)
+UNTIL = re.compile(  # "จนจบ", "จนกว่าเกมจะจบ"
+    r"(?:(?<!ถัด)(?<!ต่อ)ไป)?(?:จน|ยัน)(?:กว่า|ถึง)?(?:เกม(?:ส์)?|มัน)?(?:จะ)?(?:จบ|เสร็จ|หมด|ครบ|สุด|ผ่าน|ชนะ)(?:เกม(?:ส์)?(?!นี้))?"
+    r"|(?:จน|ยัน|ให้)ถึง(?:หน้า|ด่าน|ข้อ|บท|ตอน)?สุดท้าย|\buntil\b(?! i\b).*", re.I
+)
+WHOLE = re.compile(  # "ให้จบ", "ทุกข้อ". The words after (?=) say it without such a word, and stay
+    r"ให้(?:มัน)?(?:จบๆ?|เสร็จๆ?|หมด|ครบ|สุด|ผ่าน|ชนะ)(?:เกม(?:ส์)?(?!นี้))?|ทุก(?:ข้อ(?!ความ)|ด่าน|หน้า|เลเวล|ขั้นตอน)|รวดเดียว(?:จบ|เสร็จ|หมด)?|\bto the end\b|\b(?:every|all)\b"
+    r"|(?=(?:เคลียร์|ผ่าน)(?:ด่าน|เกม)|\b(?:finish|beat|clear|complete) (?:(?:this|the) )?(?:game|level|stage)\b|\bfinish (?:this|it)(?: for me| please)?$)", re.I
+)
+# An order begins with its verb: "เมื่อวานเล่นเกมจนจบ" and "พรุ่งนี้ต้องทำข้อสอบ" are talk
+BEGINS = re.compile(
+    r"\W*(?:(?:(?:แฟรี่?|แฟร์รี่|เฟรี่|fairy)ๆ*|ช[่้]?วย|ขอให้|อยากให้|ให้|งั้น|มา|ลอง|เธอ|please|can you|could you|let'?s)[\s,]*|(?:ใน|บน)\s*\S+\s+"
+    r"|(?:หน้า|อัน|เกม|ด่าน|เว็บ|ข้อสอบ|แบบ|ควิซ|คำถาม|โจทย์)(?:(?!นี้)\S){0,9}นี้\s*|หมาก(?:รุก|ฮ\S{1,2})){0,5}"
+    r"(?:เปิด|เข้า|กด|คลิก|แตะ|เลือก|เลื่อน|ดู|เล่น|เดิน|แข่ง|ทำ|ตอบ|ลุย|เคลียร์|ผ่าน|จัดการ|รีเฟรช"
+    r"|(?:open|click|press|tap|scroll|play|do|go|answer|take|solve|finish|complete|beat|clear|choose|select|pick)\b)", re.I
+)
+# "พิมพ์ว่า ...", "ค้นหาวิธีเล่นหมากรุก": the words are a text, not the work. Or a question, or what is done already
+AS_TEXT = re.compile(
+    r"พิมพ์|เขียน|ค้น|วิธี|สอน|รอ(?![บด])|กดค้าง|ยังไง|อย่างไร|ทำไม|กี่|สนุก|หรือ(?:ยัง|เปล่า)|(?<!ได้)(?:ไหม|มั้ย)|(?:(?<!ถัด)(?<!ต่อ)ไป|มา)แล้ว|แล้ว(?:นะ|ครับ|ค่ะ|คะ)*\W*$|ไม่(?:ทัน|ได้|เป็น|(?:ต้อง)?(?:ให้)?จบ)"
+    r"|\b(?:type|write|search|how|why|wait|google)\b", re.I
+)
+# Never again and again, whatever else is said
+WARY = re.compile(
+    r"(?<![กห])ลบ|ซื้อ|จ่าย|ชำระ|โอน|ส่ง|โพสต์|แชร์|ไล[คก]์|ติดตาม|ติดตั้ง|ดาวน์โหลด|สมัคร|ยอมรับ|หุ้น|เทรด|พนัน"
+    r"|\b(?:delete|remove|buy|pay|purchase|order|send|submit|post|share|like|follow|install|download|accept|agree|subscribe|trade|bet)\b", re.I
+)
 GAMES = {
     "thai chess": re.compile(r"หมากรุกไทย|makruk|thai chess", re.I),
     "chess": re.compile(r"หมากรุก|\bchess\b", re.I),
@@ -68,37 +94,62 @@ GAMES = {
     "xo": re.compile(r"(?<![a-z])(?:x\s*[-/]?\s*o|o\s*[-/]?\s*x)(?![a-z])|เอ็กซ์\s*โอ|โอ\s*เอ็กซ์|\btic[\s-]*tac[\s-]*toe\b", re.I),
 }
 PLAYS = re.compile(r"เล่น|เดินหมาก|เดินให้|แข่ง|\bplay\b", re.I)
-WATCHES = re.compile(r"เพลง|วิดีโอ|วีดีโอ|คลิป|หนัง|ยูทูบ|\b(?:song|music|video|clip|movie|youtube|spotify)\b", re.I)
+WATCHES = re.compile(
+    r"เพลง|เพลย์ลิสต์|วิดีโอ|วีดีโอ|คลิป|หนัง|ซีรี|ละคร|อนิเมะ|พอดแคสต์|ยูทูบ|\b(?:song|music|playlist|video|clip|movie|series|episode|podcast|youtube|spotify)s?\b", re.I
+)
+QUIZ = r"(?:แบบทดสอบ|แบบฝึกหัด|ข้อสอบ|ควิซ|คำถาม|โจทย์|เทส|quiz)"
 QUIZ_WORK = re.compile(
-    r"(?:ทำ|ตอบ|ลุย)\s*(?:แบบทดสอบ|แบบฝึกหัด|ข้อสอบ|ควิซ|คำถาม|โจทย์|quiz)|\b(?:answer|do|take|solve|finish|complete)\s+(?:the |this |these |all |my )*(?:quiz|questions?|test|exam)\b", re.I
+    rf"(?:ทำ|ตอบ|ลุย)\s*{QUIZ}|{QUIZ}\S{{0,9}}(?:ทำ|ตอบ)|(?:ทำ|ตอบ|เลือก)\S{{0,9}}ทุกข้อ(?!ความ)|ตอบ(?:ให้|จน)(?:หมด|ครบ|จบ|เสร็จ)(?!ทุก(?!ข้อ))"
+    r"|\b(?:answer|do|take|solve|finish|complete)\s+(?:the |this |these |all |my |whole )*(?:quiz|questions?|test|exam)\b", re.I
 )
 ANSWERS = re.compile(r"(?:กด|เลือก|คลิก|ตอบ).{0,12}(?:คำตอบ|ข้อ(?:ที่)?ถูก|ถูก)|\b(?:click|press|choose|select|pick)\b.{0,16}\banswers?\b", re.I)
-NEXT_PAGE = re.compile(r"ถัดไป|หน้าต่อไป|ข้อต่อไป|\bnext\b", re.I)
-HAND_IN = re.compile(r"(?:แล้ว|จากนั้น|กด)\s*(?:ก็)?\s*(?:กด)?ส่ง|\b(?:and|then|press|click) submit\b", re.I)
+NEXT_PAGE = re.compile(r"(?:หน้า|ข้อ)?(?:ถัดไป|ต่อไป)|ข้าม|\b(?:next|skip|continue)\b", re.I)
+HAND_IN = re.compile(  # Not "แต่ไม่ต้องกดส่ง"
+    r"(?:(?:แล้ว|จากนั้น)(?:ก็)?(?:กด)?|(?<!ไม่ต้อง)(?<!ไม่)(?<!อย่า)(?<!อย่าเพิ่ง)(?<!ห้าม)กด)ส่ง|(?<!not )(?<!n't )\b(?:and|then|press|click) submit\b", re.I
+)
+# Playing, or an order that names no button: "กดอันนี้", "กดไป", "ทำด่านนี้"
+WORK = re.compile(
+    r"เล่น|\bplay\b|(?:เคลียร์|ผ่าน)(?:ด่าน|เกม)|(?:กด|คลิก|แตะ|ทำ|ลุย|จัดการ|\b(?:click|press|do|go|finish|beat|clear|complete)\b)\s*(?:ต่อ|ไล่|ไป|มัน|on|it|the)*\s*"
+    r"(?:ที่|ตรง|ปุ่ม|หน้า|อัน|ตัว|แบบ|ด่าน|เกม(?:ส์)?|บทเรียน|เลเวล|ขั้นตอน|ภารกิจ|เควส)*(?:นี้)?(?:ต่อ)?(?:this)?\s*(?:game|level|stage)?$", re.I
+)
+AFTER = re.compile(  # What is said after it, and is no part of a button's name
+    r"(?:\s*(?:(?<!ถัด)(?<!ต่อ)ไป|เลย|(?:ให้)?(?:หน่อย|ที)|ด้วย|ครับ|ค่ะ|คะ|นะ|ได้(?:ไหม|มั้ย)|ไม่ต้องถาม|แล้ว(?:ค่อย|มา)?(?:บอก|หยุด)\S*|please|for me))+\s*$", re.I
+)
+PLAY_THIS = re.compile(r"(?:ช่วย)?เล่น(?:ต่อ)?(?:เกม(?:ส์)?|ด่าน|อัน)(?:ใน(?:หน้า)?จอ|นี้)+(?:ต่อ)?|play (?:this|the) (?:game|level)", re.I)  # Nobody means one press with it
 
 
 def going_on(goal):
     """What kind of work that goes on by itself this is, or None.
 
-    ("game", which, "on" | "won" | ""), ("quiz", hand it in), ("press", name of the button) or ("rounds", the goal for one round)"""
-    plain = KEEP.sub(r"\1", goal)
+    ("game", which, "on" | "won" | ""), ("quiz", hand it in), ("press", name of the button), ("finish", the goal without the words for
+    its end) or ("rounds", the goal for one round), which only the user ends"""
+    plain = GAP.sub(lambda m: m[1] or "", KEEP.sub(r"\1", goal))
     said = QUOTED.sub("", plain)
-    onward = ONWARD.search(said) or plain != goal
-    game = next((k for k, p in GAMES.items() if p.search(said)), None) if PLAYS.search(said) and not WATCHES.search(said) else None
-    if not (onward or game or QUIZ_WORK.search(said) or ANSWERS.search(said)) or AS_TEXT.search(said):
+    if not BEGINS.match(said) or AS_TEXT.search(said):
         return None
-    if game:
-        won = re.search(r"จน.*ชนะ|until .*win", said, re.I)
-        return "game", game, "won" if won else "on" if onward else ""
-    if QUIZ_WORK.search(said) or ANSWERS.search(said) and (onward or WHOLE.search(said) or NEXT_PAGE.search(said)):
+    watches, lasts, until = WATCHES.search(said), ONWARD.search(said) or KEEP.search(goal), UNTIL.search(said)
+    ends = until or WHOLE.search(said)
+    if PLAYS.search(said) and not watches and (game := next((k for k, p in GAMES.items() if p.search(said)), None)):
+        return "game", game, "won" if re.search(r"(?:จน|ให้).*ชนะ|until .*win", said, re.I) else "on" if lasts else ""
+    if QUIZ_WORK.search(said) or ANSWERS.search(said) and (lasts or ends or NEXT_PAGE.search(said)):
         return "quiz", bool(HAND_IN.search(said))
-    if not onward or WATCHES.search(said):  # "เล่นเพลงไปเรื่อยๆ": the player goes on by itself
+    if watches:  # "เล่นเพลงไปเรื่อยๆ": the player goes on by itself
         return None
-    once = re.sub(r"\s{2,}", " ", ONWARD.sub(" ", plain)).strip()
-    step = parse(without_place(once)) if once else None
-    if step and step.kind == "click" and (NEXT_PAGE.fullmatch(step.target) or not BY_LOOK.search(step.target)):
-        return "press", step.target
-    return ("rounds", once) if once else None
+    once = plain
+    for words in (ONWARD, UNTIL, WHOLE):
+        once = words.sub(" ", once)
+    once = AFTER.sub("", re.sub(r"\s{2,}", " ", once)).strip()
+    if not (lasts or ends):
+        return ("finish", once) if PLAY_THIS.fullmatch(once) else None
+    work, step = WORK.search(once), parse(without_place(once))
+    if step and step.kind == "click":
+        if NEXT_PAGE.fullmatch(step.target):  # To the end of a story there may be more to choose than this one button
+            return ("press", step.target) if lasts and not ends else ("finish", once)
+        if (lasts or until) and not work and not BY_LOOK.search(step.target):  # "กดบันทึกให้เสร็จ" is one press
+            return "press", step.target
+    if not once or WARY.search(said):
+        return None
+    return ("finish", once) if work and ends else ("rounds", once) if lasts or until else None
 
 
 TAB = r"(?:แท็?[บป](?!เล)|แถบ)"  # Not แท็บเล็ต
@@ -253,9 +304,14 @@ def parse(text):
     return Step("click", text, TARGET.match(rest)[1].strip(' “”"'), rest.casefold())
 
 
+def recalled(said, name):
+    """A whole title as somebody remembers it: a word or two differ, and the page adds how long the video is."""
+    return len(said) > 20 and SequenceMatcher(None, said, name).ratio() >= 0.75
+
+
 def asks_only_for(goal, item, words):
     """The request is one press, and the name it gives is this control's: pressing it is all there is to do."""
-    if len(JOIN.split(goal)) > 1:
+    if len(JOIN.split(QUOTED.sub("“”", goal))) > 1:
         return False
     for said in (goal.strip(), without_place(goal)):
         step = parse(re.sub(r"^(?:ช่วย)?(?:เลือก|select\b|choose\b)", "กด", said, flags=re.I))
@@ -264,6 +320,8 @@ def asks_only_for(goal, item, words):
         name, target = item.name.casefold(), step.target.casefold()
         if name in (target, step.value):
             return True
+        if step.loose is not None and any(begins(name, said) or recalled(said, name) for said in (target, CHANNEL.sub("", target))):
+            return True  # The label in quotes: "สี" in "เสียง" and "แล้ว" in a title say nothing about the work
         # A link is often a whole headline, and people say a part of it
         if item.role == "hyperlink" and len(target) > 2 and target in name and not BY_LOOK.search(target):
             return True
@@ -281,7 +339,8 @@ OFTEN = re.compile(r"ทุก|ทั้ง|(?:\d+|สอง|สาม|สี่
 def one_press(goal):
     """The request asks for a single press, whatever it calls the control."""
     step = parse(re.sub(r"^(?:ช่วย)?(?:เลือก|select\b|choose\b)", "กด", goal.strip(), flags=re.I))
-    return bool(step) and step.kind == "click" and len(JOIN.split(goal)) == 1 and not SEVERAL.search(goal) and not OFTEN.search(goal)
+    said = QUOTED.sub("“”", goal)
+    return bool(step) and step.kind == "click" and len(JOIN.split(said)) == 1 and not SEVERAL.search(said) and not OFTEN.search(said)
 
 
 def split(goal):
@@ -461,7 +520,9 @@ def direct(step, marks, typing=False, ready=False):
 
     if step.kind == "press" and step.value:
         return f"press {step.value}"
-    if step.kind == "click" and (number := named(step.value) or named(step.target)):
+    if step.kind == "click" and (
+        number := named(step.value) or named(step.target) or step.loose is not None and named(CHANNEL.sub("", step.target))
+    ):
         return f"click E{number}"
     if step.kind == "type" and step.value:
         if step.target:

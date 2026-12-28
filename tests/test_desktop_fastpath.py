@@ -40,6 +40,8 @@ class ShortcutParsingTests(unittest.TestCase):
             ("open a new tab please.", "ctrl+t"),
             ("ปิดแท็บ", "ctrl+w"),
             ("ปิดแท็บนี้หน่อย", "ctrl+w"),
+            ("กดคีย์ ctrl+w", "ctrl+w"),  # Refused as risky, though "ปิดแท็บนี้" was done
+            ("กด Ctrl + T หน่อย", "ctrl+t"),
             ("close tab", "ctrl+w"),
             ("close this tab", "ctrl+w"),
             ("รีเฟรช", "f5"),

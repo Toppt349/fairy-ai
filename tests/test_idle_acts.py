@@ -156,6 +156,7 @@ class StageTests(unittest.TestCase):
         island.settle_motion()
         for timer in (island.stage.poller, island.eye.alive, island.magnet, island.holo_tick, island.watch):
             timer.stop()
+        island.stage.chase = Chase()  # On a busy PC the poller had already seen the real pointer
         self.assertTrue(island.stage.free())
         return window, island, island.stage
 

@@ -145,6 +145,13 @@ async def ask(name, system, text, count, seconds=None, shown=()):
         return None
 
 
+async def words(name, system, text, seconds=60):
+    """A few words of the model's own, or ""."""
+    choice = await _answer(name, _asked(system, text), seconds, 40)
+    said = (choice["message"]["content"] or "").strip() if choice and choice.get("finish_reason") != "length" else ""
+    return said.partition("\n")[0].strip("“”\"' ")
+
+
 async def _answer(name, messages, seconds, room, **more):
     """The model's answer as the engine sends it, or None."""
     try:

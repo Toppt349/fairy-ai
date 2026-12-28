@@ -1,5 +1,32 @@
 # Project state
 
+## Games, quizzes and stories are carried on to their end (2026-12-28, Claude Code)
+
+**What the user asked.** Whether screen control is stable; it does not feel continuous. A game or a quiz should be played to its end from one order. Tested by a "swarm": one agent plays, one checks that it is really over, one finds the ways to say it.
+
+**What was wrong.** The loop of 2026-12-27 took "nothing I know is left" for the end. On 27 runs of 22 made-up pages it got through 9. It stopped at start buttons, "See results", the next level, loading pages, cookie boxes and typed answers, called six unfinished pages done, and began a finished quiz again. "ให้จบ" and "จนจบ" were understood for quizzes only.
+
+**What it does now, in Control mode, typed or spoken.**
+- "เล่นเกมนี้ให้จบไปเลย", "กดอันนี้ให้จบ", "กดถัดไปจนจบ", "ตอบคำถามให้หมด" (`steps.going_on`, new kind `finish`). What stands before it is done once, what follows it only after the end: "เปิด Chrome แล้วเล่นเกมนี้ให้จบ", "เล่นเกมนี้ให้จบแล้วปิดแท็บนี้".
+- `quiz.answer` presses start, answers, types short answers, ticks several boxes, checks, goes to the next page or level, waits up to 30 s for loading, scrolls down and up, closes a box in the way and does not give a wrong answer twice. Where no name says what leads on, the small Gemma chooses; risky names, sharing, settings and leaving are never offered to it.
+- `ending.py` says when it is over. A button to go on always means no; then the small Gemma judges, and words such as "จบเกม" only lower its bar. The screen must still say so two seconds later. The report quotes those words. Without them it says that nothing leads on, not that it is finished.
+- A drawn game, whose buttons Windows does not list, goes to the pointing model with the whole order, round after round. Before each press the picture is read for an end; where Windows cannot read Thai in pictures, as on this PC, the pointing model is asked.
+- Left to the user as before: the button that hands the answers in, unless the order says "แล้วกดส่ง". Forms about the user and consent boxes are not taken for questions.
+
+**Also corrected, from the user's own orders of today.** 'กด “title | channel”' was refused as risky, and a right press on a video waited 17 s and was called unconfirmed. "กดคีย์ ctrl+w" was refused; it now works like "ปิดแท็บนี้".
+
+**Measured** with the real local models on pages made for this, one after the other, on a busy PC; nothing was pressed on the user's screen.
+- 28 kinds of pages (start buttons, tick boxes, typed answers, loading, cookie boxes, levels, stories, clickers and more): all 28 were really over at the end, nothing was pressed afterwards, 10 to 81 s each. 26 were reported as finished with the words on the page. Two clickers that end with "ต้นไม้โตเต็มที่แล้ว!" were reported as "nothing leads on". The two pages with a button that hands the answers in were run with "แล้วกดส่ง".
+- The same small game ordered through Fairy's own window. With buttons that Windows lists, 2 of 2 in 10 to 12 s. Only drawn, 2 of 2 with four right presses and none after the end, about 100 s. Two versions before it pressed "Play again" once or twice after GAME OVER.
+- Is it over? On 32 screens the checker had kept back: never "finished" too early (17), 5 of 15 ends missed. A bare "คะแนนของคุณ 3/4" is missed too.
+- Whole suite: 3,464 tests in 261 modules. Eight modules failed in the first pass and passed when run again. Five of them only lacked `tests` on `PYTHONPATH` in the command. `test_code_tools` (a temporary folder in use), `test_web_agent` ("Found: no") and `test_idle_acts` (the eye followed the pointer too early) failed once with many programs running; the cause was not looked into. 30 tests in `tests/test_going_on.py`; each of 20 rules was taken out once and a test noticed every time. The last change, the bar for words of an end from 0.3 to 0.2, came after the suite; eight modules around it and eight pages were run again. Ruff reports nothing in the files changed here.
+
+**Limits.** On a drawn game each press took 20 to 25 s on this PC, which was busy with other programs. An end told only in a drawing and in Thai was recognised in 4 of 8 pictures when asked directly, never too early in 12; otherwise the pointing model must see it itself. Personality tests and some games end without known words; then Fairy says that nothing leads on. Not understood as orders: "เอาให้จบเลย", "win this game for me"; "กดรดน้ำ 25 ครั้ง" is no counted order. All pages, pictures and orders were made up for this.
+
+**Not checked.** The user's real screen and mouse, real websites with this new loop, and an online model as the player.
+
+**Next exact task.** With the user's yes, on the real screen in Control mode: a quiz page with "ทำแบบทดสอบนี้ให้จบ", then a simple web game with "เล่นเกมนี้ให้จบไปเลย"; watch that it stops at the end by itself, and stop one of them with a click.
+
 ## Fairy's own time on the Dynamic Island (2026-12-28, Claude Code)
 
 **What the user asked.** Ideas for the idle Island that make Fairy look alive; after a page of eight moving samples: put them in, "like the character Fairy".

@@ -116,6 +116,8 @@ SHORTCUT_COMMANDS = (
     ("ctrl+v", re.compile(r"^(?:วาง(?:ข้อความ)?|paste)$", re.I)),
     ("ctrl+z", re.compile(r"^(?:ย้อนกลับการพิมพ์|undo(?:\s+typing)?)$", re.I)),
 )
+# "กดคีย์ ctrl+w" is the same order as "ปิดแท็บนี้". Any other combination stays with the planner and its gate
+BY_KEYS = re.compile(r"(?:กด|press)\s*(?:คีย์(?:ลัด)?|ปุ่ม(?:ลัด)?|key)?\s*((?:(?:ctrl|alt|shift|win)\s*\+\s*)+\S+)", re.I)
 IN_PROGRAM = re.compile(r"(.+?)\s*(?:ใน|บน|\bin\b|\bon\b)\s*(?:the\s+)?(\S.*)", re.I)
 # "แถบงาน" is the taskbar and "ปิดแท็บอื่นทั้งหมด" is more than one: only a tab said by its name or number
 CLOSE_TAB = re.compile(
@@ -320,11 +322,14 @@ def ordered(text, spoken=False):
     """In control mode: the words start with something to do on the screen.
 
     spoken: the microphone also hears the room ("ไปกินข้าวกัน"), so only words for the screen itself count."""
+    going = going_on(text)  # "ทำแบบทดสอบนี้", "เล่นหมากรุก": also when spoken. With its first words: "ขอเล่นเกมนี้ให้จบก่อน" is the user's own plan
     text = re.sub(r"^(?:ใน|บน)\s*[A-Za-z][\w.]*\s*[:,]?\s*(?:ให้)?\s*", "", LEAD.sub("", text.strip()))
     if QUESTION.search(text):
         return False
-    going = going_on(text)  # "ทำแบบทดสอบนี้", "เล่นหมากรุก": also when spoken, as nothing else sounds like it
-    return bool(SCREEN_VERB.match(text) or not spoken and CONTROL_VERB.match(text) or going and going[0] != "rounds")
+    return bool(
+        SCREEN_VERB.match(text) or not spoken and CONTROL_VERB.match(text)
+        or going and (going[0] != "rounds" or re.search(r"เกม|\bgame\b", going[1], re.I))
+    )
 
 
 def agent_goal(text, apps):
@@ -633,6 +638,9 @@ def shortcut_command(text: str):
     if stripped.endswith(("?", "？")):
         return None
     for candidate in dict.fromkeys((stripped, SHORTCUT_POLITE.sub("", stripped).strip())):
+        said = (hit := BY_KEYS.fullmatch(candidate)) and re.sub(r"\s", "", hit[1]).casefold()
+        if said and any(said == keys for keys, _ in SHORTCUT_COMMANDS):
+            return Command("shortcut", said)
         for keys, pattern in SHORTCUT_COMMANDS:
             if pattern.fullmatch(candidate):
                 return Command("shortcut", keys)
