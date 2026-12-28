@@ -64,6 +64,7 @@ from .core import FairyError
 from .eye_motion import AnimatedEye
 from .fullscreen import full_screen_app
 from .icons import icon
+from .idle_stage import Stage
 from .island_music import MusicState
 from .island_view import (
     EDGE,
@@ -494,6 +495,8 @@ class FairyIsland(QWidget):
             240, 26, tolerance=0.004
         )  # How strongly the rim shows the state's colour
         self.aura_color = None
+        self.lean_x = Spring(170, 22, tolerance=0.01)  # Towards a pointer elsewhere on the screen, -1 to 1
+        self.lean_y = Spring(170, 22, tolerance=0.01)
         self.springs = (
             self.opening,
             self.wide,
@@ -509,6 +512,8 @@ class FairyIsland(QWidget):
             self.stretch,
             self.drowsy,
             self.tint,
+            self.lean_x,
+            self.lean_y,
         )
         self.align = 1
         self.pill = QRectF(0, 0, IDLE_WIDTH, CLOSED_HEIGHT)
@@ -578,6 +583,7 @@ class FairyIsland(QWidget):
         self.eye = AnimatedEye(self, main, interactive=True)
         self.eye.setGeometry(29, 6, EYE_CLOSED, EYE_CLOSED)
         self.badge = None  # The special day's mark (`celebrate.py`)
+        self.stage = Stage(self)  # What she does when nobody needs her
         self.reset = QTimer(self, singleShot=True, interval=4000)
         self.reset.timeout.connect(lambda: self.set_state("idle"))
         self.typed_here = False  # The question being answered was typed here
@@ -2257,7 +2263,7 @@ class FairyIsland(QWidget):
         self.opening.snap(float(self.expanded))
         for spring in (self.offset_x, self.offset_y, self.squish, self.glow, self.stretch):
             spring.snap(0)
-        for spring in (self.wide, self.tall, self.side, self.swap, self.bud, self.tint, self.drowsy):
+        for spring in (self.wide, self.tall, self.side, self.swap, self.bud, self.tint, self.drowsy, self.lean_x, self.lean_y):
             spring.snap(spring.target)
         self.shine.stop()
         self.place(self.opening.value)
@@ -2353,8 +2359,13 @@ class FairyIsland(QWidget):
         # sleepiness makes it a little smaller.
         closed_width = blend(drop, self.wide.value, max(DROP_WIDTH, self.wide.value))
         final_width = round(EXPANDED_WIDTH * self.scale)
+        # An idle scene may need more room and moves the capsule; following the pointer she leans a little.
+        wider, taller, move_x, move_y = (part * (1 - opened) for part in self.stage.room())
+        lean_x, lean_y = self.lean_x.value * (1 - opened), self.lean_y.value * (1 - opened)
         width = round(
             blend(phase, closed_width, final_width)
+            + wider
+            + 5 * abs(lean_x)
             + stretch
             + 12 * swell
             - SQUISH_WIDTH * press
@@ -2362,7 +2373,7 @@ class FairyIsland(QWidget):
             - 14 * pull_y
             - 8 * self.drowsy.value * (1 - opened)
         )
-        height = round(base_height - SQUISH_HEIGHT * press - 7 * pull_x + 14 * pull_y)
+        height = round(base_height + taller - SQUISH_HEIGHT * press - 7 * pull_x + 14 * pull_y)
         self.radius = blend(opened, height / 2 if drop < 0.01 else 24, OPEN_RADIUS)
         # The stop button buds from the end that faces the open screen side.
         side = -1 if self.align == 2 else 1
@@ -2380,18 +2391,19 @@ class FairyIsland(QWidget):
         self.bud_radius = r2
         total = width + extra
         x = (area.left() + 8, area.center().x() - width // 2, area.right() - width - 7)[self.align]
-        x = max(area.left(), min(area.right() - total + 1, x - left + round(self.offset_x.value)))
+        shift = round(move_x + 3 * lean_x)
+        x = max(area.left(), min(area.right() - total + 1, x - left + round(self.offset_x.value) + shift))
         self.flush = (
             self.gap == 0 and self.offset_y.value < 1
         )  # Dragged down, it is a floating capsule again
-        y = max(
-            area.top(),
-            area.top() + self.gap + round(self.offset_y.value) + round((base_height - height) / 2),
-        )
+        top = area.top() + self.gap + round(self.offset_y.value)
+        y = max(area.top(), top + round((base_height + taller - height) / 2) + round(move_y + 2 * max(0.0, lean_y)))
         if self.flush:
             y = (
                 area.top()
             )  # Pressing or stretching changes the height only; the island stays on the edge
+        # Where the middle of the resting capsule is, so that what a scene draws does not shake as the capsule grows.
+        self.stage.origin = QPointF(left + width // 2 - shift, top + CLOSED_HEIGHT / 2 - y)
         resized = self.width() != total or self.height() != height
         if resized or self.x() != x or self.y() != y:
             self.setGeometry(x, y, total, height)
@@ -2399,13 +2411,14 @@ class FairyIsland(QWidget):
         eye = round(blend(opened, EYE_CLOSED, EYE_OPEN))
         at_left = max(self.side.value, min(1.0, self.drop.value * 3))
         self.eye.setGeometry(
-            left + round(blend(min(1.0, opened * 2.4), blend(at_left, (width - eye) / 2, 6 + 12 * drop), PAD)),
-            round(blend(opened, (min(height, closed_height + 6) - eye) / 2, PAD)),
+            left + round(blend(min(1.0, opened * 2.4), blend(at_left, (width - eye) / 2, 6 + 12 * drop), PAD) + 7 * lean_x),
+            round(blend(opened, (min(height, closed_height + 6) - eye) / 2, PAD) + 1.5 * lean_y),
             eye,
             eye,
         )
         if self.badge is not None:
-            self.badge.move(self.eye.x() + eye - 10, max(0, self.eye.y() - 4))
+            corner = self.stage.eye_at() + QPointF(eye / 2 - 10, -eye / 2 - 4)
+            self.badge.move(round(corner.x()), max(0, round(corner.y())))
         size = round(2 * r2)
         self.bud_button.setGeometry(
             round(self.bud_center.x() - r2), round(center_y - r2), size, size
@@ -2727,6 +2740,8 @@ class FairyIsland(QWidget):
         self.holo_level = 0.0
         self.sleep_timer.stop()
         self.magnet.stop()
+        self.stage.poller.stop()
+        self.stage.finish()
         self.drop_hint = self.drop_over = False
         self.press_origin = None
         self.press_at = None
@@ -2742,6 +2757,7 @@ class FairyIsland(QWidget):
 
     def showEvent(self, event):
         self.magnet.start()
+        self.stage.poller.start()
         self.holo_tick.start()
         self.sleep_timer.start()
         super().showEvent(event)
@@ -2758,6 +2774,8 @@ class FairyIsland(QWidget):
         p.fillPath(shape, body)
         if self.holo_level > 0.01:
             self.paint_holo(p, shape, rect)
+        self.stage.paint(p, shape, rect)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.setPen(QPen(EDGE, 1.2))
         p.drawPath(shape)
         lit = max(0.0, min(1.0, self.tint.value)) if self.aura_color is not None else 0.0

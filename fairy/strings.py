@@ -991,6 +991,16 @@ STRINGS = {
         "ตาของ Fairy มีท่าทางเพิ่ม (หลับเมื่อไม่มีใครใช้ ตื่นเมื่อกลับมา กลิตช์ตอนผิดพลาด ส่ายตามเพลง)",
         "Fairy's eye acts out more (falls asleep when nobody is around, wakes when you return, glitches on an error, sways to music)",
     ),
+    "island_play": (
+        "ให้ Fairy เล่นเองบน Dynamic Island ตอนว่าง (มองตามเมาส์ เดาะลูกแก้ว แอบดู หาวแล้วหลับ และอื่น ๆ หยุดเองเมื่อคุณพิมพ์หรือ Fairy มีงาน)",
+        "Let Fairy amuse herself on the Dynamic Island when nothing is going on (watches the pointer, juggles, peeks, dozes off and more; stops when you type or she has work)",
+    ),
+    "island_play_show": ("ดูท่าของ Fairy ทีละท่า", "Show Fairy's scenes one by one"),
+    "island_play_shown": ("ดูที่ Dynamic Island กดอีกครั้งเพื่อดูท่าถัดไป", "Look at the Dynamic Island. Press again for the next one"),
+    "island_play_busy": (
+        "ตอนนี้ Dynamic Island ปิดอยู่ มีเรื่องอื่นแสดงอยู่ หรือปิดภาพเคลื่อนไหวไว้ ลองใหม่เมื่อว่าง",
+        "The Dynamic Island is off, showing something else, or motion is turned off. Try again when it is free",
+    ),
     "orb": (
         "ให้ตาของ Fairy ลอยไปมาบนหน้าจอ (ลากแล้วปล่อยเพื่อโยนได้ ดับเบิลคลิกเพื่อเปิด Fairy ซ่อนเองเมื่อมีแอปเต็มจอ)",
         "Let Fairy's eye float around the screen (drag and let go to throw it, double-click to open Fairy, hides for full-screen apps)",

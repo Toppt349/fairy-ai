@@ -1,5 +1,28 @@
 # Project state
 
+## Fairy's own time on the Dynamic Island (2026-12-28, Claude Code)
+
+**What the user asked.** Ideas for the idle Island that make Fairy look alive; after a page of eight moving samples: put them in, "like the character Fairy".
+
+**How.** The scenes are functions of time (`idle_acts.py`), drawn inside the capsule with the user's own eye and the butterfly of `thinking3d.py`. `Whims` decides when, `Chase` follows the pointer, `idle_stage.py` puts them on the Island and ends them. Her character is that of `persona.py`: composed, deadpan, proud; after each mishap nothing happened.
+
+| Scene | When |
+|---|---|
+| Looks after the pointer, and is dizzy after fast circles | Whenever she is idle |
+| Juggles the glint, peeks from the corners, rolls into the wall | Every 1.5 to 3.5 minutes, only after 3 s without a key or the mouse |
+| Butterfly | Every 2 to 4 hours |
+| Sky (day from 6, dusk from 17, night from 19) | Once when the part of the day changes, and once after the start |
+| Yawns, nods, sleeps; a few z's every 2 to 4 minutes | At the minutes set for sleeping (5) |
+| Hops, bows, winks | At the first touch after she slept |
+
+It ends within about a quarter of a second when the user types, the pointer comes to the Island, or there is anything to tell or do. It is off with motion off or in Eco, and hidden with the Island over a full-screen program. The switch `island_play` and a button that shows the scenes one by one are in Settings beside the eye's switch.
+
+**Cost, measured on a real Windows window outside the visible screen.** Three runs while the PC was busy with other programs, so the numbers vary. Resting: 16 pictures a second with and without the new part, 2 to 11 % of one core either way. While the pointer moves: 17 to 23 %. During a scene: 19 to 34 %, about 2 % of the whole PC (16 threads) at most. The drawing is done by the processor.
+
+**Checked, off screen.** The whole suite passed: 3,443 tests, 21 of them new (`tests/test_idle_acts.py`). Pictures of ten moments of every scene, drawn by the real Island with the old eye, were looked at.
+
+**Not checked.** On the visible screen, with the user's real mouse; monitors with different scaling; how often feels right.
+
 ## Six jobs at once: settings, code page, uninstalling, Island, own voice, screen control (2026-12-28, Claude Code)
 
 **What the user asked.** Split the work among agents ("swarm"): settings and the choice of models easier to use, a redesigned code page, proof that deleting a model really removes it, the live assistant under "เพิ่มเติม" on the Island, steadier screen control, and Fairy no longer stopping because the microphone hears her own voice.

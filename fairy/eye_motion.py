@@ -167,6 +167,8 @@ class AnimatedEye(QWidget):
         self.still = QPixmap()
         self.interactive = interactive
         self.tracking = False
+        self.following = False  # Looking at a pointer that is somewhere else on the screen
+        self.staged = False  # The Island draws it, as part of an idle scene
         self.gaze_x = Spring(360, 37, tolerance=0.004)
         self.gaze_y = Spring(360, 37, tolerance=0.004)
         # Underdamped reactions: a bounce for success and presses, a shake for errors.
@@ -307,7 +309,8 @@ class AnimatedEye(QWidget):
                 self.body = self.acts.step(now, idle_seconds(), playing, self.busy(), tempo)
             else:
                 self.body = Body()
-        self.update()
+        if not self.staged:
+            self.update()
 
     def task(self):
         island = getattr(self.main, "island", None)
@@ -349,6 +352,21 @@ class AnimatedEye(QWidget):
         self.glance_timer.start(round(seconds * 1000))
         self.drive_reactions()
 
+    def follow(self, dx, dy):
+        """Look towards the pointer wherever it is. A glance at something new and a pointer on the Island go first."""
+        if not self.allowed() or self.tracking or self.glance_timer.isActive():
+            return
+        self.following = True
+        self.gaze_x.target = max(-1.0, min(1.0, dx))
+        self.gaze_y.target = max(-1.0, min(1.0, dy))
+        self.drive_reactions()
+
+    def unfollow(self):
+        if self.following:
+            self.following = False
+            if not self.glance_timer.isActive():
+                self.end_glance()
+
     def end_glance(self):
         if not self.tracking:
             self.gaze_x.target = self.gaze_y.target = 0.0
@@ -372,7 +390,7 @@ class AnimatedEye(QWidget):
         self.gaze_timer.stop()
         for spring in self.reactions:
             spring.snap(0)
-        self.tracking = False
+        self.tracking = self.following = False
 
     def look_at(self, global_pos):
         if not self.allowed():
@@ -447,6 +465,8 @@ class AnimatedEye(QWidget):
         super().hideEvent(event)
 
     def paintEvent(self, event):
+        if self.staged:
+            return
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         source = eye_image()
@@ -465,20 +485,26 @@ class AnimatedEye(QWidget):
                 )
             p.drawPixmap(self.rect(), self.still)
             return
+        self.draw(p, self.width(), self.height())
+
+    def draw(self, p, width, height, pose=None, body=None):
+        """The eye in motion, `width` by `height` at the painter's origin; an idle scene brings its own pose and body."""
+        t = self.progress
+        closed = max(0.0, min(0.85, self.lid.value)) if body is None else 0.0  # A scene decides about the lids itself
+        pose, body = pose or self.pose, body or self.body
         outer, iris, pupil, glint, glow = self.layers()
-        p.scale(self.width() / outer.width(), self.height() / outer.height())
+        p.scale(width / outer.width(), height / outer.height())
         envelope = sin(pi * t) ** 2
         w, h = outer.width(), outer.height()
         cx, cy = CENTER[0] * w, CENTER[1] * h
         # Reactions move the whole emblem so the artwork itself stays unchanged.
-        body = self.body
         p.translate(cx + self.shake.value * w + body.sway * 0.02 * w, cy)
-        p.rotate(body.tilt)
         size = 1 + 0.11 * self.pop.value + 0.008 * pose.breath
-        p.scale(size * body.squash[0], size * body.squash[1])
+        p.scale(size * body.squash[0], size * body.squash[1])  # Outside the turn: a wall squashes her sideways
+        p.rotate(body.tilt)
         p.translate(-cx, -cy)
         # Following the pointer or a reaction wins over its own wandering.
-        free = 0.0 if self.tracking else 1.0
+        free = 0.0 if self.tracking or self.following else 1.0
         look_x = max(-1.0, min(1.0, self.gaze_x.value + free * pose.dx))
         look_y = max(-1.0, min(1.0, self.gaze_y.value + free * pose.dy))
         dx = w * (0.048 * look_x + 0.013 * envelope * cos(self.sequence * 2.4))
@@ -498,7 +524,6 @@ class AnimatedEye(QWidget):
         if pose != Pose():
             orbit = pose.orbit if self.interactive or self.main.worker is not None else 0.0
         pupil_scale = 1 + 0.17 * self.dilate.value + 0.16 * pose.pulse + 0.012 * pose.breath
-        closed = max(0.0, min(0.85, self.lid.value))
         glow_strength *= 1 - 0.5 * closed
         if voice and voice.state == "listening":
             dy -= h * 0.012 * envelope
@@ -566,12 +591,20 @@ class AnimatedEye(QWidget):
         p.translate(-cx, -cy)
         trail_x = dx * 0.7 + free * w * 0.03 * (pose.lag_x - pose.dx)
         trail_y = dy * 0.7 + free * h * 0.03 * (pose.lag_y - pose.dy)
-        p.drawPixmap(QPointF(trail_x, trail_y), glint)
+        if body.glint:
+            p.drawPixmap(QPointF(trail_x, trail_y), glint)
         p.restore()
-        self.paint_lids(p, cx, cy, IRIS_RADIUS * w, max(pose.blink, closed * 0.75, body.lid))
+        self.paint_lids(p, cx, cy, IRIS_RADIUS * w, max(pose.blink, closed * 0.75, body.lid), body.smile)
 
-    def paint_lids(self, p, cx, cy, radius, amount):
+    def paint_lids(self, p, cx, cy, radius, amount, smile=0.0):
         """Eyelids that meet in the middle, in the dark blue of the groove around the rings."""
+        if smile > 0.01:  # The lower lid comes up: a pleased squint
+            p.save()
+            p.setClipPath(disk(cx, cy, radius + 1))
+            p.setPen(QPen(QColor(86, 178, 255, 190), max(1.0, radius * 0.035)))
+            p.setBrush(QColor(8, 28, 92))
+            p.drawEllipse(QPointF(cx, cy + radius * (2.25 - 1.15 * smile)), radius * 1.45, radius * 1.2)
+            p.restore()
         if amount <= 0.01:
             return
         whole = disk(cx, cy, radius + 1)

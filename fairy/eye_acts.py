@@ -28,6 +28,8 @@ class Body:
     squash: tuple[float, float] = (1.0, 1.0)  # Width and height factors
     sway: float = 0.0  # -1 to 1 sideways
     tilt: float = 0.0  # Degrees
+    smile: float = 0.0  # The lower lid comes up, 0 to 1
+    glint: bool = True  # Off while the glint is out of the eye (idle_acts.py)
 
     @property
     def rest(self) -> bool:

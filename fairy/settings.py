@@ -745,6 +745,12 @@ class Settings(QWidget):
         self.eye_acts = Toggle(t("eye_acts"))
         self.eye_acts.setChecked(store.preference("eye_acts", "1") == "1")
         form.addRow(self.eye_acts)
+        self.island_play = Toggle(t("island_play"))
+        self.island_play.setChecked(store.preference("island_play", "1") == "1")
+        form.addRow(self.island_play)
+        self.island_play_show = button(t("island_play_show"))
+        self.island_play_show.clicked.connect(self.show_island_play)
+        form.addRow(self.island_play_show)
         self.orb_on = Toggle(t("orb"))
         self.orb_on.setChecked(store.preference("orb", "0") == "1")
         form.addRow(self.orb_on)
@@ -1347,11 +1353,18 @@ class Settings(QWidget):
         self.island_gap.setValue(TOP_GAP)
         self.lyric_shift.setValue(0)
         self.eye_acts.setChecked(True)
+        self.island_play.setChecked(True)
         self.orb_on.setChecked(False)
         self.eye_sleep.setValue(5)
         self.island_holo.setCurrentIndex(self.island_holo.findData("medium"))
         self.shapes.choose(thinking3d.DEFAULT)
         self.full.setChecked(False)
+
+    def show_island_play(self):
+        """One idle scene now, so that nobody has to wait for them."""
+        island = getattr(self.host, "island", None)
+        shown = island is not None and island.stage.show_next()
+        self.tell(self.t("island_play_shown" if shown else "island_play_busy"))
 
     def companion_range(self, number):
         """The spin box counts seconds (at least the shortest allowed) or minutes."""
@@ -1415,6 +1428,7 @@ class Settings(QWidget):
             ("music_card", int(self.music_card.isChecked())),
             ("liquid_window", int(self.liquid_window.isChecked())),
             ("eye_acts", int(self.eye_acts.isChecked())),
+            ("island_play", int(self.island_play.isChecked())),
             ("orb", int(self.orb_on.isChecked())),
             ("sounds", int(self.sounds_on.isChecked())),
             ("sound_volume", self.sound_volume.value()),
