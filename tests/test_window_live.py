@@ -208,6 +208,11 @@ class WindowLiveTests(unittest.TestCase):
             self.assertIs(worker.mcp_registry, reg)
             self.assertTrue(callable(worker.mcp_approve))
 
+            # Offline means offline: a tool of another program may go online
+            offline = SimpleNamespace(mcp_registry=None, mcp_approve=None, offline=True)
+            self.assertFalse(window_live.wire_chat_mcp(win, offline))
+            self.assertIsNone(offline.mcp_registry)
+
             # Approval gate delegates to worker.ask_user with warn=True and redacts credentials
             secret = "sk-secret-token-123456789"
             allowed = asyncio.run(

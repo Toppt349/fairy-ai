@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -14,12 +15,16 @@ from PySide6.QtWidgets import QApplication
 
 from fairy import mcp_client, window_tools
 from fairy.code_tools import Workspace
+from fairy.code_ui import Approval
 from fairy.coder import CodeAgent
 from fairy.core import Profile, Provider
 from fairy.credentials import Credentials
 from fairy.mcp_ui import McpDialog
+from fairy.providers import ChatProvider
 from fairy.storage import Storage
+from fairy.widgets import label
 from fairy.window import MainWindow
+from tests.test_mcp_client import FAKE_SERVER
 
 
 class FakeProvider:
@@ -136,9 +141,9 @@ class CodePageAndMcpUiTests(unittest.TestCase):
         self.addCleanup(dlg.close)
         dlg.name_input.setText("demo")
         dlg.cmd_input.setText("python")
-        dlg.args_input.setText("-V")
+        dlg.args_input.setText(r'-V D:\docs "D:\my docs"')
         dlg.add_server()
-        self.assertEqual(len(reg.load()), 1)
+        self.assertEqual([s.args for s in reg.load()], [("-V", r"D:\docs", r"D:\my docs")])
         dlg.toggle_server("demo", True)
         self.assertTrue(reg.find("demo").enabled)
         dlg.remove_server("demo")
@@ -146,6 +151,57 @@ class CodePageAndMcpUiTests(unittest.TestCase):
 
         text = window_tools.briefing_text(self.window)
         self.assertIn("สรุปประจำวัน", text)
+
+    def wait(self, done):
+        for _ in range(1500):
+            if done():
+                return
+            QTest.qWait(10)
+        self.fail("never came")
+
+    def test_a_tool_switched_on_in_the_window_is_used_by_the_chat_after_a_yes(self):
+        script = Path(self.base.name) / "fake_mcp.py"
+        script.write_text(FAKE_SERVER, encoding="utf-8")
+        reg = self.window.mcp_registry = mcp_client.McpRegistry(Path(self.base.name) / "mcp.json")
+        for name in ("one", "two"):
+            reg.upsert(mcp_client.McpServer(name, sys.executable, (str(script),)))
+        dlg = McpDialog(self.window, registry=reg)
+        dlg.toggle_server("one", True)
+        dlg.toggle_server("two", True)  # While the first is still being asked
+        self.wait(lambda: all(s.tools for s in reg.load()))
+        self.wait(lambda: not dlg.probe_worker)
+
+        told, asked = [], []
+
+        async def reply(provider, messages, **_):
+            told.append((provider.desktop_context, messages[-1].content))
+            yield '[[MCP: two.echo {"msg": "สวัสดี"}]]' if len(told) == 1 else "เสร็จแล้ว"
+
+        def yes(box):
+            asked.append([w.text() for w in box.findChildren(type(label("")))])
+            return Approval.DialogCode.Accepted
+
+        self.store.set_preference("web_mode", "off")
+        with patch.object(ChatProvider, "stream", reply), patch.object(Approval, "exec", yes):
+            self.window.send(quick_prompt="ใช้ two ทักทายหน่อย")
+            self.wait(lambda: self.window.worker is None)
+        self.assertIn("two.echo", told[0][0])
+        self.assertIn("ECHO:สวัสดี", told[1][1])
+        self.assertIn("two.echo", " ".join(asked[0]))
+        self.assertNotIn("โฟลเดอร์โปรเจกต์", " ".join(asked[0]))
+        said = self.store.messages(self.window.conversation)[-1].content
+        self.assertTrue(said.startswith("เสร็จแล้ว"), said)  # At times she adds a line of her own
+        self.assertEqual(self.window.last_route.kind, "mcp")
+
+        # Off, or offline: the chat hears of no tool
+        told.clear()
+        for name in ("one", "two"):
+            reg.set_enabled(name, False)
+        with patch.object(ChatProvider, "stream", reply):
+            told.append(None)
+            self.window.send(quick_prompt="สวัสดี")
+            self.wait(lambda: self.window.worker is None)
+        self.assertNotIn("two.echo", told[1][0])
 
 
 if __name__ == "__main__":

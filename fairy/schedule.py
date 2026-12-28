@@ -208,8 +208,14 @@ def request(text: str, now: datetime) -> Job | None:
             )
         elif day:
             once_at = day[0].replace(hour=hour, minute=minute, second=0, microsecond=0)
-            if once_at <= now:  # "วันศุกร์" said on a Friday after that hour is the next one
+            dated = ON_DATE.match(day[1])
+            if once_at <= now and not dated:  # "วันศุกร์" said on a Friday after that hour is the next one
                 once_at += timedelta(days=7)
+            elif once_at <= now and not dated[3]:  # With its year said it stays past: the caller says so
+                try:
+                    once_at = once_at.replace(year=once_at.year + 1)
+                except ValueError:
+                    return None  # 29 ก.พ.
         elif weekday is None and not DAILY.search(body):
             once_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
             if once_at <= now:  # Already past today
@@ -249,11 +255,11 @@ def due(rows, now: datetime) -> list[JobRow]:
     return found
 
 
-def describe(job: Job) -> str:
-    """The time part in Thai for the confirmation ("ทุกวัน 08:00", "จันทร์ 09:00", "27/12 09:30")."""
+def describe(job: Job, now: datetime) -> str:
+    """The time part in Thai for the confirmation ("ทุกวัน 08:00", "จันทร์ 09:00", "27/12 09:30", "05/01/2027 09:30")."""
     clock = f"{job.hour:02d}:{job.minute:02d}"
     if job.once_at is not None:
-        return job.once_at.strftime("%d/%m %H:%M")
+        return job.once_at.strftime("%d/%m %H:%M" if job.once_at.year == now.year else "%d/%m/%Y %H:%M")
     if job.weekday is not None:
         return f"ทุกวัน{list(WEEKDAYS)[job.weekday]} {clock}"
     return f"ทุกวัน {clock}"

@@ -104,9 +104,9 @@ class ModLink(QThread):
         self.stop_event = asyncio.Event()
         with self.guard:
             self.loop = asyncio.get_running_loop()
-        await self.bridge.start(self.port)
         shown = None
         try:
+            await self.bridge.start(self.port)
             while not self.stop_event.is_set():
                 pairing = self.bridge.pairing
                 if (

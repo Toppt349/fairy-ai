@@ -1,6 +1,7 @@
 import asyncio
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -314,18 +315,39 @@ class EventTests(CoderCase):
     def test_auto_mode_runs_ordinary_commands_without_asking_but_risky_ones_still_ask(self):
         model = FakeModel(
             {"do": "edit", "path": "calc.py", "old": "a - b", "new": "a + b"},
-            {"do": "run", "command": 'python -c "print(1)"'},
+            {"do": "run", "command": "python calc.py"},
             {"do": "run", "command": "pip install requests"},
+            {"do": "run", "command": "python -c \"import shutil; shutil.rmtree('../photos')\""},
             {"do": "run", "command": "rm -rf ."},
             {"do": "done", "say": "x"},
         )
-        self.run_with(model, mode="auto", approve=Approvals(False))
-        self.assertEqual([(a[0], a[3]) for a in self.approve.asked], [("command", True)])
-        self.assertEqual([c[0] for c in self.agent.commands], ['python -c "print(1)"'])
+        self.run_with(model, mode="auto", approve=Approvals(default=False))
+        self.assertEqual([(a[0], a[3]) for a in self.approve.asked], [("command", True)] * 2)
+        self.assertEqual([c[0] for c in self.agent.commands], ["python calc.py"])
         states = [e["state"] for e in self.events if e["type"] == "decision"]
-        self.assertEqual(states, ["auto", "running", "asking", "rejected", "refused"])
+        self.assertEqual(states, ["auto", "running"] + ["asking", "rejected"] * 2 + ["refused"])
         self.assertIn("a + b", (self.root / "calc.py").read_text())
         self.assertIn("without asking", model.seen[0][0][1])
+
+    def test_a_stop_ends_the_running_command_at_once(self):
+        (self.root / "slow.py").write_text(
+            "import subprocess, sys\nsubprocess.run([sys.executable, '-c', 'import time; time.sleep(20)'])\n"
+        )
+        agent = CodeAgent(
+            "fix add", FakeModel({"do": "run", "command": "python slow.py"}), self.work, Approvals(),
+            lambda *_: None, mode="auto",
+        )  # fmt: skip
+
+        async def stopped():
+            job = asyncio.create_task(agent.run())
+            await asyncio.sleep(1)
+            job.cancel()
+            await job
+
+        begun = time.monotonic()
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(stopped())
+        self.assertLess(time.monotonic() - begun, 10)
 
     def test_auto_mode_still_keeps_secret_files_out(self):
         model = FakeModel({"do": "read", "path": ".env"}, {"do": "done", "say": "x"})

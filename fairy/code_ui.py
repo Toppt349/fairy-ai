@@ -51,7 +51,7 @@ class Approval(QDialog):
         heading = (
             title
             if kind == "project"
-            else t("code_approve_edit" if kind == "edit" else "code_approve_command")
+            else t({"edit": "code_approve_edit", "mcp": "mcp_approve"}.get(kind, "code_approve_command"))
         )
         self.setWindowTitle(heading)
         self.setMinimumWidth(640)
@@ -60,9 +60,9 @@ class Approval(QDialog):
         layout.setSpacing(10)
         layout.addWidget(label(heading, cardTitle=True))
         if kind != "project":
-            layout.addWidget(label(title if kind == "edit" else t("code_command_in"), strong=True))
+            layout.addWidget(label(title if kind in ("edit", "mcp") else t("code_command_in"), strong=True))
         if warn:
-            note = label(t("code_command_warn"), note=True)
+            note = label(t("mcp_warn" if kind == "mcp" else "code_command_warn"), note=True)
             note.setStyleSheet(f"color: {main.colors.danger};")
             note.setWordWrap(True)
             layout.addWidget(note)

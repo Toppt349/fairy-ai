@@ -606,6 +606,12 @@ STRINGS = {
         "คำสั่งนี้อาจเปลี่ยนไฟล์หรือเครื่อง ตรวจให้ดีก่อนอนุญาต",
         "This command may change files or the PC. Check it carefully before you allow it.",
     ),
+    "mcp_approve": ("อนุญาตให้ใช้เครื่องมือภายนอกนี้ไหม", "Allow this outside tool?"),
+    "mcp_warn": (
+        "เครื่องมือนี้อาจเปลี่ยนไฟล์หรือส่งข้อมูลออกเน็ต และโมเดลที่คุยอยู่จะได้อ่านผลลัพธ์ ตรวจให้ดีก่อนอนุญาต",
+        "This tool may change files or go online, and the model you are chatting with reads its result. "
+        "Check it carefully before you allow it.",
+    ),
     "code_allow": ("อนุญาต", "Allow"),
     "code_deny": ("ไม่อนุญาต", "Don't allow"),
     "code_cloud_title": ("ส่งโค้ดให้โมเดลออนไลน์", "Send code to an online model"),
@@ -653,8 +659,8 @@ STRINGS = {
         "Changes files and runs commands without asking, except risky ones. A command cannot be undone",
     ),
     "code_mode_auto_more": (
-        "ย้อนไฟล์ได้ด้วย /undo · ลบไฟล์ ติดตั้งแพ็กเกจ ต่อเน็ต และ git push/commit ยังรอคุณอนุญาต · ไฟล์ลับและคำสั่งทำลายระบบถูกปฏิเสธเสมอ",
-        "Files can be undone with /undo · Deleting, installing, network and git push/commit still wait for your OK · Secret files and destructive commands are always refused",
+        "ย้อนไฟล์ได้ด้วย /undo · ลบไฟล์ ติดตั้งแพ็กเกจ ต่อเน็ต git push/commit คำสั่งที่ชี้ออกนอกโปรเจกต์หรือมีโค้ดแทรกมา ยังรอคุณอนุญาต · ไฟล์ลับและคำสั่งทำลายระบบถูกปฏิเสธเสมอ",
+        "Files can be undone with /undo · Deleting, installing, network, git push/commit, paths outside the project and code inside a command still wait for your OK · Secret files and destructive commands are always refused",
     ),
     "code_mode_read": ("อ่านอย่างเดียว", "Read only"),
     "code_mode_read_what": (
@@ -1221,6 +1227,7 @@ STRINGS = {
         "For a task with several steps, show me the plan and wait for my yes",
     ),
     "job_added": ("ตั้งไว้แล้วค่ะ {when}: {text}", "Set: {when}: {text}"),
+    "job_past": ("{when} ผ่านไปแล้วค่ะ จึงยังไม่ได้ตั้งเตือน", "{when} is already over, so nothing was set"),
     "job_refused": ("งานตั้งเวลาควบคุมเครื่องไม่ได้ค่ะ", "Scheduled jobs cannot control the PC"),
     "job_cloud_wait": (
         "งานตั้งเวลา “{text}” รอก่อน เพราะยังไม่ได้อนุญาตให้ส่งแชทไปยังโมเดลออนไลน์นี้",

@@ -100,6 +100,9 @@ from . import (
     imagegen,
     intro,
     looking,
+    mcp_bridge,
+    mcp_client,
+    mcp_ui,
     memory_care,
     memory_use,
     mind_style,
@@ -398,6 +401,7 @@ class MainWindow(QWidget):
         self.downloads.changed.connect(self.fit_strip)
         self.deck_progress = ""  # Its latest step, for "how far are you?"
         self.approval_dialog = None  # The open question to the user, so that "stop" can close it
+        self.mcp_registry = mcp_client.McpRegistry(mcp_ui.registry_path())  # Tools of other programs, for the chat
         self.desktop_held = False  # Screen control paused only while a spoken command is heard
         self.deck_goal = ""  # A presentation request waiting for its topic
         self.deck_consents: set[str] = set()
@@ -3492,7 +3496,7 @@ class MainWindow(QWidget):
                 shown = self.t("jobs_cleared", count=len(rows))
             else:
                 shown = "\n".join(
-                    f"{n}. {schedule.describe(row.job)} · {row.job.text}"
+                    f"{n}. {schedule.describe(row.job, datetime.now())} · {row.job.text}"
                     for n, row in enumerate(rows, 1)
                 ) or self.t("jobs_none")
             return ("local", shown)
@@ -3544,10 +3548,13 @@ class MainWindow(QWidget):
             return ("return", self.start_ar(quick_prompt, guide_name, ask=False))
         if folder_cmd := folder_index.command(prompt):
             return ("local", self.folder_answer(*folder_cmd))
-        if (job := schedule.request(prompt, datetime.now())) is not None:
-            self.store.add_job(job, datetime.now())
+        if (job := schedule.request(prompt, now := datetime.now())) is not None:
+            when = schedule.describe(job, now)
+            if job.once_at is not None and job.once_at <= now:
+                return ("local", self.t("job_past", when=when))
+            self.store.add_job(job, now)
             self.job_timer.start()
-            return ("local", self.t("job_added", when=schedule.describe(job), text=job.text or prompt[:40]))
+            return ("local", self.t("job_added", when=when, text=job.text or prompt[:40]))
         return None
 
     def sync_input_mode(self):
@@ -4620,6 +4627,7 @@ class MainWindow(QWidget):
             has_model=bool(self.profile.model),
             after_screen_task=self.last_turn_was_desktop(),
             web_mode=self.store.preference("web_mode", "auto"),
+            mcp_servers=tuple(srv.name for srv in self.mcp_registry.load() if srv.enabled),
         )
 
     def last_turn_was_desktop(self) -> bool:
@@ -4786,6 +4794,7 @@ class MainWindow(QWidget):
             + (f"\n\n{line}" if (line := self.window_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{line}" if (line := self.quick_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{note}" if (note := self.earlier_files(profile)) else "")
+            + (f"\n\n{note}" if mode != "offline" and (note := mcp_bridge.registry_note(self.mcp_registry)) else "")
             + (f"\n\n{drafts.INSTRUCTION}" if drafts.wanted(prompt) else "")
             + (f"\n\n{DRAWINGS}" if wants_drawing(prompt) else "")  # Only when it could help
             + (f"\n\n{note}" if (note := features.context_note(prompt, self.store, self.t.language)) else ""),

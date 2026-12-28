@@ -1,6 +1,6 @@
 """General Model Context Protocol (MCP) stdio client and server registry.
 
-Qt-free, stdlib-only, strict opt-in per server, explicit approval gate before tool execution,
+Qt-free, strict opt-in per server, explicit approval gate before tool execution,
 and untrusted output fencing. Never uses shell=True and never persists credentials.
 """
 
@@ -9,15 +9,21 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from dataclasses import dataclass
+import shutil
+import subprocess
+from dataclasses import dataclass, replace
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from . import __version__
+from .local_asr import ProcessJob
 
 NAME_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,39}$")
 MAX_SERVERS = 20
 MAX_OUTPUT = 12_000
+MAX_LINE = 16 * 1024 * 1024  # A whole answer is one line; asyncio alone gives up at 64 kB
+CHANGING = Lock()  # A test learns the tools beside the window
 DEFAULT_TIMEOUT = 20.0
 PROTOCOL_VERSION = "2024-11-05"
 
@@ -35,6 +41,7 @@ class McpServer:
     command: str
     args: tuple[str, ...] = ()
     enabled: bool = False
+    tools: tuple[McpTool, ...] = ()  # As it named them when last tested: what the chat may ask for
 
     def checked(self) -> McpServer:
         name = (self.name or "").strip()
@@ -49,7 +56,7 @@ class McpServer:
             if any(ch in s for ch in ("\n", "\r", "\x00")):
                 raise McpError("bad_args", "Arguments cannot contain newlines or null bytes.")
             cleaned_args.append(s)
-        return McpServer(name, command, tuple(cleaned_args), bool(self.enabled))
+        return McpServer(name, command, tuple(cleaned_args), bool(self.enabled), self.tools)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -57,6 +64,7 @@ class McpServer:
             "command": self.command,
             "args": list(self.args),
             "enabled": self.enabled,
+            "tools": [{"name": t.name, "description": t.description, "inputSchema": t.schema} for t in self.tools],
         }
 
     @classmethod
@@ -66,11 +74,13 @@ class McpServer:
         raw_args = data.get("args", ())
         if not isinstance(raw_args, list | tuple):
             raise McpError("bad_args")
+        name = str(data.get("name", ""))
         return cls(
-            name=str(data.get("name", "")),
+            name=name,
             command=str(data.get("command", "")),
             args=tuple(str(a) for a in raw_args),
             enabled=bool(data.get("enabled", False)),
+            tools=read_tools(name, data.get("tools")),
         ).checked()
 
 
@@ -80,6 +90,20 @@ class McpTool:
     name: str
     description: str
     schema: dict[str, Any]
+
+
+def read_tools(server: str, raw: Any) -> tuple[McpTool, ...]:
+    """The tools in a server's own list, or in the list Fairy kept of them."""
+    return tuple(
+        McpTool(
+            server=server,
+            name=str(item["name"])[:80],
+            description=str(item.get("description", ""))[:240],
+            schema=item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {},
+        )
+        for item in (raw[:100] if isinstance(raw, list) else ())
+        if isinstance(item, dict) and item.get("name")
+    )
 
 
 @dataclass(frozen=True)
@@ -134,25 +158,28 @@ class McpRegistry:
 
     def upsert(self, server: McpServer) -> list[McpServer]:
         srv = server.checked()
-        current = [s for s in self.load() if s.name != srv.name]
-        if len(current) >= MAX_SERVERS:
-            raise McpError("limit", f"At most {MAX_SERVERS} MCP servers are allowed.")
-        current.append(srv)
-        self.save(current)
+        with CHANGING:
+            current = [s for s in self.load() if s.name != srv.name]
+            if len(current) >= MAX_SERVERS:
+                raise McpError("limit", f"At most {MAX_SERVERS} MCP servers are allowed.")
+            current.append(srv)
+            self.save(current)
         return current
 
     def remove(self, name: str) -> list[McpServer]:
-        current = [s for s in self.load() if s.name != name]
-        self.save(current)
+        with CHANGING:
+            current = [s for s in self.load() if s.name != name]
+            self.save(current)
         return current
 
-    def set_enabled(self, name: str, enabled: bool) -> list[McpServer]:
-        updated = [
-            McpServer(s.name, s.command, s.args, enabled if s.name == name else s.enabled)
-            for s in self.load()
-        ]
-        self.save(updated)
+    def update(self, name: str, **changes) -> list[McpServer]:
+        with CHANGING:
+            updated = [replace(s, **changes) if s.name == name else s for s in self.load()]
+            self.save(updated)
         return updated
+
+    def set_enabled(self, name: str, enabled: bool) -> list[McpServer]:
+        return self.update(name, enabled=enabled)
 
 
 class McpSession:
@@ -162,26 +189,39 @@ class McpSession:
         self.server = server.checked()
         self.timeout = timeout
         self.proc: asyncio.subprocess.Process | None = None
+        self.job: ProcessJob | None = None
         self._next_id = 0
 
     async def __aenter__(self) -> McpSession:
-        await self.start()
+        try:
+            await self.start()
+        except BaseException:  # A stop too: nobody else would end the server
+            await self.close()
+            raise
         return self
 
     async def __aexit__(self, *_) -> None:
         await self.close()
 
     async def start(self) -> None:
+        command = shutil.which(self.server.command) or self.server.command  # npx is npx.cmd on Windows
         try:
             self.proc = await asyncio.create_subprocess_exec(
-                self.server.command,
+                command,
                 *self.server.args,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
+                limit=MAX_LINE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
         except OSError as exc:
             raise McpError("launch", str(exc)) from None
+        self.job = ProcessJob()  # npx starts the real server as a program of its own
+        try:
+            self.job.attach(self.proc._transport.get_extra_info("subprocess"))
+        except OSError:
+            pass  # Over already
         await self._request(
             "initialize",
             {
@@ -202,6 +242,9 @@ class McpSession:
                 proc.stdin.close()
         except OSError:
             pass
+        if self.job is not None:
+            self.job.close()
+            self.job = None
         if proc.returncode is None:
             try:
                 proc.terminate()
@@ -217,8 +260,11 @@ class McpSession:
         if self.proc is None or self.proc.stdin is None:
             raise McpError("closed")
         raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
-        self.proc.stdin.write(raw)
-        await self.proc.stdin.drain()
+        try:
+            self.proc.stdin.write(raw)
+            await self.proc.stdin.drain()
+        except OSError:
+            raise McpError("eof", "MCP server ended unexpectedly.") from None
 
     async def _notify(self, method: str, params: dict[str, Any]) -> None:
         await self._send({"jsonrpc": "2.0", "method": method, "params": params})
@@ -232,7 +278,10 @@ class McpSession:
         try:
             async with asyncio.timeout(self.timeout):
                 while True:
-                    line = await self.proc.stdout.readline()
+                    try:
+                        line = await self.proc.stdout.readline()
+                    except ValueError:
+                        raise McpError("too_long", "MCP server sent more than Fairy reads.") from None
                     if not line:
                         raise McpError("eof", "MCP server closed stdout unexpectedly.")
                     try:
@@ -252,22 +301,7 @@ class McpSession:
 
     async def list_tools(self) -> list[McpTool]:
         res = await self._request("tools/list", {})
-        raw_tools = res.get("tools", [])
-        if not isinstance(raw_tools, list):
-            return []
-        tools: list[McpTool] = []
-        for item in raw_tools[:100]:
-            if not isinstance(item, dict) or not item.get("name"):
-                continue
-            tools.append(
-                McpTool(
-                    server=self.server.name,
-                    name=str(item["name"])[:80],
-                    description=str(item.get("description", ""))[:240],
-                    schema=item.get("inputSchema") if isinstance(item.get("inputSchema"), dict) else {},
-                )
-            )
-        return tools
+        return list(read_tools(self.server.name, res.get("tools")))
 
     async def call_tool(self, tool_name: str, arguments: dict[str, Any] | None = None) -> McpCallResult:
         if not isinstance(tool_name, str) or not tool_name.strip():
@@ -294,6 +328,13 @@ async def probe_server(server: McpServer, timeout: float = DEFAULT_TIMEOUT) -> l
     """Connect to an MCP server, discover its tools, and close cleanly."""
     async with McpSession(server, timeout=timeout) as session:
         return await session.list_tools()
+
+
+async def learn(registry: McpRegistry, server: McpServer, timeout: float = DEFAULT_TIMEOUT) -> list[McpTool]:
+    """`probe_server`, and keep what it found: the chat is told of these tools without starting the server."""
+    tools = await probe_server(server, timeout)
+    registry.update(server.name, tools=tuple(tools))
+    return tools
 
 
 async def run_tool(

@@ -98,7 +98,7 @@ async def check(model, step, workspace, approve, testable, changes, say) -> tupl
     if testable:
         if not await approve("command", CHECK, CHECK, False):
             return "unverified", "ผู้ใช้ไม่อนุญาตให้รันเทสต์"
-        code, output = workspace.run(CHECK)
+        code, output = await workspace.run_beside(CHECK)
         if code == 0:
             return "passed", "เทสต์ผ่าน"
         return "failed", f"เทสต์ไม่ผ่าน (exit {code})\n{output[-1200:]}"

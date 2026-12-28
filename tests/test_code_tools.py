@@ -1,14 +1,17 @@
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fairy.code_tools import (
     REFUSED,
     Change,
     Workspace,
     WorkspaceError,
+    is_risky_command,
     is_safe_command,
     is_secret,
     runs_code,
@@ -260,6 +263,35 @@ class CommandTests(WorkspaceCase):
             with self.subTest(command):
                 self.assertTrue(is_safe_command(command))
 
+    def test_full_auto_still_asks_before_what_leaves_the_project_or_carries_code(self):
+        for command in (
+            "python -c \"import shutil; shutil.rmtree('C:/Users/me/Pictures')\"",
+            "python -c \"import shutil, os; shutil.rmtree(os.path.expanduser('~'))\"",
+            'python -Bc "print(1)"',
+            "node -e \"require('fs').rmSync('x')\"",
+            "node -p \"require('fs').rmSync('x')\"",
+            "python tidy.py D:\\photos",
+            "python tidy.py '..\\other' --all",
+            "python tidy.py --folder=/home",
+            "C:\\Users\\me\\Downloads\\setup.exe",
+            "del notes.txt",
+            "pip  install x",
+            "npm ci",
+            "npx some-package",
+            "yarn add x",
+        ):
+            with self.subTest(command):
+                self.assertTrue(is_risky_command(command))
+        for command in (
+            "python main.py --port 8000",
+            "python tools/build.py --out dist --check",
+            "npm start",
+            "npm run dev -- -p 3000",
+            "node server.js",
+        ):
+            with self.subTest(command):
+                self.assertFalse(is_risky_command(command))
+
     def test_only_commands_that_never_run_project_code_are_pure_reads(self):
         for command in ("git status", "git diff", "ruff check ."):
             self.assertFalse(runs_code(command), command)
@@ -337,6 +369,38 @@ class CommandTests(WorkspaceCase):
         self.assertEqual(
             self.work.interpreter(), sys.executable
         )  # No project virtual environment here
+
+    def test_a_time_limit_ends_the_programs_a_command_started_too(self):
+        (self.root / "slow.py").write_text(
+            "import subprocess, sys\nprint('begun', flush=True)\n"
+            "subprocess.run([sys.executable, '-c', 'import time; time.sleep(20)'])\n"
+        )
+        begun = time.monotonic()
+        code, output = self.work.run("python slow.py", seconds=2)
+        self.assertLess(time.monotonic() - begun, 10)
+        self.assertEqual(code, -1)
+        self.assertIn("begun", output)
+
+    def test_a_program_a_finished_command_opened_stays_open(self):
+        (self.root / "opens.py").write_text(
+            "import subprocess, sys\nnone = subprocess.DEVNULL\n"
+            "subprocess.Popen([sys.executable, 'later.py'], stdin=none, stdout=none, stderr=none)\n"
+        )
+        (self.root / "later.py").write_text("import time\ntime.sleep(1)\nopen('later.txt', 'w').close()\n")
+        self.assertEqual(self.work.run("python opens.py")[0], 0)
+        until = time.monotonic() + 10
+        while not (self.root / "later.txt").exists() and time.monotonic() < until:
+            time.sleep(0.05)
+        self.assertTrue((self.root / "later.txt").exists())
+
+    def test_tools_such_as_npm_are_found_and_never_get_signs_their_shell_would_act_on(self):
+        tools = Path(self.directory.name) / "tools"
+        tools.mkdir()
+        (tools / "fairytool.cmd").write_text("@echo off\necho ran %1\n")
+        with patch.dict(os.environ, {"PATH": f"{tools};{os.environ['PATH']}"}):
+            self.assertEqual(self.work.run("fairytool test"), (0, "ran test"))
+            for command in ("fairytool test && echo second", 'fairytool "a&echo second"', "fairytool %PATH%"):
+                self.refused("shell", self.work.run, command)
 
 
 if __name__ == "__main__":
