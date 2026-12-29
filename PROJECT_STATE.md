@@ -2,6 +2,8 @@
 
 ## Version 0.5.6 (2026-12-30, Claude Code)
 
+**Published** with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.6 (built from commit d7a9ee2, sha256 5194b628…7fdd, the same on GitHub). The packed runtime loads as 0.5.6. The installer itself was not run. **Next exact task:** press update in the installed Fairy and see it reach 0.5.6.
+
 **What the user asked.** Commit to GitHub and make the installer as a small version. It holds every section below that says "not released".
 
 **Checked.** The whole suite before the version number: 3,503 tests, none failed. `ruff check .` names 14 old findings in files this version does not touch.
