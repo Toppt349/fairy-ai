@@ -5066,6 +5066,7 @@ class MainWindow(QWidget):
                 mood=mood,
                 closeness=closeness,
                 playful=playful,
+                title=self.persona.called or self.persona.title("th"),
             )
 
         mind_on = self.store.preference("mind_on", "1") == "1"

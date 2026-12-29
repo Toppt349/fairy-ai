@@ -1,5 +1,6 @@
 """Fairy's own lines. A small model seldom plays a character, so the app adds one after an ordinary answer."""
 
+import hashlib
 import json
 import re
 from collections import deque
@@ -27,12 +28,24 @@ SERIOUS = re.compile(
 THAI = re.compile("[ก-๙]")
 
 
+# Bundled files of earlier versions: a user's copy that still matches one was never edited
+OLD_BUNDLED = {
+    "0fd6db060d4291879e3aafdf297af5d37c2203ede63a68246697eda9482cf117",
+    "260d390bd9719765497e093afde79e8bef90522a919402427eeb23f092a76760",
+    "2d4dab823c1cae72020a17fd6028bad7e2242d75b1ea93f5512c3805ca1c0da4",
+}
+
+
 def _read(path: Path) -> dict:
     data = json.loads(path.read_text(encoding="utf-8"))
     for lines in data.values():
         if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
             raise ValueError("each topic holds a list of lines")
     return data
+
+
+def _digest(data: dict) -> str:
+    return hashlib.sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
 def load_lines(root: Path | None) -> dict:
@@ -42,7 +55,7 @@ def load_lines(root: Path | None) -> dict:
         return lines
     mine = Path(root) / "character_lines.json"
     try:
-        if not mine.exists():
+        if not mine.exists() or _digest(_read(mine)) in OLD_BUNDLED:
             mine.parent.mkdir(parents=True, exist_ok=True)
             mine.write_bytes(BUNDLED.read_bytes())
         lines.update({k: v for k, v in _read(mine).items() if k in lines})
@@ -61,6 +74,7 @@ def pick(
     mood: str = "calm",
     closeness: float = 0.0,
     playful: float = 1.0,
+    title: str = "มาสเตอร์",
 ) -> str:
     """A line to add after this answer, or "" when the answer should stay as it is."""
     if humor == "off" or not THAI.search(prompt) or len(prompt) > 120 or SERIOUS.search(prompt):
@@ -82,10 +96,10 @@ def pick(
         chance *= playful  # A more playful nature jokes in ordinary talk more often
     if rng.random() >= chance:
         return ""
-    fresh = [x for x in lines.get(topic, []) if x not in (recent or ()) and x not in reply]
+    fresh = [x for x in lines.get(topic, []) if x not in (recent or ()) and x.replace("{title}", title or "คุณ") not in reply]
     if not fresh:
         return ""
     line = rng.choice(fresh)
     if recent is not None:
         recent.append(line)
-    return line
+    return line.replace("{title}", title or "คุณ")

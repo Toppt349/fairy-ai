@@ -1,5 +1,15 @@
 # Project state
 
+## A bolder character (2026-12-29, Claude Code, not released)
+
+**What the user asked.** Fairy's character more distinct, as in Zenless Zone Zero. All lines are new, none copied from the game.
+
+**How.** The traits in `persona.CHARACTER`; the added lines in `assets/character_lines.json` with `{title}` for the name she calls the user; `character.OLD_BUNDLED` replaces a copy on the PC that was never edited.
+
+**Checked.** The tests that use the character. Four questions to the local Gemma 4 E2B on the processor: the report style shows; the model itself stays fairly formal, the added lines carry most of the character.
+
+**Next exact task.** With Fairy restarted from this folder, chat for a while and say which lines or habits are too much or too little.
+
 ## Version 0.5.5 (2026-12-28, Claude Code)
 
 **Published** with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.5 (`dist\FairyAI-Setup-0.5.5.exe`, 313 MB, built from commit 711e841). In it: the idle Island, orders carried on to their end, and the six jobs and seven audit fixes of 2026-12-28.

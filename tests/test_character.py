@@ -21,6 +21,10 @@ from tests import test_desktop as desktop
 LINES = character.load_lines(None)
 
 
+def said(topic, title="มาสเตอร์"):
+    return [line.replace("{title}", title) for line in LINES[topic]]
+
+
 def pick(prompt, reply="ได้ค่ะ", humor="balanced", seed=1, recent=None, lines=LINES):
     return character.pick(prompt, reply, humor, lines, Random(seed), recent)
 
@@ -53,7 +57,7 @@ class PickTests(unittest.TestCase):
             ("แนะนำเมนูมื้อเย็นหน่อย", "food"),
             ("ทำงานเสร็จแล้ว", "done"),
         ):
-            self.assertIn(pick(prompt), LINES[topic], prompt)
+            self.assertIn(pick(prompt), said(topic), prompt)
 
     def test_serious_code_foreign_and_long_requests_get_none(self):
         for prompt in (
@@ -87,6 +91,13 @@ class PickTests(unittest.TestCase):
         greetings = [character.pick("สวัสดี", "ค่ะ", "balanced", LINES, rng) for _ in range(50)]
         self.assertTrue(all(greetings))
 
+    def test_lines_call_the_user_as_set(self):
+        for title, word in (("เจ้านาย", "เจ้านาย"), ("", "คุณ")):
+            rng = Random(2)
+            heard = [character.pick("สวัสดี", "ค่ะ", "balanced", LINES, rng, title=title) for _ in range(60)]
+            self.assertTrue(all(line in said("greet", word) for line in heard), title)
+            self.assertFalse(any("{" in line or "มาสเตอร์" in line for line in heard), title)
+
     def test_recent_lines_are_not_repeated(self):
         recent, rng = deque(maxlen=4), Random(9)
         said = [character.pick("สวัสดี", "ค่ะ", "balanced", LINES, rng, recent) for _ in range(40)]
@@ -108,6 +119,13 @@ class UserFileTests(unittest.TestCase):
         mine = character.load_lines(self.root)
         self.assertEqual(mine["greet"], ["หวัดดีจ้า"])
         self.assertEqual(mine["math"], LINES["math"])
+
+    def test_an_untouched_copy_of_an_old_version_is_brought_up_to_date(self):
+        old = {"greet": ["เก่า"]}
+        self.file.write_text(json.dumps(old, ensure_ascii=False), encoding="utf-8")
+        with patch.object(character, "OLD_BUNDLED", {character._digest(old)}):
+            self.assertEqual(character.load_lines(self.root), LINES)
+        self.assertEqual(json.loads(self.file.read_text(encoding="utf-8")), LINES)
 
     def test_an_emptied_topic_stays_quiet_and_a_broken_file_is_ignored(self):
         self.file.write_text('{"greet": []}', encoding="utf-8")
@@ -172,7 +190,7 @@ class WindowTests(unittest.TestCase):
     def test_a_greeting_is_answered_with_a_line_of_fairys_own(self):
         answer = self.ask("balanced")
         self.assertTrue(answer.startswith("สวัสดีค่ะ\n\n"), answer)
-        self.assertIn(answer.split("\n\n")[1], LINES["greet"])
+        self.assertIn(answer.split("\n\n")[1], said("greet"))
         self.assertTrue((self.store.folder / "character_lines.json").is_file())
 
     def test_with_humour_off_the_answer_is_the_models_own(self):

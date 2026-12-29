@@ -37,9 +37,9 @@ class EyeAndLines(unittest.TestCase):
         lines = character.load_lines(None)
         self.assertTrue(lines["greet_close"])
         close = character.pick("สวัสดี", "ค่ะ", "balanced", lines, Random(1), closeness=0.8)
-        self.assertIn(close, lines["greet_close"])
+        self.assertIn(close, [x.replace("{title}", "มาสเตอร์") for x in lines["greet_close"]])
         new = character.pick("สวัสดี", "ค่ะ", "balanced", lines, Random(1), closeness=0.1)
-        self.assertIn(new, lines["greet"])
+        self.assertIn(new, [x.replace("{title}", "มาสเตอร์") for x in lines["greet"]])
         self.assertEqual(
             character.pick("สวัสดี", "ค่ะ", "balanced", lines, Random(1), mood="focused"), ""
         )

@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- Changed: Fairy's character is bolder, after the assistant of the game: she reports like a system, is openly proud, teases warmly, guards her place a little and takes words literally now and then. Her own added lines are rewritten and call you as set (มาสเตอร์, เจ้านาย, your own name, or "คุณ"). An edited `character_lines.json` is kept; an untouched one is brought up to date.
+
 ## 2026-12-28: Version 0.5.5
 
 - New: screen control goes on until a game, a quiz or a story is over: "เล่นเกมนี้ให้จบไปเลย", "กดอันนี้ให้จบ", "ตอบคำถามให้หมด", "กดถัดไปจนจบ". It presses start, answers, goes to the next page or level, waits for loading, tries again after a wrong answer and closes a box in the way. "จบแล้ว" is only said with the words on the screen that show it.
