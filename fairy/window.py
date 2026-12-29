@@ -4268,7 +4268,9 @@ class MainWindow(QWidget):
     def start_worker(self, prompt, quick_prompt, local) -> None:
         """Connect the new worker, show the turn, and run it."""
         self.worker.approval.connect(self.show_approval)
-        self.worker.drive_options = {k: self.store.preference(k, v) for k,v in (("drive_mode","drive"),("drive_speed","balanced"),("drive_edge","1280"),("drive_json","auto"),("music_island","1"))}
+        self.worker.drive_options = {k: self.store.preference(k, v) for k,v in (("drive_mode","drive"),("drive_speed","balanced"),("drive_edge","1280"),("drive_json","auto"),("music_island","1"),("drive_marks","1"))}
+        if self.store.preference("drive_trace", "0") == "1" or self.worker.drive_options["drive_mode"] == "dry-run":
+            self.worker.drive_options["trace"] = Path(self.code_data_dir()).parent / "control-steps"
         running = getattr(self.worker.provider, "profile", None)
         self.worker.spare = self.spare_model(running)
         if running and running.local and self.worker.desktop:

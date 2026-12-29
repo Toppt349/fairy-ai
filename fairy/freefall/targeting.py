@@ -82,6 +82,17 @@ def closeup(x, y, width, height, frame, items):
     )
 
 
+def changed_pixels(before, after, by=32):
+    """How many pixels of two JPEG pictures differ by so many shades of 256; all of them when the size does."""
+    if before == after:
+        return 0
+    with Image.open(BytesIO(before)) as first, Image.open(BytesIO(after)) as last:
+        if first.size != last.size:
+            return last.width * last.height
+        diff = ImageChops.difference(first.convert("RGB"), last.convert("RGB"))
+        return sum(diff.convert("L").histogram()[by:])
+
+
 def same_patch(before, after, xy):
     """Ignore changes far from a click, such as a ticking taskbar clock."""
     if before.display != after.display or before.meta.get("foreground") != after.meta.get(

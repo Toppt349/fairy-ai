@@ -19,7 +19,7 @@ MainWindow or Settings
   the environment, inside a job object; `local_settings.py` stores the performance choices. All three are Qt-free.
   `uninstall.erase` deletes a model's files and reports what is really gone; `Library.listed()` keeps a half-deleted model in view.
   `ChatProvider` asks the engine for its address when a request is sent. After a rest the engine has put its model away:
-  `LocalEngine.wake` loads it again when the user begins to type or speak (`MainWindow.wake_local_model`). `hub.py` (Hugging Face search) and
+  `LocalEngine.wake` loads it again when the user begins to type or speak (`MainWindow.wake_local_model`). When Windows has moved part of it off the graphics card it writes at a fraction of its speed: `LocalEngine._heal` sees that and loads it again once nobody asks. `tls.trusted` is the one set of certificates for all clients. `hub.py` (Hugging Face search) and
   `engine_update.py` (GitHub builds) read metadata only; their files go through the same verified downloader.
   `models_page.py` and `speed_page.py` are the cards of Settings > AI models for all of this. `local_task.Job` runs one
   piece of slow work in a thread that belongs to the main window; `MainWindow.downloads` is the one download at a time,

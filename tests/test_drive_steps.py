@@ -1,7 +1,8 @@
 import unittest
+from types import SimpleNamespace
 
 from fairy.agent import THAI_UI_MAP, Element
-from fairy.freefall import steps
+from fairy.freefall import drive, steps
 
 
 def kinds(goal):
@@ -165,6 +166,17 @@ class WrittenBySmallModel(unittest.TestCase):
             ("ไปหน้าหลัก แล้วเข้าโปรไฟล์", ["no"]), ("ไปหน้าหลัก แล้วเข้าโปรไฟล์", []),
         ):
             self.assertEqual(steps.written(goal, lines), ([], False), lines)
+
+
+
+class Unreachable(unittest.TestCase):
+    def test_a_control_that_cannot_be_pressed_is_not_chosen_for_ever(self):
+        planner = SimpleNamespace(covered=set(), missed=set())
+        clip = SimpleNamespace(role="hyperlink", name="Clip", bounds=(0, 0, 9, 9))
+        drive.Planner.not_pressed(planner, clip)
+        self.assertFalse(planner.covered)  # The page may just have moved
+        drive.Planner.not_pressed(planner, clip)
+        self.assertEqual(planner.covered, {("hyperlink", "Clip", (0, 0, 9, 9))})
 
 
 if __name__ == "__main__":

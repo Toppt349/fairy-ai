@@ -1,5 +1,15 @@
 # Roadmap
 
+Next for board games on more sites (since 2026-12-30, in version 0.5.6), with the user's yes: a chess page against the computer in front, "เล่นหมากรุกให้จบ", then "เล่นหมากรุกอีกรอบ". After that the games the user names next, each with rules of its own.
+
+Next for games in the live session (since 2026-12-30, in version 0.5.6), with the user's yes: a session with Gemini Live in Control mode, a simple game in the browser in front, say "เล่นเกมนี้ให้จบ". One job must run until the end. Then "เล่นอีกรอบ" on the same tic-tac-toe page: a second whole game.
+
+Next for the pictures of each step (since 2026-12-29, in version 0.5.6), with Fairy started from this folder and the user's yes: "เก็บภาพทุกขั้นไว้ตรวจ" with one real job of a few presses, once on each monitor, then look at the red circles in `control-steps` in Fairy's data folder (the dry run worked on the real main monitor on 2026-12-30). With "ขยับเมาส์ระหว่าง AI ทำงานได้" on, push the mouse into a corner: it must stop. Not begun: a fast layer for games in real time (`FastLayer` in `profiles.py` is only its outline; ask first).
+
+Next for speed (since 2026-12-29, in version 0.5.6), with Fairy started from this folder: Control mode while a video plays in the browser, then `windows-control.log`: after a line "writes slowly" the next `model_first_chunk_ms` should be near 2,000 again.
+
+Next for presses that never came (since 2026-12-29, in version 0.5.6), with Fairy started from this folder and the user's yes: "กด" with the name of a YouTube video longer than 60 characters, then look in `windows-control.log` for "was not found again".
+
 Next for work that goes on to its end (games, quizzes, stories, since 2026-12-28, in version 0.5.5), with Fairy restarted from this folder and the user's yes: on the real screen in Control mode a quiz page with "ทำแบบทดสอบนี้ให้จบ", then a simple web game with "เล่นเกมนี้ให้จบไปเลย". It must stop at the end by itself; stop one of them halfway with a click.
 
 Next for Fairy's own time on the Island (since 2026-12-28, in version 0.5.5), with Fairy restarted from this folder: Settings > the page with the Island's switches > "ดูท่าของ Fairy ทีละท่า", ten presses, one for each scene. Then move the mouse, circle it fast three times, and leave the PC alone for the minutes set for sleeping. The user says which scenes stay, and whether they come too often or too rarely (`Whims` in `idle_acts.py`).

@@ -89,10 +89,11 @@ WARY = re.compile(
 )
 GAMES = {
     "thai chess": re.compile(r"หมากรุกไทย|makruk|thai chess", re.I),
-    "chess": re.compile(r"หมากรุก|\bchess\b", re.I),
+    "chess": re.compile(r"หมากรุก|เชส(?!เ)|\bchess\b", re.I),
     "draughts": re.compile(r"หมากฮ[อ๊็]+[สตดซ]|\b(?:checkers|draughts|makhos)\b", re.I),
     "xo": re.compile(r"(?<![a-z])(?:x\s*[-/]?\s*o|o\s*[-/]?\s*x)(?![a-z])|เอ็กซ์\s*โอ|โอ\s*เอ็กซ์|\btic[\s-]*tac[\s-]*toe\b", re.I),
 }
+STARTED = re.compile(r"(?:ฉัน|ผม|เรา|หนู)?(?:กด)?เริ่ม(?:เกม)?(?:ให้)?แล้ว(?:นะ|ครับ|ค่ะ|คะ)*\W*$")  # "เล่นเกมนี้ให้จบ กดเริ่มแล้ว"
 PLAYS = re.compile(r"เล่น|เดินหมาก|เดินให้|แข่ง|\bplay\b", re.I)
 WATCHES = re.compile(
     r"เพลง|เพลย์ลิสต์|วิดีโอ|วีดีโอ|คลิป|หนัง|ซีรี|ละคร|อนิเมะ|พอดแคสต์|ยูทูบ|\b(?:song|music|playlist|video|clip|movie|series|episode|podcast|youtube|spotify)s?\b", re.I
@@ -118,19 +119,37 @@ AFTER = re.compile(  # What is said after it, and is no part of a button's name
 PLAY_THIS = re.compile(r"(?:ช่วย)?เล่น(?:ต่อ)?(?:เกม(?:ส์)?|ด่าน|อัน)(?:ใน(?:หน้า)?จอ|นี้)+(?:ต่อ)?|play (?:this|the) (?:game|level)", re.I)  # Nobody means one press with it
 
 
+MORE = re.compile(r"เกม|กระดาน|อีก|ใหม่|เริ่ม|ต่อ|\b(?:game|board|again|another|new|on)\b", re.I)
+ANEW = re.compile(r"อีก|ใหม่|\b(?:again|another|new)\b", re.I)
+NO_PLAY = re.compile(  # Told not to, about another program, or a button of that name
+    r"อย่า|ห้าม|ไม่|หยุด|พัก|ออก|ปิด|\W*(?:ช่วย)?(?:เปิด|เข้า)|\W*(?:ช่วย)?(?:กด|คลิก)\s*(?:ที่|ปุ่ม)*\s*(?:เล่น|play)|\b(?:stop|don't|pause|quit)\b", re.I
+)
+
+
+def more_play(goal):
+    """ "new" for another round ("กดเริ่มใหม่แล้วเล่นอีกรอบ"), "" to begin or play on, None for anything else. It names no game: only for one that is in front."""
+    said = QUOTED.sub("", GAP.sub(lambda m: m[1] or "", goal))
+    if (
+        not (BEGINS.match(said) or re.match(r"\W*(?:ช่วย|ให้|งั้น)?เริ่ม", said)) or not PLAYS.search(said) or not MORE.search(said)
+        or NO_PLAY.match(said) or re.search(r"อย่า|ห้าม|ไม่|หยุด|ปิด", said) or any(p.search(said) for p in (AS_TEXT, WATCHES, WARY))
+    ):  # fmt: skip
+        return None
+    return "new" if ANEW.search(said) else ""
+
+
 def going_on(goal):
     """What kind of work that goes on by itself this is, or None.
 
-    ("game", which, "on" | "won" | ""), ("quiz", hand it in), ("press", name of the button), ("finish", the goal without the words for
+    ("game", which, "on" | "won" | "new" | ""), ("quiz", hand it in), ("press", name of the button), ("finish", the goal without the words for
     its end) or ("rounds", the goal for one round), which only the user ends"""
-    plain = GAP.sub(lambda m: m[1] or "", KEEP.sub(r"\1", goal))
+    plain = STARTED.sub("", GAP.sub(lambda m: m[1] or "", KEEP.sub(r"\1", goal)))
     said = QUOTED.sub("", plain)
     if not BEGINS.match(said) or AS_TEXT.search(said):
         return None
     watches, lasts, until = WATCHES.search(said), ONWARD.search(said) or KEEP.search(goal), UNTIL.search(said)
     ends = until or WHOLE.search(said)
     if PLAYS.search(said) and not watches and (game := next((k for k, p in GAMES.items() if p.search(said)), None)):
-        return "game", game, "won" if re.search(r"(?:จน|ให้).*ชนะ|until .*win", said, re.I) else "on" if lasts else ""
+        return "game", game, "won" if re.search(r"(?:จน|ให้).*ชนะ|until .*win", said, re.I) else "on" if lasts else "new" if ANEW.search(said) else ""
     if QUIZ_WORK.search(said) or ANSWERS.search(said) and (lasts or ends or NEXT_PAGE.search(said)):
         return "quiz", bool(HAND_IN.search(said))
     if watches:  # "เล่นเพลงไปเรื่อยๆ": the player goes on by itself

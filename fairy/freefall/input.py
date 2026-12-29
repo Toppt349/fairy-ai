@@ -5,6 +5,7 @@ import logging
 import threading
 from contextlib import contextmanager
 
+from .. import displays
 from . import interrupt_win
 from .events import OSEvent
 from .windows import TYPE_GAP_S, VK_NAMES
@@ -22,6 +23,21 @@ ALIASES = {
 MODIFIERS = {"control", "option", "shift", "cmd"}
 
 
+def in_corner(at, screens):
+    """The pointer is pushed into an outer corner. A corner where the pointer can go on to the next monitor does not count."""
+
+    def outside(x, y):
+        return not any(s.left <= x < s.right and s.top <= y < s.bottom for s in screens)
+
+    x, y = at
+    for s in screens:
+        for edge_x, beyond_x in ((s.left, s.left - 1), (s.right - 1, s.right)):
+            for edge_y, beyond_y in ((s.top, s.top - 1), (s.bottom - 1, s.bottom)):
+                if abs(x - edge_x) <= 1 and abs(y - edge_y) <= 1 and outside(beyond_x, edge_y) and outside(edge_x, beyond_y):
+                    return True
+    return False
+
+
 class Monitor:
     """Own both listen-only hooks for exactly one active desktop turn."""
 
@@ -31,8 +47,11 @@ class Monitor:
         self._ready = threading.Event()
         self._thread = threading.Thread(target=self._run, daemon=True, name="Freefall input")
         self.error = None
+        self.screens = displays.list_displays() if shared_mouse else ()
 
-    def handle(self, kind, keycode, tagged):
+    def handle(self, kind, keycode, tagged, at=None):
+        if not tagged and self.shared_mouse and kind == "mouse_move" and at and in_corner(at, self.screens):
+            kind = "mouse_corner"  # The emergency stop that needs no aim, where moving the mouse is allowed
         if not tagged and not (self.shared_mouse and kind == "mouse_move"):
             if not self.stopped.is_set():
                 logging.getLogger("fairy.desktop_control").info("Freefall gave control back: %s", kind)  # Never which key

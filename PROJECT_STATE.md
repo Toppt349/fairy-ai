@@ -1,5 +1,121 @@
 # Project state
 
+## Version 0.5.6 (2026-12-30, Claude Code)
+
+**What the user asked.** Commit to GitHub and make the installer as a small version. It holds every section below that says "not released".
+
+**Checked.** The whole suite before the version number: 3,503 tests, none failed. `ruff check .` names 14 old findings in files this version does not touch.
+
+## Board games on more sites (2026-12-30, Claude Code, not released)
+
+**What the user asked.** Chess as well, on every site and not only one, and every game.
+
+**Now** (`games.py`, `board_eye.py`, `boards.py`, `steps.py` in `fairy/freefall/`).
+- A start page before the board: `Game.enter` presses "Play", "Start", "vs computer" or a level (easy, medium), each once, read by name or, where a game draws its buttons, from the picture. A menu link of that name is not pressed. Without such a button it looks further down, twice at most. "New game" is never pressed there: a game that is only covered would be lost.
+- A box over the board that asks for the opponent: the easy one (`EASY`).
+- `checkered` tries the six likeliest sizes, not one, measures the size twice (one pixel too much a square made a game stop half way), and looks whether the board lies some rows or columns aside. Sites that light up the pieces that may move, and boards on a dark page, were missed.
+- Draughts: sites where a capture may be left, or where the turn ends after one jump.
+- The last move is the end also when the site lays its result over the board at once.
+- A move that the site shows late is waited for (15 s), not made again by dragging.
+- "เล่นหมากรุกอีกรอบ" begins with the button for a new game; "เชส" is chess.
+
+**Checked on real sites**, against their own computer, in a Chrome without a window and with a throw-away profile; never on the user's screen. cardgames.io chess: won in 35, 19 and 8 moves, the last two begun with "new game". 247chess.com (medium): earlier tries stopped half way; after the last fix won in 25 moves, twice, the same game move for move. 247checkers.com (medium): won in 27 moves and noticed.
+
+**Does not work.** mathsisfun.com: the draughts board is found, but the page took neither clicks nor drags from the test; its chess waits for a tick that has no name. toytheater.com: a start picture without words. chess.com, lichess.org and Google showed a check for robots to the test Chrome and were left alone. A game that has begun cannot be taken over.
+
+**Installed** in `D:\Fairy AI` on 2026-12-30 with the user's yes: `games.py`, `steps.py`, `boards.py`, `board_eye.py`. The files before are in `D:\Fairy AI\backup-before-chess-sites-2026-12-30`. Its own runtime loads them, reads a saved board and finds a move. Fairy has to be started again.
+
+**Not checked, next.** The user's own screen: a chess page in front, "เล่นหมากรุกให้จบ", then "เล่นหมากรุกอีกรอบ".
+
+## A second round of the same game (2026-12-30, Claude Code, not released)
+
+**What the user asked.** With the change below in place, Fairy played one game and "then became stupid".
+
+**Found** in the user's log, step pictures and that chat (read only). Tic-tac-toe on Google was won in 4 moves. After it "กดเริ่มใหม่แล้วก็เล่นอีกรอบ", "เริ่มเล่นเลย" and "เล่นเกมต่อโดยคลิก..." name no game, so they went to the pointing model, which was not sure and pressed nothing. "เล่นเกม tic tac toe ... ให้จบ กดเริ่มแล้ว" was taken for talk because it ends in "แล้ว". The online helper answered 401 or 403 each time.
+
+**Now.**
+- `steps.more_play`: another round ("new"), or begin or play on (""). `drive.game_shown`: the board game in the title of the window in front. Together they start the game by its rules. "เล่นเกมนี้ให้จบ" does the same there. Without a board it goes on as before.
+- `games.play(again="new")` first presses the button for a new game. `STARTED` drops "กดเริ่มแล้ว" at the end of an order.
+- A refused API key is named in the steps, instead of "ตัวช่วยไม่ตอบ".
+
+**Checked.** New tests in `test_going_on`, `test_boards` and `test_cloud_helper`; the test files that use `drive.py` were run.
+
+**Installed** with the user's yes (2026-12-30) into the user's own Fairy 0.5.5: `drive.py`, `steps.py`, `games.py`, `gemini_live.py`. They load with its own runtime. The old ones are in `backup-before-second-game-2026-12-30` beside it.
+
+**Not checked, next.** The real page: "เล่นเกมนี้ให้จบ", then "เล่นอีกรอบ", in a session with Gemini Live. Games other than tic-tac-toe, chess and draughts are still left to the pointing model.
+
+## Gemini Live hands a game over whole (2026-12-30, Claude Code, not released)
+
+**What the user asked.** Games are never played to their end in the live session with Gemini.
+
+**Why.** Rule 6 told Gemini to write every job as single presses and said nothing of games. The screen agent goes on to the end only when it gets an order such as "เล่นเกมนี้ให้จบ"; after "กด “Start”" the job was over, and Gemini may not repeat a job.
+
+**Now.** Rule 6 in `gemini_live.py`: a game, a quiz or work to be done until it is over is one job, in the user's own words. `_whole` in `live_bridge.py` for when Gemini does not follow it: if the user's words are such work (`steps.going_on`) and Gemini's are not, the user's words are handed over, once.
+
+**Checked.** A new test in `tests/test_live_task.py`, with that file, `test_gemini_live`, `test_window_live` and `test_going_on`. No real Gemini was used.
+
+**Installed** with the user's yes (2026-12-30) into the user's own Fairy 0.5.5, only these two files; they load with its own runtime. The old ones are in `backup-before-live-games-2026-12-30` beside it.
+
+**Not checked, next.** A real session with Gemini Live in Control mode, a simple game in front: "เล่นเกมนี้ให้จบ". It must go on by itself. Games that need fast presses are still not possible.
+
+## Screen control: audit of 15 points, pictures of each step (2026-12-30, Claude Code, not released)
+
+**What the user asked.** Audit the existing screen control against 15 points, then add what is missing without rewriting what works.
+
+**Found.** Nearly all of it was there. Missing: pictures of each step; a dry run longer than one step; the corner stop where moving the mouse is allowed; noticing A, B, A, B; a longer wait for a page still changing; a switch for the names from Windows; tests for 125 and 150 % and a monitor on the left.
+
+**Now** (in `fairy/freefall/`).
+- `trace.py`: a folder a job in `control-steps`: `01-before.jpg` with the red circle, `01-after.jpg`, `steps.jsonl`. Typed text is written only as its length.
+- `drive.py`: `preview` (dry run, up to 15 steps), `_circling` (warned at the second repeated turn in a row, stopped at the fourth), `_settle` up to 1.0 s, `drive_marks`.
+- `input.py`: `in_corner`. `profiles.py`: speeds, `ui_mode`, `turn_based_mode`; no setting chooses a mode yet, and `hybrid_realtime_mode` raises NotImplementedError.
+- Left as it was on purpose: the shape of the model's answer (no `observation`, `reason`, `state_patch`), since a small model on this PC would write more at every step. The code keeps the plan and the steps done.
+
+**Checked.** 17 new tests in `tests/test_control_loop.py`. A dry run of 8 steps on a made-up page, 2560x1440 with negative coordinates: 8 of 8 circles on the button's centre, nothing pressed. The whole suite ran in 276 modules or parts: one test in `test_going_on` failed because of the new code, was put right there, and the modules that use `drive.py` were run again.
+
+**On the real screen** (with the user's yes, 2026-12-30): a dry run on the window in front, on the main one of two monitors, input blocked: 3 of 3 circles on the button's centre, the step that is not there was named, nothing pressed. An earlier try ended by itself when the user touched the PC. It also showed that a chain was split only for a model on this PC; a dry run now always splits it.
+
+**Installed** with the user's yes (2026-12-30) into the user's own Fairy 0.5.5, only the files of this work; it loads with its own runtime. The old ones are in `backup-before-step-pictures-2026-12-30` beside it. The other unreleased changes (speed, character) are not in it.
+
+**Not checked.** Real presses with the new code, the second monitor, a real 125 or 150 % monitor. On a screen that always moves, circles are not noticed and end at 40 steps. Programs that do not name their boxes cannot warn of a password box, so its picture would be kept.
+
+## Faster: a model that left the graphics card, and connections (2026-12-29, Claude Code, not released)
+
+**What the user asked.** Fairy faster: models on this PC and online, screen control, everything.
+
+**What was slow** (the user's own log and usage table, read only: times and counts, no text).
+- Holo wrote 5 tokens a second instead of 23 to 27, so one look took about 7 s. 18 of the 122 full answers since 27 December took over 5 s, among them nearly all of the evening of the 29th. When another program needs the card, Windows moves part of the model into RAM and does not move it back. Made to happen on purpose: 2.7 s, then 6.5 s, still 6.5 s after the other program had gone, 2.7 s once loaded again.
+- Each new `httpx` client read the list of certificates again: 0.24 s, also for a model on this PC. One step of screen control makes two to four.
+
+**Now.**
+- `LocalEngine._heal`: an answer of 8 tokens or more at under half the best speed of the same model with the same layers has the model loaded again, after 8 s without a question and not in the middle of an answer (`/slots`); at most once in 5 minutes. The engine then fits what is free at that time.
+- `tls.trusted()` is read once and used by the providers, the small helper, web search, the browser link and the engine.
+
+**Checked.** With the real Holo and made-up screens: 2.5 s, 6.4 s after the other program, 2.5 s again by itself (loading took 7 s, while nobody asked). Two new tests with a stand-in engine. The whole suite: 3471 tests in 261 modules, none failed.
+
+**Tried and left out.** Fewer layers on the card from the start (3.6 to 4.1 s each time, no better than now). The helper on the built-in AMD graphics (7.6 s instead of 4.0 on the processor). A smaller picture (960: 2.2 to 2.6 s instead of 2.7, how well it points at small things was not measured).
+
+**Not checked.** The real screen; online models (no request was made). A model that is slow from its very first answer is not noticed.
+
+**The online helper.** For screen control it was Gemini 2.5 Flash: 2.6 s (median of 6 answers). Groq took 0.7 s (24 answers) while it was chosen. Changed to Groq on 2026-12-29 with the user's yes, in their settings.
+
+**Next exact task.** Start Fairy from this folder, use Control mode with a video playing in the browser, then look in `windows-control.log` for "writes slowly" and compare `model_first_chunk_ms` before and after.
+
+## A press that never came (2026-12-29, Claude Code, not released)
+
+**What the user asked.** In screen control it sometimes clicks and clicks and nothing happens.
+
+**What the log of the user's PC shows** (27 to 29 December, read only). 67 presses were made; 28 were given up at the last moment with "that control was not found again. Nothing was pressed". The pointer had already shown the click. On 28 December at 22:17 the same control was refused nine times in 30 s.
+
+**Cause.** The list of the screen and the check right before the press cut a name differently. With an automation id the whole name was compared with the one cut to 60 characters, so a longer one was refused every time. Without an id it failed for names cut at a space, with quotation marks or with invisible characters. The log holds no names, so how many of the 28 were this is not known.
+
+**Now.** `uia.listed_name` makes both. The check looks through 8 parents instead of 4. Where only an unnamed part of the control itself lies at the point, such as a picture, the mouse presses; another control or a box over it is still refused. A control refused twice in one job is not chosen again (`Planner.not_pressed`), also when another window covers it. An error inside the press is written to the log.
+
+**Checked.** Three new tests; the two for the press fail with the old code. Whole suite: 3,469 tests. `test_code_tools` failed once because Windows still held its temporary folder, as on 28 December, and passed alone.
+
+**Not checked.** The user's real screen, YouTube itself. The two files were also put into the installed 0.5.5 in `D:\Fairy AI` with the user's yes; the old ones are in `backup-before-press-fix-2026-12-29` there.
+
+**Next exact task.** Start Fairy from this folder and, with the user's yes, order "กด" with the name of a YouTube video longer than 60 characters. Then look in `windows-control.log` for "was not found again" and for lines beginning with "UIA press".
+
 ## A bolder character (2026-12-29, Claude Code, not released)
 
 **What the user asked.** Fairy's character more distinct, as in Zenless Zone Zero. All lines are new, none copied from the game.

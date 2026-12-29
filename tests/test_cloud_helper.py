@@ -197,7 +197,7 @@ class StuckTests(unittest.TestCase):
         self.assertEqual((self.clicks(), len(cloud.asked)), ([(300, 350)], 1))
 
     def test_a_guess_with_nobody_to_ask_is_not_clicked_either(self):
-        for cloud, why in ((Cloud(FairyError(Failure.RATE_LIMIT)), "ครบโควตา"), (Cloud("unknown"), "ไม่แน่ใจ")):
+        for cloud, why in ((Cloud(FairyError(Failure.RATE_LIMIT)), "ครบโควตา"), (Cloud(FairyError(Failure.AUTH)), "API key"), (Cloud("unknown"), "ไม่แน่ใจ")):
             self.picks(0.2)
             answer = self.run_with(cloud)
             self.assertIn("ไม่แน่ใจ", answer)

@@ -17,6 +17,7 @@ import httpx
 
 from ..local_llm import EngineError, LocalEngine
 from ..model_files import Library, load_catalog
+from ..tls import trusted
 
 MODEL = re.compile(r"gemma-4-E[24]B", re.I)
 CONTROLS = 120
@@ -161,7 +162,7 @@ async def _answer(name, messages, seconds, room, **more):
                 await asyncio.sleep(0.02)
             if (running := engine().status()) is None:
                 return None
-            async with httpx.AsyncClient(trust_env=False, timeout=seconds) as client:
+            async with httpx.AsyncClient(trust_env=False, verify=trusted(), timeout=seconds) as client:
                 reply = await client.post(
                     running.url + "/chat/completions",
                     headers={"Authorization": f"Bearer {running.key}"},

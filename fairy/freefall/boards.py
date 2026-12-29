@@ -126,8 +126,13 @@ class Draughts:
     def moves(self):
         must = self.captures()
         self.must = bool(must)
-        if must:
-            return must
+        return must or self._steps()
+
+    def replies(self):
+        """What the other side may do on any site: some let a player leave a capture."""
+        return self.captures() + self._steps()
+
+    def _steps(self):
         found = []
         for square, piece in enumerate(self.board):
             if piece * self.turn <= 0:

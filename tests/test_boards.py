@@ -4,12 +4,13 @@ import asyncio
 import random
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import numpy as np
 from PIL import Image, ImageDraw
 
 from fairy.desktop_errors import DesktopError
-from fairy.freefall import boards, games
+from fairy.freefall import board_eye, boards, games
 from fairy.freefall.board_eye import HIDDEN, Reader, offered
 
 CELL, LEFT, TOP = 60, 150, 70
@@ -186,6 +187,144 @@ class Playing(unittest.TestCase):
         self.assertTrue(agent.log)
         if key == "desktop_games_result":
             self.assertTrue(value.startswith("1-"), value)
+
+    def test_another_round_begins_with_the_button_for_it_and_is_played_to_its_end(self):
+        site = Site("xo", boards.XO(), box_at_end="You win!")
+        play(site)
+        self.assertTrue(site.over)
+        (key, _), _ = play(site, "new")
+        self.assertEqual((site.games, site.over, key.startswith("desktop_game_")), (2, True, True))
+        self.assertGreater(site.moves, 2)
+        self.assertTrue(games.AGAIN.fullmatch("Start a new game of Chess against the computer"))  # cardgames.io
+        self.assertFalse(games.AGAIN.fullmatch("New game rules"))
+
+    def test_a_start_page_before_the_board_is_passed_once_and_a_menu_link_is_not_pressed(self):
+        site, pressed = Site("xo", boards.XO()), []
+        board, blank = site.picture, Image.new("RGB", (900, 640), (30, 90, 30))
+        site.picture = lambda: board() if len(pressed) == 2 else blank
+        click = site.click
+
+        async def page():
+            if len(pressed) == 2:
+                return []
+            return [("hyperlink", "Play", (10, 10, 60, 30), False), ("button", "Play Online", (300, 250, 400, 280), False)] + [
+                ("button", ("Play", "Medium")[len(pressed)], (300, 300, 400, 330), False)
+            ]
+
+        async def press(*spots):
+            await click(*spots) if len(pressed) == 2 else pressed.append(spots)
+
+        async def scroll(spot):
+            self.fail("scrolled")
+
+        site.page, site.click, site.scroll = page, press, scroll
+        with patch.object(games.ocr_elements, "read_png_boxes", AsyncMock(return_value=[])):
+            self.assertTrue(play(site)[0][0].startswith("desktop_game_"))
+        self.assertEqual(pressed, [((350, 315),)] * 2)
+
+    def test_a_site_that_ends_the_turn_after_one_jump_is_followed(self):
+        board = [0] * 64
+        board[51], board[42], board[26], board[1], board[60] = 1, -1, -1, -1, 1
+        site = Site("draughts", boards.Draughts.start(3, 1), box_at_end="You win!", stop_after=2)
+        site.position = boards.Draughts(board)
+        ready = Reader("draughts", drawn("draughts", site.start.seen()))
+        click = site.click
+
+        async def one_jump(*spots):
+            await click(*spots)
+            if len(site.jumped) == 2 and not site.moves:  # The turn is over, and the other side moves
+                site.position, site.jumped, site.moves = site.position.play(tuple(site.jumped)), [], 1
+                site.position = site.position.play(site.position.moves()[0])
+
+        site.click = one_jump
+        with patch.object(games, "Reader", return_value=ready), patch.object(games, "begin", return_value=site.position):
+            (key, _), agent = play(site)
+        self.assertEqual((key, site.moves, len(agent.log) > 0), ("desktop_game_won", 2, True))
+
+    def test_a_slow_site_is_waited_for_and_no_piece_is_dragged(self):
+        site = Site("xo", boards.XO())
+        show, late = site.picture, []
+
+        def picture():  # For the first looks after a move the board is still in motion
+            if site.moves == 1 and len(late) < 80:
+                late.append(1)
+                return drawn("xo", [1 if len(late) % 2 else 0] + [0] * 8)
+            return show()
+
+        async def drag(start, end):
+            self.fail("dragged")
+
+        site.picture, site.drag = picture, drag
+        self.assertTrue(play(site)[0][0].startswith("desktop_game_"))
+        self.assertEqual(len(late), 80)
+
+    def test_the_result_over_the_board_after_the_last_move_is_the_end(self):
+        board = [0] * 64
+        board[17], board[10] = 1, -1  # Takes the last piece
+        site = Site("draughts", boards.Draughts.start(3, 1), box_at_end="New record!")
+        site.position = boards.Draughts(board)
+        ready, show = Reader("draughts", drawn("draughts", site.start.seen())), site.picture
+        site.picture = lambda: Image.new("RGB", (900, 640), (20, 20, 20)) if site.over else show()
+        with patch.object(games, "Reader", return_value=ready), patch.object(games, "begin", return_value=site.position):
+            self.assertEqual(play(site)[0], ("desktop_game_won", "1"))
+
+    def test_a_reply_that_leaves_a_capture_is_understood(self):
+        board = [0] * 64
+        board[26], board[17], board[23], board[40] = 1, -1, -1, 1
+        position = boards.Draughts(board, -1)
+        left = position.play((23, 30))
+        self.assertTrue(position.captures())
+        self.assertNotIn((23, 30), position.moves())
+        self.assertIn(left.seen(), games.answers(position))
+
+    def test_a_board_on_a_dark_page_is_not_taken_a_row_aside(self):
+        image = drawn("draughts", boards.Draughts.start(3, 1).seen())
+        page = Image.new("RGB", image.size, (0, 0, 20))
+        box = (LEFT, TOP, LEFT + 8 * CELL, TOP + 8 * CELL)
+        page.paste(image.crop(box), box)
+        reader = Reader("draughts", page)
+        self.assertLess(abs(reader.grid.top - TOP), 4)
+        self.assertIsNotNone(games.begin("draughts", reader, reader.seen(page)))
+
+    def test_a_board_with_few_pieces_left_is_not_taken_rows_aside(self):
+        seen = [0] * 64
+        for square in (9, 10, 11, 13, 19, 54):
+            seen[square] = -1
+        for square in (1, 27, 30, 45, 48, 57, 59):
+            seen[square] = 1
+        image = drawn("chess", seen)
+        ImageDraw.Draw(image).rectangle((0, 0, 900, TOP - 1), fill=(60, 35, 15))
+        self.assertLess(abs(Reader("chess", image).grid.top - TOP), 4)
+
+    def test_a_first_size_that_is_far_off_is_measured_again(self):
+        image = drawn("chess", boards.Chess().seen())
+        pixels, contrast = np.asarray(image, np.float32), np.zeros((640, 900))
+        cell = round(CELL * 1.06)  # One fit reaches 5 percent
+        contrast[TOP - 10, LEFT - 10] = 1
+        grid = board_eye._board(pixels, 1, cell, (TOP - 10) * 900 + LEFT - 10, contrast)
+        self.assertLess(abs(grid.cell - CELL), 0.3)
+
+    def test_squares_that_the_site_marks_do_not_hide_the_board(self):
+        image = drawn("chess", boards.Chess().seen())
+        pen = ImageDraw.Draw(image)
+        for square in [*range(48, 56), 57, 62]:
+            x, y = LEFT + square % 8 * CELL, TOP + square // 8 * CELL
+            pen.rectangle((x, y, x + CELL - 1, y + CELL - 1), fill=(240, 225, 205), outline=(255, 255, 255), width=3)
+            pen.ellipse((x + 9, y + 9, x + CELL - 10, y + CELL - 10), fill=(250, 250, 250))
+        grid = Reader("chess", image).grid
+        self.assertLess(max(abs(grid.left - LEFT), abs(grid.top - TOP), abs(grid.cell - CELL) * 8), 6)
+
+    def test_a_site_that_asks_for_the_opponent_first_gets_the_easy_one(self):
+        for asked, outcome in (("(Easy)", "desktop_game_won"), ("(Hard)", "desktop_game_middle")):
+            site = Site("chess", boards.Chess(), box_at_end="You win!", stop_after=2)
+            site.invitation, site.refusal, site.looks = (LEFT + 20, TOP + 5 * CELL + 10, LEFT + 6 * CELL, TOP + 6 * CELL + 30), asked, 4
+            with self.subTest(asked):
+                if asked == "(Easy)":
+                    self.assertEqual((play(site)[0][0], site.invitation), (outcome, None))
+                else:
+                    with self.assertRaises(DesktopError) as caught:
+                        play(site)
+                    self.assertEqual((caught.exception.reason, site.moves), (outcome, 0))
 
     def test_draughts_goes_on_when_the_site_ends_the_game_with_a_box_over_the_board(self):
         site = Site("draughts", boards.Draughts.start(3, 1), box_at_end="You win the game!", stop_after=4)

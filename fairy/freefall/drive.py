@@ -9,6 +9,7 @@ import os
 import re
 import threading
 import time
+from collections import deque
 from contextlib import suppress
 from ctypes import wintypes
 from dataclasses import replace
@@ -66,11 +67,13 @@ from . import (
     local_vlm,
     normal_close,
     picker,
+    profiles,
     quiz,
     song,
     steps,
     tabs,
     targeting,
+    trace,
 )
 from ._win32 import point_hits_window
 from .click_review import patch_matches
@@ -104,9 +107,10 @@ SURE = 0.5
 
 CLOSEUPS = 3  # In a row; again as many after a press that changed something
 MORE_CLOSEUPS = 9  # As many of those in a whole job
+PREVIEW_STEPS = 15  # Of a chain that is only told, not done
 # Why the brain itself ended a job, as the log may tell it. Its other reasons can hold a command, and so words of the user.
 STOPS = frozenset({
-    "Capture lost", "Esc pressed twice", "Input stopped", "No command lines", "Repeated stale targets",
+    "Capture lost", "Esc pressed twice", "Going round in circles", "Input stopped", "No command lines", "Repeated stale targets",
     "Sensitive action stopped", "Unverified action cannot be repeated",
 })
 
@@ -114,13 +118,42 @@ STOPS = frozenset({
 class FairyBrain(Brain):
     """Bound retries when a provider only returns conversational prose."""
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.visited = deque(maxlen=12)  # (actions, picture they were chosen on)
+
     empty_turns = 0
     stale_retries = 0
     decide_seconds = 30.0  # The final check by a model on this PC: 8 of 14 unclear ends were 8 s into it (2026-12-27)
     gave_up = False  # A step kept failing: the run is stuck, nobody interrupted it
+    settle_seconds = 0.35
+    rounds = 0  # Turns in a row that did, on a picture seen before, what was done there before
+
+    def _circling(self):
+        """Opening and closing one panel changes the screen each time, so it never counts as repeating a step. The same picture
+        and the same action again does; one new step in between, such as another answer before the same "Try again", begins anew."""
+        # shortcut: a moving picture never looks the same twice, so circles there end at MAX_STEPS; compare controls if that happens
+        frame, actions = self.provider.looked, list(self._turn_actions)
+        if not frame or not actions or self._refused_turn:
+            return
+        picture = frame.jpeg
+        # 8 shades: an answer that is only tinted is progress
+        known = any(actions == old and targeting.changed_pixels(seen, picture, 8) < 20 for old, seen in self.visited)
+        self.visited.append((actions, picture))
+        self.rounds = self.rounds + 1 if known else 0
+        if self.rounds == 2:
+            self.provider.rescue()
+            self.provider.warning = "You are going round in circles: these steps led back to a screen you had before. Choose another way."
+            self.feedback.append(self.provider.warning)
+        elif self.rounds == 4:
+            self.gave_up = True
+            self.killswitch.trigger("Going round in circles")
 
     def _after_repeat(self, changes0, result):
+        if self.cfg.dry_run:
+            return False  # Nothing is posted, so the same line twice is only the next step of the plan
         if not super()._after_repeat(changes0, result):
+            self._circling()
             return False
         if not self.provider.rescue():
             return True
@@ -165,11 +198,13 @@ class FairyBrain(Brain):
 
             # wait_for's predicate runs under the ring lock. Inspect the
             # newest frame outside it, then match by sequence and metadata.
-            deadline = asyncio.get_running_loop().time() + 0.35
-            while asyncio.get_running_loop().time() < deadline:
+            began = asyncio.get_running_loop().time()
+            while (passed := asyncio.get_running_loop().time() - began) < self.settle_seconds:
                 frame = self.ring.newest()
                 if frame and stable(frame):
                     break
+                if passed >= 0.35 and not (frame and frame.changed and frame.diff >= 3):
+                    break  # Only a small part still moves, such as an advertisement
                 await asyncio.sleep(0.05)
         return unchanged
 
@@ -306,6 +341,10 @@ class Planner:
         self.named_in = set()  # Programs whose names were read in this job
         self.chosen = None  # The control the last command named
         self.covered = set()  # Controls Windows listed but showed something else in their place
+        self.missed = set()  # Controls that could not be pressed once
+        self.looked = None  # The picture the last step was chosen on
+        self.warning = ""  # What the loop itself noticed, for the record of the steps
+        self.use_marks = getattr(agent, "drive_options", {}).get("drive_marks", "1") == "1"
         self.own_words = True  # The plan is the user's request, not the cloud model's
         self.leading = False  # The control just chosen only leads to what the step asks for
         self.leads_left = 3  # Ways taken without counting the step as done
@@ -428,8 +467,10 @@ class Planner:
         except (FairyError, TimeoutError) as exc:
             LOG.info("Freefall helper gave no answer: %s %s", type(exc).__name__, exc)
             self.helper = None  # Do not wait for it again in this run
-            full = getattr(exc, "code", None) is Failure.RATE_LIMIT
-            self.agent.log.append("ถามไม่ได้ ใช้ครบโควตาของผู้ให้บริการแล้ว" if full else "ถามไม่ได้ ตัวช่วยไม่ตอบ")
+            self.agent.log.append({
+                Failure.RATE_LIMIT: "ถามไม่ได้ ใช้ครบโควตาของผู้ให้บริการแล้ว",
+                Failure.AUTH: "ถามไม่ได้ ผู้ให้บริการไม่รับ API key นี้ ตรวจได้ที่ ตั้งค่า > โมเดล AI > เชื่อมต่อ",
+            }.get(getattr(exc, "code", None), "ถามไม่ได้ ตัวช่วยไม่ตอบ"))  # fmt: skip
             return None
         LOG.info("Freefall helper answered: %s", "nothing usable" if answer is None else f"{len(answer[1])} steps")
         if answer is None:
@@ -699,6 +740,8 @@ class Planner:
             if self.coordinate_space == NORM1000:
                 x, y = round(x * 1000 / frame.width), round(y * 1000 / frame.height)
             if item.role.lower() in INTERACTIVE_ROLES:
+                if not self.use_marks:
+                    continue
                 number = len(self.marks) + 1
                 self.marks[number] = (x, y)
                 self.mark_elements[number] = item
@@ -742,6 +785,11 @@ class Planner:
         async for part in self.provider.stream([Message("user", "Is it over?", images=(frame.jpeg,))], system=IS_IT_OVER):
             reply += part
         return bool(re.match(r"\W*YES\b", reply, re.I))
+
+    def not_pressed(self, item):
+        """The screen may have moved, so it gets a second try. After that the same choice would only fail again and again."""
+        key = (item.role, item.name, item.bounds)
+        (self.covered if key in self.missed else self.missed).add(key)
 
     async def read_label(self, frame):
         """A click on the words themselves, where Windows lists no such button, as in games. Only when they stand there alone, once."""
@@ -861,8 +909,13 @@ class Planner:
         if self.pressed:  # Going on from here is how a right press was followed by wrong ones
             yield f"done {quote(self.agent.goal)}\n"
             return
+        self.looked = images[-1]
         try:
             context = await self.observe(images[-1])
+            if getattr(self.agent, "drive_options", {}).get("drive_mode") == "dry-run" and self.done:
+                # The screen stays as it is, so only a control that is already here can be told
+                yield (self.next_line() or f"done {quote(self.agent.goal)}") + "\n"
+                return
             if await self.over(images[-1]):
                 self.worked = True  # Nothing is left to be checked
                 yield f"done {quote(self.agent.goal)}\n"
@@ -991,6 +1044,7 @@ class Planner:
                             yield better
                     except (ValueError, KeyError, TypeError) as exc:
                         LOG.info("Freefall reply refused: %s; %s", type(exc).__name__, local_vlm.shape(response))
+                        self.click_feedback = "\nYour last reply was not one valid JSON object with known fields. Reply with one only."
                         yield "Invalid action object.\n"
         except (FairyError, DesktopError, TimeoutError) as exc:
             if self.look_again(exc):
@@ -1168,9 +1222,21 @@ class DriveExecutor(Executor):
         self.acting = False  # Something of the step may have been pressed or typed
         self.missed = False  # One picture of the step failed
         self.changes_before = None  # Changes of the screen until the last press
+        self.trace = trace.begin(getattr(planner.agent, "drive_options", {}).get("trace"))
+        self.aim = None  # Where the step was to press: point, how it was found, rectangle
+
+    def record(self, *step):
+        """The pictures of a job help to find a mistake; they must never cause one."""
+        if self.trace:
+            try:
+                self.trace.step(*step) if step else self.trace.after(self.ring.newest())
+            except (OSError, ValueError) as error:
+                LOG.info("Freefall step pictures stopped: %s", type(error).__name__)
+                self.trace = None
 
     def new_step(self):
         self.acting = self.missed = False
+        self.record()
         if self.changes_before is not None and self.ring.changes > self.changes_before:
             self.changes_before = None
             more = min(CLOSEUPS - self.planner.zoom_left, self.planner.zoom_more)
@@ -1185,6 +1251,14 @@ class DriveExecutor(Executor):
         return True
 
     async def execute(self, cmd, frame):
+        self.aim, began = None, self.clock.now()
+        before = self.planner.goal, list(self.planner.done), len(self.planner.plan)  # A step done moves the plan on
+        result = await self.attempt(cmd, frame)
+        if frame is not None and (cmd.verb in INPUT_VERBS or cmd.verb == "open"):
+            self.record(frame, cmd, self.aim, self.planner, before, result.error, (self.clock.now() - began) * 1000)
+        return result
+
+    async def attempt(self, cmd, frame):
         self.acting = False
         try:
             try:
@@ -1249,7 +1323,10 @@ class DriveExecutor(Executor):
                 xy = tuple(math.floor(v) for v in Mapping.for_frame(frame).to_global(args[x], args[y]))
                 point(xy, self.session.boxes)
                 self.agent.point("click", xy)
-            self.agent.log.append(cmd.as_written)
+            if self.mode == "dry-run" and (verb in INPUT_VERBS or verb == "open"):
+                self.preview(cmd, frame)
+            elif self.mode == "guide" or verb != "done":
+                self.agent.log.append(cmd.as_written)
             return ExecResult(cmd, posted_t=self.clock.now())
         if verb not in INPUT_VERBS and verb != "open":
             return ExecResult(cmd, error="Unsupported action")
@@ -1323,6 +1400,7 @@ class DriveExecutor(Executor):
                     math.floor(v) for v in mapping.to_global(args["x" + suffix], args["y" + suffix])
                 )
                 point(xy, self.session.boxes)
+                self.aim = xy, "pixel", None
                 try:
                     self.agent.check_target(xy, self.planner.elements, None)
                 except DesktopError:  # For a press inside one control it is judged again below, on a fresh tree
@@ -1355,6 +1433,8 @@ class DriveExecutor(Executor):
         aside = None  # (tabs before, name) of a press that opens a new tab
         if verb in ("click", "double"):
             if not point_hits_window(self.session.target, *xy):
+                if self.planner.chosen:
+                    self.planner.not_pressed(self.planner.chosen)
                 return ExecResult(
                     cmd, error="Fresh observation required; another window covers the click."
                 )
@@ -1433,6 +1513,7 @@ class DriveExecutor(Executor):
                 if requested_rows and item.row.casefold() not in requested_rows:
                     return ExecResult(cmd, error="Fresh observation required; select the control in the requested row.")
                 self.agent.check_target(xy, current, verified_hit)
+                self.aim = xy, "uia", verified_hit.bounds
                 xy = point((verified_hit.x, verified_hit.y), self.session.boxes)
                 if not point_hits_window(pinned, *xy):
                     raise ControlError("desktop_target")
@@ -1445,6 +1526,7 @@ class DriveExecutor(Executor):
                     ):
                         raise
                     self.session.check()
+                self.aim = xy, "uia", verified_hit.bounds
                 step.update(x=xy[0], y=xy[1])
             if self.last_click:
                 previous, old_xy = self.last_click
@@ -1613,6 +1695,18 @@ class DriveExecutor(Executor):
         LOG.info("Freefall drive %s %s", verb, "failed" if result.error else "posted")
         return result
 
+    def preview(self, cmd, frame):
+        """Tell the step instead of doing it, and count it, so that the next one of the chain can be told as well."""
+        spot = [cmd.args.get(key, cmd.args.get(key + "1")) for key in ("x", "y")]
+        chosen = self.planner.chosen
+        if frame is not None and None not in spot:
+            xy = tuple(math.floor(v) for v in Mapping.for_frame(frame).to_global(*spot))
+            self.aim = ((chosen.x, chosen.y), "uia", chosen.bounds) if chosen else (xy, "pixel", None)
+        name = f" “{chosen.name[:60]}”" if chosen and not SECRET.search(chosen.name) else ""
+        self.agent.log.append(cmd.as_written.strip() + name)
+        self.planner.done.append(cmd.as_written.strip()[:80])
+        self.planner.advance(cmd.verb)
+
     def show_input(self, verb, args, step):
         """Let Fairy's AI pointer show what is about to happen; clicks and moves were shown on the way."""
         if verb == "type":
@@ -1678,6 +1772,7 @@ class DriveExecutor(Executor):
             return None
         if receipt is None:
             if not getattr(self.session.reader, "pressed", True):
+                self.planner.not_pressed(hit)
                 return ExecResult(cmd, error="Fresh observation required; that control was not found again. Nothing was pressed.")
             LOG.info("Freefall press not confirmed by Windows")  # It was made, and is never made again: the picture shows what it did
         return ExecResult(cmd, posted_t=self.clock.now(), injected=True)
@@ -1795,6 +1890,17 @@ GOES_ON = {
 }
 
 
+def game_shown():
+    """The board game that the window in front, or the one behind Fairy's own, has in its title; None when there is none that Fairy can play."""
+    front = apps.foreground()
+    if apps.window_pid(front) == os.getpid():
+        api = ctypes.windll.user32
+        front = next((h for h in apps.app_windows() if apps.window_pid(h) != os.getpid() and not api.IsIconic(wintypes.HWND(h))), 0)
+    title = apps.window_title(front)
+    kind = None if steps.WATCHES.search(title) else next((k for k, p in steps.GAMES.items() if p.search(title)), None)
+    return kind if kind != "thai chess" else None
+
+
 async def drive(agent):
     """One program after another when the request names several; a result the first one shows goes into the next."""
     goal = agent.goal
@@ -1818,6 +1924,14 @@ async def drive(agent):
             finally:
                 agent.goal = goal
         going, rest = steps.going_on(goal), ""
+    plays = going and going[0] in ("finish", "rounds") and steps.PLAYS.search(going[1])
+    more = ("on" if going[0] == "rounds" else steps.more_play(goal) or "") if plays else None if going else steps.more_play(goal)
+    if more is not None and not rest and (game := await asyncio.to_thread(game_shown)):  # "เล่นอีกรอบ" names no game, the page does
+        try:
+            return await drive_one(agent, ("game", game, more))
+        except DesktopError as error:
+            if error.reason != "desktop_game_no_board":  # Else a page about that game
+                raise
     if going:
         outcome = await (carry_on(agent, *going) if going[0] in ("finish", "rounds") else drive_one(agent, going))
         if not rest or outcome[0] != "desktop_finished" or re.match(r"(?:ค่อย|มา)?(?:บอก|หยุด)|(?:tell|stop)\b", rest, re.I):
@@ -2128,8 +2242,12 @@ async def drive_one(agent, going=None):
         display = capture_geometry(session.boxes)
         clock = SessionClock()
         planner = Planner(agent, session)
-        if options.get("drive_mode", "drive") != "drive":
+        if options.get("drive_mode", "drive") == "guide":
             planner.plan, planner.planned = [], False  # Nothing is posted, so no step would ever complete
+        elif options.get("drive_mode", "drive") != "drive":
+            # Also for an online model, which plans by itself when it works: a chain is told as far as this screen shows its controls
+            planner.plan = steps.split(agent.goal)
+            planner.planned = bool(planner.plan)
         elif (
             planner.picker and steps.unread(agent.goal, planner.plan) and not wants_play(agent)
             and not (steps.wish(agent.goal) and steps.single(agent.goal))
@@ -2221,15 +2339,13 @@ async def drive_one(agent, going=None):
 
         gate = SafetyGate(LocalDecider(), platform="windows", live=True, confirm=approve)
         options = getattr(agent, "drive_options", {})
-        fps, wait = {"fast": (8, 0.4), "deliberate": (4, 1.2)}.get(
-            options.get("drive_speed"), (4, 0.8)
-        )
+        speed = profiles.profile(options.get("drive_speed"))
         edge = options.get("drive_edge", "1280")
         capture = Capturer(
             Screen(session),
             display,
             clock,
-            fps=fps,
+            fps=speed.fps,
             max_edge=int(edge) if edge in ("768", "960", "1280") else 1280,
             gate=ChangeGate(threshold=0.2, heartbeat_s=1),
             on_capture_lost=lambda: sink.may_miss() or sink.killswitch.trigger("Capture lost"),
@@ -2249,14 +2365,15 @@ async def drive_one(agent, going=None):
                 dry_run=sink.mode in ("guide", "dry-run"),
                 verify_done=sink.mode == "drive",
                 max_seconds=TOTAL_TIMEOUT,
-                max_turns=1 if sink.mode in ("guide", "dry-run") else MAX_STEPS,
+                max_turns=MAX_STEPS if sink.mode == "drive" else min(PREVIEW_STEPS, len(planner.plan) or 1),
                 early_done_threshold=None,
-                app_response_timeout_s=wait,
+                app_response_timeout_s=speed.answer,
                 show_events=False,
                 draw=False,
                 app_client=True,
             ),
         )
+        brain.settle_seconds = speed.settle
         if agent.background:
             brain.private_hints.append(agent.background)
             brain.hints.append(agent.background)
@@ -2271,6 +2388,7 @@ async def drive_one(agent, going=None):
             monitor.capture_wake = None
             sink.killswitch.trigger("Finished")
             sink.release_all()
+            sink.record()
             capture.stop()
         if getattr(agent, "until", ""):
             agent.over = await ending.seen(agent, session)
@@ -2290,6 +2408,10 @@ async def drive_one(agent, going=None):
                 "desktop_agent_stuck" if agent.steps else "freefall_refused" if sink.refused else "freefall_no_action", agent.report()
             )
         if sink.mode in ("guide", "dry-run"):
+            if planner.plan and sink.mode == "dry-run":
+                agent.log.append("ยังหาไม่พบบนหน้าจอนี้: " + ", ".join(step.text for step in planner.plan))
+            if sink.trace and sink.trace.count:
+                agent.log.append(f"ภาพพร้อมวงแดงของแต่ละขั้น: {sink.trace.folder}")
             return "drive_preview_result", "\n".join(agent.log) or result.summary
         if result.status == "asked" and agent.can_ask:
             raise DesktopError(

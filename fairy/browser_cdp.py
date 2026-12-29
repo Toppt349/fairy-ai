@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .research import public_url
+from .tls import trusted
 
 DEFAULT_PORT = 9222
 LOOPBACK_HOST = "127.0.0.1"
@@ -352,6 +353,7 @@ async def discover_tabs(port: int = DEFAULT_PORT, timeout: float = 0.6) -> list[
         async with httpx.AsyncClient(
             timeout=req_timeout,
             trust_env=False,
+            verify=trusted(),
             follow_redirects=False,
         ) as client:
             response = await client.get(url)

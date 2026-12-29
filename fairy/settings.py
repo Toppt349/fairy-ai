@@ -548,6 +548,8 @@ class Settings(QWidget):
             ("auto", t("control_model_auto")), ("json", t("drive_json_holo")), ("lines", t("drive_json_lines"))
         ], "auto")
         self.drive_json.setToolTip(t("drive_json_detail"))
+        self.drive_marks = switch("drive_marks", "1", t("drive_marks_detail"))
+        self.drive_trace = switch("drive_trace", "0", t("drive_trace_detail"))
         self.desktop_cursor = switch("desktop_cursor", "1")
 
         form = section("answers")
@@ -1450,6 +1452,8 @@ class Settings(QWidget):
             ("drive_mode", self.drive_mode.currentData()),
             ("drive_json", self.drive_json.currentData()),
             ("drive_speed", self.drive_speed.currentData()),
+            ("drive_marks", int(self.drive_marks.isChecked())),
+            ("drive_trace", int(self.drive_trace.isChecked())),
             ("copilot_speed", self.copilot_speed.currentData()),
             ("drive_edge", self.drive_edge.currentData()),
             ("desktop_hotkey", self.desktop_hotkey.currentData()),

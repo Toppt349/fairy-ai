@@ -277,6 +277,26 @@ class LiveToolTests(unittest.IsolatedAsyncioTestCase):
         await self.worker._report("The screen task ended: ok")
         self.assertEqual((self.jobs, self.worker._task), (["กดคีย์ f", "ข"], False))
 
+    async def test_a_game_is_handed_over_whole_also_when_the_model_makes_single_presses_of_it(self):
+        ids = iter("abcdef")
+
+        def press(text):
+            return LiveEvent("tool_call", tool_calls=(ToolCall(next(ids), "screen_task", {"op": "start", "text": text}),))
+
+        await self.receive(*(LiveEvent("user_transcript", text=t) for t in ("เล่นเกม", "นี้ให้", "จบ")), press("กด “Start”"), press("กด “A”"))
+        self.assertEqual((self.jobs, self.worker._queue), (["เล่นเกมนี้ให้จบ"], []))
+        await self.receive(LiveEvent("turn_complete"))
+        await self.worker._report("The screen task ended: จบแล้ว")
+        await self.receive(LiveEvent("user_transcript", text="กดปุ่ม Start"), press("กด “Start”"), LiveEvent("turn_complete"))
+        self.assertEqual(self.jobs[1:], ["กด “Start”"])  # One press stays one press
+        await self.worker._report("The screen task ended: ok")
+        await self.worker._begin("ทำแบบทดสอบนี้ให้เสร็จ")  # Typed
+        await self.receive(press("กด “ข้อ 1”"))
+        self.assertEqual(self.jobs[2:], ["ทำแบบทดสอบนี้ให้เสร็จ"])
+        await self.worker._report("The screen task ended: ok")
+        await self.receive(LiveEvent("user_transcript", text="เล่นเกมนี้ให้จบ"), press("เล่น tic tac toe ให้จบ"))
+        self.assertEqual(self.jobs[3:], ["เล่น tic tac toe ให้จบ"])  # Already whole, and it names the game
+
     async def test_a_spoken_stop_does_not_wait_for_the_model(self):
         await self.receive(LiveEvent("user_transcript", text="หยุด"))
         self.assertEqual(self.stops, [])  # Nothing runs

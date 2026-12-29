@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from fairy.desktop_errors import ControlError
-from fairy.uia import Internal, _Cached
+from fairy.uia import Internal, _Cached, listed_name
 
 
 class Pattern:
@@ -129,6 +129,39 @@ class Click(unittest.TestCase):
         button = Control(self.log, "Send", patterns=("invoke",))
         self.assertEqual(run(self.internal(button).click("Send", 10, 10)), "invoke")
         self.assertEqual(self.log, [("invoke", "Send")])
+
+    def test_a_long_or_quoted_name_is_the_same_in_the_list_and_at_the_press(self):
+        cut_at_a_space = "Cyberpunk Edgerunners official music video with lyrics and a " + "very long end"
+        self.assertEqual(cut_at_a_space[59:61], "a ")
+        for name in (cut_at_a_space, "x" * 59 + " tail", 'She said "stay" at your house', "\u200b" + "ก" * 70):
+            for aid in ("video-title", ""):
+                with self.subTest(name=name, aid=aid):
+                    link = Control(self.log, name, patterns=("invoke",))
+                    link.ProcessId, link.ControlTypeName, link.AutomationId = 7, "HyperlinkControl", aid
+                    link.GetChildren = lambda: []
+                    link.BoundingRectangle = SimpleNamespace(left=0, top=0, right=20, bottom=20)
+                    api = Automation(link)
+                    root = SimpleNamespace(ProcessId=7, NativeWindowHandle=11, GetChildren=lambda link=link: [link])
+                    api.GetForegroundControl = lambda root=root: root
+                    listed = listed_name(name)
+                    self.assertEqual(listed, listed_name(listed))
+                    self.assertTrue(run(Internal(api).invoke_exact(listed, 10, 10, 7, lambda: None, role="hyperlink", automation_id=aid, hwnd=11, bounds=(0, 0, 20, 20))))
+
+    def test_the_mouse_is_left_to_press_where_only_the_controls_own_face_is(self):
+        def attempt(role, name, box):
+            top = Control(self.log, name, patterns=("invoke",))
+            top.ProcessId, top.ControlTypeName = 7, role
+            top.BoundingRectangle = SimpleNamespace(**dict(zip(("left", "top", "right", "bottom"), box)))
+            page = Control(self.log, "Page")
+            page.ProcessId, page.ControlTypeName = 7, "DocumentControl"
+            page.BoundingRectangle = SimpleNamespace(left=0, top=0, right=900, bottom=900)
+            top.GetParentControl, page.GetParentControl = lambda: page, lambda: None
+            return run(self.internal(top).invoke_exact("Clip", 50, 50, 7, lambda: None, role="hyperlink", hwnd=11, bounds=(10, 10, 90, 90)))
+
+        self.assertIs(attempt("ImageControl", "", (10, 10, 90, 90)), False)  # A picture inside the link: the mouse may press
+        self.assertIsNone(attempt("ButtonControl", "Delete", (40, 40, 60, 60)))  # Something else to press lies there
+        self.assertIsNone(attempt("PaneControl", "Cookies", (0, 0, 400, 400)))  # A box over it
+        self.assertEqual(self.log, [])
 
     def test_exact_invoke_rejects_foreign_process_or_renamed_button(self):
         button = Control(self.log, "OK", patterns=("invoke",))

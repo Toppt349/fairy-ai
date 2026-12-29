@@ -51,6 +51,8 @@ SYSTEM_PROMPT = (
     "When the user says this video or this link and does not name it, `text` is เปิดวิดีโอนี้ในแท็บใหม่: Fairy takes the one under the mouse. "
     "Use a key where a program has a well-known one and the button is only an icon: full screen in YouTube is กดคีย์ f. "
     "To open one program, to play a song or playlist by name, and to calculate, `text` is the user's whole sentence unchanged, with the program's name in it. Add nothing that was not asked for. "
+    "A game, a quiz, or anything to be done until it is over or again and again is one job: `text` is the user's whole sentence unchanged, such as เล่นเกมนี้ให้จบ or เล่นเกมอีกรอบ. "
+    "The agent finds every press by itself until the end, so never split it into presses. "
     "The agent is slower than you. After the call say only รับทราบค่ะ (or Got it) and be quiet until its [Fairy] note comes: never say that the job is going well or done. Then tell the user in a few words what the note says. "
     "A job asked for meanwhile is handed over at once in the same way: it waits in a queue and starts by itself. When the user changes the running job, call op 'stop' first, then start the new one. "
     "If it failed because the agent was not sure, look at the newest picture and try once more with the exact label. After any other note never repeat the job by yourself: it may have been done. If it still fails, say so and ask what to do.\n"

@@ -13,10 +13,12 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from ctypes import wintypes
+from io import BytesIO
 from pathlib import Path
 
-from .. import apps
+from .. import apps, ocr_elements
 from ..desktop_errors import ControlError, DesktopError
 from . import boards
 from ._win32 import point_hits_window
@@ -29,7 +31,7 @@ LOST = 15  # Seconds of a board that cannot follow the last one: something cover
 COVERED = 3  # Squares that something may lie over
 THINK = {"xo": 1.0, "draughts": 2.5, "chess": 2.5}
 AGAIN = re.compile(
-    r"(?:เริ่ม|เล่น)(?:เกม)?(?:ใหม่|อีก(?:ครั้ง|รอบ|เกม)?)|เกมใหม่|(?:start |play )?(?:a )?new (?:game|match|round)|(?:play|try) again"
+    r"(?:เริ่ม|เล่น)(?:เกม)?(?:ใหม่|อีก(?:ครั้ง|รอบ|เกม)?)|เกมใหม่|(?:start |play )?(?:a )?new (?:game|match|round)(?: of \w+)?(?: (?:against|with) the computer)?|(?:play|try) again"
     r"|re-?start(?: game)?|re-?match|re-?play|next (?:game|round)|new \d+ min", re.I
 )
 
@@ -37,6 +39,14 @@ AGAIN = re.compile(
 DECLINE = re.compile(
     r"not now|no,? thanks?|maybe later|later|dismiss|close(?: ad)?|(?:reject|decline)(?: all)?(?: cookies)?|[x×✕✖]"
     r"|ไม่ใช่ตอนนี้|ไว้(?:ทีหลัง|คราวหน้า)|ไม่(?:เป็นไร|สนใจ)|ปิด(?:โฆษณา)?|ปฏิเสธ(?:ทั้งหมด)?", re.I
+)
+# A box that asks for the opponent before the game: the easiest one that the site plays itself
+EASY = re.compile(r"(?:[\w.]+ ){0,3}\(?(?:easy|beginner|ง่าย|มือใหม่)\)?", re.I)
+LEVEL = re.compile(EASY.pattern.replace("easy", "easy|medium|normal|ปานกลาง"), re.I)  # On the way to the board, where one level may be all there is
+# What stands before the board on a site's first page. Not "new game": it would throw away a game that is only covered
+START = re.compile(
+    r"(?:play|start)(?: (?:game|now|chess|checkers|draughts|(?:vs\.?|against|with) (?:the )?(?:computer|ai|cpu|bot)))?|(?:1|one|single) player"
+    r"|(?:vs\.? )?computer|เริ่ม(?:เล่น|เกม)*|เล่น(?:เลย|เกม|กับคอม\S*)?", re.I
 )
 # What a site says when it ends the game, often in a box over the board
 TOLD = (
@@ -90,6 +100,9 @@ class Table:
                 agent.notify("desktop_mouse_done")
         agent.point("rest", (0, 0))
 
+    async def scroll(self, spot):
+        await self.session.call("Scroll", loc=[spot[0] + self.corner[0], spot[1] + self.corner[1]], direction="down", wheel_times=3)
+
     async def drag(self, start, end):
         x, y = self.corner
         await self.session.call("Drag", from_loc=[start[0] + x, start[1] + y], to_loc=[end[0] + x, end[1] + y])
@@ -98,6 +111,11 @@ class Table:
 def alike(seen, board):
     """This is that board, but for a few squares that something lies over."""
     return seen.count(HIDDEN) <= 8 and all(a in (b, HIDDEN) for a, b in zip(seen, board))
+
+
+def answers(position):
+    """{what is seen: position} after each thing the side to move may do."""
+    return {p.seen(): p for p in map(position.play, getattr(position, "replies", position.moves)())}
 
 
 def begin(kind, reader, seen):
@@ -163,7 +181,10 @@ class Game:
         self.reader = self.position = None
         self.me, self.moved, self.past = 1, 0, []
         self.before = set()  # What was written in the window when the game began, such as the rules
+        self.first = True  # Later the board has been in sight: no looking further down the page
         self.closed = 0  # Boxes over the board that were declined
+        self.pressed = Counter()  # And where: some do not go away
+        self.size = (1 << 16, 1 << 16)  # Of the picture: Windows also lists what lies outside of the window
 
     async def look(self):
         """What stands on the board, once two pictures in a row agree. None: it still moves."""
@@ -180,8 +201,10 @@ class Game:
     async def sit_down(self):
         """Find the board and know its position."""
         ends, found = time.monotonic() + FIND, False
+        looks, done = 0, set()
         while True:
             image = await asyncio.to_thread(self.table.picture)
+            self.size = image.size
             reader = await asyncio.to_thread(Reader, self.kind, image)
             if reader.grid and (reader.sides or self.kind == "xo"):
                 found, self.reader = True, reader
@@ -193,10 +216,46 @@ class Game:
                     self.me = position.turn if self.kind == "xo" else self.me
                     LOG.info("Game %s: board found, square %.0f px", self.kind, reader.grid.cell)
                     return
+            looks = 0 if reader.grid else looks + 1
+            if reader.grid and "cut" not in done and reader.grid.top + (reader.grid.size + 1) * reader.grid.cell > image.height:
+                done.add("cut")  # Its last rows may be below the window
+                await self.table.scroll((image.width // 2, image.height // 2))
+                await asyncio.sleep(1.5)
+                continue
+            if not reader.grid and looks > 3 and len(done) < 8 and await self.enter(image, done):
+                ends = time.monotonic() + FIND  # The next page may load as long
+                await asyncio.sleep(1.5)
+                continue
             if time.monotonic() > ends:
                 raise DesktopError("desktop_game_middle" if found else "desktop_game_no_board")
-            if not await self.clear():
+            if not await self.clear() and not (found and await self.clear(EASY)):
                 await asyncio.sleep(0.5)
+
+    async def enter(self, image, done):
+        """No board is in sight: press what leads to it, once each, or look further down the page. True: something was done."""
+        rows, (across, down) = await self.table.session.reader.page() or (), self.table.corner
+        named = [((b[0] + b[2]) // 2 - across, (b[1] + b[3]) // 2 - down, name) for role, name, b, _ in rows if role == "button"]
+        data = BytesIO()
+        image.convert("RGB").save(data, "BMP")
+        links = [b for role, _, b, _ in rows if role == "hyperlink"]  # "Play" in a menu leads to another page
+        drawn = [  # A game that draws its buttons lists none
+            (x, y, box.text) for box in await ocr_elements.read_png_boxes(data.getvalue())
+            for x, y in [(box.x + box.width // 2, box.y + box.height // 2)]
+            if not any(b[0] <= x + across <= b[2] and b[1] <= y + down <= b[3] for b in links)
+        ]
+        for x, y, name in named + drawn:
+            name = re.sub(r"^\W+|\W+$", "", name).casefold()
+            if name not in done and (START.fullmatch(name) or LEVEL.fullmatch(name)) and 0 < x < image.width and 0 < y < image.height:
+                done.add(name)
+                LOG.info("Game %s: no board yet, a button that leads to it was pressed", self.kind)
+                await self.table.click((x, y))
+                return True
+        if self.first and len(done) < 2 and not any(isinstance(d, str) for d in done):  # After a start button the board comes where that was
+            done.add(len(done))
+            LOG.info("Game %s: no board yet, looked further down", self.kind)
+            await self.table.scroll((image.width // 2, image.height // 2))
+            return True
+        return False
 
     def spot(self, square):
         return self.reader.grid.middle(63 - square if self.kind == "chess" and self.me < 0 else square)
@@ -241,20 +300,23 @@ class Game:
         fits.sort(key=lambda fit: fit[0])
         return fits[0][1] if len(fits) == 1 or fits and fits[0][0] < fits[1][0] else None
 
-    async def clear(self):
-        """Say no to a box over the board, so that the game can go on. True: something was pressed."""
+    async def clear(self, words=DECLINE):
+        """Say no to a box over the board, or choose these words in it, so that the game can go on. True: something was pressed."""
         if self.closed >= 20:
             return False
         grid = self.reader and self.reader.grid
         across, down = self.table.corner
         for role, name, (left, top, right, bottom), _ in await self.table.session.reader.page() or ():
-            if role not in ("button", "hyperlink") or not DECLINE.fullmatch(name.strip(" .!")):
+            if words is DECLINE and role not in ("button", "hyperlink") or not words.fullmatch(name.strip(" .!")):
                 continue
             x, y = (left + right) // 2 - across, (top + bottom) // 2 - down
             if grid and not (0 < x - grid.left < grid.size * grid.cell and 0 < y - grid.top < grid.size * grid.cell):
                 continue
+            if self.pressed[name, x, y] >= 2 or not (0 < x < self.size[0] and 0 < y < self.size[1]):
+                continue
+            self.pressed[name, x, y] += 1
             self.closed += 1
-            LOG.info("Game %s: a box over the board was declined", self.kind)
+            LOG.info("Game %s: a box over the board was %s", self.kind, "declined" if words is DECLINE else "answered")
             await self.table.click((x, y))
             await asyncio.sleep(0.5)
             return True
@@ -279,7 +341,7 @@ class Game:
         move = await think(self.position, self.past)
         after = self.position.play(move)
         # The answer may come before the next look
-        options = {after.seen(): after} | {p.seen(): p for p in map(after.play, after.moves())}
+        options = {after.seen(): after} | answers(after)
         if self.kind == "xo" and not any(self.position.seen()):  # On an empty board the site says who is X
             turned = boards.XO([-v for v in after.board], after.turn * -1)
             options |= {turned.seen(): turned} | {p.seen(): p for p in map(turned.play, turned.moves())}
@@ -302,6 +364,7 @@ class Game:
         now = None
         for number in range(2, len(spots)):  # The piece has to arrive before its next jump
             halfway = self.position.play(move[:number])
+            options = answers(halfway) | options  # Some sites end the turn after one jump
             now = await self.wait(options | {halfway.seen(): halfway}, 3)
             if now is None:  # Some sites take the whole chain at once: from the start to its end
                 await self.table.click(spots[0], spots[-1])
@@ -314,7 +377,10 @@ class Game:
         if now is None and crowned:
             await self.table.click(spots[1])
             now = await self.wait(options, 3)
-        if now is None and len(spots) == 2:  # Some boards only know dragging
+        seen = now or await self.look()
+        if now is None and (seen is None or self.differs(seen)):  # Something happened: the site took the move and is slow, or shows its result
+            now = after if seen and not after.moves() else await self.wait(options, LOST)
+        elif now is None and len(spots) == 2:  # Some boards only know dragging
             await self.table.drag(*spots)
             now = await self.wait(options, 3)
         if now is None:
@@ -364,7 +430,7 @@ class Game:
                 waiting = type(waiting)(*waiting.pack())
                 waiting.turn = -waiting.turn
             self.agent.notify("desktop_game_waiting")
-            answer = await self.wait({p.seen(): p for p in map(waiting.play, waiting.moves())}, 30 if stuck else PATIENCE)
+            answer = await self.wait(answers(waiting), 30 if stuck else PATIENCE)
             if answer is None:
                 raise DesktopError("desktop_game_stuck" if stuck else "desktop_game_silent")
             self.position, stuck = answer, 0
@@ -387,15 +453,20 @@ async def next_game(table, before):
 
 
 async def play(agent, session, kind, again="", table=None):
-    """One game, or game after game: again is "won" (until one is won) or "on" (until the user stops it)."""
+    """One game, or game after game: again is "won" (until one is won) or "on" (until the user stops it). "new": one, after the button for it."""
     if kind == "thai chess":
         raise DesktopError("desktop_game_thai_chess")
     table = table or Table(agent, session)
     if not table.session.target:
         table.session.target = apps.foreground()
+    fresh = again != "new"
+    if again == "new":  # The last one may still lie there, finished
+        await next_game(table, set())
+        again = ""
     tally = {1: 0, 0: 0, -1: 0}
     while True:
         game = Game(agent, table, kind)
+        game.first = fresh and not sum(tally.values())
         agent.notify("desktop_game_board")
         try:
             result = await game.play()

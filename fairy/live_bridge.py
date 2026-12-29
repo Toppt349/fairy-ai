@@ -157,6 +157,11 @@ class GeminiLiveWorker(QThread):
         if self._client is not None:
             await self._client.send_text(f"[Fairy] {note}")
 
+    def _whole(self, job):
+        """The user's own words when they ask for work that goes on to its end, and the model made single presses of it."""
+        said = self._goal or self._heard
+        return said.strip() if steps.going_on(said) and not steps.going_on(job) else job
+
     def _start(self, job):
         self._task, self._goal, self._job = True, "", job
         self.task_requested.emit(job)
@@ -487,13 +492,14 @@ class GeminiLiveWorker(QThread):
                 return {"ok": True}
             if not self._allow_control:
                 return {"ok": False, "error": "Screen control is disabled in Fairy settings."}
+            job = self._whole(args["text"])
             if self._task:
-                if args["text"] not in (self._queue if self._stopping else [self._job, *self._queue]):
+                if job not in (self._queue if self._stopping else [self._job, *self._queue]):
                     if len(self._queue) >= WAITING:
                         return {"ok": False, "error": "Too many jobs are waiting. Tell the user to wait."}
-                    self._queue.append(args["text"])
+                    self._queue.append(job)
                 return {"ok": True, "state": "queued", "note": "It starts by itself after the jobs before it."}
-            self._start(args["text"])
+            self._start(job)
             return {"ok": True, "state": "working", "note": "A [Fairy] note will tell how it ended."}
         if call.name == "clear_overlay":
             self.overlay_clear.emit()

@@ -233,6 +233,16 @@ STRINGS = {
         "เปลี่ยนเมื่อกดผิดที่ทุกครั้งเท่านั้น",
         "Change it only when every press lands in the wrong place.",
     ),
+    "drive_marks": ("ใช้ชื่อปุ่มที่ Windows บอก", "Use the button names Windows gives"),
+    "drive_marks_detail": (
+        "ปิดแล้วจะเล็งจากภาพอย่างเดียว กดพลาดง่ายขึ้น ใช้เมื่อโปรแกรมบอกชื่อปุ่มผิด",
+        "Off, it aims from the picture alone and misses more often. For programs that name their buttons wrongly.",
+    ),
+    "drive_trace": ("เก็บภาพทุกขั้นไว้ตรวจ (วงแดงตรงที่กด)", "Keep a picture of every step (red circle where it pressed)"),
+    "drive_trace_detail": (
+        "เก็บในเครื่องนี้เท่านั้น 10 งานล่าสุด ภาพคือหน้าจอทั้งจอ ไม่เก็บภาพเมื่อมีช่องรหัสผ่านหรือบัตร",
+        "On this PC only, the last 10 jobs. The pictures show the whole screen; none are kept while a box for a password or a card is visible.",
+    ),
     "desktop_hotkey": ("ปุ่มหยุดฉุกเฉิน", "Emergency stop key"),
     "mode_chat": ("คุย", "Chat"),
     "live_chat_consent": (

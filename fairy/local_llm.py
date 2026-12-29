@@ -19,10 +19,13 @@ import httpx
 from .local_asr import ProcessJob
 from .local_settings import EngineSettings, load_settings
 from .model_files import Catalog, Installed, Library, load_catalog
+from .tls import trusted
 
 LOG = logging.getLogger("fairy.desktop_control")  # Same file as the Freefall log
 LOAD_SECONDS = 120
 LOADING = threading.Lock()  # One model at a time: two at once fight for the disk and the memory
+QUIET = 8  # Seconds without a question before a slow model is loaded again
+AGAIN = 300  # Seconds until that may happen once more: a busy processor makes it slow too, and loading cures nothing then
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
@@ -214,6 +217,10 @@ class LocalEngine:
         self.layers = self.read_speed = self.write_speed = None
         self.asleep = False  # Resting: the engine runs, but its model has to load again
         self.waker: threading.Thread | None = None
+        self.fastest: dict[tuple, float] = {}  # Tokens a second, by model and layers on the card
+        self.asked = 0.0  # When the last question came
+        self.healer: threading.Thread | None = None
+        self.healed: float | None = None
         self.rank = self.rank_now = 0  # Windows priority class: the usual one, and the one while hurried
 
     def hurry(self, on: bool) -> None:
@@ -248,6 +255,49 @@ class LocalEngine:
             value = timings.get(key)
             if isinstance(value, int | float):
                 setattr(self, name, float(value))
+        self._heal(timings)
+
+    def _heal(self, timings) -> None:
+        """When another program needs the card, Windows moves part of the model into RAM and never back: Holo wrote 5 tokens
+        a second instead of 23 from then on, also with the card free again. Loaded anew it fits what is free now.
+
+        shortcut: a model that was slow from its first answer is not noticed, as nothing faster is known. Ask Windows how
+        much of it lies in shared memory when that turns out to happen."""
+        model, layers, speed, wrote = self.model, self.layers, self.write_speed, timings.get("predicted_n")
+        if not (model and layers and layers[0] and speed and isinstance(wrote, int) and wrote >= 8):
+            return
+        best = self.fastest[model.name, layers] = max(speed, self.fastest.get((model.name, layers), 0))
+        now = monotonic()
+        if speed > best / 2 or self.healed is not None and now - self.healed < AGAIN or self.healer and self.healer.is_alive():
+            return
+        self.healer = threading.Thread(target=self._load_again, args=(self.process, now), name="fairy-heal", daemon=True)
+        self.healer.start()
+
+    def _load_again(self, process, since) -> None:
+        while (left := max(since, self.asked) + QUIET - monotonic()) > 0 or self._working():
+            if self.stopping.wait(max(left, 1)):
+                return
+        with self.lock:
+            if self.process is not process or self.stopping.is_set() or not self.model or monotonic() - self.asked < QUIET:
+                return
+            name, self.healed = self.model.name, monotonic()
+            LOG.info("Local engine %s writes slowly, part of it left the card: loading it again", name)
+            self._stop()
+        with suppress(EngineError):  # The next question reports what is wrong
+            if not self.stopping.is_set():
+                self.ensure(name)
+
+    def _working(self) -> bool:
+        """The engine is in the middle of an answer. Unknown counts as no: a hung engine is best loaded anew."""
+        current = self.status()
+        if current is None:
+            return False
+        with suppress(httpx.HTTPError, ValueError, TypeError, AttributeError), httpx.Client(
+            trust_env=False, verify=trusted(), timeout=2, transport=self.transport
+        ) as client:
+            slots = client.get(current.url.removesuffix("/v1") + "/slots", headers={"Authorization": f"Bearer {current.key}"}).json()
+            return any(slot.get("is_processing") for slot in slots)
+        return False
 
     def wake(self, after: threading.Thread | None = None) -> threading.Thread | None:
         """A question is coming: load again now what rests. Holo needs about 6 s, so nobody waits for it here.
@@ -261,7 +311,7 @@ class LocalEngine:
                 after.join()
             with (
                 suppress(httpx.HTTPError),  # The question itself reports what is wrong
-                httpx.Client(trust_env=False, timeout=LOAD_SECONDS, transport=self.transport) as client,
+                httpx.Client(trust_env=False, verify=trusted(), timeout=LOAD_SECONDS, transport=self.transport) as client,
             ):
                 client.post(
                     current.url.removesuffix("/v1") + "/tokenize",  # The smallest request that wakes the engine
@@ -280,6 +330,7 @@ class LocalEngine:
     def ensure(self, name: str, cancel: threading.Event | None = None) -> Running:
         """Start the engine with this model, or return the one already running it."""
         cancel, loading = cancel or threading.Event(), False
+        self.asked = monotonic()
         while not self.lock.acquire(timeout=0.1):
             if cancel.is_set():
                 raise EngineError("cancelled")
@@ -416,6 +467,7 @@ class LocalEngine:
                 base_url=f"http://127.0.0.1:{port}",
                 headers={"Authorization": f"Bearer {key}"},
                 trust_env=False,
+                verify=trusted(),
                 transport=self.transport,
             ) as client:
                 deadline = monotonic() + LOAD_SECONDS

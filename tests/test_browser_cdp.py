@@ -20,6 +20,7 @@ from fairy.browser_cdp import (
     parse_elements,
     validate_loopback_ws_url,
 )
+from fairy.tls import trusted
 
 
 class FakeWebSocket:
@@ -240,7 +241,7 @@ class DiscoverTabsTests(unittest.IsolatedAsyncioTestCase):
         with patch("fairy.browser_cdp.httpx.AsyncClient", return_value=fake_client) as mock_cls:
             tabs = await discover_tabs(port=9222, timeout=0.6)
 
-        mock_cls.assert_called_once_with(timeout=0.6, trust_env=False, follow_redirects=False)
+        mock_cls.assert_called_once_with(timeout=0.6, trust_env=False, verify=trusted(), follow_redirects=False)
         fake_client.get.assert_awaited_once_with("http://127.0.0.1:9222/json/list")
         self.assertEqual(
             tabs,

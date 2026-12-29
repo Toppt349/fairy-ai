@@ -70,17 +70,25 @@ def checkered(pixels):
     small = _shrink(pixels.astype(np.float32), by)
     height, width, _ = small.shape
     signs = [1, -1] * 4
-    best = (0.0,)
+    found = []
     for cell in range(max(6, 22 // by), min(height, width) // 8 + 1):
         reach = 7 * cell
         rows = sum(s * small[k * cell: height - reach + k * cell] for k, s in enumerate(signs))
         both = sum(s * rows[:, k * cell: width - reach + k * cell] for k, s in enumerate(signs))
         contrast = np.abs(both).sum(axis=2) / 64
         at = int(contrast.argmax())
-        best = max(best, (float(contrast.flat[at]) * (1 + cell / 400), cell, at, contrast))
-    if best[0] < 12:
-        return None
-    _, cell, at, contrast = best
+        found.append((float(contrast.flat[at]) * (1 + cell / 400), cell, at, contrast))
+        if len(found) > 6:
+            found.remove(min(found, key=lambda f: f[0]))
+    # The best one first. Squares that the site marks can make a wrong size look better
+    for score, cell, at, contrast in sorted(found, key=lambda f: -f[0]):
+        if score >= 12 and (grid := _board(pixels, by, cell, at, contrast)):
+            return grid
+    return None
+
+
+def _board(pixels, by, cell, at, contrast):
+    """The board that lies about here, or None when it is something else."""
     y, x = divmod(at, contrast.shape[1])
     good = contrast > contrast[y, x] * 0.55
     left, right = _span(good[y], x)
@@ -93,20 +101,33 @@ def checkered(pixels):
         change = np.abs(np.diff(band, axis=axis)).max(axis=2)
         return np.minimum(change, 80).mean(axis=1 - axis)
 
-    across, x0, wide = _lines_fit(edges(1, int(top), int(top + 8 * cell)), left - 1, cell, 7)
-    down, y0, high = _lines_fit(edges(0, int(left), int(left + 8 * cell)), top - 1, cell, 7)
-    if abs(wide - high) > cell * 0.04:
-        return None
-    grid = Grid(x0 + 1, y0 + 1, (wide + high) / 2, 8)
+    for _ in range(2):  # The first size may be so far off that the right one is beyond what one fit tries
+        across, x0, wide = _lines_fit(edges(1, int(top), int(top + 8 * cell)), left - 1, cell, 7)
+        down, y0, high = _lines_fit(edges(0, int(left), int(left + 8 * cell)), top - 1, cell, 7)
+        if abs(wide - high) > cell * 0.04:
+            return None
+        left, top, cell = x0 + 1, y0 + 1, (wide + high) / 2
+    side = cell
+    grid = Grid(left, top, side, 8)
+    share, better = _turns(pixels, grid), True
+    while better:  # Empty rows look alike, so it may lie some rows and columns aside
+        beside = [Grid(grid.left + dx * side, grid.top + dy * side, side, 8) for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (0, -2), (0, 2))]
+        best, there = max(((_turns(pixels, g), g) for g in beside), key=lambda pair: pair[0])
+        if better := best > share:
+            share, grid = best, there
+    return grid if share > 0.85 else None
+
+
+def _turns(pixels, grid):
+    """How many of the squares, from 0 to 1, have two colours that take turns: not some other picture with a strong contrast."""
     if grid.left < -2 or grid.top < -2 or grid.left + 8 * grid.cell > pixels.shape[1] + 2 or grid.top + 8 * grid.cell > pixels.shape[0] + 2:
-        return None
-    # Two colours that take turns, not some other picture with a strong contrast
+        return 0.0
     ground = np.array([_ground(pixels, grid, s) for s in range(64)])
     odd = np.array([(s // 8 + s % 8) % 2 for s in range(64)], bool)
     light, dark = np.median(ground[~odd], axis=0), np.median(ground[odd], axis=0)
     own = np.where(odd[:, None], dark, light)
     other = np.where(odd[:, None], light, dark)
-    return grid if np.mean(np.abs(ground - own).sum(axis=1) < np.abs(ground - other).sum(axis=1)) > 0.85 else None
+    return float(np.mean(np.abs(ground - own).sum(axis=1) < np.abs(ground - other).sum(axis=1)))
 
 
 def noughts(pixels):

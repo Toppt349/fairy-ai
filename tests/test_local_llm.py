@@ -132,6 +132,40 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(running.url.endswith("/v1"))
         self.assertEqual(running.device, "NVIDIA GeForce RTX 3050 Laptop GPU")
 
+    def test_a_model_pushed_off_the_card_is_loaded_again_when_nobody_asks(self):
+        """Another program took the card's memory for a moment: Holo wrote 5 tokens a second from then on, not 23."""
+
+        def answer(speed, wrote=18):
+            self.engine.note_timings({"predicted_per_second": speed, "predicted_n": wrote})
+            if self.engine.healer:
+                self.engine.healer.join(5)
+            return len(self.started)
+
+        with unittest.mock.patch.object(local_llm, "QUIET", 0.05):
+            self.engine.ensure("one")
+            self.assertEqual(answer(5.0), 1)  # On the processor alone, or not known: nothing was pushed off
+            self.engine.layers = 30, 33
+            self.assertEqual(answer(23.0), 1)
+            self.assertEqual(answer(5.0, wrote=2), 1)  # Too short to tell
+            self.assertEqual(answer(15.0), 1)
+            self.assertEqual(answer(5.0), 2)
+            self.assertTrue(self.engine.running("one"))
+            self.engine.layers = 30, 33
+            self.assertEqual(answer(5.0), 2)  # A busy processor: loading again and again cures nothing
+
+    def test_a_slow_model_is_not_taken_away_from_a_question(self):
+        busy = [True, True, False]
+        self.engine.transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, json=[{"is_processing": busy.pop(0)}] if request.url.path == "/slots" else {})
+        )
+        with unittest.mock.patch.object(local_llm, "QUIET", 0.05):
+            self.engine.ensure("one")
+            self.engine.layers = 30, 33
+            self.engine.note_timings({"predicted_per_second": 23.0, "predicted_n": 18})
+            self.engine.note_timings({"predicted_per_second": 5.0, "predicted_n": 18})
+            self.engine.healer.join(10)
+        self.assertEqual((busy, len(self.started)), ([], 2))
+
     def test_same_model_is_reused(self):
         first = self.engine.ensure("one")
         self.assertEqual(self.engine.ensure("one"), first)

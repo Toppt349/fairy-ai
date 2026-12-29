@@ -20,6 +20,8 @@ class Orders(unittest.TestCase):
             "เล่นหมากรุกให้หน่อย": ("game", "chess", ""),
             "เล่นหมากฮอตไปเรื่อยๆ": ("game", "draughts", "on"),
             "เล่น XO จนชนะ": ("game", "xo", "won"),
+            "เล่นหมากรุกอีกรอบ": ("game", "chess", "new"),
+            "เล่นเชสให้จบ": ("game", "chess", ""),
             "keep playing tic tac toe": ("game", "xo", "on"),
             "เปิด Chrome แล้วเล่นหมากรุกไทย": ("game", "thai chess", ""),
             "ทำแบบทดสอบนี้ให้จบ": ("quiz", False),
@@ -33,6 +35,17 @@ class Orders(unittest.TestCase):
                 self.assertTrue(ordered(text))
                 self.assertTrue(ordered(text, spoken=True))
         self.assertEqual(going_on("เล่นเกมนี้ไปเรื่อยๆ"), ("rounds", "เล่นเกมนี้"))
+
+    def test_another_round_of_the_game_in_front_is_told_from_a_press(self):
+        for text, wanted in {
+            "กดเริ่มใหม่แล้วก็เล่นอีกรอบ": "new", "เล่น อีก รอบ": "new", "เล่นเกมใหม่": "new", "play again": "new", "เริ่มเล่นเลย": "", "เล่นเกมต่อไป": "",
+            "เล่นเกมต่อโดยคลิกในช่องว่างบนกระดาน": "", "คลิกวางวงกลมบนกระดานเพื่อเริ่มเล่นต่อเลย": "", "เล่นเกมต่อจากการวางสัญลักษณ์ล่าสุดบนกระดาน": "",
+            "กดเริ่มเกมใหม่": None, "กดปุ่มเล่นใหม่": None, "กด “เล่นอีกครั้ง”": None, "เล่นเพลงต่อ": None, "หยุดเล่นเกม": None, "อย่าเล่นเกมต่อ": None,
+            "เปิด Chrome แล้วเล่นเกมต่อ": None, "ค้นหาเกมเล่นใหม่": None, "เกมนี้เล่นต่อยังไง": None, "เมื่อวานเล่นเกมต่อ": None,
+        }.items():  # fmt: skip
+            with self.subTest(text):
+                self.assertEqual(steps.more_play(text), wanted)
+        self.assertEqual(going_on("เล่นเกม tic tac toe ในหน้าจอนี้ให้จบ กดเริ่มแล้ว"), ("game", "xo", ""))
 
     def test_work_with_an_end_is_told_from_work_that_only_the_user_ends(self):
         for text, once in {
@@ -354,6 +367,10 @@ class BeforeEachPress(unittest.TestCase):
 
 
 class Rounds(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.object(drive, "game_shown", lambda shown=drive.game_shown: shown() if self.page else None))
+        self.page = False  # Else the window that is in front of this computer right now would count
+
     def agent(self):
         return SimpleNamespace(
             goal="เล่นเกมนี้ไปเรื่อยๆ", steps=[], log=[], progress=None, report=lambda extra="": extra, drive_options={"helper": "cloud"}
@@ -417,6 +434,23 @@ class Rounds(unittest.TestCase):
     def test_after_work_by_names_one_look_without_anything_to_do_is_enough(self):
         key, goes = self.finish("เล่นเกมนี้ให้จบ", ("desktop_quiz_done", ""), "freefall_no_action")
         self.assertEqual((key, len(goes)), ("desktop_quiz_done", 2))
+
+    def test_a_game_that_the_page_names_is_played_by_its_rules(self):
+        won, self.page = ("desktop_game_won", "4"), True
+        with patch.object(drive.apps, "window_pid", lambda hwnd: 1), patch.object(drive.apps, "foreground", lambda: 5):
+            with patch.object(drive.apps, "window_title", lambda hwnd: "tic tac toe - ค้นหาด้วย Google"):
+                for goal, again in (("เล่นเกมนี้ให้จบ", ""), ("เล่นเกมนี้ไปเรื่อยๆ", "on"), ("กดเริ่มใหม่แล้วก็เล่นอีกรอบ", "new"), ("เริ่มเล่นเลย", "")):
+                    with self.subTest(goal), patch.object(drive, "drive_one", AsyncMock(return_value=won)) as one:
+                        agent = self.agent()
+                        agent.goal = goal
+                        self.assertEqual(asyncio.run(drive.drive(agent)), won)
+                        one.assert_awaited_once_with(agent, ("game", "xo", again))
+                # A page about the game, without a board
+                key, goes = self.finish("เล่นเกมนี้ให้จบ", "desktop_game_no_board", ("desktop_finished", ""))
+                self.assertEqual((key, [going for _, going in goes]), ("desktop_finished", ["game", "quiz"]))
+            for title in ("Snake", "Chess final - YouTube"):
+                with self.subTest(title), patch.object(drive.apps, "window_title", lambda hwnd: title):
+                    self.assertEqual(self.finish("เล่นอีกรอบ", ("desktop_agent_done", ""))[1], [("เล่นอีกรอบ", None)])
 
     def test_what_comes_before_it_is_done_once(self):
         key, goes = self.finish("กดปุ่มเริ่มแล้วเล่นเกมนี้ให้จบ", ("desktop_agent_done", ""), "desktop_quiz_none", "desktop_agent_limit", ("desktop_agent_done", ""), over=(4,))

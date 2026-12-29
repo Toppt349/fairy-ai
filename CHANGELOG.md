@@ -1,7 +1,20 @@
 # Changelog
 
-## Not released yet
+## 2026-12-30: Version 0.5.6
 
+- Fixed: after one game of tic-tac-toe, chess or draughts, "เล่นอีกรอบ", "เริ่มเล่นเลย" and "เล่นเกมนี้ให้จบ" play the game in front by its rules, instead of stopping unsure.
+- New: chess, draughts and tic-tac-toe on more sites: Fairy passes the start page ("Play", the level), finds boards that light up squares, and knows draughts sites with looser rules.
+- New: when a chess or draughts site asks for the computer opponent first, Fairy takes the easy one. "เล่นหมากรุกอีกรอบ" starts a new game, and "เล่นเชส" means chess.
+- Changed: when an online provider refuses the API key during screen control, Fairy says so.
+- Fixed: in a live session with Gemini, a game or a quiz ended after one press. The whole order is now handed over, and screen control goes on until the end.
+- New: Settings > "เก็บภาพทุกขั้นไว้ตรวจ" keeps, for each step of screen control, the picture with a red circle where it pressed, the picture afterwards and a line of JSON. Off by default, on this PC only, the last 10 jobs, and no pictures while Windows reports a box for a password or a card.
+- New: "บอกแผน ไม่แตะเครื่อง" tells up to 15 steps of a chain instead of one, always keeps those pictures, and says which step has no control on this screen.
+- New: where moving the mouse is allowed during control, pushing it into a corner of the screen stops the job.
+- Fixed: opening and closing the same panel again and again was not noticed. It is warned of the second time round and then stopped.
+- Changed: after a press Fairy waits up to one second while a large part of the screen still changes (0.35 s before; "เร็ว" keeps that). A switch lets it aim without the button names from Windows.
+- Fixed: once another program had used the graphics card, the model on this PC stayed slow until it was closed: one look at the screen took 6.5 s instead of 2.5. Fairy notices and loads it again when nobody has asked anything for 8 seconds.
+- Faster: every question to a model, on this PC or online, begins about a quarter of a second sooner.
+- Fixed: screen control moved to a button or a video again and again without pressing it. A name longer than 60 characters, or with quotation marks, was written in two ways and never matched. A control that cannot be pressed twice is no longer chosen again.
 - Changed: Fairy's character is bolder, after the assistant of the game: she reports like a system, is openly proud, teases warmly, guards her place a little and takes words literally now and then. Her own added lines are rewritten and call you as set (มาสเตอร์, เจ้านาย, your own name, or "คุณ"). An edited `character_lines.json` is kept; an untouched one is brought up to date.
 
 ## 2026-12-28: Version 0.5.5

@@ -17,6 +17,7 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 from .core import Failure, FairyError, Profile, Provider
+from .tls import trusted
 
 MODES = ("auto", "ask", "verify", "deep", "offline")
 KEY_PROFILES = {
@@ -255,6 +256,7 @@ async def get_json(client, method, url, **kwargs):
 def client_options():
     return dict(
         trust_env=False,
+        verify=trusted(),
         follow_redirects=False,
         timeout=httpx.Timeout(5),
         headers={"User-Agent": UA, "Accept-Encoding": "identity"},

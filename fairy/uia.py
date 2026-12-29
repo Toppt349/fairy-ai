@@ -14,7 +14,6 @@ import re
 import sys
 import threading
 import time
-from contextlib import suppress
 from ctypes import wintypes
 from urllib.parse import quote
 
@@ -90,8 +89,9 @@ def same_name(seen: str, wanted: str) -> bool:
 
 
 def listed_name(name):
-    """A control's name as it stands in Fairy's list of the screen."""
-    return INVISIBLE.sub("", " ".join((name or "").split())).strip()[:60]
+    """A control's name as it stands in Fairy's list of the screen. The list is made with this too: two ways to cut a long
+    name differed, and that control was never pressed."""
+    return INVISIBLE.sub("", " ".join((name or "").replace('"', "'").split())).strip()[:60].strip()
 
 
 def _pattern(control, getter):
@@ -346,10 +346,11 @@ class Internal:
                     control = self._by_place(hwnd, pid, role, name, bounds, stopped)
                     if control is None:
                         return False  # Nothing was pressed, and the caller has just seen it there
-            for _ in range(4):
+            face = bool(bounds) and not automation_id  # So far only parts of the control itself lie at the point
+            for _ in range(8):
                 if control is None or int(control.ProcessId) not in pids:
                     return None
-                if automation_id and (control.Name != name or control_id(control) != automation_id):
+                if automation_id and (listed_name(control.Name) != name or control_id(control) != automation_id):
                     return None
                 if ROLES.get(control.ControlTypeName) == role and listed_name(control.Name) == name:
                     if not control.IsEnabled or control.IsOffscreen or control.IsPassword:
@@ -397,14 +398,23 @@ class Internal:
                             self._paths.pop(next(iter(self._paths)))
                         self._paths[memory[0]] = self.clock(), memory[1]
                     return True
+                if face:
+                    box, other = control.BoundingRectangle, ROLES.get(control.ControlTypeName) in EXACT_ACTIONS and listed_name(control.Name)
+                    if box.left < bounds[0] or box.top < bounds[1] or box.right > bounds[2] or box.bottom > bounds[3]:
+                        LOG.info("UIA press: its face is not inside the control in the tree")
+                        return False  # The caller has just seen it there, and nothing else to press lies over it: the mouse can
+                    face = not other
                 control = control.GetParentControl()
             return None
 
         receipt = []
 
         def press():
-            with suppress(Exception), self.library().UIAutomationInitializerInThread():
-                receipt.append(work())
+            try:
+                with self.library().UIAutomationInitializerInThread():
+                    receipt.append(work())
+            except Exception as error:  # noqa: BLE001 - the caller hears that nothing is known
+                LOG.info("UIA press failed: %s", type(error).__name__)
 
         # On a thread of its own: asyncio.run would wait for a to_thread one until the user has closed the dialog
         Internal.pressing = threading.Thread(target=press, name="fairy-press", daemon=True)
@@ -686,7 +696,7 @@ class Internal:
             self._misses.pop(name, None)
         rows = []
         for child, role, x, y, row, bounds in found:
-            name = " ".join((child.Name or "").replace('"', "'").split())[:60]
+            name = listed_name(child.Name)
             extra = " [bounds=" + ",".join(map(str, bounds)) + "]"
             password = getattr(child, "IsPassword", False)
             if password:

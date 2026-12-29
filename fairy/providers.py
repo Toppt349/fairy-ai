@@ -13,6 +13,7 @@ import httpx
 from .core import CLOUD_PROVIDERS, Failure, FairyError, Message, Profile, Provider
 from .local_llm import EngineError, shared
 from .persona import Persona
+from .tls import trusted
 from .usage import Call, estimate_turns, reported
 
 
@@ -169,6 +170,7 @@ class ChatProvider:
             timeout=httpx.Timeout(read_timeout, connect=5),
             follow_redirects=False,
             trust_env=False,
+            verify=trusted(),
             transport=self.transport,
         )
 
