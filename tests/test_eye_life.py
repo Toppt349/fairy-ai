@@ -162,6 +162,20 @@ class ActsPaintTests(unittest.TestCase):
         eye.alive.stop()
         return main, eye
 
+    def test_praise_is_a_small_lift_and_thanks_is_softer(self):
+        main, eye = self.build()
+        eye.react("thanks")
+        soft = eye.pop.velocity
+        self.assertGreater(soft, 0)
+        eye.pop.snap(0)
+        eye.react("praise")
+        self.assertGreater(eye.pop.velocity, soft)
+        self.assertGreater(eye.dilate.velocity, 0)
+        main.motion_enabled = False
+        eye.pop.snap(0)
+        eye.react("praise")
+        self.assertEqual(eye.pop.velocity, 0)
+
     def test_new_crown_turns_inside_fixed_rim_and_lid_only_descends(self):
         from fairy.eye_motion import paint_crown, ripple
 

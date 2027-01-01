@@ -19,6 +19,17 @@ def memory(id, text, *, at=0, importance=3, uses=0, last_used=0):
 
 
 class Style(unittest.TestCase):
+    def test_learned_traits_and_context_do_not_compete_with_repairs(self):
+        traits = dict(warmth=0.7, curiosity=0.7, playfulness=0.7)
+        note = mind_style.style_note(feeling(), traits)
+        for word in ("กำลังใจ", "น่าสงสัย", "หน้าตาย"):
+            self.assertIn(word, note)
+        self.assertNotIn("หน้าตาย", mind_style.style_note(feeling(), traits, humor="off"))
+        repair = mind_style.style_note(feeling(cheer=0.9), traits, cue="repair")
+        self.assertIn("หลักฐาน", repair)
+        self.assertNotIn("หน้าตาย", repair)
+        self.assertNotIn("สดใส", repair)
+
     def test_a_stranger_in_a_calm_mood_gets_no_extra_note(self):
         self.assertEqual(mind_style.style_note(feeling()), "")
 

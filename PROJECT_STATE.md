@@ -1,5 +1,11 @@
 # Project state
 
+## Context-sensitive Fairy personality
+
+The chat persona now uses a local cue for praise, thanks, comparison, distress and corrections. The Island has separate praise and thanks reactions. Existing learned traits, voice settings and user-edited lines are retained. See [Thai personality notes](docs/FAIRY_PERSONALITY_TH.md).
+
+121 tests passed across 10 focused modules, including Qt integration. Ruff passed on the modified Python files. Repository-wide checks still report 18 lint findings and 305 files needing formatting. Live model responses and a new installer were outside this test run.
+
 ## Fairy eye and motion gallery
 
 The Windows eye and the web presentation now animate only the four points around a fixed rim. The native Fairy Island settings open the local browser gallery. Installer staging includes its assets. No installer was released.

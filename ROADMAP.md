@@ -1,5 +1,11 @@
 # Roadmap
 
+## Context-sensitive Fairy personality
+
+Next, review the Thai examples in [the persona guide](docs/FAIRY_PERSONALITY_TH.md) with the selected local model, especially ambiguous praise, sarcasm and terse repair requests.
+
+121 tests passed across 10 focused modules, including Qt integration. Ruff passed on the modified Python files. Repository-wide checks still report 18 lint findings and 305 files needing formatting. Live model responses and a new installer were outside this test run.
+
 ## Fairy eye and motion gallery
 
 Next, build a clean Windows installer and verify that Fairy Island opens the packaged motion gallery with networking disabled. Investigate the board resume test separately.

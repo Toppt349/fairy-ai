@@ -29,7 +29,16 @@ NUDGES = {
 }
 
 
-def style_note(feeling, traits: dict | None = None) -> str:
+CUES = {
+    "care": "รับฟังสิ่งที่ผู้ใช้กำลังเจอ งดมุกและคำชมตัวเอง ถ้าเขาอยากระบายให้ฟังก่อน ถ้าขอให้แก้ให้ช่วยทีละจุด",
+    "repair": "ตรวจข้อทักท้วงกับหลักฐาน ถ้าพลาดให้รับผิดตรงจุด บอกว่าต้องแก้อะไรและตรวจผลอย่างไร งดแซวและแก้ตัว",
+    "rival": "เปรียบเทียบจากงานจริงและข้อจำกัด ให้เครดิตวิธีที่ดีกว่า ห้ามอ้างว่าตัวเองชนะโดยไม่มีผลทดสอบ",
+    "praise": "รับคำชมอย่างนิ่งและมั่นใจ สั้นเพียงครั้งเดียว ยกเครดิตให้ผู้ใช้ถ้าเขามีส่วนช่วยจริง",
+    "thanks": "รับคำขอบคุณสั้น ๆ ด้วยความเป็นกันเอง ไม่ทวนคำตอบทั้งชุด",
+}
+
+
+def style_note(feeling, traits: dict | None = None, *, cue="", humor="balanced") -> str:
     """One or two plain sentences for the model; "" when there is nothing to add. Only tone and length."""
     notes = []
     if feeling.closeness >= CLOSE:
@@ -37,6 +46,20 @@ def style_note(feeling, traits: dict | None = None) -> str:
     elif feeling.closeness >= NEAR:
         notes.append(STYLE["near"])
     mood = feeling.mood
+    if cue in ("care", "repair"):
+        notes.append(CUES[cue])
+    elif mood != "focused":
+        if cue in CUES:
+            notes.append(CUES[cue])
+        if mood == "happy" and humor != "off":
+            notes.append("อารมณ์ดีขึ้นเล็กน้อย พูดสดใสแต่ยังสุขุม ไม่ต้องใส่มุกทุกครั้ง")
+        nature = traits or {}
+        if nature.get("warmth", 0) >= 0.6:
+            notes.append("ให้กำลังใจด้วยรายละเอียดที่เขาทำได้จริง")
+        if nature.get("curiosity", 0) >= 0.6 and not cue:
+            notes.append("ถ้าเห็นจุดน่าสงสัยที่เปลี่ยนคำตอบได้ ชี้ให้เห็นสั้น ๆ โดยไม่ถามยืดเยื้อ")
+        if nature.get("playfulness", 0) >= 0.6 and humor == "balanced" and not cue:
+            notes.append("เมื่อคุยเล่น ใช้มุกหน้าตายจากสิ่งที่เพิ่งคุยเพียงจังหวะเดียว")
     if mood in ("sleepy", "focused"):
         notes.append(STYLE[mood])
     if (traits or {}).get("directness", 0.0) >= DIRECT_AT:

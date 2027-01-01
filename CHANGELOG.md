@@ -1,5 +1,11 @@
 # Changelog
 
+## Context-sensitive Fairy personality
+
+Refined Fairy’s dry humor, calibrated confidence and response to mistakes. Added Thai comparison lines and linked learned warmth, playfulness and curiosity to contextual guidance. Kept attached text out of the user reaction cue.
+
+121 tests passed across 10 focused modules, including Qt integration. Ruff passed on the modified Python files. Repository-wide checks still report 18 lint findings and 305 files needing formatting. Live model responses and a new installer were outside this test run.
+
 ## Fairy eye and motion gallery
 
 Added the rotating four-point crown, a curved upper lid, a staggered bounce and the original white glint. Added 59 offline motion previews in Fairy Island settings and a public gallery on GitHub Pages.

@@ -91,6 +91,19 @@ class InTheApp(unittest.TestCase):
         self.say(window, "ขอบคุณนะ")
         self.assertGreater(window.mind.feel(datetime.now()).cheer, before)
 
+    def test_only_user_words_guide_the_response_and_eye(self):
+        window = self.ready()
+        _, api, _, _ = window.prepare_chat("ยังใช้ไม่ได้", "offline", None)
+        self.assertIn("ตรวจข้อทักท้วง", api.desktop_context)
+        _, api, _, _ = window.prepare_chat("สรุปเอกสาร ยังใช้ไม่ได้", "offline", None, user_words="สรุปเอกสาร")
+        self.assertNotIn("ตรวจข้อทักท้วง", api.desktop_context)
+        with patch.object(window.island.eye, "react") as react:
+            self.say(window, "เก่งมาก")
+            react.assert_any_call("praise")
+            react.reset_mock()
+            self.say(window, "ไม่เก่งเลย")
+            self.assertNotIn(("praise",), [call.args for call in react.call_args_list])
+
     def test_a_failed_opening_is_not_a_habit(self):
         window = self.ready(fail=True)
         window.select_input_mode(True)

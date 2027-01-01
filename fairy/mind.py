@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
+from .character import reaction
+
 BASE_CHEER, BASE_FOCUS = 0.6, 0.0
 FLOOR = 0.35  # Cheer never drops below this
 CHEER_HALF, FOCUS_HALF = 40 * 60, 6 * 60  # Seconds to go half the way back
@@ -27,9 +29,6 @@ LAUGH = re.compile(
     r"555|ฮ่า|ขำ|\bhaha|\blol\b", re.I
 )  # The user enjoyed a joke: she may joke a little more
 BLUNT = re.compile(r"ตรง ๆ|ตรงๆ|สั้น ๆ|สั้นๆ|กระชับ|ตรงประเด็น|\bbrief|\bshort\b|\bto the point", re.I)
-THANKS = re.compile(r"ขอบคุณ|ขอบใจ|\bthanks?\b|thank you", re.I)
-PRAISE = re.compile(r"เก่ง|ฉลาด|สุดยอด|เยี่ยม|น่ารัก|\bgood job\b|well done|\bawesome\b", re.I)
-NOT_PRAISE = re.compile(r"ไม่(?:เก่ง|ฉลาด|เยี่ยม|น่ารัก)")
 
 
 def clamp_trait(value) -> float:
@@ -170,14 +169,15 @@ class Mind:
             self.reasons = [*self.reasons, (f"{now:%H:%M}", why)][-KEPT_REASONS:]
         self.save()
 
-    def heard(self, prompt: str, now: datetime) -> None:
+    def heard(self, prompt: str, now: datetime) -> str:
         """A message from the user: talking together makes her more familiar; kind words cheer her."""
         self.closeness = min(1.0, self.closeness + 0.004)
         self.heard_at = now
-        if PRAISE.search(prompt) and not NOT_PRAISE.search(prompt):
+        cue = reaction(prompt)
+        if cue == "praise":
             self.grow("warmth")
             self.change(now, "คุณชม", cheer=0.18)
-        elif THANKS.search(prompt):
+        elif cue == "thanks":
             self.grow("warmth")
             self.change(now, "คุณขอบคุณ", cheer=0.12)
         else:
@@ -186,11 +186,12 @@ class Mind:
         if QUESTION.search(prompt):
             self.curious = min(1.0, self.curious + 0.04 * (0.5 + self.traits["curiosity"]))
             self.grow("curiosity")
-        if LAUGH.search(prompt):
+        if cue not in ("repair", "care") and LAUGH.search(prompt):
             self.grow("playfulness")
         if BLUNT.search(prompt):
             self.grow("directness")
         self.save()
+        return cue
 
     def finished(self, worked: bool, now: datetime) -> None:
         if worked:

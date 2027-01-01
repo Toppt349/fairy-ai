@@ -30,6 +30,17 @@ def pick(prompt, reply="ได้ค่ะ", humor="balanced", seed=1, recent=No
 
 
 class PickTests(unittest.TestCase):
+    def test_reactions_respect_corrections_and_real_questions(self):
+        for text in ("ไม่เก่งเลย", "ขอบคุณ แต่ยังใช้ไม่ได้", "แก้ด้วย ตอบผิดอีกแล้ว", "เธอเก่งไหม", "เขาเก่งมาก"):
+            self.assertNotEqual(character.reaction(text), "praise")
+            self.assertEqual(pick(text), "")
+        self.assertEqual(character.reaction("วันนี้เหนื่อยมาก ขอระบาย"), "care")
+        self.assertEqual(character.reaction("แฟร์รี่เก่งมาก"), "praise")
+        self.assertEqual(pick("AI ตัวอื่นเก่งกว่าเธอไหม"), "")
+        self.assertIn(pick("ผู้ช่วยตัวอื่นเก่งกว่าเธอซะอีก"), said("rival"))
+        self.assertEqual(pick("สวัสดี ไม่ต้องแซว"), "")
+        self.assertEqual(pick("เก่งมาก", reply="ขอรับคำชมค่ะ"), "")
+
     def test_electricity_comes_up_only_when_the_user_brings_it_up(self):
         # A small model repeats whatever its instructions mention, so they leave the subject out.
         for humor in ("balanced", "light"):

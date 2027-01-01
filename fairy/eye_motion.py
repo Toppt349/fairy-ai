@@ -385,6 +385,11 @@ class AnimatedEye(QWidget):
             return
         if kind == "press":
             self.pop.velocity -= 1.6
+        elif kind == "praise":
+            self.pop.velocity += 1.8
+            self.dilate.velocity += 1.1
+        elif kind == "thanks":
+            self.pop.velocity += 0.9
         elif kind == "success":
             self.pop.velocity += 2.8
         elif kind == "error":

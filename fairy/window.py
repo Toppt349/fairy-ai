@@ -4068,9 +4068,11 @@ class MainWindow(QWidget):
         self.streamed = ""
         self.turn_prompt = prompt
         if self.store.preference("mind_on", "1") == "1":
-            self.mind.heard(self.turn_asked, datetime.now())
+            cue = self.mind.heard(self.turn_asked, datetime.now())
             if plan is not None or code is not None:
                 self.mind.working(datetime.now())
+            elif cue in ("praise", "thanks") and hasattr(self, "island"):
+                self.island.eye.react(cue)
             self.refresh_feeling()
         if self.inner_on():
             self.inner.heard(self.turn_asked, datetime.now())
@@ -4288,7 +4290,9 @@ class MainWindow(QWidget):
                     memory_context=self.memory_context(plan.target, profile, wishes=False),
                 )
         else:
-            prepared = self.prepare_chat(prompt, mode, quick_prompt, scoped_window=scoped_window)
+            prepared = self.prepare_chat(
+                prompt, mode, quick_prompt, scoped_window=scoped_window, user_words=self.turn_asked
+            )
             if prepared is None:
                 return None
             profile, api, context, research = prepared
@@ -4862,7 +4866,7 @@ class MainWindow(QWidget):
             self.screen_consents.add(profile.endpoint)
         return context.as_prompt_line(facts, self.t.language)
 
-    def prepare_chat(self, prompt, mode, quick_prompt, *, scoped_window=False):
+    def prepare_chat(self, prompt, mode, quick_prompt, *, scoped_window=False, user_words=None):
         base, self.escalate_to = self.escalate_to or self.profile, None
         profile = Profile.checked(base.provider, base.endpoint, base.model)
         if mode == "offline" and not profile.local:
@@ -4882,7 +4886,7 @@ class MainWindow(QWidget):
             )
             + "\n\n"
             + clock_note()
-            + (f"\n\n{note}" if (note := self.mind_note()) else "")
+            + (f"\n\n{note}" if (note := self.mind_note(prompt if user_words is None else user_words)) else "")
             + (f"\n\n{line}" if (line := self.inner_note(prompt, profile)) else "")
             + (f"\n\n{line}" if (line := self.window_line(prompt, profile, quick_prompt)) else "")
             + (f"\n\n{line}" if (line := self.quick_line(prompt, profile, quick_prompt)) else "")
@@ -5290,11 +5294,16 @@ class MainWindow(QWidget):
             return speed
         return mind_style.pace(self.mind.feel(datetime.now()), speed)
 
-    def mind_note(self) -> str:
+    def mind_note(self, prompt: str = "") -> str:
         """Tone for the model from her feelings and how close she is to the user; "" when off."""
         if self.store.preference("mind_on", "1") != "1":
             return ""
-        return mind_style.style_note(self.mind.feel(datetime.now()), self.mind.traits)
+        return mind_style.style_note(
+            self.mind.feel(datetime.now()),
+            self.mind.traits,
+            cue=fairy_character.reaction(prompt),
+            humor=self.persona.humor,
+        )
 
     def inner_on(self) -> bool:
         preference = self.store.preference
