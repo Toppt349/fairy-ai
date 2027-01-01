@@ -1,5 +1,11 @@
 # Roadmap
 
+## Fairy AI website
+
+For the next release update both installer links, file size and version in site/index.html, refresh the browser preview and publish the site tree to gh-pages after uploading the release.
+
+Two static site tests, scoped Ruff and Node syntax checks passed. Chrome checks covered six viewports from 320 to 1920 pixels, motion controls, pointer interaction and model switching. GitHub Pages deployment succeeded. Live Chrome verified assets, navigation and the cloud explanation.
+
 ## 0.5.7 released
 
 Reproduce tests.test_boards.Resuming.test_a_game_that_was_left_goes_on_after_moves_of_the_user with a bounded simulation clock, fix the draughts resume stall, then run the full regression suite and a clean Windows upgrade.

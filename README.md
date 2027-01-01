@@ -1,3 +1,11 @@
+[![Fairy AI — กดเพื่อเปิดเว็บไซต์แนะนำผู้ช่วย AI บน Windows](site/preview.jpg)](https://toppt349.github.io/fairy-ai/)
+
+<p align="center">
+  <strong><a href="https://toppt349.github.io/fairy-ai/">เปิดเว็บไซต์ Fairy AI</a></strong>
+  · <a href="https://github.com/Toppt349/fairy-ai/releases/latest">ดาวน์โหลดสำหรับ Windows</a>
+  · <a href="#ติดตั้ง">วิธีติดตั้ง</a>
+</p>
+
 # Fairy AI Agent
 
 แอปแชต AI สำหรับ Windows ที่ใช้ภาษาไทยเป็นค่าเริ่มต้น เลือกโมเดลในเครื่องหรือออนไลน์ได้จากหน้าตั้งค่า และค้นประวัติย้อนหลังได้

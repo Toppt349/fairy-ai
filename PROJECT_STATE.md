@@ -1,5 +1,11 @@
 # Project state
 
+## Fairy AI website
+
+The public presentation is at https://toppt349.github.io/fairy-ai/ and linked from the repository homepage and README. The gh-pages branch publishes only the site directory. The original Dynamic Island image is published in lossless WebP by request.
+
+Two static site tests, scoped Ruff and Node syntax checks passed. Chrome checks covered six viewports from 320 to 1920 pixels, motion controls, pointer interaction and model switching. GitHub Pages deployment succeeded. Live Chrome verified assets, navigation and the cloud explanation.
+
 ## 0.5.7 released
 
 Published FairyAI-Setup-0.5.7.exe from 42c2211 as the stable GitHub release. The 326,744,505-byte installer has SHA-256 e31534977cfc8324f81e52fe3dff6cf0ef393612ce7b9a47a6eb24fdfdfc54ae. Public download range, GitHub digest and the updater's 0.5.6 to 0.5.7 selection were verified. No in-place installation was performed.

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Fairy AI — ผู้ช่วย AI บน Windows ที่คุยภาษาไทยได้</title>
+  <meta name="description" content="รู้จัก Fairy AI ผู้ช่วยบน Windows ที่คุยด้วยเสียง ช่วยเขียนโค้ด และทำงานบนหน้าจอได้ เลือกโมเดลในเครื่องหรือออนไลน์ได้เอง">
+  <meta name="theme-color" content="#030716">
+  <meta property="og:image" content="https://toppt349.github.io/fairy-ai/preview.jpg">
+  <link rel="icon" href="eye.webp">
+  <link rel="preload" href="night.webp" as="image">
+  <link rel="stylesheet" href="fairy.css">
+  <script src="fairy.js" defer></script>
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="windows" viewBox="0 0 20 20"><path fill="currentColor" d="M1 1h8.4v8.4H1zm9.6 0H19v8.4h-8.4zM1 10.6h8.4V19H1zm9.6 0H19V19h-8.4z"/></symbol>
+    <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .7A11.6 11.6 0 0 0 8.34 23.3c.58.11.79-.25.79-.56V20.6c-3.23.7-3.91-1.37-3.91-1.37-.53-1.35-1.29-1.71-1.29-1.71-1.05-.72.08-.71.08-.71 1.17.08 1.78 1.2 1.78 1.2 1.04 1.77 2.72 1.26 3.38.96.1-.75.4-1.26.74-1.55-2.58-.29-5.29-1.29-5.29-5.74 0-1.27.45-2.31 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.19a11.1 11.1 0 0 1 5.82 0c2.22-1.5 3.19-1.19 3.19-1.19.64 1.6.24 2.78.12 3.08a4.5 4.5 0 0 1 1.19 3.12c0 4.46-2.72 5.44-5.3 5.73.42.36.79 1.06.79 2.15v3.18c0 .31.21.68.8.56A11.6 11.6 0 0 0 12 .7"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+  </svg>
+  <header>
+    <a href="#home" class="brand"><img src="eye.webp" alt="">Fairy AI</a>
+    <nav aria-label="เมนูหลัก">
+      <a href="#home">ภาพรวม</a><a href="#voice">ผู้ช่วยสด</a><a href="#code">เขียนโค้ด</a><a href="#models">โมเดล AI</a>
+    </nav>
+    <div class="right">
+      <button id="motion" aria-label="หยุดภาพเคลื่อนไหว" title="หยุดภาพเคลื่อนไหว"><i></i></button>
+      <a href="#download" class="small"><svg><use href="#down"/></svg>ดาวน์โหลด</a>
+    </div>
+    <div id="progress"></div>
+  </header>
+  <div class="universe" aria-hidden="true"><div class="sky"></div><canvas></canvas></div>
+  <div id="fairy" aria-hidden="true">
+    <div class="aura"></div>
+    <div class="orbit one"><i></i><i></i></div>
+    <div class="orbit two"><i></i><i></i></div>
+    <div class="orbit three"></div>
+    <div class="float">
+      <div class="island-eye"><div class="gaze"></div></div>
+    </div>
+  </div>
+  <main>
+    <section id="home">
+      <div class="focus"></div>
+      <div class="intro">
+        <h1>Fairy <span>AI</span></h1>
+        <p>ผู้ช่วย AI บน Windows ที่ฟังคุณพูด <wbr>มองเห็นหน้าจอ และช่วยลงมือทำ</p>
+        <div class="buttons">
+          <a class="action" href="https://github.com/Toppt349/fairy-ai/releases/download/v0.5.7/FairyAI-Setup-0.5.7.exe"><svg><use href="#windows"/></svg>ดาวน์โหลดสำหรับ Windows</a>
+          <a class="secondary" href="https://github.com/Toppt349/fairy-ai"><svg><use href="#git"/></svg>ดูบน GitHub <span>↗</span></a>
+        </div>
+      </div>
+      <a class="scroll" href="#voice">เลื่อนเพื่อสำรวจ<i></i></a>
+    </section>
+    <section id="voice" class="chapter">
+      <div class="visual"><div class="focus"></div><div class="wave" aria-hidden="true"></div></div>
+      <div class="copy">
+        <div class="tag">01 &nbsp; / &nbsp; LIVE ASSISTANT</div>
+        <h2>พูดกับ Fairy<br><em>ได้เลย</em></h2>
+        <p>เปิดผู้ช่วยสดแล้วคุยต่อเนื่องเป็นภาษาไทย พูดแทรกเพื่อเปลี่ยนคำสั่ง หรือให้ Fairy ดูหน้าจอแล้วช่วยกดปุ่มในแอปที่คุณกำลังใช้</p>
+        <div class="sample">“เปิดเครื่องคิดเลขให้หน่อย”</div>
+        <a class="next" href="#code">ดูโหมดเขียนโค้ด <span>↓</span></a>
+      </div>
+    </section>
+    <section id="code" class="chapter">
+      <div class="visual">
+        <div class="focus"></div>
+        <div class="editor" aria-label="ตัวอย่างโค้ด JavaScript">
+          <div><i></i><i></i><i></i>fairy.js</div>
+          <pre><b>const</b> fairy = {
+  name: <strong>'Fairy'</strong>,
+  language: <strong>'th'</strong>
+}
+
+<b>function</b> <em>greet</em>() {
+  <b>return</b> <strong>'สวัสดีค่ะ'</strong>
+}<span></span></pre>
+        </div>
+      </div>
+      <div class="copy">
+        <div class="tag">02 &nbsp; / &nbsp; CODING</div>
+        <h2>จากคำสั่ง<br><em>ถึงโค้ดจริง</em></h2>
+        <p>เลือกโฟลเดอร์โปรเจกต์ ขอให้ Fairy ไล่หาบั๊ก แล้วดูว่าแก้บรรทัดไหนไปบ้าง เลือกให้อ่านอย่างเดียวหรือถามก่อนแก้ไฟล์ได้</p>
+        <a class="next" href="#models">ดูตัวเลือกโมเดล <span>↓</span></a>
+      </div>
+    </section>
+    <section id="models" class="chapter">
+      <div class="visual"><div class="focus"></div><div class="halo"></div></div>
+      <div class="copy">
+        <div class="tag">03 &nbsp; / &nbsp; AI MODELS</div>
+        <h2>เลือกสมอง<br><em>ให้ Fairy</em></h2>
+        <p>เปลี่ยนโมเดลจากข้างช่องพิมพ์ได้ทั้งหน้าแชทและหน้าเขียนโค้ด ลองเลือกดูว่าแบบไหนเหมาะกับคุณ</p>
+        <div class="choice" role="group" aria-label="ดูข้อมูลประเภทโมเดล">
+          <button aria-pressed="true" data-mode="local">ในเครื่อง</button>
+          <button aria-pressed="false" data-mode="cloud">ออนไลน์</button>
+        </div>
+        <p id="detail" aria-live="polite">ใช้โมเดลที่ดาวน์โหลดไว้ หรือเชื่อมกับ LM Studio และ Ollama บนคอมพิวเตอร์ของคุณ</p>
+        <a class="next" href="#download">ไปที่ดาวน์โหลด <span>↓</span></a>
+      </div>
+    </section>
+    <section id="download">
+      <div class="focus"></div>
+      <div class="outro">
+        <div class="tag">FAIRY AI &nbsp; / &nbsp; V0.5.7</div>
+        <h2>พบกับ Fairy บนเครื่องคุณ</h2>
+        <div class="buttons"><a class="action" href="https://github.com/Toppt349/fairy-ai/releases/download/v0.5.7/FairyAI-Setup-0.5.7.exe"><svg><use href="#windows"/></svg>ดาวน์โหลดสำหรับ Windows</a></div>
+        <p>Windows 10 / 11 &nbsp; · &nbsp; x64 &nbsp; · &nbsp; 327 MB</p>
+        <a href="https://github.com/Toppt349/fairy-ai/releases/latest">ดูรายละเอียดรุ่นล่าสุด ↗</a>
+      </div>
+      <footer><a href="#home">Fairy AI ↑</a><a href="https://github.com/Toppt349/fairy-ai#readme">คู่มือการใช้งาน ↗</a></footer>
+    </section>
+  </main>
+</body>
+</html>

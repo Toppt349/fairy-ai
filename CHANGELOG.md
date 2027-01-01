@@ -1,5 +1,11 @@
 # Changelog
 
+## Fairy AI website
+
+Added a Thai scrolling presentation with pointer and scroll tracking, a pause control, reduced motion support, model comparisons and direct Windows downloads. Includes the existing IBM Plex Sans Thai fonts and OFL license.
+
+Two static site tests, scoped Ruff and Node syntax checks passed. Chrome checks covered six viewports from 320 to 1920 pixels, motion controls, pointer interaction and model switching. GitHub Pages deployment succeeded. Live Chrome verified assets, navigation and the cloud explanation.
+
 ## 0.5.7 released
 
 Published [Fairy AI 0.5.7](https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.7) for Windows x64 with the chat, coding, voice and control changes below. The --public installer build leaves out local eye artwork.
