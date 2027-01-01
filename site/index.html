@@ -9,8 +9,8 @@
   <meta property="og:image" content="https://toppt349.github.io/fairy-ai/preview.jpg">
   <link rel="icon" href="eye.webp">
   <link rel="preload" href="night.webp" as="image">
-  <link rel="stylesheet" href="fairy.css">
-  <script src="fairy.js" defer></script>
+  <link rel="stylesheet" href="fairy.css?v=2">
+  <script src="fairy.js?v=2" defer></script>
 </head>
 <body>
   <svg width="0" height="0" style="position:absolute" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
@@ -29,19 +29,33 @@
     </div>
     <div id="progress"></div>
   </header>
-  <div class="universe" aria-hidden="true"><div class="sky"></div><canvas></canvas></div>
+  <div class="universe" aria-hidden="true">
+    <div class="sky"></div>
+    <div class="aurora"></div>
+    <canvas></canvas>
+    <div class="meteor"></div>
+  </div>
+  <aside aria-label="ข้ามไปยังส่วนต่าง ๆ">
+    <a href="#home" aria-label="ภาพรวม"></a><a href="#voice" aria-label="ผู้ช่วยสด"></a>
+    <a href="#code" aria-label="เขียนโค้ด"></a><a href="#models" aria-label="โมเดล AI"></a>
+    <a href="#download" aria-label="ดาวน์โหลด"></a>
+  </aside>
   <div id="fairy" aria-hidden="true">
     <div class="aura"></div>
     <div class="orbit one"><i></i><i></i></div>
     <div class="orbit two"><i></i><i></i></div>
     <div class="orbit three"></div>
     <div class="float">
-      <div class="island-eye"><div class="gaze"></div></div>
+      <div class="island-eye">
+        <div class="gaze"></div>
+        <div class="lids"><i></i><i></i></div>
+      </div>
+      <div class="sparkles"><i>✦</i><i>✦</i><i>✦</i></div>
     </div>
   </div>
   <main>
     <section id="home">
-      <div class="focus"></div>
+      <button class="focus" aria-label="ทักทาย Fairy" title="ทักทาย Fairy"></button>
       <div class="intro">
         <h1>Fairy <span>AI</span></h1>
         <p>ผู้ช่วย AI บน Windows ที่ฟังคุณพูด <wbr>มองเห็นหน้าจอ และช่วยลงมือทำ</p>
@@ -85,7 +99,10 @@
       </div>
     </section>
     <section id="models" class="chapter">
-      <div class="visual"><div class="focus"></div><div class="halo"></div></div>
+      <div class="visual">
+        <div class="focus"></div><div class="halo"></div>
+        <div class="nodes" aria-hidden="true"><span>LM Studio</span><span>Ollama</span></div>
+      </div>
       <div class="copy">
         <div class="tag">03 &nbsp; / &nbsp; AI MODELS</div>
         <h2>เลือกสมอง<br><em>ให้ Fairy</em></h2>

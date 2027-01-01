@@ -22,10 +22,20 @@ class PresentationTests(unittest.TestCase):
             if target.startswith("#"):
                 self.assertIn(target[1:], ids)
             elif not target.startswith("https://"):
-                self.assertTrue((SITE / target).is_file(), target)
+                self.assertTrue((SITE / target.split("?", 1)[0]).is_file(), target)
         self.assertIn("eye.webp", css)
         self.assertTrue((SITE / "OFL.txt").is_file())
         self.assertTrue((SITE / "preview.jpg").is_file())
+
+    def test_eye_motion_and_chapter_controls(self):
+        html = (SITE / "index.html").read_text(encoding="utf-8")
+        self.assertIn('aria-label="ทักทาย Fairy"', html)
+        self.assertIn('id="motion"', html)
+        rail = html.split("<aside", 1)[1].split("</aside>", 1)[0]
+        self.assertEqual(
+            re.findall(r'href="#([^"]+)"', rail),
+            re.findall(r'<section id="([^"]+)"', html),
+        )
 
     def test_downloads_and_readme(self):
         html = (SITE / "index.html").read_text(encoding="utf-8")

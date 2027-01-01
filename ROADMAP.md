@@ -1,5 +1,11 @@
 # Roadmap
 
+## Interactive Fairy eye
+
+Next, verify the eye trajectory and frame pacing on physical Android and iOS devices while changing orientation and opening the mobile browser toolbar.
+
+Three site tests, scoped Ruff and JavaScript syntax checks passed. Chrome checked six responsive widths, touch emulation, mouse tracking, pause and reduced motion. One 120-frame synthetic scroll comparison at 1280 x 800 measured 9 then 4 frames over 25 ms. This is a local sample, not a device guarantee.
+
 ## Fairy AI website
 
 For the next release update both installer links, file size and version in site/index.html, refresh the browser preview and publish the site tree to gh-pages after uploading the release.

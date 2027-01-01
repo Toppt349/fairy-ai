@@ -1,5 +1,11 @@
 # Project state
 
+## Interactive Fairy eye
+
+The site still uses the original Dynamic Island WebP. Eye gaze and scroll now settle without a permanent JavaScript render loop. Stars are painted only at initialization and on viewport size changes.
+
+Three site tests, scoped Ruff and JavaScript syntax checks passed. Chrome checked six responsive widths, touch emulation, mouse tracking, pause and reduced motion. One 120-frame synthetic scroll comparison at 1280 x 800 measured 9 then 4 frames over 25 ms. This is a local sample, not a device guarantee.
+
 ## Fairy AI website
 
 The public presentation is at https://toppt349.github.io/fairy-ai/ and linked from the repository homepage and README. The gh-pages branch publishes only the site directory. The original Dynamic Island image is published in lossless WebP by request.

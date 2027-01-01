@@ -1,5 +1,11 @@
 # Changelog
 
+## Interactive Fairy eye
+
+Added blinks, idle glances, touch and keyboard greetings, subtle sparkles, a chapter navigator, moving orbit highlights and model labels. Pause and reduced motion apply to the new effects.
+
+Three site tests, scoped Ruff and JavaScript syntax checks passed. Chrome checked six responsive widths, touch emulation, mouse tracking, pause and reduced motion. One 120-frame synthetic scroll comparison at 1280 x 800 measured 9 then 4 frames over 25 ms. This is a local sample, not a device guarantee.
+
 ## Fairy AI website
 
 Added a Thai scrolling presentation with pointer and scroll tracking, a pause control, reduced motion support, model comparisons and direct Windows downloads. Includes the existing IBM Plex Sans Thai fonts and OFL license.
