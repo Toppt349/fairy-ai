@@ -1,5 +1,11 @@
 # Project state
 
+## 0.5.7 released
+
+Published FairyAI-Setup-0.5.7.exe from 42c2211 as the stable GitHub release. The 326,744,505-byte installer has SHA-256 e31534977cfc8324f81e52fe3dff6cf0ef393612ce7b9a47a6eb24fdfdfc54ae. Public download range, GitHub digest and the updater's 0.5.6 to 0.5.7 selection were verified. No in-place installation was performed.
+
+Release checks covered 25 modules. In 24 completed modules, 448 tests passed and three audio tests were skipped. The additional test_boards module was stopped after 157 seconds while stalled on draughts resume. Six packaged-runtime UI checks passed and all 353 staged application files matched source. Release-specific Ruff checks passed. Repository-wide checks reported 18 lint issues and 305 files needing formatting.
+
 ## GitHub workspace update
 
 Prepared the combined workspace update for GitHub. Machine-specific backup locations remain in a local copy of this log.

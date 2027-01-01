@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.5.7 released
+
+Reproduce tests.test_boards.Resuming.test_a_game_that_was_left_goes_on_after_moves_of_the_user with a bounded simulation clock, fix the draughts resume stall, then run the full regression suite and a clean Windows upgrade.
+
+Release checks covered 25 modules. In 24 completed modules, 448 tests passed and three audio tests were skipped. The additional test_boards module was stopped after 157 seconds while stalled on draughts resume. Six packaged-runtime UI checks passed and all 353 staged application files matched source. Release-specific Ruff checks passed. Repository-wide checks reported 18 lint issues and 305 files needing formatting.
+
 ## GitHub workspace update
 
 After publication, run the full Windows regression suite from a clean checkout before tagging a release.

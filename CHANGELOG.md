@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.7 released
+
+Published [Fairy AI 0.5.7](https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.7) for Windows x64 with the chat, coding, voice and control changes below. The --public installer build leaves out local eye artwork.
+
+Release checks covered 25 modules. In 24 completed modules, 448 tests passed and three audio tests were skipped. The additional test_boards module was stopped after 157 seconds while stalled on draughts resume. Six packaged-runtime UI checks passed and all 353 staged application files matched source. Release-specific Ruff checks passed. Repository-wide checks reported 18 lint issues and 305 files needing formatting.
+
 ## GitHub workspace update
 
 This update includes chat and coding model selection, thinking and speech controls, local inference recovery, voice input and chess improvements.
