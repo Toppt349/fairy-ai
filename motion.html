@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="th">
+  <meta charset="utf-8" /><meta
+    name="viewport"
+    content="width=device-width, initial-scale=1"
+  /><title>Fairy • ห้องทดลองแอนิเมชัน</title
+  ><style>
+    * {
+      box-sizing: border-box;
+    }
+    body {
+      margin: auto;
+      max-width: 1200px;
+      padding: 3vw;
+      color: #ecf6ff;
+      background: radial-gradient(ellipse at 25% 25%, #0d2443, transparent 56%), #030914;
+      font:
+        16px 'Leelawadee UI',
+        sans-serif;
+    }
+    header,
+    .row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    header {
+      margin-bottom: 22px;
+    }
+    b {
+      color: #7de0ff;
+      letter-spacing: 3px;
+      font: 700 14px monospace;
+    }
+    small,
+    p {
+      color: #a7bdd5;
+    }
+    main {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 22px;
+    }
+    article,
+    aside {
+      background: #081428d9;
+      border: 1px solid #253856;
+      border-radius: 24px;
+      padding: 20px;
+      min-width: 0;
+    }
+    article {
+      text-align: center;
+    }
+    h1 {
+      margin: 4px 0;
+      font-size: 26px;
+    }
+    button,
+    a {
+      font: inherit;
+      background: #10213a;
+      color: #d9edff;
+      border: 1px solid #243c5e;
+      border-radius: 15px;
+      cursor: pointer;
+      padding: 9px 14px;
+      text-decoration: none;
+    }
+    button:hover,
+    a:hover {
+      border-color: #82e6ff;
+    }
+    button.on,
+    #all {
+      background: #85e5ff;
+      color: #03142b;
+    }
+    #all.on {
+      background: #ffdaa3;
+    }
+    #view {
+      height: clamp(275px, 48vh, 520px);
+      display: grid;
+      place-items: center;
+      background: radial-gradient(ellipse closest-side, #113c62, transparent);
+      overflow: hidden;
+    }
+    #view > * {
+      grid-area: 1/1;
+    }
+    canvas,
+    video {
+      max-width: 100%;
+    }
+    video {
+      border-radius: 28px;
+      width: 95%;
+    }
+    #big {
+      width: min(72%, 33vh);
+      cursor: pointer;
+    }
+    #stack {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      width: 100%;
+    }
+    #bar {
+      width: 100%;
+    }
+    #mini {
+      display: none;
+    }
+    input {
+      width: 100%;
+      accent-color: #71d9ff;
+    }
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 6px;
+      margin-top: 14px;
+    }
+    summary {
+      cursor: pointer;
+      padding: 13px 4px;
+      color: #c1deff;
+      font-weight: bold;
+    }
+    summary span {
+      float: right;
+      color: #78c9eb;
+    }
+    details {
+      border-bottom: 1px solid #23334d;
+    }
+    section {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding-bottom: 12px;
+    }
+    section button {
+      text-align: left;
+      font-size: 15px;
+      padding: 9px;
+    }
+    aside {
+      max-height: 78vh;
+      overflow: auto;
+      scrollbar-width: thin;
+    }
+    p {
+      font-size: 14px;
+      margin: 14px auto 0;
+    }
+    #count {
+      font: 14px monospace;
+      color: #79d7ff;
+    }
+    #clock {
+      font: 13px monospace;
+      white-space: nowrap;
+    }
+    #view.scene #big {
+      width: 18%;
+    }
+    #view.scene #bar {
+      width: 100%;
+    }
+    [hidden] {
+      display: none !important;
+    }
+    @media (max-width: 820px) {
+      main {
+        grid-template-columns: 1fr;
+      }
+      aside {
+        max-height: none;
+      }
+      article,
+      aside {
+        padding: 12px;
+      }
+      #view {
+        height: 285px;
+      }
+      button,
+      a {
+        padding: 8px 11px;
+        font-size: 14px;
+      }
+      header {
+        margin: 8px 0 14px;
+      }
+      h1 {
+        font-size: 22px;
+      }
+    }
+    #view {
+      container-type: size;
+    }
+    #stack {
+      max-width: min(100%, 200cqh);
+    }
+    #big {
+      width: min(55%, 59cqh);
+    }
+    #bar {
+      width: min(100%, 120cqh);
+    }
+    #view.scene #big {
+      width: min(32%, 32cqh);
+    }
+    #view.scene #bar {
+      width: min(100%, 200cqh);
+    }
+    video {
+      max-height: 95cqh;
+    }
+    #view.scene #stack {
+      gap: 0;
+    }
+  </style>
+  <header><b>FAIRY / MOTION</b><a href="./">กลับไปหน้าแรก ↗</a></header>
+  <main>
+    <article>
+      <div id="count"></div>
+      <h1 id="title"></h1>
+      <small id="group"></small>
+      <div id="view">
+        <div id="stack">
+          <canvas width="800" height="800" id="big"></canvas
+          ><canvas id="bar" width="960" height="320"></canvas>
+        </div>
+        <video muted playsinline id="vid"></video>
+      </div>
+      <div class="row">
+        <input id="seek" type="range" min="0" step=".01" value="0" aria-label="เวลา" /><span
+          id="clock"
+        ></span>
+      </div>
+      <nav>
+        <button id="prev" aria-label="ก่อนหน้า">‹</button><button id="hold">หยุด</button
+        ><button id="next" aria-label="ถัดไป">›</button><button id="rate">1×</button
+        ><button id="all">เล่นครบทุกท่า</button>
+      </nav>
+      <p id="help"></p>
+    </article>
+    <aside id="menu"></aside>
+  </main>
+  <p>ดวงตาของ Fairy ใช้ข้อมูลท่าทางและภาพประกอบจากแอป • จำลองเสียงและเหตุการณ์โดยไม่เปิดไมค์</p>
+  <script src="motion/index.js"></script>
+  <script src="eye.js"></script>
+  <script src="gallery.js"></script>
+</html>

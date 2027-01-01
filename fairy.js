@@ -27,9 +27,18 @@ let centerX = 0,
 
 // All measurements are cached between resizes. Scrolling uses only composited
 // transforms and opacity, leaving normal browser scrolling and anchors intact.
-const gaze = eye.querySelector('.gaze');
+
 const face = eye.querySelector('.island-eye');
-const lids = eye.querySelector('.lids');
+const artwork = new Image();
+const paintEye = createFairyEye(face.querySelector('canvas'), artwork);
+let lastEyeTime = 0,
+  eyeTime = 0,
+  blinkAt = -10;
+artwork.onload = () => {
+  face.classList.add('ready');
+  schedule();
+};
+artwork.src = 'eye.webp';
 const dots = [...document.querySelectorAll('aside a')];
 const greet = document.querySelector('#home .focus');
 const editor = document.querySelector('.editor');
@@ -172,20 +181,18 @@ function draw(time) {
   }
   pointerX = ease(pointerX, paused ? 0 : targetX, 72);
   pointerY = ease(pointerY, paused ? 0 : targetY, 72);
-  gaze.style.transform = `translate3d(${pointerX / 8}%,${pointerY / 8}%,0)`;
-  face.style.rotate = pointerX * 0.19 + 'deg';
-  if (visualY !== desiredY || (!paused && (pointerX !== targetX || pointerY !== targetY))) schedule();
+  if (face.classList.contains('ready') && (paused || time - lastEyeTime >= 30 || !lastEyeTime)) {
+    if (!paused) eyeTime += Math.min(100, time - lastEyeTime) / 1000;
+    lastEyeTime = time;
+    paintEye(eyeTime, eyeTime - blinkAt, pointerX * 0.65, pointerY * 0.65);
+  }
+  if (!paused) schedule();
 }
-
-// The lids slide over the original iris. Avoid continuously running JS when idle.
 function blink(double = false) {
   if (paused || document.hidden) return;
   clearTimeout(blinkEnd);
-  lids.classList.add('shut');
-  blinkEnd = setTimeout(() => {
-    lids.classList.remove('shut');
-    if (double) blinkEnd = setTimeout(() => blink(), 205);
-  }, 94);
+  blinkAt = eyeTime;
+  if (double) blinkEnd = setTimeout(() => blink(), 400);
 }
 function planBlink() {
   clearTimeout(blinkTimer);
@@ -214,7 +221,10 @@ function glance() {
     }
     schedule();
   }
-  glanceTimer = setTimeout(glance, glancing ? 630 + Math.random() * 640 : 3100 + Math.random() * 2300);
+  glanceTimer = setTimeout(
+    glance,
+    glancing ? 630 + Math.random() * 640 : 3100 + Math.random() * 2300,
+  );
 }
 function react() {
   if (paused) return;
@@ -265,7 +275,7 @@ function setMotion(stop) {
   motion.setAttribute('aria-label', motion.title);
   greet.disabled = paused;
   clearTimeout(blinkEnd);
-  lids.classList.remove('shut');
+  blinkAt = -10;
   if (paused)
     eye
       .getAnimations({ subtree: true })
@@ -421,7 +431,11 @@ const exit = document.querySelector('#exit');
 const slide = document.querySelector('#slide');
 const sequence = [
   [() => commands[0].click(), () => commands[1].click(), () => commands[2].click()],
-  [() => changeQuantity(3 - Number(quantity.value)), () => changeQuantity(1), () => changeQuantity(-2)],
+  [
+    () => changeQuantity(3 - Number(quantity.value)),
+    () => changeQuantity(1),
+    () => changeQuantity(-2),
+  ],
   [() => choices[0].click(), () => choices[1].click()],
   [],
 ];
@@ -512,7 +526,8 @@ exit.addEventListener('click', () => {
 document.addEventListener('keydown', (event) => {
   if (tour.hidden || event.altKey || event.ctrlKey || event.metaKey) return;
   if (event.key === 'Escape') exit.click();
-  if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowDown', 'ArrowUp'].includes(event.key)) pauseTour();
+  if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowDown', 'ArrowUp'].includes(event.key))
+    pauseTour();
   if (event.key === 'ArrowLeft') back.click();
   if (event.key === 'ArrowRight') forward.click();
 });
