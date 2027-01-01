@@ -2,6 +2,7 @@
 
     .\\.venv\\Scripts\\python.exe tools\\build_installer.py
 
+Pass --public to exclude the local eye image from a public release.
 Needs Inno Setup 6. Fairy starts parts of itself with `python -m`, so Python is packed as it is.
 """
 
@@ -43,6 +44,13 @@ def downloads() -> dict[str, int]:
         "holo": model["holo"],
         "voice": sum(item.bytes for item in catalog.speech.files),
     }
+
+
+def copy_eye(data: Path, app: Path, *, public: bool) -> None:
+    eye = data / "fairy-eye.png"
+    if not public and eye.is_file():
+        shutil.copy2(eye, app / eye.name)
+        print("This build carries your eye picture: whoever gets the installer gets it too.")
 
 
 def main() -> None:
@@ -89,9 +97,7 @@ def main() -> None:
             shutil.copy2(ROOT / name, target)
     from fairy import paths  # The eye picture lives with this PC's data, not in Git
 
-    if (eye := paths.data_dir() / "fairy-eye.png").is_file():
-        shutil.copy2(eye, STAGE / "app" / eye.name)
-        print("This build carries your eye picture: whoever gets the installer gets it too.")
+    copy_eye(paths.data_dir(), STAGE / "app", public="--public" in sys.argv)
     pictures = ROOT / "build" / "art"
     sizes = downloads()
     art.make(pictures, sizes)
