@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.8
+
+The four tips rotate inside a stationary rim. The upper lid and iris move in sequence. Fairy Island settings include 59 offline previews. Fairy responds differently to praise and thanks and avoids adding jokes to corrections. The known simulated checkers resume issue remains open.
+
+125 targeted tests passed across 12 modules. All 524 staged app files matched the tracked sources. The packaged Python runtime loaded 0.5.8 and the eye artwork. Chrome played the staged offline gallery. No in-place install was performed on the development machine.
+
 ## Context-sensitive Fairy personality
 
 Refined Fairy’s dry humor, calibrated confidence and response to mistakes. Added Thai comparison lines and linked learned warmth, playfulness and curiosity to contextual guidance. Kept attached text out of the user reaction cue.

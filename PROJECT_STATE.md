@@ -1,5 +1,11 @@
 # Project state
 
+## 0.5.8
+
+Windows release 0.5.8 includes the animated eye, offline motion gallery and context-sensitive personality. The website points to the matching GitHub installer.
+
+125 targeted tests passed across 12 modules. All 524 staged app files matched the tracked sources. The packaged Python runtime loaded 0.5.8 and the eye artwork. Chrome played the staged offline gallery. No in-place install was performed on the development machine.
+
 ## Context-sensitive Fairy personality
 
 The chat persona now uses a local cue for praise, thanks, comparison, distress and corrections. The Island has separate praise and thanks reactions. Existing learned traits, voice settings and user-edited lines are retained. See [Thai personality notes](docs/FAIRY_PERSONALITY_TH.md).

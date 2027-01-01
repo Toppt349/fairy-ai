@@ -1,5 +1,11 @@
 # Roadmap
 
+## 0.5.8
+
+Next, verify an in-place upgrade from 0.5.7 on a clean Windows test profile and confirm saved preferences, custom lines and offline gallery playback.
+
+125 targeted tests passed across 12 modules. All 524 staged app files matched the tracked sources. The packaged Python runtime loaded 0.5.8 and the eye artwork. Chrome played the staged offline gallery. No in-place install was performed on the development machine.
+
 ## Context-sensitive Fairy personality
 
 Next, review the Thai examples in [the persona guide](docs/FAIRY_PERSONALITY_TH.md) with the selected local model, especially ambiguous praise, sarcasm and terse repair requests.
