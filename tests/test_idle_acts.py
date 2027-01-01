@@ -293,6 +293,11 @@ class StageTests(unittest.TestCase):
         window, island, stage = self.island()
         dialog = Settings(window, self.store, self.vault, Provider.LM_STUDIO, window.t)
         self.assertTrue(dialog.island_play.isChecked())
+        with patch("fairy.settings.QDesktopServices.openUrl", return_value=True) as launch:
+            dialog.eye_gallery.click()
+            url = launch.call_args.args[0]
+            self.assertTrue(url.isLocalFile())
+            self.assertTrue(url.toLocalFile().endswith("/site/motion.html"))
         dialog.island_play_show.click()
         self.assertEqual(stage.name, PARADE[0])
         self.assertEqual(dialog.status.text(), window.t("island_play_shown"))

@@ -1,5 +1,11 @@
 # Roadmap
 
+## Fairy eye and motion gallery
+
+Next, build a clean Windows installer and verify that Fairy Island opens the packaged motion gallery with networking disabled. Investigate the board resume test separately.
+
+86 focused tests passed. Qt on Windows rendered at 26, 42, 160 and 320 px. Chrome loaded 59 previews locally and verified playback on the published site. The full suite was stopped after a board resume error (desktop_game_silent). Repository-wide Ruff reported 18 existing lint findings and 305 files needing formatting.
+
 ## Guided website presentation
 
 Next, validate the guided tour in mobile Safari on physical hardware and update the site installer links and preview for the next desktop release.

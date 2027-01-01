@@ -1084,6 +1084,8 @@ STRINGS = {
         "ให้ Fairy เล่นเองบน Dynamic Island ตอนว่าง (มองตามเมาส์ เดาะลูกแก้ว แอบดู หาวแล้วหลับ และอื่น ๆ หยุดเองเมื่อคุณพิมพ์หรือ Fairy มีงาน)",
         "Let Fairy amuse herself on the Dynamic Island when nothing is going on (watches the pointer, juggles, peeks, dozes off and more; stops when you type or she has work)",
     ),
+    "eye_gallery": ("ดูแอนิเมชันทั้งหมดในเบราว์เซอร์", "Browse all animations offline"),
+    "eye_gallery_failed": ("เปิดแกลเลอรีในเครื่องไม่ได้", "Could not open the offline gallery"),
     "island_play_show": ("ดูท่าของ Fairy ทีละท่า", "Show Fairy's scenes one by one"),
     "island_play_shown": ("ดูที่ Dynamic Island กดอีกครั้งเพื่อดูท่าถัดไป", "Look at the Dynamic Island. Press again for the next one"),
     "island_play_busy": (

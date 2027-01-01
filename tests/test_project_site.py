@@ -11,6 +11,28 @@ SITE = ROOT / "site"
 
 
 class PresentationTests(unittest.TestCase):
+    def test_motion_gallery_includes_every_native_scene_and_shape(self):
+        import json
+
+        from fairy import idle_acts, thinking3d
+
+        manifest = (SITE / "motion/index.js").read_text(encoding="utf-8")
+        items = json.loads(manifest.split("=", 1)[1])
+        self.assertEqual(len({item["k"] for item in items}), 59)
+        for group, keys in [(2, idle_acts.SCENES), (3, thinking3d.KEYS)]:
+            self.assertEqual({i["k"] for i in items if i["g"] == group}, set(keys))
+        for item in items:
+            base = SITE / "motion" / item["k"]
+            if item["g"] == 3:
+                self.assertGreater(base.with_suffix(".mp4").stat().st_size, 0)
+                continue
+            frames = json.loads(base.with_suffix(".js").read_text().split("=", 1)[1])
+            for n, frame in enumerate(frames):
+                if frame.get("props"):
+                    self.assertTrue(Path(f"{base}{n // 24}.webp").is_file())
+        for page in ("index.html", "motion.html"):
+            self.assertIn("eye.js", (SITE / page).read_text(encoding="utf-8"))
+
     def test_links_and_assets(self):
         html = (SITE / "index.html").read_text(encoding="utf-8")
         css = (SITE / "fairy.css").read_text(encoding="utf-8")

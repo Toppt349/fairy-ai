@@ -162,6 +162,31 @@ class ActsPaintTests(unittest.TestCase):
         eye.alive.stop()
         return main, eye
 
+    def test_new_crown_turns_inside_fixed_rim_and_lid_only_descends(self):
+        from fairy.eye_motion import paint_crown, ripple
+
+        _, eye = self.build()
+
+        def frame(time, lid):
+            art = QPixmap(480, 480)
+            art.fill(QColor("white"))
+            with QPainter(art) as painter:
+                paint_crown(painter, 240, 240, 480, time)
+                eye.paint_lids(painter, 240, 240, 150, lid)
+            return art.toImage()
+
+        start = frame(0, 0)
+        other = frame(1.875, 0)
+        self.assertNotEqual(start, other)
+        self.assertEqual(start, frame(15, 0))
+        self.assertEqual(start.copy(0, 0, 480, 50), other.copy(0, 0, 480, 50))
+        half = frame(0, 0.5)
+        self.assertNotEqual(half.pixel(240, 140), start.pixel(240, 140))
+        self.assertEqual(half.copy(0, 260, 480, 220), start.copy(0, 260, 480, 220))
+        self.assertGreater(ripple(0.04, 0), 0)
+        self.assertEqual(ripple(0.04, 3), 0)
+        self.assertEqual(ripple(1.5, 0), 0)
+
     def test_the_body_is_drawn_and_a_resting_body_changes_nothing(self):
         main, eye = self.build()
         eye.pose = eye.pose.__class__()

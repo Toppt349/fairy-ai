@@ -14,7 +14,7 @@ SHIPPED = Path(__file__).resolve().parent.parent / "fairy-eye.png"
 
 @lru_cache(maxsize=1)
 def eye_image() -> QPixmap:
-    for path in (paths.data_dir() / "fairy-eye.png", SHIPPED):
+    for path in (paths.data_dir() / "fairy-eye.png", SHIPPED, SHIPPED.parent / "site" / "eye.webp"):
         reader = QImageReader(str(path))
         size = reader.size()
         if size.isValid():

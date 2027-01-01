@@ -1,5 +1,11 @@
 # Changelog
 
+## Fairy eye and motion gallery
+
+Added the rotating four-point crown, a curved upper lid, a staggered bounce and the original white glint. Added 59 offline motion previews in Fairy Island settings and a public gallery on GitHub Pages.
+
+86 focused tests passed. Qt on Windows rendered at 26, 42, 160 and 320 px. Chrome loaded 59 previews locally and verified playback on the published site. The full suite was stopped after a board resume error (desktop_game_silent). Repository-wide Ruff reported 18 existing lint findings and 305 files needing formatting.
+
 ## Guided website presentation
 
 Added a four-chapter presentation with playback controls, simulated commands, an interactive shopping cart code example, local and cloud comparison and a Windows setup guide. Updated the README preview.

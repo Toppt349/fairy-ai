@@ -1,5 +1,11 @@
 # Project state
 
+## Fairy eye and motion gallery
+
+The Windows eye and the web presentation now animate only the four points around a fixed rim. The native Fairy Island settings open the local browser gallery. Installer staging includes its assets. No installer was released.
+
+86 focused tests passed. Qt on Windows rendered at 26, 42, 160 and 320 px. Chrome loaded 59 previews locally and verified playback on the published site. The full suite was stopped after a board resume error (desktop_game_silent). Repository-wide Ruff reported 18 existing lint findings and 305 files needing formatting.
+
 ## Guided website presentation
 
 The site places the original Dynamic Island eye on an illustrated CRT console. The opt-in Thai presentation walks through voice, coding, model choices and Windows setup.

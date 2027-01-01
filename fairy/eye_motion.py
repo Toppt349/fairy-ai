@@ -1,12 +1,13 @@
 """Bounded, composited movements of the original orbital emblem."""
 
 from functools import lru_cache
-from math import atan2, cos, degrees, hypot, pi, sin
+from math import atan2, cos, degrees, exp, hypot, pi, sin
 
 from PySide6.QtCore import QElapsedTimer, QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import (
     QColor,
     QImage,
+    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
@@ -159,6 +160,56 @@ def sized_layers(width):
     return split_layers(source.scaledToWidth(width, Qt.TransformationMode.SmoothTransformation))
 
 
+def ripple(age, layer):
+    """Damped overshoot, travelling from the large iris to the glint."""
+    u = age - 0.022 * layer
+    return sin(23 * u) * exp(-6 * u) if 0 < u < 1 else 0.0
+
+
+@lru_cache(maxsize=1)
+def crown():
+    """The four points in the 480-unit design grid. Only this path turns."""
+    path = QPainterPath()
+    for i in range(4):
+        a = -0.982 + i * pi / 2
+        for j in range(33):
+            angle = a - pi / 2 + 0.2 + (pi / 2 - 0.4) * j / 32
+            point = QPointF(156 * cos(angle), 156 * sin(angle))
+            if i or j:
+                path.lineTo(point)
+            else:
+                path.moveTo(point)
+        path.lineTo(187 * cos(a), 187 * sin(a))
+    path.closeSubpath()
+    return path
+
+
+def paint_crown(p, cx, cy, width, seconds):
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.translate(cx, cy)
+    p.scale(width / 480, width / 480)
+    # Cover the old points without moving the original white rim.
+    enamel = QLinearGradient(0, -195, 0, 195)
+    enamel.setColorAt(0, QColor("#248aff"))
+    enamel.setColorAt(0.55, QColor("#0348ed"))
+    enamel.setColorAt(1, QColor("#0226a8"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(enamel)
+    p.drawEllipse(QPointF(), 195, 195)
+    p.rotate((seconds % 15) * 24)
+    ink = QRadialGradient(QPointF(), 176)
+    ink.setColorAt(0.73, QColor("#0d3897"))
+    ink.setColorAt(0.88, QColor("#031445"))
+    ink.setColorAt(1, QColor("#020b2c"))
+    p.setBrush(ink)
+    edge = QPen(QColor("#45b8ff"), 1.35)
+    edge.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    p.setPen(edge)
+    p.drawPath(crown())
+    p.restore()
+
+
 class AnimatedEye(QWidget):
     def __init__(self, parent, main, *, interactive=False):
         super().__init__(parent)
@@ -199,6 +250,8 @@ class AnimatedEye(QWidget):
         self.beats_seen = 0
         self.life_clock = QElapsedTimer()
         self.life_clock.start()
+        self.last_closure = 0.0
+        self.reopened = -2.0
         self.alive = QTimer(self)
         self.alive.timeout.connect(self.live)
 
@@ -497,6 +550,12 @@ class AnimatedEye(QWidget):
         envelope = sin(pi * t) ** 2
         w, h = outer.width(), outer.height()
         cx, cy = CENTER[0] * w, CENTER[1] * h
+        now = self.life_clock.elapsed() / 1000 if self.main.motion_enabled else 0.0
+        closure = max(pose.blink, closed * 0.75, body.lid)
+        if self.last_closure >= 0.64 > closure:
+            self.reopened = now
+        self.last_closure = closure
+        age = now - self.reopened
         # Reactions move the whole emblem so the artwork itself stays unchanged.
         p.translate(cx + self.shake.value * w + body.sway * 0.02 * w, cy)
         size = 1 + 0.11 * self.pop.value + 0.008 * pose.breath
@@ -546,6 +605,7 @@ class AnimatedEye(QWidget):
         p.drawPixmap(0, 0, glow)
         p.setOpacity(1)
         p.drawPixmap(0, 0, outer)
+        paint_crown(p, cx, cy, w, now)
         if body.glitch > 0:
             # The ring split into a red and a cyan copy a little apart, for a moment: a glitch, drawn from the same art.
             p.setCompositionMode(QPainter.CompositionMode.CompositionMode_Plus)
@@ -563,11 +623,18 @@ class AnimatedEye(QWidget):
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.drawEllipse(QPointF(cx, cy), w * 0.446, h * 0.446)
         # The rings sit still underneath, so moving the copy above never leaves a gap.
+        p.save()
+        p.translate(cx, cy)
+        swell = 0.005 * sin(now * 2.25) + 0.067 * ripple(age, 0)
+        p.scale(1 - swell * 0.49, 1 + swell)
+        p.translate(-cx, -cy)
         p.drawPixmap(0, 0, iris)
         p.save()
         p.setClipPath(disk(cx, cy, IRIS_RADIUS * w - 1.5))
         p.translate(cx + dx * 0.4, cy + dy * 0.4)  # Nearer layers move further: depth
         p.rotate(turn + pose.turn)
+        wave = 0.081 * ripple(age, 1)
+        p.scale(1 - wave * 0.49, 1 + wave)
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, iris)
         p.restore()
@@ -581,7 +648,8 @@ class AnimatedEye(QWidget):
             p.drawArc(span, round(-degrees(2 * pi * t) * 16), 70 * 16)
         p.save()
         p.translate(cx + dx, cy + dy)
-        p.scale(pupil_scale, pupil_scale)
+        wave = 0.095 * ripple(age, 2) + 0.005 * sin(now * 2.25 - 0.96)
+        p.scale(pupil_scale * (1 - wave * 0.49), pupil_scale * (1 + wave))
         p.translate(-cx, -cy)
         p.drawPixmap(0, 0, pupil)
         p.restore()
@@ -592,35 +660,37 @@ class AnimatedEye(QWidget):
         trail_x = dx * 0.7 + free * w * 0.03 * (pose.lag_x - pose.dx)
         trail_y = dy * 0.7 + free * h * 0.03 * (pose.lag_y - pose.dy)
         if body.glint:
-            p.drawPixmap(QPointF(trail_x, trail_y), glint)
+            wave = ripple(age, 3)
+            gx, gy = GLINT[0] * w, GLINT[1] * h
+            p.translate(gx + trail_x, gy + trail_y + 0.009 * w * wave)
+            p.scale(1 - 0.05 * wave, 1 + 0.1 * wave)
+            p.drawPixmap(QPointF(-gx, -gy), glint)
         p.restore()
-        self.paint_lids(p, cx, cy, IRIS_RADIUS * w, max(pose.blink, closed * 0.75, body.lid), body.smile)
+        p.restore()
+        self.paint_lids(p, cx, cy, 0.3125 * w, closure, body.smile)
 
     def paint_lids(self, p, cx, cy, radius, amount, smile=0.0):
-        """Eyelids that meet in the middle, in the dark blue of the groove around the rings."""
-        if smile > 0.01:  # The lower lid comes up: a pleased squint
-            p.save()
-            p.setClipPath(disk(cx, cy, radius + 1))
-            p.setPen(QPen(QColor(86, 178, 255, 190), max(1.0, radius * 0.035)))
-            p.setBrush(QColor(8, 28, 92))
-            p.drawEllipse(QPointF(cx, cy + radius * (2.25 - 1.15 * smile)), radius * 1.45, radius * 1.2)
-            p.restore()
-        if amount <= 0.01:
+        """Sweep a curved upper lid across the iris, keeping the lower edge fixed."""
+        # Only the upper edge travels. A smile softens the curve.
+        amount = max(amount, 0.18 * smile)
+        if amount < 0.01:
             return
-        whole = disk(cx, cy, radius + 1)
-        opening = QPainterPath()
-        if amount < 0.985:
-            high = radius * 1.25 * (1 - amount)
-            opening.addEllipse(QPointF(cx, cy), radius * (1.2 + 0.5 * (1 - amount)), high)
-        lids = whole.subtracted(opening)
-        p.fillPath(lids, QColor(8, 28, 92))
-        edge = QColor(86, 178, 255, 190)
-        p.setPen(QPen(edge, max(1.0, radius * 0.035)))
-        p.setBrush(Qt.BrushStyle.NoBrush)
         p.save()
-        p.setClipPath(whole)
-        if opening.isEmpty():
-            p.drawLine(QPointF(cx - radius, cy), QPointF(cx + radius, cy))
-        else:
-            p.drawPath(opening)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setClipPath(disk(cx, cy, radius), Qt.ClipOperation.IntersectClip)
+        y = cy + radius * (2.14 * amount - 1.04)
+        arc = radius * (0.095 + 0.09 * smile)
+        lid = QPainterPath(QPointF(cx - radius, cy - radius))
+        lid.lineTo(cx + radius, cy - radius)
+        lid.lineTo(cx + radius, y - arc)
+        lid.quadTo(cx, y + arc, cx - radius, y - arc)
+        lid.closeSubpath()
+        shade = QLinearGradient(0, y - radius, 0, y)
+        shade.setColorAt(0, QColor("#031036"))
+        shade.setColorAt(0.9, QColor("#0a2969"))
+        shade.setColorAt(1, QColor("#1154ac"))
+        p.fillPath(lid, shade)
+        p.setPen(QPen(QColor("#75ddff"), radius * 0.014))
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        p.drawPath(lid)
         p.restore()

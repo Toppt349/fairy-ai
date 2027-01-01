@@ -4,7 +4,8 @@ import sys
 from functools import partial
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QComboBox,
     QCompleter,
@@ -754,6 +755,9 @@ class Settings(QWidget):
         self.island_play_show = button(t("island_play_show"))
         self.island_play_show.clicked.connect(self.show_island_play)
         form.addRow(self.island_play_show)
+        self.eye_gallery = button(t("eye_gallery"))
+        self.eye_gallery.clicked.connect(self.open_eye_gallery)
+        form.addRow(self.eye_gallery)
         self.orb_on = Toggle(t("orb"))
         self.orb_on.setChecked(store.preference("orb", "0") == "1")
         form.addRow(self.orb_on)
@@ -1375,6 +1379,11 @@ class Settings(QWidget):
         self.island_holo.setCurrentIndex(self.island_holo.findData("medium"))
         self.shapes.choose(thinking3d.DEFAULT)
         self.full.setChecked(False)
+
+    def open_eye_gallery(self):
+        page = Path(__file__).resolve().parents[1] / "site" / "motion.html"
+        if not page.is_file() or not QDesktopServices.openUrl(QUrl.fromLocalFile(str(page))):
+            self.tell(self.t("eye_gallery_failed"), "danger")
 
     def show_island_play(self):
         """One idle scene now, so that nobody has to wait for them."""

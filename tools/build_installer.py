@@ -87,6 +87,7 @@ def main() -> None:
     (packages / "fairy.pth").write_text("..\\..\\..\\app\n", encoding="utf-8")
     listed = subprocess.run(
         ["git", "ls-files", "-z", "-co", "--exclude-standard", "fairy", "plugins/minecraft",
+         "site/motion", "site/motion.html", "site/eye.webp", "site/eye.js", "site/gallery.js",
          "THIRD_PARTY_NOTICES.md"],
         cwd=ROOT, capture_output=True, check=True,
     ).stdout.decode()  # fmt: skip
