@@ -5,6 +5,7 @@ import threading
 import time
 import unittest
 import weakref
+from collections import OrderedDict
 from unittest import mock
 
 import numpy as np
@@ -18,6 +19,219 @@ from fairy.widgets import Toggle
 from tests import OWN_DATA
 from tests import test_phone_app as app
 from tests import test_setup_ai as setup
+
+
+class ReferenceTests(unittest.TestCase):
+    def test_steady_voice_keeps_noise_after_reload(self):
+        from fairy.reference_voice import ReferenceVoice
+
+        def render(value):
+            voice = ReferenceVoice.__new__(ReferenceVoice)
+            voice.lock = threading.Lock()
+            voice.audio = np.zeros(256)
+            voice.recent = OrderedDict()
+            voice.phonemes = mock.Mock(return_value="test")
+            voice.prefix, voice.vocab = "", {}
+            voice.run = mock.Mock(side_effect=[[np.full((1, 50, 100), value)] * 8, [np.ones(1)]])
+            voice._denoise = mock.Mock(return_value=np.ones(1))
+            voice.render("test", 1.0, threading.Event(), steady=True)
+            return voice._denoise.call_args.args[0][0]
+
+        np.testing.assert_array_equal(render(1), render(2))
+
+    def test_steady_voice_never_substitutes_natural_speaker(self):
+        with mock.patch.object(voice_audio, "thai_speaker") as speaker, mock.patch.object(
+            voice_audio, "local_audio"
+        ) as fallback:
+            speaker.return_value.render.side_effect = RuntimeError()
+            with self.assertRaises(RuntimeError):
+                list(voice_audio.reference_audio("ยินดีค่ะ", 1, threading.Event(), "reference_jp"))
+            self.assertEqual(speaker.return_value.render.call_count, 2)
+            fallback.assert_not_called()
+
+    def test_cuda_broken_pipe_cleanup_does_not_block_directml(self):
+        from fairy.voice_cuda import _close
+
+        child = mock.Mock()
+        child.stdin.close.side_effect = BrokenPipeError()
+        _close(child)
+        child.stdout.close.assert_called_once()
+
+    def test_cuda_failure_replays_original_features_once_on_directml(self):
+        from fairy.reference_voice import ReferenceVoice
+
+        voice = ReferenceVoice.__new__(ReferenceVoice)
+        worker = voice.cuda = mock.Mock()
+        worker.render.side_effect = EOFError()
+        features = [np.zeros(1, np.float32)] * 8
+        voice.run = mock.Mock(side_effect=lambda index, x, *rest: (x + 1, rest[-1] + 1))
+        with self.assertLogs("fairy.reference_voice", level="WARNING"):
+            result = voice._denoise(features, threading.Event())
+        self.assertEqual(result.item(), 20)
+        self.assertEqual(voice.run.call_count, 20)
+        self.assertIs(voice.run.call_args_list[0].args[1], features[0])
+        worker.close.assert_called_once()
+        self.assertIsNone(voice.cuda)
+
+    def test_cuda_stop_does_not_retry_or_run_vocoder(self):
+        from fairy.reference_voice import ReferenceVoice
+
+        voice = ReferenceVoice.__new__(ReferenceVoice)
+        voice.cuda = mock.Mock()
+        voice.cuda.render.return_value = None
+        voice.run = mock.Mock()
+        stop = threading.Event()
+        self.assertIsNone(voice._denoise([], stop))
+        stop.set()
+        self.assertIsNone(voice._denoise([], stop))
+        voice.cuda.render.assert_called_once()
+        voice.run.assert_not_called()
+
+    def test_cuda_binding_keeps_all_steps_on_device(self):
+        from fairy.voice_cuda import denoise
+
+        graph, ort = mock.Mock(), mock.Mock()
+        graph.get_inputs.return_value = [mock.Mock() for _ in range(8)]
+        graph.get_outputs.return_value = [mock.Mock(), mock.Mock()]
+        binding = graph.io_binding.return_value
+        latent = mock.Mock()
+        binding.get_outputs.return_value = (latent, mock.Mock())
+        denoise(ort, graph, [np.zeros(1)] * 7, lambda: False)
+        self.assertEqual(graph.run_with_iobinding.call_count, 20)
+        self.assertEqual(ort.OrtValue.ortvalue_from_numpy.call_count, 8)
+        self.assertEqual(binding.bind_output.call_count, 40)
+        latent.numpy.assert_called_once()
+
+    def test_reference_groups_short_sentences_within_limit(self):
+        text = "สวัสดีค่ะ! วันนี้มีอะไรให้ช่วยไหมคะ?"
+        phrases = voice_audio.reference_phrases(text, "reference_jp")
+        self.assertEqual(len(phrases), 1)
+        self.assertEqual(len(voice_audio.reference_phrases(text, "reference_en")), 2)
+        self.assertTrue(all(len(p) <= thai_speech.MAX_PIECE for p, _ in
+                            voice_audio.reference_phrases(text * 6, "reference_jp")))
+
+    def test_reference_uses_each_model_step_without_extrapolation(self):
+        from fairy.reference_voice import ReferenceVoice
+
+        voice = ReferenceVoice.__new__(ReferenceVoice)
+        voice.recent = OrderedDict()
+        voice.lock = threading.Lock()
+        voice.audio = np.zeros((1, 1, 24000), np.int16)
+        voice.prefix, voice.vocab = "", {}
+        voice.phonemes = mock.Mock(return_value="test")
+        steps = []
+
+        def run(graph, *args):
+            if graph == 0:
+                return [np.zeros(1)] * 8
+            if graph == 1:
+                latent, step = args[0], args[-1]
+                self.assertEqual(latent.item(), len(steps))
+                steps.append(step.item())
+                return latent + 1, step + 1
+            self.assertEqual(args[0].item(), 20)
+            return [np.ones(2400, np.int16)]
+
+        voice.run = run
+        first = voice.render("test", 1.0, threading.Event())
+        self.assertIs(voice.render("test", 1.0, threading.Event()), first)
+        stop = threading.Event()
+        stop.set()
+        self.assertIsNone(voice.render("test", 1.0, stop))
+        self.assertEqual(steps, list(range(20)))
+        steps.clear()
+        voice.render("test", 1.1, threading.Event())
+        self.assertEqual(steps, list(range(20)))
+
+    def test_japanese_voice_limits_high_notes_without_flattening(self):
+        from fairy.reference_voice import RATE, tune
+
+        t = np.arange(RATE) / RATE
+        sound = np.concatenate([0.3 * np.sin(2 * np.pi * hz * t) for hz in (250, 410, 250)])
+        result = tune(sound, "reference_jp")
+        for center, low, high in ((0.5, 245, 255), (1.5, 315, 365), (2.6, 245, 255)):
+            start = int((center - 0.2) * RATE)
+            segment = result[start:start + int(0.4 * RATE)]
+            frequency = np.argmax(abs(np.fft.rfft(segment))) / 0.4
+            self.assertTrue(low <= frequency <= high, frequency)
+
+    def test_brief_high_vowel_keeps_low_opening(self):
+        from fairy.reference_voice import RATE, tune
+
+        hz = np.repeat([220, 250, 405, 250], [12000, 18000, 2400, 18000])
+        audio = 0.25 * np.sin(2 * np.pi * np.cumsum(hz) / RATE)
+        out = tune(audio, "reference_jp")
+
+        def frequency(start):
+            piece = out[start:start + 1440]
+            return np.argmax(abs(np.fft.rfft(piece * np.hanning(len(piece)), RATE)))
+
+        self.assertAlmostEqual(frequency(3000), 220, delta=4)
+        # Keep the original rise without stretching this short vowel down to 295 Hz.
+        self.assertTrue(335 <= frequency(30800) <= 360)
+        self.assertAlmostEqual(frequency(41000), 250, delta=4)
+
+    def test_japanese_voice_softens_vowel_resonance_but_keeps_consonants(self):
+        from fairy.reference_voice import soften_vowels
+
+        t = np.arange(24000) / 24000
+        body = 0.25 * np.sin(2 * np.pi * 250 * t)
+        ring = 0.09 * np.sin(2 * np.pi * 3300 * t)
+        before = body + ring
+        after = soften_vowels(before)
+        amplitudes = abs(np.fft.rfft(after)) / 12000
+        self.assertAlmostEqual(amplitudes[250], 0.25, delta=0.005)
+        self.assertLess(amplitudes[3300], 0.045)
+        self.assertGreater(soften_vowels(ring).std(), 0.98 * ring.std())
+        self.assertEqual(len(after), len(before))
+
+    def test_digital_japanese_modulates_voice_and_shortens_pauses(self):
+
+        samples = (0.25 * np.sin(2 * np.pi * 278 * np.arange(24000) / 24000)).astype(np.float32)
+        with mock.patch.object(voice_audio, "thai_speaker") as speaker:
+            speaker.return_value.render.return_value = samples
+            stop = threading.Event()
+            plain, _, pause = next(voice_audio.reference_audio("สวัสดีค่ะ!", 1, stop, "reference_jp"))
+            digital, rate, gap = next(voice_audio.reference_audio("สวัสดีค่ะ!", 1, stop, "reference_jp_digital"))
+        self.assertLess(gap, pause)
+        self.assertLess(len(digital), len(plain))
+        spectrum = np.abs(np.fft.rfft(digital, n=rate))
+        self.assertGreater(spectrum[338:348].max(), 0.05 * spectrum.max())
+
+    def test_reference_tones_keep_silence_and_match_voiced_pitch(self):
+        from fairy import reference_voice
+
+        time_axis = np.arange(24000) / 24000
+        samples = np.sin(2 * np.pi * 240 * time_axis).astype(np.float32)
+        for style, (target, *_) in reference_voice.TONES.items():
+            with self.subTest(style=style):
+                quiet = np.zeros_like(samples)
+                np.testing.assert_array_equal(reference_voice.tune(quiet, style), quiet)
+                tuned = reference_voice.tune(samples, style)
+                self.assertLessEqual(np.max(abs(tuned)), 0.97)
+                cycles = np.count_nonzero(np.diff(np.signbit(tuned))) / 2
+                self.assertAlmostEqual(cycles * 24000 / len(tuned), target, delta=6)
+
+    def test_reference_speech_stays_local_even_with_saved_online_region(self):
+        samples = np.ones(2400, dtype=np.float32)
+        stop = threading.Event()
+        with (
+            mock.patch.object(voice_audio, "thai_speaker") as speaker,
+            mock.patch.object(voice_audio, "spoken_audio") as online,
+            mock.patch("sounddevice.OutputStream") as stream,
+        ):
+            speaker.return_value.render.return_value = samples
+            self.assertTrue(voice_audio.speak("สวัสดีค่ะ", stop, style="reference", online="test"))
+            online.assert_not_called()
+            stream.return_value.write.assert_called()
+            speaker.return_value.render.assert_called_once_with("สวัสดีค่ะ", 1.0, stop)
+
+    def test_cancelled_reference_does_not_load_graphs(self):
+        stop = threading.Event()
+        stop.set()
+        with mock.patch.object(voice_audio, "thai_speaker") as speaker:
+            self.assertEqual(list(voice_audio.reference_audio("หยุด", 1.0, stop)), [])
+            speaker.assert_not_called()
 
 
 class SoundsTests(unittest.TestCase):

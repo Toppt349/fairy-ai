@@ -88,6 +88,19 @@ class LiveModelChoice(unittest.TestCase):
         self.assertNotIn("realtimeInputConfig", gemini_live.build_setup_message("m", chat_only=True)["setup"])  # A talk has pauses
 
 class GeminiLivePureTests(unittest.TestCase):
+    def test_open_discussion_in_chat_and_live_does_not_enable_tools(self):
+        from fairy.persona import OPEN_DISCUSSION, Persona
+
+        self.assertIn(OPEN_DISCUSSION["th"], Persona().instructions())
+        for language in ("th", "en"):
+            for chat_only in (True, False):
+                setup = gemini_live.build_setup_message("m", language=language, chat_only=chat_only)["setup"]
+                prompt = setup["systemInstruction"]["parts"][0]["text"]
+                self.assertIn(OPEN_DISCUSSION[language], prompt)
+                self.assertEqual("tools" in setup, not chat_only)
+                if chat_only:
+                    self.assertIn("cannot see or control", prompt)
+
     def test_norm_to_screen_and_norm_callout_clamping(self):
         self.assertEqual(copilot_overlay.norm_to_screen(500, 500, 1920, 1080), (960, 540))
         self.assertEqual(copilot_overlay.norm_to_screen(-50, 1500, 1920, 1080), (0, 1080))

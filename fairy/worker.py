@@ -28,9 +28,9 @@ from .agent import run_agent
 from .attachments import AttachError
 from .brevity import Brake
 from .code_tools import WorkspaceError
-from .coder import CodeAgent, CodeError
+from .coder import CodeAgent, CodeError, coding_seconds
 from .context_anchor import history_budget
-from .core import Failure, FairyError, Message, chat_context
+from .core import Failure, FairyError, Message, Provider, chat_context
 from .desktop_control import CONTROL_MARK, LOG, Command, DesktopError, execute
 from .documents import DocumentError, image_jpeg
 from .persona import without_recital
@@ -179,6 +179,7 @@ class ChatWorker(RequestWorker):
         recent=(),
         can_ask=True,
         code=None,
+        code_minutes="0",
         control_marker=None,
         desktop_learning=None,
         desktop_routes=None,
@@ -211,6 +212,7 @@ class ChatWorker(RequestWorker):
         self.routine_steps = []  # What a finished screen task did, offered to the user as a routine
         self.plan_title = ""
         self.code = code  # (workspace, task, strings) for a coding-mode turn
+        self.code_limit = coding_seconds(code_minutes)
         self.pending = None
         self.files = files
         self.local_reply = local_reply  # Text to show as is, with no model involved
@@ -302,7 +304,16 @@ class ChatWorker(RequestWorker):
                 return
             if self.sources:
                 label(provider, "search")  # The answer is built from what the web returned
-        if getattr(provider, "ponders", False) and not (self.files or self.sources or context[-1].images):
+        # Manual native effort is already applied by the local server. A separate
+        # planning request would consume the budget twice and reset the answer to off.
+        effort = getattr(provider, "effort", None)
+        native = getattr(getattr(provider, "profile", None), "provider", None) is Provider.FAIRY
+        if (
+            getattr(provider, "ponders", False)
+            and effort != "none"
+            and not (native and effort in ponder.LEVELS)
+            and not (self.files or self.sources or context[-1].images)
+        ):
             context = await self.think_over(provider, context)
         try:
             provider = await self.answer_or_switch(provider, context)
@@ -443,6 +454,8 @@ class ChatWorker(RequestWorker):
             workspace,
             self.ask_user,
             self.code_step,
+            time_limit=self.code_limit,
+            continue_batches=True,
             background=self.recap,
             can_ask=self.can_ask,
         )

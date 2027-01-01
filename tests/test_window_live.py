@@ -237,5 +237,253 @@ class WindowLiveTests(unittest.TestCase):
             self.assertFalse(asyncio.run(bare_worker.mcp_approve("mcp", "fs.write", "{}", True)))
 
 
+class LocalLiveSendRegressionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def _make_real_window(self):
+        from uuid import uuid4
+
+        from PySide6.QtTest import QTest
+
+        from fairy.credentials import Credentials
+        from fairy.storage import Storage
+        from fairy.window import MainWindow
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        store = Storage(base / "f.sqlite3")
+        self.addCleanup(store.close)
+        store.save_settings(
+            Profile.checked(Provider.LM_STUDIO, "http://127.0.0.1:1234/v1", "tiny"), "th", "dark"
+        )
+        store.set_preference("desktop_control", "1")
+        store.set_preference("live_engine", "")
+        store.set_preference("screen_auto", "1")
+        store.set_preference("reply_sound", "0")
+        store.set_preference("music_island", "0")
+        store.set_preference("auto_title", "0")
+        store.set_preference("web_mode", "offline")
+        patcher = unittest.mock.patch.object(
+            MainWindow, "code_data_dir", staticmethod(lambda: base / "code")
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        win = MainWindow(store, Credentials(f"FairyAI-LocalLive-{uuid4()}"))
+        win.show()
+        self.addCleanup(win.close)
+        QTest.qWait(30)
+        return win, store
+
+    def test_chess_voice_final_reaches_desktop_once_with_draft(self):
+        from unittest.mock import patch
+
+        from fairy import window_tools
+        from fairy.freefall import steps
+        from fairy.worker import ChatWorker
+        from tests import test_desktop as desktop
+
+        win, store = self._make_real_window()
+        store.set_preference("voice_auto", "1")
+        store.set_preference("desktop_prompt", "0")
+        store.set_preference("plan_preview", "0")
+        win.select_input_mode(True)
+        seen = []
+
+        async def collect(worker, provider):
+            seen.append(worker.desktop[0])
+
+        with patch.object(ChatWorker, "run_desktop", collect), patch.object(win.voice, "reply"):
+            for count in (1, 2):
+                if count == 2:
+                    self.assertTrue(window_tools.toggle_live_session(win, start_mic=False, control=True))
+                win.input.setPlainText("ข้อความที่พิมพ์ไว้")
+                win.voice.handle_event("begin", "")
+                win.voice.handle_event("partial", "เล่นหมากลุก")
+                self.assertEqual(len(seen), count-1)
+                win.voice.handle_event("final", "งั้นเล่นหมากลุกหน้านี้ให้หน่อย")
+                desktop.until(lambda: win.worker is None)
+                self.assertEqual(len(seen), count)
+                self.assertEqual(seen[-1].action, "agent")
+                self.assertEqual(steps.going_on(seen[-1].target), ("game", "chess", ""))
+                self.assertEqual(win.prompt(), "ข้อความที่พิมพ์ไว้")
+
+    def test_local_live_control_default_and_chat_switch_send(self) -> None:
+        from unittest.mock import patch
+
+        from fairy import window_tools
+        from fairy.providers import ChatProvider
+        from tests import test_desktop as desktop
+
+        win, store = self._make_real_window()
+        self.assertFalse(win.control_only)
+        # Default Live Co-Pilot with desktop_control='1' enters Control mode (separate from Chat)
+        self.assertTrue(window_tools.toggle_live_session(win, start_mic=False))
+        self.assertTrue(window_tools.live_session_active(win))
+        self.assertTrue(win.control_only)
+
+        # Switching to Chat during Live Co-Pilot keeps voice & manual send working
+        window_tools.move_live_session(win, False)
+        self.assertTrue(window_tools.live_session_active(win))
+        self.assertFalse(win.control_only)
+
+        seen: list[str] = []
+
+        async def fake_stream(provider, messages, **kwargs):
+            seen.append(messages[-1].content)
+            yield "ตอบกลับปกติค่ะ"
+
+        with patch.object(ChatProvider, "stream", fake_stream):
+            # 1) Spoken message via local mic while Local Live Co-Pilot is ON
+            win.voice.handle_event("begin", "")
+            win.voice.handle_event("final", "สวัสดี ช่วยอธิบายเรื่องนี้หน่อย")
+            desktop.until(lambda: win.worker is None and len(seen) == 1)
+
+            # 2) Manual typed message + Send while Local Live Co-Pilot is ON
+            win.input.setPlainText("สรุปสั้น ๆ หน่อย")
+            self.assertTrue(win.send())
+            desktop.until(lambda: win.worker is None and len(seen) == 2)
+
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(seen[0].startswith("สวัสดี ช่วยอธิบายเรื่องนี้หน่อย"))
+        self.assertTrue(seen[1].startswith("สรุปสั้น ๆ หน่อย"))
+        msgs = [m.content for m in store.messages(win.conversation)]
+        self.assertIn("สวัสดี ช่วยอธิบายเรื่องนี้หน่อย", msgs)
+        self.assertIn("สรุปสั้น ๆ หน่อย", msgs)
+        self.assertEqual(sum("ตอบกลับปกติค่ะ" in m for m in msgs), 2)
+
+        # 3) Turning Local Live Co-Pilot OFF cleanly resets state and keeps Send working
+        self.assertFalse(window_tools.toggle_live_session(win))
+        self.assertFalse(window_tools.live_session_active(win))
+        self.assertFalse(win.capturing)
+        self.assertFalse(win.voice.pending)
+
+    def test_local_live_finish_voice_window_does_not_drop_quick_prompt(self) -> None:
+        from unittest.mock import patch
+
+        from PySide6.QtGui import QImage
+
+        from fairy import screen_ask, window_tools
+        from fairy.providers import ChatProvider
+        from fairy.screen_ask import WindowTarget
+        from tests import test_desktop as desktop
+
+        win, store = self._make_real_window()
+        self.assertTrue(window_tools.toggle_live_session(win, start_mic=False, control=False))
+        self.assertFalse(win.control_only)
+        win.island.entry.clear()
+        win.voice.window_target = WindowTarget(101, "demo.exe", "Demo Window")
+        win.voice.window_endpoint = win.profile.endpoint
+
+        img = QImage(320, 200, QImage.Format.Format_RGB32)
+        img.fill(0xFFEEEEEE)
+
+        async def fake_capture(target):
+            return img
+
+        seen: list[str] = []
+
+        async def fake_stream(provider, messages, **kwargs):
+            seen.append(messages[-1].content)
+            yield "เห็นหน้าต่าง Demo แล้วค่ะ"
+
+        with (
+            patch.object(screen_ask, "capture_window", fake_capture),
+            patch.object(ChatProvider, "stream", fake_stream),
+        ):
+            win.voice.handle_event("begin", "")
+            win.voice.handle_event("final", "หน้าจอนี้คืออะไร")
+            desktop.until(lambda: win.voice_window_worker is None and win.worker is None and len(seen) == 1)
+
+        self.assertEqual(len(seen), 1)
+        self.assertTrue(seen[0].startswith("หน้าจอนี้คืออะไร"))
+        self.assertFalse(win.capturing)
+        self.assertFalse(win.voice.pending)
+        msgs = [m.content for m in store.messages(win.conversation)]
+        self.assertTrue(any(m.startswith("หน้าจอนี้คืออะไร") for m in msgs))
+        self.assertTrue(any("เห็นหน้าต่าง Demo แล้วค่ะ" in m for m in msgs))
+
+    def test_local_live_ignores_own_echo_and_recovers_stuck_capture_on_toggle_off(self) -> None:
+        from unittest.mock import patch
+
+        from fairy import window_tools
+
+        win, _store = self._make_real_window()
+        self.assertTrue(window_tools.toggle_live_session(win, start_mic=False, control=False))
+        win.voice.process = MagicMock()
+        win.voice.armed = True
+        self.addCleanup(lambda: (setattr(win.voice, "process", None), setattr(win.voice, "armed", False)))
+
+        # Own spoken echo must not cancel an active chat worker
+        fake_worker = MagicMock(desktop=None)
+        win.worker = fake_worker
+        self.addCleanup(setattr, win, "worker", None)
+        win.voice.own_words = "สวัสดีค่ะ พร้อมช่วยแล้วค่ะ"
+        win.voice.handle_event("final", "พร้อมช่วยแล้วค่ะ")
+        fake_worker.cancel.assert_not_called()
+        self.assertIsNone(win.pending_steer)
+        win.worker = None
+
+        # send_live resets voice.pending when MainWindow.send refuses
+        with patch.object(win, "send", return_value=False):
+            self.assertFalse(win.voice.send_live("ทดสอบ"))
+        self.assertFalse(win.voice.pending)
+
+        # Turning Live OFF clears any stuck capture worker/flags so Send works without restart
+        stuck = MagicMock()
+        win.voice_window_worker = stuck
+        win.capturing = True
+        win.voice.pending = True
+        win.voice.loosely = "ค้าง"
+        self.assertFalse(window_tools.toggle_live_session(win))
+        stuck.cancel.assert_called_once()
+        self.assertIsNone(win.voice_window_worker)
+        self.assertFalse(win.capturing)
+        self.assertFalse(win.voice.pending)
+        self.assertEqual(win.voice.loosely, "")
+
+    def test_local_live_control_typed_chat_send_switches_to_live_chat_and_partial_keeps_draft(self) -> None:
+        from unittest.mock import patch
+
+        from fairy import window_tools
+        from fairy.providers import ChatProvider
+        from tests import test_desktop as desktop
+
+        win, store = self._make_real_window()
+        self.assertTrue(window_tools.toggle_live_session(win, start_mic=False))
+        self.assertTrue(win.control_only)
+
+        # Partial speech in live control must not clobber what the user typed in the chat box
+        win.input.setPlainText("คำถามที่พิมพ์ไว้")
+        win.voice.handle_event("begin", "")
+        win.voice.handle_event("partial", "เสียงรบกวนในห้อง")
+        self.assertEqual(win.prompt(), "คำถามที่พิมพ์ไว้")
+
+        # Unrecognized loose speech shows clear notice instead of vanishing silently
+        win.voice.loosely = "วันนี้อากาศดีจัง"
+        win.voice.carry_out("วันนี้อากาศดีจัง", "")
+        self.assertIn("วันนี้อากาศดีจัง", win.status.text())
+
+        # Pressing Send on a typed chat message during Live Control switches Live to Chat and sends it
+        seen: list[str] = []
+
+        async def fake_stream(provider, messages, **kwargs):
+            seen.append(messages[-1].content)
+            yield "ตอบคำถามให้แล้วค่ะ"
+
+        with patch.object(ChatProvider, "stream", fake_stream):
+            self.assertTrue(win.send())
+            desktop.until(lambda: win.worker is None and len(seen) == 1)
+
+        self.assertTrue(window_tools.live_session_active(win))
+        self.assertFalse(win.control_only)
+        self.assertTrue(seen[0].startswith("คำถามที่พิมพ์ไว้"))
+        msgs = [m.content for m in store.messages(win.conversation)]
+        self.assertIn("คำถามที่พิมพ์ไว้", msgs)
+        self.assertTrue(any("ตอบคำถามให้แล้วค่ะ" in m for m in msgs))
+
+
 if __name__ == "__main__":
     unittest.main()

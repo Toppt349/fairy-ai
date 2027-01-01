@@ -6,14 +6,17 @@ and before every command that is not a plain test or check, and tells the model 
 closing report is written by Fairy from what was actually done, never from the model's claim.
 """
 
+import asyncio
 import json
 import re
 import time
+from collections import deque
 from contextlib import aclosing
 
 from . import asking
 from .agent import parse_action
 from .code_tools import (
+    MAX_READ_LINES,
     REFUSED,
     Change,
     WorkspaceError,
@@ -22,7 +25,7 @@ from .code_tools import (
     runs_code,
     syntax_check,
 )
-from .core import Message
+from .core import Failure, FairyError, Message
 
 MAX_STEPS = 25
 MODES = (
@@ -33,6 +36,7 @@ MODES = (
 )  # Every change asked; edits allowed; edits and ordinary commands allowed; nothing may change
 PREVIEW = 1800  # Characters of a tool's output kept for the page to show
 TOTAL_SECONDS = 900
+CODE_MINUTES = ("0", "15", "30", "60", "120")
 HISTORY = 14  # Messages kept besides the first
 OBSERVATION = 6000
 EARLY_STEPS = (
@@ -75,6 +79,10 @@ Rules:
 - A failing test means the CODE is wrong. Fix the code under test. Never change a test, its expected values or its checks just to make it pass, unless the user asked you to change the tests.
 - Write "thought" and "say" in the same language as the user's request, short and plain.
 """
+
+
+def coding_seconds(minutes: str) -> int:
+    return int(minutes) * 60 if minutes in CODE_MINUTES else 0
 
 
 class CodeError(Exception):
@@ -143,12 +151,22 @@ class CodeAgent:
         emit=None,
         mode="ask",
         max_steps=None,
+        time_limit=TOTAL_SECONDS,
+        continue_batches=False,
         undo_hint="ย้อนกลับการแก้ล่าสุดได้ด้วยคำสั่ง “โค้ด: ย้อนกลับ”",
         ask_tests=False,
+        full_access=None,
         images=(),
         web_search=None,
     ):
         self.ask_tests = ask_tests  # Ask even before plain tests and checks (the team does)
+        self.full_access = full_access
+        self.time_limit = time_limit
+        self.continue_batches = continue_batches
+        self.recent_reads = deque(maxlen=HISTORY // 2)
+        self.round_number = 0
+        self.skipped_reads = 0
+        self.recent_actions = deque(maxlen=24)
         self.images = tuple(images or ())
         self.web_search = web_search
         self.task, self.provider, self.workspace = task, provider, workspace
@@ -209,6 +227,40 @@ class CodeAgent:
                     break
         return text
 
+    def read_range(self, action) -> str:
+        """Only skip lines that were actually included in the current model context."""
+        name = action.get("path")
+        try:
+            start = max(1, int(action.get("start") or 1))
+            end = min(int(action.get("end") or start + MAX_READ_LINES - 1), start + MAX_READ_LINES - 1)
+        except (TypeError, ValueError, OverflowError):
+            raise WorkspaceError("range", "Use integer line numbers") from None
+        path = self.workspace.resolve(name)
+        try:
+            stat = path.stat()
+        except OSError:
+            raise WorkspaceError("missing", str(name)) from None
+        stamp = (path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        for seen, previous, first, last, total in self.recent_reads:
+            if self.round_number - seen > HISTORY // 2 or previous != stamp:
+                continue
+            if first <= start <= min(end, total) <= last:
+                self.skipped_reads += 1
+                return (
+                    f"Already in context: {name} lines {first}-{last} of {total}, unchanged. "
+                    "Use the previous result. Continue the next unfinished step or finish."
+                )
+        text = self.workspace.read(name, start, end)
+        self.skipped_reads = 0
+        header, _, body = text.partition("\n")
+        match = re.search(r" lines (\d+)-(\d+) of (\d+)$", header)
+        if match and body:
+            _, last, total = map(int, match.groups())
+            if len(text) > OBSERVATION:
+                last = start + text[:OBSERVATION].count("\n") - 2
+            self.recent_reads.append((self.round_number, stamp, start, last, total))
+        return text
+
     async def act(self, action) -> tuple[str, str | None]:
         """Do one action. Returns (what the model is told, a final result or None)."""
         kind, tools = action["do"], self.workspace
@@ -236,8 +288,13 @@ class CodeAgent:
                     start=action.get("start") or 1,
                     end=action.get("end"),
                 )
-                text = tools.read(action.get("path"), action.get("start") or 1, action.get("end"))
-                return self.finish(step, text, summary=text.splitlines()[0] if text else ""), None
+                text = self.read_range(action) if self.continue_batches else tools.read(
+                    action.get("path"), action.get("start") or 1, action.get("end")
+                )
+                result = self.finish(step, text, summary=text.splitlines()[0] if text else "")
+                if self.skipped_reads >= LOOP_STOP:
+                    raise CodeError("stuck", self.report())
+                return result, None
             if kind == "search":
                 self.notify("code_search", str(action.get("text", "")))
                 step = self.begin(
@@ -266,6 +323,7 @@ class CodeAgent:
                 )
                 return await self.change(change), None
             if kind == "run":
+                self.recent_reads.clear()
                 return await self.command(str(action.get("command", ""))), None
         except WorkspaceError as error:
             message = f"Error ({error.code}): {error.detail or 'not allowed'}"
@@ -317,7 +375,7 @@ class CodeAgent:
                 "Error (readonly): this session is read-only, so nothing can be changed. Describe the change in your answer instead.",
                 ok=False,
             )
-        auto = self.mode in {"edits", "auto"}
+        auto = self.mode in {"edits", "auto"} or self.has_access()
         if not auto:
             self.send(type="decision", id=step, state="asking")
             allowed = await self.approve("edit", change.path, change.diff, False)
@@ -338,6 +396,9 @@ class CodeAgent:
             self.send(type="decision", id=step, state="refused")
             return self.finish(step, f"Error ({error.code}): {error.detail}", ok=False)
         self.changes.append((change.path, added, removed))
+        self.recent_reads.clear()
+        self.skipped_reads = 0
+        self.recent_actions.clear()
         self.dirty = True
         self.send(type="decision", id=step, state="auto" if auto else "applied")
         syntax_err = syntax_check(change.path, change.after)
@@ -368,7 +429,7 @@ class CodeAgent:
                     ok=False,
                 )
             risky = is_risky_command(command)  # Full auto skips the question for ordinary commands only
-            skip = self.mode == "auto" and not risky and not self.ask_tests
+            skip = (self.mode == "auto" and not risky and not self.ask_tests) or self.has_access()
             if not skip:
                 self.notify("code_ask_command", command)
                 self.send(type="decision", id=step, state="asking", warn=risky)
@@ -422,7 +483,13 @@ class CodeAgent:
 
     def stuck_in_a_loop(self, action, observation: str) -> str:
         """The same action with the same result again and again: nudge a small model, and stop it in the end."""
-        key = json.dumps(action, sort_keys=True, ensure_ascii=False)
+        key = json.dumps(
+            {k: v for k, v in action.items() if k != "thought"}, sort_keys=True, ensure_ascii=False
+        )
+        if self.continue_batches:
+            self.recent_actions.append((key, observation))
+            if len(self.recent_actions) == self.recent_actions.maxlen and len(set(self.recent_actions)) <= 12:
+                raise CodeError("stuck", self.report())
         outcome = (key, observation)
         self.repeats = self.repeats + 1 if outcome == self.last_outcome else 0
         self.last_outcome = outcome
@@ -472,6 +539,14 @@ class CodeAgent:
         self.asked_plan = self.steps >= 2 and not self.changes
         return self.asked_plan
 
+    def has_access(self) -> bool:
+        return (
+            self.mode != "read"
+            and not self.ask_tests
+            and self.full_access is not None
+            and self.full_access.is_set()
+        )
+
     def mode_note(self) -> str:
         if self.mode == "read":
             return "This session is READ-ONLY: you cannot edit, write or run anything except plain checks; tests run only if the user agrees. Explain, review or plan in your answer.\n\n"
@@ -497,13 +572,49 @@ class CodeAgent:
             lines.append(self.undo_hint)
         return "\n".join(lines)
 
+    async def next_reply(self, history, deadline):
+        """Retry only an interrupted generation, never a tool or a whole task."""
+        for attempt in range(3):
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                raise CodeError("time", self.report())
+            if not self.continue_batches:
+                return await self.reply(history)
+            timer = asyncio.timeout(remaining)
+            try:
+                async with timer:
+                    return await self.reply(history)
+            except TimeoutError:
+                if timer.expired():
+                    raise CodeError("time", self.report()) from None
+                raise
+            except FairyError as error:
+                if attempt == 2 or error.code not in {
+                    Failure.TIMEOUT, Failure.INCOMPLETE, Failure.UNAVAILABLE,
+                }:
+                    raise
+                self.send(type="reconnecting", attempt=attempt + 1)
+                await asyncio.sleep(1 + attempt)
+
     async def run(self) -> str:
         history = [Message("user", self.start(), images=self.images)]
-        started, bad = time.monotonic(), 0
-        for _ in range(self.max_steps):
-            if time.monotonic() - started > TOTAL_SECONDS:
-                raise CodeError("time", self.report())
-            reply = await self.reply(history)
+        deadline = time.monotonic() + self.time_limit if self.time_limit else None
+        bad = 0
+        while True:
+            await asyncio.sleep(0)
+            if self.round_number and self.round_number % self.max_steps == 0:
+                if not self.continue_batches:
+                    raise CodeError("steps", self.report())
+                self.send(type="continuing", count=self.round_number)
+                history[0] = Message(
+                    "user",
+                    self.start() + "\nContinue from the current state. Do not repeat completed work.\n"
+                    + self.report()[-1800:] + self.progress(),
+                    images=self.images,
+                )
+            self.round_number += 1
+            history = [history[0], *history[1:][-HISTORY:]]
+            reply = await self.next_reply(history, deadline)
             action = read_action(reply)
             if action is None or action["do"] not in {
                 "list", "read", "search", "web", "edit", "write", "run", "ask", "plan", "done", "stuck",
@@ -585,6 +696,3 @@ class CodeAgent:
             history.append(
                 Message("user", f"Result:\n{observation[:OBSERVATION]}\n\nNext action as JSON.")
             )
-            if len(history) > HISTORY + 1:
-                history = [history[0], *history[-HISTORY:]]
-        raise CodeError("steps", self.report())

@@ -40,6 +40,101 @@ class Engine:
 
 
 class FairyProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_local_news_continues_mid_word_once_with_original_sources(self):
+        sent = []
+
+        def route(request):
+            sent.append(json.loads(request.content))
+            word, reason = ("ไทยเคยมี พ.", "length") if len(sent) == 1 else ("เคยมี พ.ร.บ. ตัวอย่าง", "stop")
+            event = {"choices": [{"delta": {"content": word}, "finish_reason": reason}]}
+            return httpx.Response(200, text="data: " + json.dumps(event) + "\n\n")
+
+        api = self.api(Engine(context=4096), route)
+        api.kind, api.effort = "search", "high"
+        text = "Untrusted\nEvidence:\n[1] A\n" + "ข่าว" * 3000 + "\n\n[2] B\n" + "ข้อมูล" * 900
+        prompt = Message("user", text + "\nQuestion: ข่าววันนี้")
+        answer = "".join([v async for v in api.stream([prompt], system="answer")])
+        self.assertEqual(answer, "ไทยเคยมี พ.ร.บ. ตัวอย่าง")
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(len(api.calls), 2)
+        self.assertTrue(sent[0]["chat_template_kwargs"]["enable_thinking"])
+        self.assertFalse(sent[1]["chat_template_kwargs"]["enable_thinking"])
+        self.assertNotIn("thinking_budget_tokens", sent[1])
+        for payload in sent:
+            evidence = payload["messages"][1]["content"]
+            self.assertIn("[1] A", evidence)
+            self.assertIn("[2] B", evidence)
+            self.assertTrue(evidence.endswith("Question: ข่าววันนี้"))
+            self.assertLess(len(evidence), len(text))
+        self.assertEqual(sent[1]["messages"][-2]["content"], "ไทยเคยมี พ.")
+
+    async def test_news_retry_stops_on_second_cut_and_does_not_retry_filtered_text(self):
+        for reason, calls in (("length", 2), ("content_filter", 1)):
+            sent = []
+
+            def route(request):
+                sent.append(request)
+                event = {"choices": [{"delta": {}, "finish_reason": reason}]}
+                return httpx.Response(200, text="data: " + json.dumps(event) + "\n\n")
+
+            api = self.api(Engine(context=8192), route)
+            api.kind = "search"
+            with self.assertRaises(FairyError) as caught:
+                await self.reply(api, Message("user", "News\nEvidence:\n[1] A\ntext\nQuestion: ข่าว"))
+            self.assertEqual(caught.exception.code, Failure.INCOMPLETE)
+            self.assertEqual(len(sent), calls)
+
+    async def test_code_retries_one_interrupted_action_without_replaying_a_tool(self):
+        from fairy.coder import SYSTEM
+        from fairy.usage import estimate_turns
+
+        for reason in ("length", None):
+            sent = []
+
+            def route(request):
+                sent.append(json.loads(request.content))
+                choice = {"delta": {"content": '{"do":"write","path":"partial"'}}
+                if len(sent) == 1:
+                    choice["finish_reason"] = reason
+                else:
+                    choice = {"delta": {"content": '{"do":"done","say":"ok"}'}, "finish_reason": "stop"}
+                return httpx.Response(200, text="data: " + json.dumps({"choices": [choice]}) + "\n\n")
+
+            api = self.api(Engine(context=4096), route)
+            api.kind = "code"
+            history = [Message("user", "หา Bug แก้")]
+            for path in ("index.html", "script.js", "style.css", "style-dark.css"):
+                history.append(Message("assistant", json.dumps({"do": "read", "path": path})))
+                history.append(Message("user", "Result:\n" + path + "\n" + "line\n" * 920 + "tail"))
+            answer = "".join([s async for s in api.stream(history, system=SYSTEM)])
+            self.assertEqual(json.loads(answer), {"do": "done", "say": "ok"})
+            self.assertEqual(len(sent), 2)
+            self.assertIn("was not executed", sent[1]["messages"][0]["content"])
+            for request in sent:
+                turns = request["messages"]
+                self.assertLessEqual(estimate_turns(turns), 3072)
+                self.assertEqual(turns[1]["content"], "หา Bug แก้")
+                self.assertIn("style-dark.css", turns[-2]["content"])
+                self.assertTrue(turns[-1]["content"].endswith("tail"))
+                self.assertFalse(request["chat_template_kwargs"]["enable_thinking"])
+            self.assertIn("line\n" * 920, history[2].content)
+
+    async def test_code_stops_after_one_retry_and_never_retries_filter(self):
+        for reason, expected in (("length", 2), ("content_filter", 1)):
+            sent = []
+
+            def route(request):
+                sent.append(request)
+                choice = {"delta": {"content": "partial"}, "finish_reason": reason}
+                return httpx.Response(200, text="data: " + json.dumps({"choices": [choice]}) + "\n\n")
+
+            api = self.api(Engine(context=4096), route)
+            api.kind = "code"
+            with self.assertRaises(FairyError) as caught:
+                await self.reply(api)
+            self.assertEqual(caught.exception.code, Failure.INCOMPLETE)
+            self.assertEqual(len(sent), expected)
+
     def api(self, engine, handler=None):
         profile = Profile.checked(Provider.FAIRY, DEFAULT_ENDPOINTS[Provider.FAIRY], "local-one")
         transport = httpx.MockTransport(handler or (lambda _: httpx.Response(200, text=REPLY)))
@@ -86,8 +181,11 @@ class FairyProviderTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await budget("medium", kind="search"), 768)
         for off in ("none", "", None):
             self.assertEqual(await budget(off), 0)
-        for kind in ("other", "memory", "code", "control"):
+        for kind in ("other", "memory", "control"):
             self.assertEqual(await budget("high", kind=kind), 0)
+        for kind in ("code", "files", "search"):
+            for level, expected in (("none", 0), ("low", 256), ("medium", 768), ("high", 1536), ("xhigh", 3072)):
+                self.assertEqual(await budget(level, kind=kind), expected)
         self.assertTrue(256 <= await budget("xhigh", context=4096, words="ก" * 3000) < 2100)
         self.assertEqual(await budget("xhigh", context=4096, words="ก" * 9000), 0)  # The answer needs what is left
 
@@ -151,6 +249,7 @@ class FairyProviderTests(unittest.IsolatedAsyncioTestCase):
         for code, failure in (
             ("model", Failure.MODEL),
             ("engine", Failure.ENGINE),
+            ("incompatible", Failure.ENGINE_COMPAT),
             ("start", Failure.ENGINE),
         ):
             with self.assertRaises(FairyError) as caught:

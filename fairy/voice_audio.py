@@ -9,7 +9,7 @@ import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import errorlog, online_voice, thai_speech, voice_fx
+from . import errorlog, online_voice, reference_voice, thai_speech, voice_fx
 from .credentials import Credentials
 
 RATE = 16000
@@ -77,7 +77,7 @@ class Keyword:
     def __init__(self, sensitivity):
         from pocketsphinx import Decoder
 
-        threshold = {"low": 1e-23, "normal": 1e-29, "high": 1e-33}[sensitivity]
+        threshold = {"low": 1e-18, "normal": 1e-23, "high": 1e-28}[sensitivity]
         self.decoder = decoder = Decoder(
             keyphrase="fairy", kws_threshold=threshold, loglevel="ERROR"
         )
@@ -105,7 +105,7 @@ class Keyword:
 
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
         peak = np.abs(samples).max()
-        if peak < 90:
+        if peak < 220 or only_noise(pcm):
             return "no"
         # Keep quiet and loud microphones comparable without clipping peaks.
         pcm = (samples * min(8, 14000 / peak)).astype("<i2").tobytes()
@@ -140,10 +140,19 @@ class Keyword:
 FAIRY_WORDS = {"fairy", "ferry", "faerie", "faye", "fay", "fairly", "fairie", "ferri", "fari"}
 MISHEARD = {"very", "free", "furry", "hello", "fair", "fare", "fur", "far"}
 GREETINGS = {"hey", "hi", "hello", "okay", "ok", "oh", "yo", "a", "hay"}
+# Common unrelated short words the English decoder emits on noise or ambient Thai speech.
+NON_WAKE_WORDS = {
+    "the", "a", "an", "to", "in", "on", "at", "of", "or", "and", "but", "not", "no", "yes",
+    "yeah", "ok", "okay", "oh", "ah", "uh", "um", "mm", "hmm", "hi", "bye", "it", "is", "be",
+    "so", "do", "go", "me", "we", "he", "she", "you", "my", "one", "two", "what", "that", "this",
+}
 
 
 def classify(name, candidates, span, seconds):
     """Pure decision from what the decoders reported: "yes", "maybe" or "no" (a keyword candidate exists)."""
+    name = name.strip().lower()
+    if not name:
+        return "no"
     words = name.split()
     if name in {"fairy", "ferry", "faerie", "faye", "fay"} and seconds <= 1.8:
         return "yes"
@@ -161,6 +170,8 @@ def classify(name, candidates, span, seconds):
         )
     if name in MISHEARD:
         return "maybe"
+    if name in NON_WAKE_WORDS:
+        return "no"
     if span is None:
         return "no"
     first, last = span
@@ -172,8 +183,12 @@ def classify(name, candidates, span, seconds):
         if last - first < 24:
             return "maybe"
         tail = 22
-    else:
+    elif name in FAIRY_WORDS:
         tail = 7 if name == "fairly" else 13
+    else:
+        # Any other unrelated single word is at most a close call ("maybe"),
+        # never an immediate "yes" wake or speech interruption.
+        return "maybe" if seconds <= 1.8 else "no"
     if seconds <= 1.8 and any(
         start - first <= 13 and last - end <= tail and end - start >= 18
         for start, end in candidates
@@ -337,6 +352,15 @@ def thai_speaker(kind=ThaiSpeaker):
         return _speaker
 
 
+def prepare_reference():
+    """Load the local graphs while the assistant is listening or composing."""
+    try:
+        thai_speaker(reference_voice.ReferenceVoice)
+    except Exception:
+        return  # The normal playback path retries and has a local fallback.
+    release_soon(180)
+
+
 def release_thai_speaker():
     global _speaker
     with _gate:
@@ -403,6 +427,48 @@ async def windows_audio(text, language, speed=1.0):
             ) / 32768, wav.getframerate()
 
 
+def reference_phrases(text, style):
+    phrases = thai_speech.phrases(thai_speech.prepare(text))
+    if style != "reference_jp":
+        return phrases
+    grouped = []
+    for phrase, pause in phrases:
+        if grouped and len(grouped[-1][0]) + 1 + len(phrase) <= thai_speech.MAX_PIECE:
+            grouped[-1] = (grouped[-1][0] + " " + phrase, pause)
+        else:
+            grouped.append((phrase, pause))
+    return grouped
+
+
+def reference_audio(text, speed, interrupted, style="reference"):
+    from .reference_voice import RATE, ReferenceVoice
+
+    pace = max(0.75, min(1.35, clamp_speed(speed)))
+    duration, gap = reference_voice.TONES[style][1:3] if style in reference_voice.TONES else (1.0, 1.0)
+    for phrase, pause in reference_phrases(text, style):
+        if interrupted.is_set():
+            return
+        if style == "reference_jp":
+            # Retry the selected voice once. Never substitute a different speaker.
+            try:
+                samples = thai_speaker(ReferenceVoice).render(phrase, pace / duration, interrupted, steady=True)
+            except Exception:
+                if interrupted.is_set():
+                    return
+                samples = thai_speaker(ReferenceVoice).render(phrase, pace / duration, interrupted, steady=True)
+        else:
+            try:
+                samples = thai_speaker(ReferenceVoice).render(phrase, pace / duration, interrupted)
+            except Exception as error:
+                import logging
+                logging.getLogger(__name__).warning("Local reference voice unavailable (%s)", type(error).__name__)
+                if not interrupted.is_set():
+                    yield from local_audio(phrase, "natural", speed)
+                continue
+        if samples is not None:
+            yield reference_voice.tune(samples, style), RATE, pause * gap / pace
+
+
 def local_audio(text, style, speed, clear=True):
     """(samples, rate, seconds of quiet after) for each short piece, made on this PC."""
     stretch = thai_speech.timing(style) / clamp_speed(speed)  # Quicker reading pauses less too
@@ -451,19 +517,50 @@ def spoken_audio(text, style, speed, region, failed, clear=True):
     yield from local_audio(text, style, speed, clear)
 
 
-def ahead(pieces):
+def continuous_reference(text, speed, interrupted, style, next_text, finished):
+    """Pull compatible live text while the last buffer is still playing."""
+    while text and not interrupted.is_set():
+        # Join ready fragments only. Never hold the first words waiting for more.
+        if next_text and style == "reference_jp":
+            for _ in range(3):
+                if len(text) >= thai_speech.MAX_PIECE // 2 or interrupted.is_set():
+                    break
+                extra = next_text()
+                if not extra:
+                    break
+                text += " " + extra
+        produced = False
+        for samples, rate, pause in reference_audio(text, speed, interrupted, style):
+            produced = True
+            yield samples, rate, min(pause, 0.12) if style == "reference_jp" else pause
+        if not produced or not next_text or interrupted.is_set():
+            return
+        text = next_text()
+        while text is None and not interrupted.is_set():
+            if finished.wait(0.02):
+                return
+            text = next_text()
+
+
+def ahead(pieces, finished=None):
     """Make each piece while the one before it is heard, so that reading has no gaps."""
     maker = ThreadPoolExecutor(1)
     try:
         coming = maker.submit(next, pieces, None)
         while (piece := coming.result()) is not None:
+            if finished is not None:
+                finished.clear()
             coming = maker.submit(next, pieces, None)
-            yield piece
+            try:
+                yield piece
+            finally:
+                if finished is not None:
+                    finished.set()
     finally:
         maker.shutdown(wait=False, cancel_futures=True)  # Stopping must not wait for a piece half made
 
 
-def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True, played=None):
+def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True, played=None, next_text=None):
     """Read a reply aloud; False when the online voice was wanted and could not be used.
     `played(samples, rate)` is told of every piece just before it is heard.
 
@@ -474,7 +571,13 @@ def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True, 
 
     stream, rate_now, failed = None, 0, []
     try:
-        for samples, rate, pause in ahead(spoken_audio(text, style, speed, online, failed, clear)):
+        finished = threading.Event() if next_text else None
+        pieces = (
+            continuous_reference(text, speed, interrupted, style, next_text, finished)
+            if style in reference_voice.STYLES
+            else spoken_audio(text, style, speed, online, failed, clear)
+        )
+        for samples, rate, pause in ahead(pieces, finished):
             if interrupted.is_set():
                 return not failed
             samples = voice_fx.change(style, samples, rate)
@@ -500,7 +603,7 @@ def speak(text, interrupted, style="natural", speed=1.0, online="", clear=True, 
     finally:
         if stream is not None:
             stream.close()
-        release_soon()
+        release_soon(180 if style in reference_voice.STYLES else IDLE_SECONDS)
 
 
 # Words speech models invent for silence or noise; a real request is never only one of these.

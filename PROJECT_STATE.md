@@ -1,5 +1,252 @@
 # Project state
 
+## GitHub workspace update
+
+Prepared the combined workspace update for GitHub. Machine-specific backup locations remain in a local copy of this log.
+
+All 63 changed Python files compiled. All 49 tests in test_code_speed, test_chess_resume, test_chess_engine and test_elevenlabs_voice passed. The full Windows suite is pending.
+
+## Model picker styling
+
+Installed the styled shared model picker. Previous installed file is in the local backup folder.
+
+Four focused native Windows tests passed, including small and wide layouts. Three installed offscreen tests passed. Both theme previews, scoped Ruff and launcher check passed. Next, verify a long model library at 150% Windows scaling.
+
+## Quick model switching in chat
+
+Installed the shared chat and coding model picker. Backups are in the local backup folder.
+
+Passed 90 tests across test_code_page, test_layout_fit and test_ux_polish. Two installed Windows tests verified local and saved profile switching with model loading mocked, plus layout at 800x600, 900x600, 1366x768 and 1920x1080. Launcher check passed. Next, confirm an actual local inference after switching from a configured provider.
+
+## Read completed answers aloud
+
+Installed per-answer playback in chat and coding. Backups are in the local backup folder.
+
+Passed 134 tests across test_code_page, test_busy_voice, test_chat_history and test_voice. Three installed Windows tests used a mocked speech launch. Verified installed offscreen chat layouts at 800x600, 1366x768 and 1920x1080. Next, listen to a long Thai reply with the configured voice and verify stop on the physical audio device.
+
+## Thinking popup focus recovery
+
+Installed dismissal on focus changes and cancellation of interrupted drags without overwriting the saved level. Five focused tests passed on both native Windows and offscreen Qt. Verified four installed-app cases switching to a second Qt window and selecting again in chat and coding with and without a drag. Scoped Ruff and launcher check passed. Next, test Alt+Tab to an external application on a mixed-DPI desktop.
+
+## Thinking popup corners
+
+Hid the reused action menu that painted a square under the top-left corner. Installed the fix. Three focused Windows tests, scoped Ruff and launcher checks passed. Installed Qt offscreen captures verified all four corners in both themes at 800x600, 1366x768 and 1920x1080. Next, check the popup across monitors with different DPI settings.
+
+## Animated thinking slider
+
+Installed the shared thinking slider in Fairy AI for chat and coding. Previous files are backed up in the local backup folder. The existing reasoning preference and provider behavior are preserved.
+
+Windows verification passed 83 tests across test_liquid, test_code_design and test_code_page. Three focused tests also passed against the installed app with controlled data. Launcher environment check passed. Next, verify popup positioning across two monitors with different DPI settings and confirm reasoning changes with a live model.
+
+## Coding workspace, composer and speed
+
+Installed the coding workspace using Fairy colors. Backups are in separate local folders. The centered prompt moves down after the first message. A single file and thread sidebar replaces the global sidebar only in Coding. Selecting a local model also changes chat.
+
+183 tests passed across six modules in targeted runs, including separate normal and constrained memory cases. Installed checks passed 14/14 offscreen and four additional engine tests passed. On the Windows desktop 13/14 passed with a two-pixel mismatch in the Dynamic Island position check. Start Fairy -Check and scoped lint passed with the existing duplicate voice key excluded. Next compare Standard, Fast and Turbo on identical tasks with the selected 35B model while the engine is idle.
+
+## Coding task duration and continuation
+
+Installed the unlimited default for the Coding page and chat coding requests. The code_minutes preference accepts 0, 15, 30, 60 and 120. Backup the local backup folder. The previously timed-out project was left unchanged.
+
+148 tests passed across test_code_page, test_settings_page, test_coder and test_code_design. 11 installed tests and Start Fairy -Check passed. Next run a local model against a disposable project for more than 15 real minutes and verify cancellation after batch rollover.
+
+## Coding workspace and compact approvals
+
+Updated the installed application in two steps. Backups are in separate local folders. The local code page keeps project drafts in memory and shows four recent tasks. Full Access applies only to a live code chat and is never loaded from history.
+
+122 tests passed across test_code_page, test_code_design, test_coder and test_liquid. After extending wrapping to long chat text, 10 installed Qt tests passed, including the 800 px overflow regression. Start Fairy -Check passed. Next verify Full Access revocation during a live multi-step local model task at 150% display scale.
+
+## Code page thinking selector
+
+Installed a thinking selector beside the slash menu in the code composer. Backup the local backup folder. 68 tests across three modules passed. Two installed Qt tests, scoped Ruff and Start Fairy -Check passed. Next verify switching levels between live coding tasks with the selected model.
+
+## Manual thinking level
+
+Installed effort routing with backup the local backup folder. Saved preference remains automatic. Native Qwen4 accepted on/off in a small controlled probe. Installed provider suite passed all 16 tests. Eight focused test modules passed, plus scoped Ruff and Start Fairy -Check. Next compare latency across all four budgets on identical long Thai prompts.
+
+## Local search answer recovery
+
+Local evidence answers now reserve context for Thai output and continue once on an explicit length stop. Verified the installed provider with simulated cut and filter responses. Backup the local backup folder. 71 tests in four modules, scoped Ruff and Start Fairy -Check passed. Next verify a long Thai evidence response under the live model.
+
+## Adaptive GPU use
+
+Installed the b13866 CUDA 13.5 sidecar beside Vulkan. The selected Qwen4 returned Thai in 19.45 s including 15.55 s startup with CUDA0, 8192 context, Flash Attention and Q8 KV. With voice already loaded it used 4096. Confirmed both start orders. Advancing the idle clock during testing freed VRAM from 256 to 2914 MiB available. Backup the local backup folder. The sidecar requires its fairy-enabled marker.
+
+All 211 tests across eight related modules, scoped Ruff and Start Fairy -Check passed. Next measure sustained throughput while a fullscreen game is active.
+
+## Local coding response recovery
+
+Observed 4096-token local context and two incomplete coding streams. Installed provider patch with backup the local backup folder. Installed CodeAgent mock replay kept the task across seven requests and executed only five read/list steps. No write occurred. All 141 tests across five related modules passed, plus scoped Ruff and Start Fairy -Check. Next compare with a live Qwen4 coding session on a disposable four-file fixture.
+
+## Local model startup compatibility
+
+Reproduced unknown qwen4 pre-tokenizer on b12774. Installed and selected verified llama.cpp b13866 Vulkan alongside it via the existing build selector. Installed ChatProvider returned a Thai greeting from the original two-shard 35B model with a short test prompt. Load took 64.8 s and total time was 130.2 s. App files backed up in the local backup folder. All 93 tests across five local engine and provider modules passed, as did Start Fairy -Check. Existing duplicate voice_barge_in key in strings.py remains a Ruff F601 finding. Next measure time to first token with a full local chat prompt.
+
+## Open discussion
+
+Installed conversation guidance for regular chat and both Gemini Live modes. Verified installed Thai and English setup payloads locally. Backup the local backup folder. All 43 targeted tests passed. Next evaluate nonjudgmental responses to synthetic personal questions in a fresh local chat.
+
+## Restored locked Japanese voice
+
+Restored the pre-compression reference_jp renderer in the workspace and installed app. All three newly rendered CUDA phrases matched Fairy-jp-locked.wav sample for sample at speed 1.0. Backup the local backup folder. Six voice test modules passed. Next compare the five-minute phrase by ear in live mode before further EQ changes.
+
+## Short high vowels
+
+Installed and verified the exact numeric five-minute Thai phrase with CUDA. Estimated voiced p98 dropped from 364 to 296 Hz, median stayed 253 Hz. Backup the local backup folder. Six voice test modules passed. Next listen to the short and extended five-minute samples for Thai vowel clarity.
+
+## Consistent soft Japanese speech
+
+Verified saved reference_jp at 1.0. The installed and workspace CUDA renderers returned identical PCM hashes on three matching phrases across separate launches. Backup the local backup folder. Six voice test modules passed. Next verify Thai intonation through live speaker playback with mixed questions and statements.
+
+## Optional CUDA reference voice
+
+Installed isolated CUDA I/O binding for the existing F5-TH-ONNX Transformer. The CPU stages, 20 steps, speaker reference and Japanese tuning remain unchanged. Private worker transfers the conditioning once and returns only the final latent. DirectML loads lazily after a failed worker. Verified cancellation, reuse after interruption, and killed-worker recovery on the installed runtime. Backup in the local backup folder. Rename voice-reference/cuda124/enabled to disabled and restart the voice process to revert to DirectML.
+
+RTX 3050 Laptop measurements in seconds, ordered by the same four inputs. Transformer only with matching noise and conditioning on DirectML 2.02/6.55/5.66/7.85 and CUDA 1.41/1.80/1.42/2.21. Installed warm CUDA synthesis including IPC and tuning 1.24/2.06/1.63/2.55 for 0.56/3.09/2.00/4.63 seconds of audio. Cold preload 3.01 s plus 3.58 s for an initial greeting. No speaker playback in this benchmark. Six voice modules ran 132 tests with 129 passes and three skips. Scoped Ruff checks and Start Fairy -Check passed. Next verify the matched clips by ear and measure playback underruns with a long Thai reply on physical speakers while the live mic is active.
+
+## Continuous local speech
+
+Installed live reference prefetch with one output stream. Installed real synthesis with simulated playback started the next render 16 ms after the first was ready. Playback cancellation passed. Second render took 4.34 s for a 3.11 s preceding clip, so underruns remain possible. Six voice test modules passed with three skips.
+
+## Stable local reference speech
+
+Installed the soft Japanese preset pitch adjustment, fixed user-selected pace across moods, short reference audio reuse and Thai reading changes. All four voice test modules, Ruff on six files and Start Fairy -Check passed. Installed runtime verified six saved renders and identical repeated audio. Highest per-clip voiced p90 fell from 387 to 334 Hz. One 2.06-second phrase after preload took 4.08 s then 0.024 s on reuse. Local transcription was imperfect on a question ending and a very short greeting.
+
+## Restored reference voice quality
+
+Restored the exact earlier 20-step renderer and normal sentence grouping after feedback about the accelerated voice. Kept preloading and the 180-second idle window. Three voice modules passed. Installed Japanese soft preset at speed 1.0 rendered Fairy-jp-restored.wav in 2.73 s after preload with all 20 model indices verified. Next compare that sample by ear with Fairy-jp-fast-start.wav.
+
+## Local speech response latency
+
+Selected reference voices now preload alongside the live microphone or during reply generation for read-aloud, with a 180-second model idle timeout. The first live sentence can start at an eight-character boundary. For the recognized F5 timestep table, eight grouped Euler updates cover the full schedule. Other tables retain 20 steps. Playback speed stays at 1.0.
+Eight workspace modules passed with three fixture skips. Focused checks covered cancellation, streaming and unknown schedules. Three installed Qt checks passed. The installed DirectML benchmark alternated 20 and 8 steps for the same Thai phrase, at median 2.335 s and 1.016 s to first non-silent output buffer, respectively. Initial model load was 4.78 s. Audio output was mocked. Local ASR heard the final question particle as a statement in one replay. Next check response onset and Thai endings through physical speakers during live interruption.
+
+## Japanese voice vowel softening
+
+The 250 Hz Japanese preset now reduces prominent upper resonances during voiced sounds. The 2.6-4 kHz band fell by 4.2-8.3 dB in four measured windows of the same clip. Both voice test modules and the launcher check passed. Installed ASR replay of the new vowel phrase matched. Next compare Fairy-jp-soft.wav and Fairy-jp-250.wav by ear.
+
+## Softer Japanese voice
+
+Set the Japanese preset to 250 Hz with softer treble and adjusted phrase duration at speed 1.0. Installed preview median fell from 269.7 to 252.6 Hz. Both voice test modules and launcher check passed. Next compare Fairy-jp-250.wav with Fairy-jp-265.wav by ear during playback.
+
+## Japanese voice pitch adjustment
+
+The selected Japanese preset now targets 265 Hz at 1.0 speed, down from 273 Hz. Both voice test modules and the launcher check passed. The installed runtime rendered Fairy-jp-265.wav. Next compare the same phrase in Fairy-jp-ready.wav and Fairy-jp-265.wav by ear.
+
+## Fairy ZZZ digital Japanese tone
+
+Selected reference_jp_digital for local Thai speech. It targets 278 Hz, shortens pauses, and adds chorus, 64 Hz modulation and soft saturation. Three focused modules passed. Installed Qt selection passed at 1000x700, 1366x768 and 1920x1080. Local ASR recovered both preview phrases. Next compare Fairy-JP-Digital.wav with the Japanese clip by ear during live playback.
+
+## Fairy ZZZ Thai tone presets
+
+Added local Japanese, English and Chinese tone choices using pitch, pacing and brightness over the existing Thai voice. All three preview files transcribed back to the same Thai sentence. Four test modules passed and installed Qt selection passed at 1000x700, 1366x768 and 1920x1080. Next compare the three previews by ear and choose the preferred tone for longer replies.
+
+## Fairy ZZZ local reference voice
+
+Voice settings offer Fairy ZZZ when the local reference assets exist. The separate profile uses a 24 kHz mono WAV and matching reference.txt in the user data voice-reference directory. Adapter 1 was tested on this laptop. Cancel is checked between diffusion iterations. Local Natural is the fallback. Selected the reference style and disabled online TTS. Five workspace modules had 91 passes and three skips. Installed settings passed at three window sizes. Two synthesized Thai phrases took nine seconds including first load and five seconds warm. Next compare the generated WAV with the source by ear and test interruption during playback.
+
+## Dynamic Island automatic collapse
+
+Visible expanded cards now check pointer position even when opened remotely. An open live microphone and mouse-focused switches allow automatic collapse. Keyboard tab navigation and active entry drafts retain focus. Four island test modules passed. Final keyboard and live-mic regressions passed in both runtimes. Next check hover and leave on the physical monitor during a live session.
+
+## Dynamic Island live microphone switch
+
+The expanded live island has a separate Thai/English microphone switch. Muting gates local recognition and Gemini microphone upload while playback and screen tasks continue. The microphone device can remain open. Four focused test modules passed with three fixture skips, plus the pending-transcript regression and two installed UI checks at 90/100/125 percent scale. Next verify input mute and resume with a physical mic during playback.
+
+## 2026-12-31 - Continuous local voice and Windows drags
+
+Live microphone capture retains up to 80 blocks (2.4 s) in RAM during transcription and review. A late listen or acknowledgement no longer resets an active phrase. The voice queue retries after capture, speech and steering finish. Stop clears queued and buffered work. Overlong buffered input is rejected as a whole. Speech recognition can still mishear the first word of a synthetic Paint request.
+The drive executor checks both drag endpoints on a fresh capture and checks window ownership. Ordinary long drags now take 16-96 increments. RoChess retains its separate path. Stale-target refusals are counted between successful mutations.
+Six installed files were verified. Voice and window changes were applied selectively to preserve the different installed version. Backup at the local backup folder. No API keys or settings changed.
+
+23 focused workspace modules had 388 passes and 3 skips. Installed runtime had 86 passes and 2 skips, including a Qt dialog check at 1000x700, 1366x768 and 1920x1080. Skips require separate PCM fixtures. Synthetic Thai calculator and stop requests produced two ordered finals on installed local ASR. No live clicks or microphone recording. Next verify a two-request interruption with a physical mic.
+
+## 2026-12-31 - Chess outside Roblox
+
+Restored the standard chess contrast threshold (28) outside Roblox. Only RoChess uses 12. Fully visible eight-row chessboards no longer trigger scrolling while waiting for the second stable read. A weak near-tie outside Roblox can be resolved by two clear matching saved outlines. Preserved the workspace orientation recovery. Installed games.py, board_eye.py and resume.py with matching hashes. Backup at the local backup folder.
+
+94 focused workspace tests passed (84 across four modules and 10 board tests), 27 installed tests passed. Read-only Chess.com replay matched 64/64 squares with three legal replies in both runtimes. Next verify an accepted move on Chess.com against a bot and a long diagonal in RoChess practice. No live moves tested.
+
+## Mid-game chess automatic color & orientation self-correction (2026-12-30, workspace)
+
+Improved joining a chess game mid-way without specifying White/Black (`fairy/freefall/games.py`):
+- In `sit_down()`: when `resume.find()` returns `None` for the guessed orientation (`reader.light`), automatically retries `resume.find()` on the flipped orientation (`-self.bottom`, `tuple(reversed(seen))`) and flips `self.bottom`, `reader.sides`, and `self.me` when matched.
+- Added `self.side_unsure` tracking for mid-game joins with no explicit color or checkpoint: if an opponent move is observed while waiting, locks `self.me = answer.turn`; if the very first move attempt (`moved == 0`) has no effect on the board (wrong guessed color), automatically flips `self.me = -self.me`, aligns `position.turn`, saves the checkpoint, and plays the real color.
+- Added 2 regression tests in `tests/test_chess_resume.py`.
+
+## RoChess long drag accuracy
+A g2-a8 drag released at (500,71) instead of (566,135). Board drags now scale steps to distance, estimate pointer gain from observed displacement and correct the endpoint before releasing. If correction fails, request a return to the source and stop. Ordinary drags remain unchanged. Installed input.py matches the workspace. Backup the local backup folder. 80 workspace and 24 installed tests passed. Scoped Ruff, launcher and diff checks passed. Simulated 17 logged long paths at seven pointer gains (119 runs) with at most two pixels of error per axis. The live game was left running. Next relaunch after play, verify g2-a8 and a1-a8 in practice using actual release coordinates and verified=True.
+
+## RoChess opening selection
+Two failed opening drags left the source occupied and changed only d3/d4 or e6/e5. Treat these as likely destination markers when both legal pawn advances are the only changes on two stable observations. Complete the intended destination once and verify the board. Never replay the source or drag. Updated the workspace and installation, with backup the local backup folder. 88 workspace tests and 45 installed checks passed, plus launcher, scoped Ruff and diff checks. An active match was left running. Next relaunch and verify a real selected-only opening on a bot board with the destination log followed by verified=True.
+
+## Stockfish 19 for standard chess
+Installed the official x86-64 universal package under the local Fairy data folder and checked its published archive SHA-256. Fairy checks the executable hash before spawning a local UCI process per game. Skill 20, strength limit off, up to four threads, 128 MiB hash and 1000 ms per search. Existing instant RoChess openings and mouse handling remain. Moves are restricted to Fairy's legal moves, including queen-only promotion. Confirmed replies extend the current search history. The previous search remains available if the engine fails. No model training or cloud calls. Installed code backup the local backup folder.
+
+86 selected workspace tests and 7 installed engine tests passed, including real mates for both colours, cancellation and simulated d4 Nf6 handover. Scoped Ruff and launcher check passed. Stockfish won all four short local matches against boards.best at 120 ms per side per move, alternating colours from the initial position (37 and 54 plies) and after d4 Nf6 (41 and 90 further plies). This does not establish an Elo rating. The running game was left alone. Next relaunch Fairy and check Stockfish chose and verified=True on consecutive non-book turns in bot practice.
+
+## RoChess verified on a bot board
+Fairy reproduced a failed d2-d4 despite the pointer reaching d4. RoChess now gets an initial small relative movement, a distinct button press and relative drag steps with cursor feedback. Moving the pointer aside removes hover glow. An unconfirmed move stops without further clicks or recovery drags. The first White move no longer waits for search. The opt-in tools/rochess_smoke.py --bot Vortex checks a practice board. Adding --play-one sends one opening move and checks the reply. On the actual Vortex board Fairy verified d4, then the bot reply. In-game history showed d4 Nf6. This used the game and Session code directly, without speech. Workspace 79 tests and installed 69 passed, launcher, scoped Ruff and diff checks passed. Final files match the installation. Backup the local backup folder. Next relaunch Fairy and verify a spoken continuation on the same practice board through two more turns.
+
+## RoChess drag verification
+Observed the game accept d7-d5 after g3 via a Computer Use drag on the user-opened board. This was one live move with the external controller. Fairy now drags first and tries clicks only after confirming an unchanged unobscured board again. Added c4 and g3 quick replies. Backup the local backup folder. 76 workspace tests and the additional g3 regression passed. 67 tests passed on the installed runtime. Launcher and scoped Ruff passed. Next verify Fairy itself logs a successful drag and processes the next turn in RoChess practice.
+
+## Spoken chess requests
+Thai ASR often produced “หมากลุก”. In Control, completed chess commands now route to the chess player even with a pre-existing draft or missing begin event. Ordinary mic still respects auto-send and wake settings. Updated the installed files separately, preserving different voice features. Backup the local backup folder. Passed 84 workspace tests in five modules and two focused installed-runtime tests. Scoped Ruff, launcher check and git diff --check passed. Tests injected transcripts into Qt and intercepted the desktop worker. Next verify a real microphone request in Live Control with an active RoChess practice game and confirm a board change.
+
+## Roblox RoChess
+Changed the chess colour threshold for outlined cream pieces, added local Game Aborted detection, timed clicks and exact opening replies to e4/d4 in Roblox. Updated both workspace and installation, preserving unrelated voice strings. Backup at the local backup folder. Installed runtime passed 68 selected tests. Local replay matched 64/64 squares after e4 and detected both aborted views. With the result check mocked for replay, the click spy recorded e7-e5 after 1.58 s. No live move was sent. Launcher and scoped Ruff passed. Next relaunch after existing work finishes and verify an active RoChess practice board accepts the move and the next turn is recognised.
+
+## Compact Dynamic Island Replies & Choice Questions (2026-12-30, workspace)
+
+Made long Dynamic Island replies and multiple-choice question cards stay compact on screen (`fairy/island.py`):
+- Lowered `REPLY_MAX_HEIGHT` from `162` → `118` (~4 compact scrollable lines instead of 6 tall lines).
+- In `heading()` / `arrange()` for `scene == "question"`: capped question headline length to `120` chars (down from `400`), stripped raw markdown (`* **...**`) from `self.question.note`, and clamped the note preview to `PEEK_ROWS` (2 lines with `…`) via `first_rows()` so choice cards never stretch across the screen.
+- Added `test_long_question_note_stays_compact_and_strips_markdown` in `tests/test_island_scenes.py`.
+
+## Streaming ElevenLabs TTS, barge-in self-cut, and false wake-word fixes (2026-12-30, workspace)
+
+Resolved three live voice playback and microphone issues while keeping `online_voice.py`, `voice_worker.py`, `voice_audio.py`, and `wake_voice.py` 100% Qt-free:
+- **True streaming ElevenLabs playback (`fairy/online_voice.py`, `fairy/voice_worker.py`):** switched `speak_elevenlabs()` to `/stream?output_format=pcm_24000` over a persistent keep-alive `httpx.Client` (single sequential thread — no concurrent prefetch race), `ELEVENLABS_FIRST_PIECE = 220`, `next_text()` draining of queued ElevenLabs sentences on a single open `OutputStream`, `eleven_v3` default + automatic `language_code="th"` for Thai text, and `played(piece, 24000)` on every 50 ms slice.
+- **No mid-reply self-cut while mic is ON (`fairy/voice_worker.py`, `fairy/voice_ui.py`, `fairy/strings.py`):** added opt-in `voice_barge_in` toggle in Voice Options (default OFF `"0"`), and in `Conversation.feed()` immediately ignores all mic frames during `mode == "speaking"` when `not self.allow_barge_in` (blocking both `BargeInDetector` and `interrupted_by_name`/`name_heard` from ever cutting off speech mid-message); restored `duplex_enabled()` gating on `Voice.stream_delta()` so normal replies speak as one unbroken stream, and guarded live `final` events while `state == "speaking"`.
+- **False wake-word rejection (`fairy/voice_audio.py`, `fairy/voice_worker.py`, `fairy/wake_voice.py`):** tightened PocketSphinx KWS thresholds (`low: 1e-18`, `normal: 1e-23`, `high: 1e-28`), raised minimum signal peak (`220` in `Keyword.verdict`, `180` in `wake_voice.features`), filtered rumble/noise and sub-ambient clips (`< 1.35 * ambient`) in `armed` mode, and fixed `classify()` so empty or common unrelated English verifier words return `"no"` and other non-Fairy single words never return an immediate `"yes"`.
+- **Faster continuous voice reply start (`fairy/voice_ui.py`):** enabled `Voice.stream_delta()` sentence-by-sentence `speak_chunk` dispatch whenever `should_speak_reply()` is True and an armed voice process is running (no longer gated behind `voice_duplex=1`), so Fairy begins speaking sentence 1 while the LLM is still generating.
+
+**Checked (offscreen, `.venv\Scripts\python.exe`):** `compileall` passed on `fairy/online_voice.py`, `fairy/voice_worker.py`, `fairy/voice_ui.py`, `fairy/voice_audio.py`, `fairy/wake_voice.py`; Qt-free AST check passed; `tests.test_voice`, `tests.test_voice_speed`, `tests.test_duplex`, `tests.test_window_live`, `tests.test_worker_signals`, `tests.test_wake_judge`, `tests.test_wake_voice`, `tests.test_live_mute`, `tests.test_elevenlabs_voice` ran 128 tests in 58.833s — OK (skipped=4).
+
+**Next exact live check:** With mic ON and ElevenLabs enabled, ask a multi-sentence Thai question and confirm Fairy starts speaking sentence 1 while the reply is still streaming, finishes the full reply without cutting off over loudspeakers, and does not falsely wake during ambient room speech/silence.
+
+## Optional ElevenLabs TTS voice (2026-12-30, workspace)
+
+Added optional ElevenLabs online TTS alongside existing Microsoft Azure Speech and local offline TTS:
+- `fairy/online_voice.py` & `fairy/voice_worker.py` (Qt-free): added ElevenLabs PCM 24 kHz streaming synthesis (`elevenlabs_audio`, `speak_elevenlabs`) with strict `voice_id`/`model_id` validation, editable model support (`eleven_flash_v2_5` default, `eleven_multilingual_v2` suggested), Windows Credential Manager helpers (`save_elevenlabs_key`, `read_elevenlabs_key`, `delete_elevenlabs_key`, `has_elevenlabs_key`), secret-scrubbed error handling, immediate `stop_event` abort + echo-cancellation `played` callback, and `dispatch_speech` routing while keeping Azure Speech 100% backward compatible.
+- `fairy/voice_ui.py` & `fairy/strings.py`: added an online voice provider selector (Microsoft Azure Speech vs ElevenLabs) inside `VoiceOptions`, ElevenLabs Voice ID, editable Model ID selector, masked API key input + Delete key button, "ลองเสียง" ("Test voice") button, explicit cloud consent confirmation (`main.confirm(...)`), offline-mode gating (`web_mode == "offline"` never sends cloud TTS), and 100% Thai/English string catalog parity (1,685 keys).
+
+**Checked (offscreen, `.venv\Scripts\python.exe`):** `compileall` passed on `fairy/online_voice.py`, `fairy/voice_worker.py`, `fairy/voice_ui.py`, `fairy/strings.py`; string parity check passed (`1685` keys); `tests.test_online_voice`, `tests.test_worker_signals`, `tests.test_voice`, `tests.test_duplex` passed. Full regression verification via `tests/test_elevenlabs_voice.py` pending `@tts-verifier`.
+
+**Next exact live check:** Open Settings > Voice Options, enable online voice, choose ElevenLabs, enter a Voice ID and API key, confirm cloud consent, click "ลองเสียง" to verify live 24 kHz playback, then switch to Offline mode and confirm local TTS is used without network calls.
+
+## Local Live Co-Pilot send & voice stall fix (2026-12-30, workspace)
+
+Kept "ผู้ช่วยสด" (Live Co-Pilot) separate from plain Chat mode (`toggle_live_session` enters Control mode by default when `desktop_control == "1"`, and users can switch to Chat via `move_live_session` or turn Live OFF to return to Chat) while fixing the real local-voice stall bugs:
+- `fairy/window_tools.py` (`toggle_live_session`): keeps default `control = store.preference("desktop_control", "0") == "1"` so Live Co-Pilot controls the screen, and on toggle-off cancels any stuck `voice_window_worker` and clears `capturing`, `voice.pending`, `voice.loosely`, and `pending_steer`.
+- `fairy/window.py` (`MainWindow.send`, `look_at_voice_window`, `finish_voice_window`): when the user manually types a non-command message in the chat box and clicks Send (`quick_prompt is None`) during an active Live Co-Pilot Control session, automatically switches Live Co-Pilot to Chat mode (`move_live_session(self, False)`) and sends it to the Chat AI instead of blocking Send; also tracks `from_island`/`live_voice` so live voice `quick_prompt` screen questions are no longer dropped when `island.entry` is empty, and resets `voice.pending` on abort/failure.
+- `fairy/voice_ui.py` & `fairy/strings.py` (`carry_out`, `_handle_event`, `send_live`, `live_control_not_order`): stops `partial` speech in Live Control from overwriting the user's chat draft only to erase it on `final`; shows a clear Thai/English notice (`live_control_not_order`) when `loose.order` classifies spoken words as non-orders instead of vanishing silently; resets `voice.pending` on refusal and ignores Fairy's own echoed words.
+
+**Checked (offscreen, `.venv\Scripts\python.exe`):** `compileall` passed on all modified files; `test_window_live`, `test_control_model`, `test_input_modes`, `test_early_opening`, `test_island_scenes`, `test_loose_orders`, `test_worker_signals` verified.
+
+**Next exact live check:** Launch Fairy via `Start Fairy.cmd`, turn ON "ผู้ช่วยสด" and verify screen-control commands work immediately; switch to "คุย" during Live to verify spoken + typed chat and screen questions send cleanly; then turn "ผู้ช่วยสด" OFF and confirm sending works without restarting.
+
+## Installed chess continuation fix
+
+Installed seven verified Python files under the installed application after backing up the six existing files to the local backup folder. The running game was left uninterrupted. Relaunch Fairy after play to load the fix. Both test_chess_resume and test_going_on passed in the workspace. 24 selected tests passed with installed Python and installed modules, including real engine Black replies to a simulated e4 on both orientations. Launcher check and scoped Ruff passed. Next verify the spoken order on the user's actual board against a computer after relaunch.
+
+## Chess continuation in the workspace
+
+Standard chess now separates the playing side from board orientation, recognises hollow queens and saves one unfinished position under the Fairy data directory. It checks the visible board against that position and legal replies before using it. Explicit continuation avoids the start and difficulty buttons. The local checkpoint includes side to move, castling and en passant, with no screenshot. Explicit chess requests can use it for seven days. The short recent-game shortcut lasts 30 minutes.
+
+22 selected tests passed, including e4 followed by e5 in both orientations and a simulated restart after 40 plies plus one opponent move. The launcher check, scoped Ruff and git diff --check passed. The initial mixed board run also found a draughts timeout outside this chess-only task. No installation or live website play. Next verify against a site's computer with the user's board design after a restart.
+
 ## Version 0.5.6 (2026-12-30, Claude Code)
 
 **Published** with the user's yes: https://github.com/Toppt349/fairy-ai/releases/tag/v0.5.6 (built from commit d7a9ee2, sha256 5194b628…7fdd, the same on GitHub). The packed runtime loads as 0.5.6. The installer itself was not run. **Next exact task:** press update in the installed Fairy and see it reach 0.5.6.

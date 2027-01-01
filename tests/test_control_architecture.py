@@ -9,12 +9,24 @@ from fairy import desktop_shortcuts
 from fairy.core import FairyError
 from fairy.desktop_control import command
 from fairy.freefall import grounding, interrupt_win
-from fairy.freefall.core.capture.gate import ChangeGate
+from fairy.freefall.click_review import patches_match
+from fairy.freefall.core.capture.gate import ChangeGate, encode_jpeg
 from fairy.freefall.drive import FairyBrain
 from fairy.freefall.input import chord
 
 
 class ControlArchitectureTests(unittest.TestCase):
+    def test_drag_checks_both_ends_and_ignores_distant_animation(self):
+        current = Image.new("RGB", (1000, 600), "white")
+        before = encode_jpeg(current)
+        points = [(100, 100), (900, 500)]
+        current.paste("black", (400, 300, 450, 350))
+        self.assertTrue(patches_match(before, current, points))
+        for x, y in points:
+            moved = current.copy()
+            moved.paste("black", (x, y, x + 20, y + 20))
+            self.assertFalse(patches_match(before, moved, points))
+
     def test_local_grounding_opt_in_and_no_credential_copy(self):
         primary = SimpleNamespace(secret="not-a-token")
         with patch.dict(os.environ, FAIRY_GROUNDING_MODEL="", FAIRY_GROUNDING_URL=""):
@@ -73,7 +85,14 @@ class ControlArchitectureTests(unittest.TestCase):
 
     def test_stale_recovery_bounded_and_no_retry_after_uncertainty(self):
         nobody = SimpleNamespace(rescue=lambda: False)  # No cloud model to ask
-        brain = SimpleNamespace(stale_retries=0, killswitch=Mock(), feedback=[], provider=nobody)
+        brain = SimpleNamespace(stale_retries=0, stale_since_seq=None, _seq_at_mutation=None,
+                                killswitch=Mock(), feedback=[], provider=nobody)
+        for seq in range(100):
+            brain._seq_at_mutation = seq
+            FairyBrain._stop_on_refused(brain, None, "Fresh observation required")
+        brain.killswitch.trigger.assert_not_called()
+        brain.feedback.clear()
+        brain._seq_at_mutation = 100
         for _ in range(3):
             FairyBrain._stop_on_refused(brain, None, "Fresh observation required")
         self.assertEqual(len(brain.feedback), 2)

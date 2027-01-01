@@ -17,22 +17,37 @@ import uuid
 from contextlib import suppress
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QElapsedTimer, QIODevice, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import (
+    QBuffer,
+    QElapsedTimer,
+    QEvent,
+    QIODevice,
+    QPoint,
+    QRectF,
+    QSize,
+    Qt,
+    QTimer,
+    Signal,
+)
 from PySide6.QtGui import QColor, QImage, QPainter, QTextCursor
 from PySide6.QtWidgets import (
     QFileDialog,
     QFrame,
     QHBoxLayout,
+    QLineEdit,
     QListWidget,
     QListWidgetItem,
+    QMenu,
     QPlainTextEdit,
     QScrollArea,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
+    QWidgetAction,
 )
 
 from . import code_git, code_memory, code_tools, loader25d
@@ -53,15 +68,17 @@ from .code_cards import (
 )
 from .code_examples import ExampleStore, build
 from .code_history import HistoryPanel, delete_session, on_keys, update_session
+from .code_speed import SPEEDS, CodingStream, attachments
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import DiffColors
 from .code_widgets import Centered, Segmented, Welcome
-from .coder import CodeAgent, CodeError
-from .core import FairyError, Profile
+from .coder import CodeAgent, CodeError, coding_seconds
+from .core import FairyError, Profile, Provider
 from .icons import icon
+from .local_llm import shared
 from .providers import ChatProvider
 from .timeline import Entry
-from .widgets import ChatInput, RenderedMessage, Select, button, label
+from .widgets import ActionButton, ChatInput, RenderedMessage, Select, button, label
 from .worker import RequestWorker
 
 MODES = (
@@ -85,13 +102,23 @@ COMMANDS = (
     ("/collect", "เก็บตัวอย่างงานไว้ฝึกโมเดลในเครื่อง: /collect on, off, export"),
     ("/mark ", "ติดป้ายงานล่าสุด: /mark good หรือ /mark bad"),
 )
-MENTION = re.compile(r"(?<!\S)@([^\s@]+)")
+MENTION = re.compile(r'(?<!\S)@(?:"([^"\n]+)"|([^\s@"]+))')
+
+
+def file_tag(path: str) -> str:
+    return f'@"{path}"' if re.search(r"[\s@]|[.,;:)]$", path) else f"@{path}"
+
+
+def tagged_paths(text: str) -> list[str]:
+    return [quoted or plain.rstrip(".,;:)") for quoted, plain in MENTION.findall(text)]
+
+
 SUGGEST = re.compile(r"(?:^|\s)([/@][^\s]*)$")
 KEEP_SESSIONS = 200
 MAX_MENTIONS = 3
 INDEX_LIMIT = 2500
 TURNS_REMEMBERED = 4
-NARROW = 640  # Below this width the side panel takes the place of the conversation instead of squeezing it
+NARROW = 940  # Below this width the panel takes turns with the conversation.
 
 
 def sessions_folder(main) -> Path:
@@ -128,9 +155,17 @@ def save_session(main, session: dict) -> None:
             old.unlink(missing_ok=True)
 
 
-def list_sessions(main, folder: str = "") -> list[dict]:
+def list_sessions(main, folder: str = "", *, limit: int = 0) -> list[dict]:
     found = []
-    for path in sorted(sessions_folder(main).glob("*.json"), reverse=True):
+    files = sorted(sessions_folder(main).glob("*.json"), reverse=True)
+    if limit:
+        def modified(path):
+            try:
+                return path.stat().st_mtime_ns
+            except OSError:
+                return 0
+        files.sort(key=modified, reverse=True)
+    for path in files:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
@@ -139,9 +174,11 @@ def list_sessions(main, folder: str = "") -> list[dict]:
             isinstance(data, dict)
             and data.get("id")
             and data.get("turns")
-            and (not folder or data.get("folder") == folder)
+            and (not folder or Path(str(data.get("folder"))) == Path(folder))
         ):
             found.append(data)
+            if limit and len(found) == limit:
+                break
     return found
 
 
@@ -353,6 +390,63 @@ class Dictation:
         self.page.notice.start(6000)
 
 
+class MenuControl(ActionButton):
+    """A small menu trigger with a font-independent disclosure mark."""
+
+    def __init__(self):
+        super().__init__("")
+        self.setProperty("flat", True)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setStyleSheet("QPushButton { padding-right: 20px; }")
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(self.palette().buttonText().color())
+        x, y = self.width() - 11, self.height() // 2
+        painter.drawLine(x - 3, y - 1, x, y + 2)
+        painter.drawLine(x, y + 2, x + 3, y - 1)
+        painter.end()
+
+
+class ModelMenu(QMenu):
+    """Native keyboard navigation with visible section names on Windows."""
+
+    def __init__(self, anchor, colors):
+        super().__init__(anchor)
+        self.colors = c = colors
+        self.setWindowFlag(Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMinimumWidth(288)
+        self.setStyleSheet(f"""
+            QMenu {{ background: {c.surface}; border: 1px solid {c.line};
+                     border-radius: 17px; padding: 8px; color: {c.text}; }}
+            QMenu::item {{ padding: 8px 22px 8px 20px; border-radius: 10px; }}
+            QMenu::icon {{ left: 10px; }}
+            QMenu::item:selected {{ background: {c.hover}; }}
+            QMenu::item:checked {{ color: {c.accent}; background: {rgba(c.accent, 0.11)}; }}
+            QMenu::item:checked:selected {{ background: {rgba(c.accent, 0.19)}; }}
+            QMenu::separator {{ height: 1px; background: {c.line}; margin: 7px 10px; }}
+        """)
+
+    def heading(self, title):
+        section = QWidgetAction(self)
+        caption = label(title)
+        caption.setStyleSheet(
+            f"background: transparent; color: {self.colors.muted}; font-size: 13px;"
+            "font-weight: 600; padding: 7px 11px 4px;"
+        )
+        section.setDefaultWidget(caption)
+        section.setEnabled(False)
+        self.addAction(section)
+
+    def mark(self, item, symbol):
+        selected = item.isChecked()
+        color = self.colors.accent if selected else self.colors.muted
+        item.setIcon(icon("check" if selected else symbol, color, 18, self.devicePixelRatioF()))
+
+
 class CodePage(QWidget):
     shell_done = Signal(str)  # The output of a `!command` or a /commit, from its thread
 
@@ -367,26 +461,46 @@ class CodePage(QWidget):
         self.turn_cards: list[QWidget] = []  # What the feed shows of the turn that is running or being opened
         self.asker: ToolCard | None = None  # The card that waits for the user's yes or no
         self.tokens = 0
+        self.speed = main.store.preference("code_speed", "fast")
+        if self.speed not in SPEEDS:
+            self.speed = "fast"
+        self.standard_rates = {}
         self.doing = ""  # The step Fairy is on, in words
         self.index: list[str] = []
         self.dictation = Dictation(self)
         self.shell_done.connect(self.note)
         self.noted = ""  # The notes file already announced in this session
         self.sent: list[str] = []  # What was sent from the box, for the Up key
+        self.project_drafts: dict[Path, str] = {}
+        self.full_access = threading.Event()
+        self.access_root = None
         self.recall = 0
         self.notice = QTimer(self)  # While it runs, a message from the voice stays in the hint line
         self.notice.setSingleShot(True)
         self.notice.timeout.connect(self.sync_mic)
         self.setObjectName("codePage")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
         column = QVBoxLayout(self)
-        column.setContentsMargins(0, 0, 8, 8)
-        column.setSpacing(10)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
 
         # Header: the project and its git branch, then what the side panel shows and a new session.
         header = self.header = QHBoxLayout()
-        header.setSpacing(8)
+        header.setContentsMargins(12, 8, 14, 8)
+        header.setSpacing(5)
+        self.back = button("Fairy", tool=True)
+        self.back.clicked.connect(lambda: main.navigate("chat"))
+        self.options = button("", tool=True)
+        self.options.clicked.connect(lambda: main.open_settings(section="code"))
+        self.thread_title = label("", strong=True)
+        self.thread_title.setObjectName("threadTitle")
+        self.thread_title.setMinimumWidth(0)
+        self.thread_title.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.thread_title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.folder_button = button("", pill=True)
-        self.folder_button.clicked.connect(self.choose_folder)
+        self.project_menu = QMenu(self)
+        self.project_menu.aboutToShow.connect(self.populate_projects)
+        self.folder_button.setMenu(self.project_menu)
         self.branch = label("")
         self.branch.setObjectName("codeBranch")
         self.branch.hide()
@@ -399,6 +513,8 @@ class CodePage(QWidget):
         self.mode.currentIndexChanged.connect(self.mode_changed)
         self.mode.hide()
         self.mode_seg = Segmented([key for key, _ in MODES])
+        self.mode_seg.setParent(self)
+        self.mode_seg.hide()
         self.mode_seg.set(self.session["mode"])
         self.mode_seg.chosen.connect(lambda key: self.mode.setCurrentIndex(self.mode.findData(key)))
         self.usage = label("", muted=True)
@@ -417,6 +533,8 @@ class CodePage(QWidget):
         self.wordy = True  # The three buttons at the right have their words, not only their pictures
         self.header_need = 0
         for widget, glyph, role in (
+            (self.back, "back", "muted"),
+            (self.options, "settings", "muted"),
             (self.folder_button, "folder", "accent"),
             (self.files_button, "file", "state"),
             (self.history_button, "chat", "state"),
@@ -424,12 +542,14 @@ class CodePage(QWidget):
             (self.undo_button, "refresh", "muted"),
         ):
             main.icon_roles.append((widget, glyph, role))
-        header.addWidget(self.folder_button)
-        header.addWidget(self.branch)
-        header.addStretch(1)
-        for widget in (self.files_button, self.history_button, self.fresh):
+        header.addWidget(self.back)
+        for widget in (self.fresh, self.history_button, self.files_button):
             widget.setProperty("tool", True)
             header.addWidget(widget)
+        header.addWidget(self.thread_title, 1)
+        header.addWidget(self.folder_button)
+        header.addWidget(self.branch)
+        header.addWidget(self.options)
         column.addLayout(header)
 
         # Body: the file tree and the transcript.
@@ -458,6 +578,9 @@ class CodePage(QWidget):
         self.side_close.clicked.connect(self.close_side)
         main.icon_roles.append((self.side_close, "close", "muted"))
         side_head.addWidget(self.side_title, 1)
+        self.pick_files = button("", quick=True)
+        self.pick_files.clicked.connect(self.attach_files)
+        side_head.addWidget(self.pick_files)
         side_head.addWidget(self.side_close)
         side_column.addLayout(side_head)
         self.side_how = label("", muted=True)
@@ -465,14 +588,29 @@ class CodePage(QWidget):
         self.side_how.setWordWrap(True)
         self.side_how.setIndent(0)
         side_column.addWidget(self.side_how)
+        self.file_query = QLineEdit()
+        self.file_query.setClearButtonEnabled(True)
+        self.file_query.textChanged.connect(self.filter_files)
+        self.file_query.returnPressed.connect(self.choose_result)
+        side_column.addWidget(self.file_query)
         self.pages = QStackedWidget()  # The files of the project, or the history of the sessions
         self.pages.addWidget(self.tree)
         self.pages.addWidget(self.history_panel)
         side_column.addWidget(self.pages, 1)
+        self.recent_title = label("", muted=True)
+        self.recent_title.setObjectName("codeThreads")
+        self.recent_tasks = QListWidget()
+        self.recent_tasks.setObjectName("projectTasks")
+        self.recent_tasks.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.recent_tasks.setTextElideMode(Qt.TextElideMode.ElideRight)
+        self.recent_tasks.itemClicked.connect(self.resume_task)
+        on_keys(self.recent_tasks, ("Return", "Enter"), lambda: self.resume_task(self.recent_tasks.currentItem()))
+        side_column.insertWidget(0, self.recent_title)
+        side_column.insertWidget(1, self.recent_tasks)
         self.split.addWidget(self.side)
         right = self.right = QWidget()
         right_column = QVBoxLayout(right)
-        right_column.setContentsMargins(0, 0, 0, 0)
+        right_column.setContentsMargins(12, 0, 18, 14)
         right_column.setSpacing(8)
         self.foot = Centered()  # The status, the changes and the message box, under the feed's column
         foot = QVBoxLayout(self.foot)
@@ -511,6 +649,9 @@ class CodePage(QWidget):
         self.goto_button.hide()
         status = QHBoxLayout()
         status.addWidget(self.thinking, 1)
+        self.rate = label("", muted=True)
+        self.rate.hide()
+        status.addWidget(self.rate)
         status.addWidget(self.goto_button)
         foot.addLayout(status)
         self.changes = QFrame()
@@ -526,12 +667,20 @@ class CodePage(QWidget):
         strip.addWidget(self.undo_button)
         self.changes.hide()
         foot.addWidget(self.changes)
+        self.revoke = button("", quick=True)
+        self.revoke.clicked.connect(self.revoke_access)
+        self.revoke.hide()
+        foot.addWidget(self.revoke)
         # The box.
+        self.composer = QWidget()
+        compose = QVBoxLayout(self.composer)
+        compose.setContentsMargins(0, 0, 0, 0)
+        compose.setSpacing(6)
         box = self.box = QFrame()
         box.setObjectName("codeBox")
         box_layout = QVBoxLayout(box)
-        box_layout.setContentsMargins(12, 8, 12, 8)
-        box_layout.setSpacing(8)
+        box_layout.setContentsMargins(14, 12, 12, 10)
+        box_layout.setSpacing(6)
         self.input = CodeInput(self)
         self.input.setAcceptRichText(False)
         self.input.setFixedHeight(66)
@@ -539,9 +688,10 @@ class CodePage(QWidget):
         self.input.submitted.connect(self.submit)
         self.input.textChanged.connect(self.update_suggestions)
         self.input.textChanged.connect(self.sync_box)
+        self.input.textChanged.connect(self.fit_input)
         box_layout.addWidget(self.input)
         row = QHBoxLayout()
-        row.setSpacing(8)
+        row.setSpacing(4)
         self.hint = label("", note=True)  # What the chosen mode may do, or what the voice hears
         self.hint.setObjectName("codeHint")
         self.hint.setWordWrap(True)
@@ -554,34 +704,59 @@ class CodePage(QWidget):
         self.send_button = button("", primary=True)
         self.send_button.setObjectName("codeSend")
         self.send_button.clicked.connect(self.submit)
-        main.icon_roles.append((self.send_button, "send", "ink"))
+        self.send_button.setFixedSize(32, 32)
         self.stop_button = button("")
         self.stop_button.setObjectName("codeStop")
+        self.stop_button.setFixedSize(32, 32)
         self.stop_button.clicked.connect(self.stop)
         self.stop_button.hide()
         main.icon_roles.append((self.stop_button, "stop", "danger"))
         self.slash_button = button("", flat=True)
+        self.effort_btn = button("", flat=True)
+        self.effort_btn.setObjectName("codeEffort")
+        self.effort_btn.setIconSize(QSize(15, 15))
+        self.effort_btn.clicked.connect(self.choose_effort)
+        self.speed_btn = MenuControl()
+        self.speed_btn.setObjectName("codeSpeed")
+        self.speed_btn.clicked.connect(self.choose_speed)
         self.slash_button.clicked.connect(lambda: self.offer("/"))
         self.at_button = button("", flat=True)
         self.at_button.clicked.connect(lambda: self.offer("@"))
-        row.addWidget(self.mode_seg)
+        self.attach = button("", flat=True)
+        self.attach.setObjectName("codeAttach")
+        self.attach.setFixedSize(32, 32)
+        self.attach.clicked.connect(self.attachment_menu)
+        main.icon_roles.append((self.attach, "plus", "text"))
+        self.permission = MenuControl()
+        self.permission.clicked.connect(self.permission_menu)
+        main.icon_roles.append((self.permission, "hand", "muted"))
+        self.model_btn = MenuControl()
+        self.model_btn.clicked.connect(self.model_menu)
+        self.at_button.setParent(self)
+        self.at_button.hide()
+        self.slash_button.setParent(self)
+        self.slash_button.hide()
+        row.addWidget(self.attach)
+        row.addWidget(self.permission)
         row.addStretch(1)
-        for widget in (self.mic, self.stop_button, self.send_button):
+        for widget in (self.model_btn, self.effort_btn, self.mic, self.stop_button, self.send_button):
             row.addWidget(widget)
         box_layout.addLayout(row)
-        below = QHBoxLayout()
+        compose.addWidget(box)
+        below = self.below = QHBoxLayout()
         below.setSpacing(4)
+        below.addWidget(self.speed_btn)
         below.addWidget(self.hint, 1)
-        for widget in (self.usage, self.slash_button, self.at_button):
-            below.addWidget(widget, 0, Qt.AlignmentFlag.AlignTop)
-        box_layout.addLayout(below)
-        foot.addWidget(box)
+        below.addWidget(self.usage)
+        compose.addLayout(below)
+        box.installEventFilter(self)
+        self.empty.compose.addWidget(self.composer)
         right_column.addWidget(self.foot)
         self.suggest = Suggest(self)
         self.suggest.picked.connect(self.accept_suggestion)
         self.split.addWidget(right)
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([250, 800])
+        self.split.setSizes([264, 800])
         column.addWidget(self.split, 1)
         self.open_side(self.kept_side())
         self.restyle()
@@ -598,14 +773,16 @@ class CodePage(QWidget):
                 view.colorizer.apply()
                 view.tint()
         amber = "#8A5A00" if DiffColors.light else "#F5B454"
+        paper, rail, field = c.shell, c.sidebar, glass(c)
+        stroke, muted, ink, hover = c.line, c.muted, c.text, c.hover
         self.setStyleSheet(
             scaled(
                 f"""
             QWidget#feed {{ background: transparent; }}
-            QFrame#codeCard {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
+            QFrame#codeCard {{ background: {field}; border: 1px solid {stroke}; border-radius: 16px; }}
             QFrame#codeCard[state="user"] {{ background: {c.hover}; border-color: transparent; margin-top: 12px; }}
             QFrame#codeCard[state="user"] QLabel {{ font-weight: 600; }}
-            QFrame#codeCard[state="asking"] {{ background: {rgba(amber, 0.08)}; border-color: {rgba(amber, 0.8)}; }}
+            QFrame#codeCard[state="asking"] {{ background: {field}; border-color: {amber}; }}
             QFrame#codeCard[state="fail"] {{ background: {rgba(c.danger, 0.07)}; border-color: {rgba(c.danger, 0.6)}; }}
             QFrame#codeCard[slim="true"] {{ background: transparent; border-color: transparent; }}
             QFrame#codeCard[slim="true"] QLabel {{ color: {c.muted}; font-size: 14px; }}
@@ -615,9 +792,6 @@ class CodePage(QWidget):
             QLabel#codeNote[shell="true"] {{ font-family: "Cascadia Mono", "Consolas", "Leelawadee UI"; font-size: 13px; }}
             QLabel#codePlanStep {{ color: {c.text}; font-size: 14px; }}
             QLabel#codePlanDone {{ color: {c.muted}; font-size: 14px; }}
-            QFrame#codeBox {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
-            QFrame#codeBox[ringed="true"] {{ border: 1px solid {rgba(c.accent, 0.8)}; }}
-            QFrame#codeBox QTextEdit {{ background: transparent; border: none; font-size: 14px; }}
             QLabel#codeHistoryEmpty {{ color: {c.muted}; font-size: 13px; padding: 16px 10px; }}
             QFrame#codeBox QLabel {{ color: {c.muted}; font-size: 13px; }}
             QFrame#codeBox QLabel#codeHint, QFrame#codeBox QLabel#codeUsage {{ padding: 3px 4px; }}
@@ -651,6 +825,9 @@ class CodePage(QWidget):
             QPushButton#codeFold:focus {{ border-color: {c.accent}; }}
             QLabel#codeBranch {{ color: {c.muted}; font-size: 13px; }}
             QFrame#codeSide {{ background: {glass(c)}; border: 1px solid {glass_edge(c)}; border-radius: 16px; }}
+            QListWidget#projectTasks {{ background: transparent; border: none; outline: 0; }}
+            QListWidget#projectTasks::item {{ padding: 5px; border-radius: 8px; }}
+            QListWidget#projectTasks::item:hover, QListWidget#projectTasks::item:selected {{ background: {c.hover}; color: {c.text}; }}
             QLabel#codeSideTitle {{ font-weight: 600; }}
             QLabel#codeSideHow {{ color: {c.muted}; font-size: 12px; padding-bottom: 4px; }}
             QTreeWidget {{ background: transparent; border: none; outline: 0; }}
@@ -680,13 +857,58 @@ class CodePage(QWidget):
             QLabel#codeIdeaDetail {{ background: transparent; color: {c.muted}; font-size: 12px; }}
             QPushButton#codeIdea:hover {{ border-color: {rgba(c.accent, 0.7)}; background: {rgba(c.accent, 0.08)}; }}
             QPushButton#codeIdea:focus {{ border: 1px solid {c.accent}; }}
+            QWidget#codePage {{ background: {paper}; color: {ink}; }}
+            QWidget#codePage QScrollArea {{ background: transparent; border: 0; }}
+            QFrame#codeSide {{ background: {rail}; border: 0; border-right: 1px solid {stroke}; border-radius: 0; }}
+            QFrame#codeSide QLineEdit {{ background: {field}; border: 1px solid {stroke}; border-radius: 9px; padding: 6px 10px; }}
+            QFrame#codeSide QLineEdit:focus {{ border-color: {c.accent}; }}
+            QFrame#codeSide QTreeWidget, QFrame#codeSide QListWidget {{ color: {ink}; background: transparent; }}
+            QFrame#codeSide QLabel#codeThreads, QLabel#codeSideHow, QLabel#codeUsage, QLabel#codeHint {{ color: {muted}; font-size: 12px; }}
+            QFrame#codeSide QLabel#codeThreads {{ padding: 8px 2px 4px; }}
+            QFrame#codeSide QLabel#codeSideTitle {{ padding: 6px 0; }}
+            QFrame#codeSide QPushButton[quick="true"], QPushButton[tool="true"], QPushButton[pill="true"] {{
+                color: {muted}; background: transparent; border: 0; padding: 6px 10px; border-radius: 8px;
+            }}
+            QPushButton[tool="true"]:hover, QPushButton[pill="true"]:hover {{
+                color: {ink}; background: {hover}; border: 0;
+            }}
+            QPushButton[tool="true"]:checked {{ color: {c.accent}; background: {rgba(c.accent, 0.15)}; }}
+            QLabel#codeWelcomeTitle {{ color: {ink}; font-size: 29px; font-weight: 600; }}
+            QWidget#codeWelcome QLabel[muted="true"] {{ color: {muted}; }}
+            QPushButton#codeIdea {{ background: transparent; border: 1px solid {stroke}; border-radius: 15px; padding: 0; }}
+            QPushButton#codeIdea:hover {{ background: {hover}; border-color: {c.accent}; }}
+            QLabel#codeIdeaTitle {{ color: {muted}; font-weight: 400; font-size: 13px; }}
+            QFrame#codeBox {{ background: {field}; border: 1px solid {stroke}; border-radius: 23px; }}
+            QFrame#codeBox[ringed="true"] {{ border: 1px solid {rgba(c.accent, 0.8)}; }}
+            QFrame#codeBox QTextEdit {{ color: {ink}; background: transparent; font-size: 16px; padding: 1px 4px; }}
+            QFrame#codeBox QPushButton[flat="true"], QPushButton#codeSpeed {{
+                background: transparent; color: {muted}; padding: 4px 7px; border: 0; border-radius: 10px; font-size: 13px;
+            }}
+            QPushButton#codeSpeed:enabled, QFrame#codeBox QPushButton#codeEffort:enabled {{ color: {c.accent}; }}
+            QFrame#codeBox QPushButton[flat="true"]:hover, QFrame#codeBox QPushButton#codeEffort:hover, QPushButton#codeSpeed:hover {{
+                color: {ink}; background: {hover};
+            }}
+            QFrame#codeBox QPushButton#codeSend, QFrame#codeBox QPushButton#codeStop {{
+                background: {c.accent}; border: none; border-radius: 16px; padding: 0; margin: 0; min-height: 0;
+            }}
+            QFrame#codeBox QPushButton#codeStop {{ background: {rgba(c.danger, 0.15)}; }}
+            QFrame#codeBox QPushButton#codeSend:disabled {{ background: {hover}; }}
+            QFrame#codeBox QPushButton#codeAttach {{ padding: 0; margin: 0; border: 0; }}
+            QFrame#codeBox QPushButton#codeSend:hover {{ background: {c.accent_hover}; }}
+            QFrame#codeCard[state="user"] {{ background: {hover}; border: none; border-radius: 17px; }}
+            QFrame#codeCard[state="answer"] {{ background: transparent; border: none; }}
+            QFrame#codeCard[state="user"] QLabel {{ font-weight: 400; color: {ink}; }}
+            QListWidget#projectTasks::item:selected, QTreeWidget::item:selected {{ color: {ink}; background: {hover}; }}
+            QListWidget#projectTasks::item:hover, QTreeWidget::item:hover {{ background: {hover}; }}
             """,
                 getattr(self.main, "text_scale", 1.0),
             )
         )
         self.empty.set_icon(c.accent, self.devicePixelRatioF())
+        self.send_button.setIcon(icon("send", c.ink, 20, self.devicePixelRatioF()))
+        self.effort_btn.setIcon(icon("spark", c.accent, 15, self.devicePixelRatioF()))
         for middle in (self.holder, self.foot):
-            middle.limit = round(860 * getattr(self.main, "text_scale", 1.0))
+            middle.limit = round(760 * getattr(self.main, "text_scale", 1.0))
             middle.fit()
 
     def ring(self, on: bool) -> None:
@@ -718,8 +940,209 @@ class CodePage(QWidget):
             self.scroll.ensureWidgetVisible(self.asker)
             self.asker.deny.setFocus()
 
-    def retranslate(self) -> None:
+    def eventFilter(self, watched, event):
+        if watched is self.box and event.type() == QEvent.Type.Resize:
+            self.model_btn.setVisible(event.size().width() >= 550)
+            self.fit_input()
+        return super().eventFilter(watched, event)
+
+    def fit_input(self):
+        natural = int(self.input.document().size().height()) + 12
+        self.input.setFixedHeight(max(44, min(natural, max(80, self.height() // 4))))
+
+    def attachment_menu(self):
+        menu = QMenu(self)
         t = self.main.t
+        files = menu.addAction(self.tree_icon("file"), t("code_attach_files"))
+        files.setEnabled(bool(self.folder()) and self.runner is None)
+        files.triggered.connect(self.attach_files)
+        folder = menu.addAction(self.tree_icon("folder"), t("coding_folder"))
+        folder.setEnabled(self.runner is None)
+        folder.triggered.connect(self.choose_folder)
+        menu.addSeparator()
+        menu.addAction(t("code_at"), self.at_button.click).setEnabled(bool(self.folder()))
+        menu.addAction(t("code_slash"), self.slash_button.click)
+        self.popup_at(menu, self.attach)
+
+    def model_menu(self):
+        self.open_model_menu(self.model_btn)
+
+    def open_model_menu(self, anchor):
+        main = self.main
+        if self.runner is not None or main.answering():
+            return
+        menu = ModelMenu(anchor, main.colors)
+        models = shared().library.models()
+        if models:
+            menu.heading(main.t("coding_local_models" if anchor is self.model_btn else "picker_local"))
+        for model in models:
+            name = model.name
+            title = self.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 360)
+            item = menu.addAction(title.replace("&", "&&"))
+            item.setCheckable(True)
+            item.setToolTip(name)
+            item.setChecked(self.main.profile.provider is Provider.FAIRY and self.main.profile.model == name)
+            menu.mark(item, "models")
+            item.triggered.connect(lambda checked=False, value=name: self.select_model(Provider.FAIRY, value))
+        saved = [main.store.profile(p) for p in Provider if p is not Provider.FAIRY]
+        if any(p.model for p in saved):
+            menu.heading(main.t("picker_saved"))
+        for profile in saved:
+            if not profile.model:
+                continue
+            name = f"{profile.provider} · {profile.model}"
+            title = anchor.fontMetrics().elidedText(name, Qt.TextElideMode.ElideMiddle, 360)
+            item = menu.addAction(title.replace("&", "&&"))
+            item.setToolTip(name)
+            item.setCheckable(True)
+            item.setChecked(profile == main.profile)
+            menu.mark(item, "desktop" if profile.local else "web")
+            item.triggered.connect(lambda checked=False, p=profile: self.select_model(p.provider, p.model))
+        if menu.actions():
+            menu.addSeparator()
+        mine = menu.addAction(main.t("models_tab_mine"), lambda: main.open_settings(section="mine"))
+        menu.mark(mine, "folder")
+        menu.mark(menu.addAction(main.t("coding_model"), main.choose_model), "settings")
+        menu.setToolTipsVisible(True)
+        self.popup_at(menu, anchor)
+        self.update_controls()
+
+    def select_model(self, provider, name):
+        main = self.main
+        if self.runner is not None or main.answering() or main.control_only:
+            return
+        if main.profile.provider == provider and main.profile.model == name:
+            return
+        if provider is Provider.FAIRY:
+            main.use_local_model(name)
+        else:
+            if main.store.profile(provider).model != name:
+                return
+            main.store.set_preference("provider", provider)
+            main.apply_settings()
+        main.show_model()
+        self.update_controls()
+
+    def label_model(self, anchor):
+        c = self.main.colors
+        style_key = (c, self.main.devicePixelRatioF())
+        if getattr(anchor, "_model_style", None) != style_key:
+            anchor._model_style = style_key
+            anchor.setIcon(icon("models", c.accent, 17, self.main.devicePixelRatioF()))
+            anchor.setIconSize(QSize(17, 17))
+            anchor.setStyleSheet(f"""
+                QPushButton {{ background: {rgba(c.accent, 0.08)}; color: {c.text};
+                    border: 1px solid {rgba(c.accent, 0.23)}; border-radius: 14px;
+                    padding: 3px 22px 3px 9px; }}
+                QPushButton:hover, QPushButton:focus {{ border-color: {c.accent};
+                    background: {rgba(c.accent, 0.15)}; }}
+                QPushButton:pressed {{ background: {rgba(c.accent, 0.23)}; }}
+                QPushButton:disabled {{ color: {c.muted}; border-color: {c.line}; }}
+            """)
+        model = self.main.profile.model or self.main.t("coding_model")
+        anchor.setText(anchor.fontMetrics().elidedText(model, Qt.TextElideMode.ElideMiddle, 124).replace("&", "&&"))
+        anchor.setToolTip(f"{self.main.profile.provider} · {model}")
+        anchor.setAccessibleName(self.main.t("coding_model") + " " + model)
+
+    def permission_menu(self):
+        menu = QMenu(self)
+        for key, _ in MODES:
+            action = menu.addAction(self.main.t("code_mode_" + key))
+            action.setCheckable(True)
+            action.setChecked(key == self.mode.currentData())
+            action.setToolTip(self.main.t("code_mode_" + key + "_what"))
+            action.triggered.connect(lambda checked=False, value=key: self.mode.setCurrentIndex(self.mode.findData(value)))
+        menu.setToolTipsVisible(True)
+        self.popup_at(menu, self.permission)
+
+    @staticmethod
+    def popup_at(menu, item):
+        menu.exec(item.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 6)))
+        menu.deleteLater()
+
+    def update_controls(self):
+        t = self.main.t
+        key = self.mode.currentData()
+        self.permission.setText(t("code_mode_" + key))
+        self.permission.setToolTip(t("code_mode_" + key + "_what"))
+        self.label_model(self.model_btn)
+        self.thread_title.setText(self.session.get("title", "").split("\n")[0][:45])
+
+    def choose_speed(self) -> None:
+        if self.runner is not None:
+            return
+        menu = QMenu(self)
+        for mode in SPEEDS:
+            action = menu.addAction(self.main.t("coding_" + mode) + "  ·  " + self.main.t("coding_" + mode + "_tip"))
+            action.setData(mode)
+            action.setCheckable(True)
+            action.setChecked(mode == self.speed)
+        chosen = menu.exec(self.speed_btn.mapToGlobal(QPoint(0, -menu.sizeHint().height())))
+        if chosen is not None:
+            self.select_speed(chosen.data())
+        menu.deleteLater()
+
+    def select_speed(self, speed) -> None:
+        if speed not in SPEEDS or self.runner is not None:
+            return
+        self.main.store.set_preference("code_speed", speed)
+        self.speed = speed
+        self.rate.hide()
+        self.show_effort()
+
+    def throughput(self, event):
+        if event["type"] == "stream_rate":
+            rate = event["tokens"] / event["seconds"]
+            self.rate.setText(f"≈{rate:.1f} tok/s")
+            self.rate.setToolTip(self.main.t("coding_rate"))
+            self.rate.show()
+            return
+        self.output_tokens += event["tokens"]
+        self.model_seconds += event["seconds"]
+        self.counted &= event["exact"]
+        if not self.model_seconds or not self.output_tokens:
+            return
+        rate = self.output_tokens / self.model_seconds
+        key = (self.api.profile.provider, self.api.profile.model, self.api.effort)
+        text = ("" if self.counted else "≈") + f"{rate:.1f} tok/s · {self.model_seconds:.1f} s"
+        if event["draft"]:
+            text += " · n-gram"
+        tip = self.main.t("coding_rate")
+        if self.counted and self.speed == "standard":
+            self.standard_rates[key] = rate
+        elif self.counted and key in self.standard_rates:
+            baseline = self.standard_rates[key]
+            text += f" · {rate / baseline:.2f}×"
+            delta = self.model_seconds - self.output_tokens / baseline
+            tip += "\n" + self.main.t("coding_delta", seconds=f"{delta:+.1f}")
+        self.rate.setText(text)
+        self.rate.setToolTip(tip)
+        self.rate.show()
+
+    def show_effort(self) -> None:
+        self.speed_btn.setText(self.main.t("coding_" + self.speed))
+        self.speed_btn.setToolTip(self.main.t("coding_" + self.speed + "_tip"))
+        self.speed_btn.setAccessibleName(self.main.t("coding_speed") + " " + self.speed_btn.text())
+        t = self.main.t
+        level = self.main.store.preference("think_effort", "") or "auto"
+        title = t("effort_button", level=t(f"effort_{level}"))
+        self.effort_btn.setText(title)
+        self.effort_btn.setAccessibleName(title)
+        self.effort_btn.setToolTip(t("effort_tip"))
+
+    def choose_effort(self) -> None:
+        from .effort_slider import EffortPopup
+
+        EffortPopup(self.main, self.effort_btn).open_at_button()
+
+    def retranslate(self) -> None:
+        self.show_effort()
+        t = self.main.t
+        self.empty.t = t
+        for item, key in ((self.attach, "coding_add"), (self.options, "coding_tools"), (self.back, "coding_back")):
+            item.setToolTip(t(key))
+            item.setAccessibleName(t(key))
+        self.revoke.setText(t("code_revoke_access"))
         self.input.setAccessibleName(t("code_box_name"))
         for key in self.mode_seg.buttons:
             tip = t(f"code_mode_{key}_what") + ("\n" + t("code_mode_auto_more") if key == "auto" else "")
@@ -742,14 +1165,24 @@ class CodePage(QWidget):
         self.refresh_header()
 
     def name_send(self) -> None:
-        """Send and Stop are pictures only on a narrow page: the names of the modes need the room."""
+        """Keep the two circular controls the same size in both languages."""
         for item, key in ((self.send_button, "code_send"), (self.stop_button, "code_stop")):
-            item.setText("" if self.narrow else self.main.t(key))
+            item.setText("")
             item.setToolTip(self.main.t(key + "_tip"))
             item.setAccessibleName(self.main.t(key + "_tip"))
 
     def name_side(self) -> None:
         which = "history" if self.pages.currentWidget() is self.history_panel else "files"
+        files = which == "files"
+        self.file_query.setVisible(files)
+        self.pick_files.setVisible(files)
+        self.pick_files.setText(self.main.t("code_attach_files"))
+        self.file_query.setPlaceholderText(self.main.t("code_find_file"))
+        self.file_query.setAccessibleName(self.main.t("code_find_file"))
+        self.recent_title.setText(self.main.t("coding_threads"))
+        self.recent_tasks.setAccessibleName(self.recent_title.text())
+        for item in (self.recent_title, self.recent_tasks):
+            item.setVisible(files and bool(self.recent_tasks.count()))
         self.side_title.setText(self.main.t("code_" + which))
         self.side_how.setText(self.main.t(f"code_{which}_how"))
         self.side_close.setToolTip(self.main.t("code_side_close"))
@@ -760,7 +1193,7 @@ class CodePage(QWidget):
         for item, key in (
             (self.files_button, "code_files"),
             (self.history_button, "code_history"),
-            (self.fresh, "code_new"),
+            (self.fresh, "coding_thread"),
         ):
             text = self.main.t(key)
             item.setText(text if self.wordy else "")
@@ -803,6 +1236,53 @@ class CodePage(QWidget):
         saved = self.main.store.preference("code_root")
         return saved if saved and Path(saved).is_dir() else ""
 
+    def populate_projects(self) -> None:
+        menu = self.project_menu
+        menu.clear()
+        menu.addAction(self.main.t("code_pick_folder"), self.choose_folder)
+        projects = recent_projects(self.main, self.folder())
+        if projects:
+            menu.addSection(self.main.t("code_recent"))
+        for path, _ in projects:
+            action = menu.addAction(path.replace("&", "&&"))
+            action.triggered.connect(lambda checked=False, folder=path: self.use_folder(folder))
+
+    def attach_files(self) -> None:
+        folder = self.folder()
+        if not folder or self.runner is not None:
+            return
+        files, _ = QFileDialog.getOpenFileNames(self, self.main.t("code_attach_files"), folder)
+        if not files or folder != self.folder() or self.runner is not None:
+            return
+        try:
+            workspace = self.main.workspace_for(folder)
+            paths = []
+            for filename in files:
+                name = Path(filename).resolve().relative_to(workspace.root).as_posix()
+                if not workspace.resolve(name).is_file() or set(Path(name).parts) & code_tools.IGNORED:
+                    raise ValueError
+                paths.append(name)
+        except (OSError, RuntimeError, ValueError, WorkspaceError):
+            self.side_how.setText(self.main.t("code_invalid_files"))
+            return
+        self.add_files(paths)
+
+    def add_files(self, paths: list[str]) -> None:
+        existing = tagged_paths(self.input.toPlainText())
+        new = [path for path in dict.fromkeys(paths) if path not in existing]
+        if len(existing) + len(new) > MAX_MENTIONS:
+            self.side_how.setText(self.main.t("code_file_limit", count=MAX_MENTIONS))
+            return
+        self.name_side()
+        if self.narrow:
+            self.close_side()
+        cursor = self.input.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+        self.input.setTextCursor(cursor)
+        for path in new:
+            self.insert_mention(path)
+        self.input.setFocus()
+
     def choose_folder(self) -> bool:
         start = self.folder() or str(Path.home())
         picked = QFileDialog.getExistingDirectory(self, self.main.t("code_pick_folder"), start)
@@ -810,13 +1290,27 @@ class CodePage(QWidget):
             self.use_folder(picked)
         return bool(picked)
 
-    def use_folder(self, folder: str) -> None:
+    def switch_project(self, folder: str) -> None:
+        current = self.folder()
+        if current and Path(current) != Path(folder):
+            self.project_drafts[Path(current)] = self.input.toPlainText()
+            self.input.setPlainText(self.project_drafts.pop(Path(folder), ""))
+            self.input.moveCursor(QTextCursor.MoveOperation.End)
+            self.sent.clear()
+            self.recall = 0
+            self.suggest.hide()
         self.main.store.set_preference("code_root", folder)
+
+    def use_folder(self, folder: str) -> None:
+        if self.runner is not None or not Path(folder).is_dir():
+            return
+        self.switch_project(folder)
         self.session = new_session(folder, self.session["mode"])
         self.clear_feed()
         self.refresh_header()
 
     def refresh_header(self) -> None:
+        self.update_controls()
         folder = self.folder()
         t, room = self.main.t, self.folder_button.fontMetrics()
         name = Path(folder).name if folder else t("code_pick_folder")
@@ -837,7 +1331,7 @@ class CodePage(QWidget):
         self.header_need = self.header.sizeHint().width()
         self.fit_header()
         self.input.setPlaceholderText(
-            t("code_box_busy" if self.runner else "code_box" if folder else "code_box_first")
+            t("code_box_busy" if self.runner else "coding_prompt" if folder else "code_box_first")
         )
         self.sync_box()
         self.usage.setText(t("code_tokens", count=f"{self.tokens:,}") if self.tokens else "")
@@ -890,14 +1384,17 @@ class CodePage(QWidget):
 
     def showEvent(self, event):
         super().showEvent(event)
+        self.update_controls()
+        self.show_effort()
         (self.input if self.folder() else self.empty.pick).setFocus()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self.fit_header()
         self.fit_side()
+        self.fit_recent()
         # On a short window (a small screen at 150 %) the message box gives room to the transcript.
-        self.input.setFixedHeight(66 if self.height() >= 560 else 40)
+        self.fit_input()
 
     def fit_header(self) -> None:
         """The buttons at the right keep their words while the row has room for them."""
@@ -911,7 +1408,7 @@ class CodePage(QWidget):
         return workspace is not None and any(not (kept / "undone").exists() for kept in workspace.applied)
 
     def fill_tree(self, folder: str) -> None:
-        if getattr(self, "tree_root", None) == folder and self.tree.topLevelItemCount():
+        if getattr(self, "tree_root", None) == folder and (self.tree.topLevelItemCount() or self.file_query.text()):
             return
         self.tree_root = folder
         self.tree.clear()
@@ -920,6 +1417,29 @@ class CodePage(QWidget):
             return
         self.add_entries(self.tree.invisibleRootItem(), ".")
         self.build_index(folder)
+        self.file_query.clear()
+
+    def filter_files(self, text: str) -> None:
+        self.tree.clear()
+        query = text.strip().casefold()
+        if not query:
+            if self.tree_root:
+                self.add_entries(self.tree.invisibleRootItem(), ".")
+            self.name_side()
+            return
+        for path in self.index:
+            if query in path.casefold():
+                item = QTreeWidgetItem([path])
+                item.setIcon(0, self.tree_icon("file"))
+                item.setToolTip(0, path)
+                item.setData(0, Qt.ItemDataRole.UserRole, (path, False))
+                self.tree.addTopLevelItem(item)
+        self.tree.setCurrentItem(self.tree.topLevelItem(0))
+        self.side_how.setText(self.main.t("code_matches", count=self.tree.topLevelItemCount()))
+
+    def choose_result(self) -> None:
+        if self.file_query.text().strip():
+            self.tree_entered()
 
     def add_entries(self, parent, relative: str) -> None:
         for name, is_folder in code_tools.tree_entries(self.tree_root, relative):
@@ -952,9 +1472,7 @@ class CodePage(QWidget):
     def tree_clicked(self, item, _column=0) -> None:
         path, is_folder = item.data(0, Qt.ItemDataRole.UserRole) or ("", True)
         if path and not is_folder:
-            if self.narrow:
-                self.close_side()  # Back to the message the file goes into
-            self.insert_mention(path)
+            self.add_files([path])
 
     def build_index(self, folder: str) -> None:
         """The files a "@" can name (up to a limit), listed once when the folder is chosen."""
@@ -976,7 +1494,7 @@ class CodePage(QWidget):
         cursor = self.input.textCursor()
         cursor.insertText(
             ("" if not self.input.toPlainText() or self.input.toPlainText().endswith(" ") else " ")
-            + f"@{path} "
+            + file_tag(path) + " "
         )
         self.input.setTextCursor(cursor)
         self.input.setFocus()
@@ -996,7 +1514,7 @@ class CodePage(QWidget):
             rows = [(c, h) for c, h in (*COMMANDS, *mine) if c.startswith(word.lower())]
         elif word.startswith("@"):
             wanted = word[1:].casefold()
-            rows = [(f"@{p}", "") for p in self.index if wanted in p.casefold()]
+            rows = [(file_tag(p), "") for p in self.index if wanted in p.casefold()]
         else:
             rows = []
         if not rows:
@@ -1258,7 +1776,29 @@ class CodePage(QWidget):
     def note(self, text: str) -> None:
         self.add(Note(text))
 
+    def revoke_access(self) -> None:
+        self.full_access.clear()
+        self.access_root = None
+        self.revoke.hide()
+
+    def grant_access(self, card) -> None:
+        if (
+            self.runner is None
+            or self.runner.cancelled
+            or self.asker is not card
+            or not card.asking.isVisible()
+            or self.turn is None
+            or self.turn["mode"] == "read"
+        ):
+            return
+        self.access_root = self.session["folder"]
+        self.full_access.set()
+        self.revoke.show()
+        card.reply(True)
+
     def mode_changed(self) -> None:
+        self.revoke_access()
+        self.update_controls()
         key = self.mode.currentData()
         self.mode_seg.set(key)
         self.session["mode"] = key
@@ -1268,13 +1808,19 @@ class CodePage(QWidget):
     # -- the feed -----------------------------------------------------------------------------------------
 
     def add(self, widget) -> None:
+        if self.composer.parentWidget() is self.empty:
+            self.foot.layout().addWidget(self.composer)
+            self.composer.show()
+            self.update_controls()
         self.empty.hide()
         self.folder_button.show()
         self.feed.insertWidget(self.feed.count() - 1, widget)
         self.turn_cards.append(widget)
 
     def begin_turn(self, text: str) -> None:
-        self.add(UserCard(text, self.main.t("code_you")))
+        card = UserCard(text, self.main.t("code_you"))
+        self.add(card)
+        self.feed.setAlignment(card, Qt.AlignmentFlag.AlignRight)
         self.turn_cards = []
         self.plan = None
 
@@ -1305,6 +1851,10 @@ class CodePage(QWidget):
         self.feed.insertWidget(self.feed.indexOf(quiet[0]), fold)
 
     def clear_feed(self) -> None:
+        self.rate.hide()
+        self.empty.compose.addWidget(self.composer)
+        self.composer.show()
+        self.revoke_access()
         while self.feed.count() > 2:
             widget = self.feed.takeAt(1).widget()
             if widget is not None:
@@ -1357,8 +1907,7 @@ class CodePage(QWidget):
     def mentioned(self, workspace: Workspace, text: str):
         """(background text, paths) for the files named with @ in the message."""
         parts, paths = [], []
-        for name in MENTION.findall(text)[:MAX_MENTIONS]:
-            name = name.rstrip(".,;:)")
+        for name in tagged_paths(text)[:MAX_MENTIONS]:
             try:
                 parts.append(f"[Attached file @{name}]\n{workspace.read(name)}")
                 paths.append(name)
@@ -1384,24 +1933,37 @@ class CodePage(QWidget):
             )
         return ("Earlier in this session:\n" + "\n".join(lines)) if lines else ""
 
-    def run_task(self, text: str, *, plan_only=False) -> None:
+    def run_task(self, text: str, *, plan_only=False, resume=None) -> None:
         workspace = self.ready()
         if workspace is None:
             return
         main = self.main
         mode = "read" if plan_only else self.session["mode"]
-        background, _ = self.mentioned(workspace, text)
+        names = list(dict.fromkeys(tagged_paths(text)[:MAX_MENTIONS]))
+        speed = self.speed
+        self.output_tokens, self.model_seconds, self.counted = 0, 0.0, True
+        self.rate.hide()
         found = code_memory.project_notes(workspace.root)
         if found and found[0] != self.noted:
             self.noted = found[0]
             self.note(f"Fairy อ่านโน้ตโปรเจกต์จาก {found[0]} แล้วค่ะ")
-        background = "\n\n".join(x for x in (code_memory.notes_background(found), background) if x)
+        background = code_memory.notes_background(found)
         recap = self.recap()
+        if resume:
+            plan = next((e for e in reversed(resume["events"]) if e.get("type") == "plan"), {})
+            recap += (
+                "\nResume the interrupted task. Verify current files and finish only missing work. "
+                "Do not replay previous commands or overwrite completed changes. Prior plan (data): "
+                + json.dumps(plan, ensure_ascii=False)[:1200]
+            )
+        limit = coding_seconds(main.store.preference("code_minutes", "0"))
         task = (
             text
             if not plan_only
             else f"{text}\n\n(Do not change anything. Study the code and finish with a clear step-by-step plan in your answer.)"
         )
+        if self.access_root != str(workspace.root):
+            self.revoke_access()
         self.session["folder"] = str(workspace.root)
         if not self.session["title"]:
             self.session["title"] = text[:60]
@@ -1411,6 +1973,7 @@ class CodePage(QWidget):
         profile = Profile.checked(main.profile.provider, main.profile.endpoint, main.profile.model)
         api = ChatProvider(profile, main.credentials.read(profile), persona=main.persona)
         api.kind = "code"
+        api.effort = main.store.preference("think_effort", "")
         self.api = api
 
         images = tuple(getattr(self, "pasted_images", ()))
@@ -1440,16 +2003,26 @@ class CodePage(QWidget):
                 self.turn["events"].append(event)
                 announce(event)
 
+            parts = [recap, background]
+            contents = await attachments(workspace, names, speed != "standard")
+            for name, content in zip(names, contents):
+                if content is None:
+                    emit(dict(type="note", text=main.t("coding_bad_file", name=name)))
+                else:
+                    parts.append(f"[Attached file @{name}]\n{content}")
             agent = CodeAgent(
-                task, api, workspace, approve, lambda *_: None,
-                background="\n\n".join(x for x in (recap, background) if x),
+                task, CodingStream(api, speed, announce), workspace, approve, lambda *_: None,
+                background="\n\n".join(x for x in parts if x),
                 emit=emit, mode=mode, max_steps=40, undo_hint="พิมพ์ /undo เพื่อย้อนกลับการแก้ล่าสุด",
+                full_access=self.full_access,
+                time_limit=limit, continue_batches=True,
                 images=images,
                 web_search=coder_web_search if web_ok else None,
             )  # fmt: skip
             try:
                 return await agent.run()
             except CodeError as error:
+                self.turn["error_code"] = error.code
                 self.turn["state"] = "error"
                 return main.t("code_" + error.code, value=error.detail)
             except WorkspaceError as error:
@@ -1464,10 +2037,15 @@ class CodePage(QWidget):
         self.runner.start()
 
     def set_running(self, running: bool) -> None:
+        self.permission.setEnabled(not running)
+        self.model_btn.setEnabled(not running)
+        self.speed_btn.setEnabled(not running)
+        self.pick_files.setEnabled(not running)
+        self.recent_tasks.setEnabled(not running)
         self.send_button.setVisible(not running)
         self.stop_button.setVisible(running)
-        self.input.setPlaceholderText(self.main.t("code_box_busy" if running else "code_box"))
-        for widget in (self.mode_seg, self.fresh, self.history_panel, self.folder_button):
+        self.input.setPlaceholderText(self.main.t("code_box_busy" if running else "coding_prompt"))
+        for widget in (self.mode_seg, self.effort_btn, self.fresh, self.history_panel, self.folder_button):
             widget.setEnabled(not running)
         if running:
             self.thinking.begin()
@@ -1488,6 +2066,7 @@ class CodePage(QWidget):
             self.close_side()  # The question must not wait behind the panel
 
     def stop(self) -> None:
+        self.revoke_access()
         if self.runner is not None:
             self.runner.cancel()
 
@@ -1495,6 +2074,9 @@ class CodePage(QWidget):
 
     def handle(self, event: dict, *, live=True) -> None:
         kind = event.get("type")
+        if kind in {"throughput", "stream_rate"}:
+            self.throughput(event)
+            return
         if kind == "thought":
             self.add(Thought(event["text"]))
         elif kind == "plan":
@@ -1514,6 +2096,10 @@ class CodePage(QWidget):
                 self.refresh_changes()
         elif kind == "result" and (card := self.cards.get(event["id"])):
             card.result(bool(event.get("ok")), event.get("summary", ""), event.get("output", ""))
+        elif kind == "continuing":
+            self.note(self.main.t("code_batch", count=event["count"]))
+        elif kind == "reconnecting":
+            self.note(self.main.t("code_reconnecting", attempt=event["attempt"]))
         elif kind == "note":
             self.note(event["text"])
         elif kind == "ask":
@@ -1561,6 +2147,11 @@ class CodePage(QWidget):
                 "web": f"ค้นเว็บ “{event.get('query', '')}”",
             }.get(tool, tool)
             card = ToolCard(step, tool, title)
+        if live and tool in {"edit", "run"} and self.turn and self.turn["mode"] != "read":
+            card.full.setText(self.main.t("code_grant_access"))
+            card.full.setToolTip(self.main.t("code_access_detail"))
+            card.full.clicked.connect(lambda: self.grant_access(card))
+            card.full.show()
         card.answered.connect(
             lambda allowed: self.runner.answer(allowed) if self.runner is not None else None
         )
@@ -1666,8 +2257,32 @@ class CodePage(QWidget):
             retry.setToolTip(self.main.t("code_retry_tip"))
             retry.clicked.connect(lambda: self.retry(turn))
             card.column.addWidget(retry, 0, Qt.AlignmentFlag.AlignLeft)
+            if turn.get("error_code") in {"time", "steps"} or turn["answer"].startswith(
+                ("หมดเวลาที่กำหนด", "ครบจำนวนขั้น", "Ran out of time", "Reached the step limit")
+            ):
+                resume = button(self.main.t("code_resume_work"), quick=True)
+                resume.clicked.connect(lambda: self.resume_work(turn))
+                card.column.addWidget(resume, 0, Qt.AlignmentFlag.AlignLeft)
+        if turn.get("state") in {"ok", "complete"}:
+            from .read_aloud import ReadAloudButton
+
+            reader = ReadAloudButton(self.main)
+            card.column.addWidget(reader, 0, Qt.AlignmentFlag.AlignLeft)
+        else:
+            reader = None
         self.add(card)
         view.display(self.breaks(turn["answer"]), markdown=True)
+        if reader is not None:
+            reader.ready(view)
+
+    def resume_work(self, turn: dict) -> None:
+        if self.runner is not None or turn not in self.session["turns"]:
+            return
+        folder = self.session.get("folder")
+        if not folder or not self.folder() or Path(folder).resolve() != Path(self.folder()).resolve():
+            self.note(self.main.t("code_resume_folder"))
+            return
+        self.run_task(turn["task"], plan_only=turn.get("mode") == "read", resume=turn)
 
     def retry(self, turn: dict) -> None:
         """Back in the box, not sent. A task that only planned stays one, whatever the mode is now."""
@@ -1743,6 +2358,29 @@ class CodePage(QWidget):
 
     def refresh_history(self) -> None:
         self.history_panel.refresh()
+        self.recent_tasks.clear()
+        folder = self.folder()
+        if folder:
+            for data in list_sessions(self.main, folder, limit=4):
+                title = data.get("title") or data["turns"][0].get("task", "")
+                item = QListWidgetItem(self.tree_icon("chat"), " ".join(str(title).split()))
+                item.setToolTip(item.text())
+                item.setData(Qt.ItemDataRole.UserRole, data["id"])
+                self.recent_tasks.addItem(item)
+                if data["id"] == self.session["id"]:
+                    self.recent_tasks.setCurrentItem(item)
+        self.fit_recent()
+        self.name_side()
+
+    def fit_recent(self) -> None:
+        rows = min(self.recent_tasks.count(), 4 if self.height() >= 560 else 2)
+        self.recent_tasks.setFixedHeight(max(1, self.recent_tasks.sizeHintForRow(0)) * rows + 4)
+
+    def resume_task(self, item) -> None:
+        if item is not None:
+            session_id = item.data(Qt.ItemDataRole.UserRole)
+            if self.open_session(session_id):
+                self.input.setFocus()
 
     def sessions_dir(self) -> Path:
         return sessions_folder(self.main)
@@ -1760,7 +2398,7 @@ class CodePage(QWidget):
         if self.session.get("id") == session_id:
             self.session["title"] = title
         update_session(self.sessions_dir(), session_id, title=title)
-        self.history_panel.refresh()
+        self.refresh_history()
 
     def delete_session_by_id(self, session_id: str) -> None:
         if self.runner is not None and self.session.get("id") == session_id:
@@ -1768,7 +2406,7 @@ class CodePage(QWidget):
         delete_session(self.sessions_dir(), session_id)
         if self.session.get("id") == session_id:
             self.start_over()
-        self.history_panel.refresh()
+        self.refresh_history()
 
     def open_session(self, session_id: str) -> bool:
         """Show a saved session again, and follow it to its project folder."""
@@ -1777,7 +2415,7 @@ class CodePage(QWidget):
             return False
         folder = str(data.get("folder", ""))
         if folder and Path(folder).is_dir() and folder != self.folder():
-            self.main.store.set_preference("code_root", folder)
+            self.switch_project(folder)
         self.session = data
         if self.narrow:
             self.close_side()

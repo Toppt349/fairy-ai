@@ -18,9 +18,11 @@ from ctypes import wintypes
 from io import BytesIO
 from pathlib import Path
 
+import numpy as np
+
 from .. import apps, ocr_elements
 from ..desktop_errors import ControlError, DesktopError
-from . import boards
+from . import boards, chess_engine, resume, steps
 from ._win32 import point_hits_window
 from .board_eye import HIDDEN, Reader, checkered, noughts, offered
 
@@ -56,12 +58,21 @@ TOLD = (
 )
 
 
+async def aborted(image):
+    """RoChess leaves the result in the side panel after the dialog closes."""
+    data = BytesIO()
+    image.convert("RGB").save(data, "BMP")
+    boxes = await ocr_elements.read_png_boxes(data.getvalue())
+    return any(re.fullmatch(r"game\s+aborted[.!]?", box.text.strip(), re.I) for box in boxes)
+
+
 class Table:
     """The window with the board: its picture, and clicks on it."""
 
     def __init__(self, agent, session):
         self.agent, self.session = agent, session
         self.corner = (0, 0)
+        self.roblox = False
 
     def picture(self):
         """The window in front, as far as it is on a screen that may be read."""
@@ -90,12 +101,19 @@ class Table:
             if agent.pause and await agent.pause(session):
                 await session.status()
             x, y = x + self.corner[0], y + self.corner[1]
-            if not point_hits_window(session.target, x, y):
-                raise ControlError("desktop_target")
+            for wait in range(11):  # Something may lie over the board for a moment, such as a notice
+                if point_hits_window(session.target, x, y):
+                    break
+                if wait == 10:
+                    raise ControlError("desktop_target")
+                await asyncio.sleep(0.5)
             agent.point("click", (x, y))
             agent.notify("desktop_mouse_busy")
             try:
-                await session.call("Click", loc=[x, y])
+                if self.roblox:
+                    await session.call("Click", loc=[x, y], board_click=True)
+                else:
+                    await session.call("Click", loc=[x, y])
             finally:
                 agent.notify("desktop_mouse_done")
         agent.point("rest", (0, 0))
@@ -103,9 +121,33 @@ class Table:
     async def scroll(self, spot):
         await self.session.call("Scroll", loc=[spot[0] + self.corner[0], spot[1] + self.corner[1]], direction="down", wheel_times=3)
 
+    async def park(self, grid):
+        """Keep RoChess's blue mouse glow out of the piece reader."""
+        x, y = self.corner
+        for col in (-0.6, 8.6):
+            loc = [x + round(grid.left + col * grid.cell), y + round(grid.top + 4 * grid.cell)]
+            if (any(a <= loc[0] < c and b <= loc[1] < d for a, b, c, d in self.session.boxes)
+                    and point_hits_window(self.session.target, *loc)):
+                await self.session.call("Move", loc=loc)
+                await asyncio.sleep(0.18)
+                return
+
     async def drag(self, start, end):
         x, y = self.corner
-        await self.session.call("Drag", from_loc=[start[0] + x, start[1] + y], to_loc=[end[0] + x, end[1] + y])
+        source, target = [start[0] + x, start[1] + y], [end[0] + x, end[1] + y]
+        if not self.roblox:
+            await self.session.call("Drag", from_loc=source, to_loc=target)
+            return
+        if self.agent.pause and await self.agent.pause(self.session):
+            await self.session.status()
+        if not all(point_hits_window(self.session.target, *p) for p in (source, target)):
+            raise ControlError("desktop_target")
+        self.agent.notify("desktop_mouse_busy")
+        try:
+            LOG.info("Game chess: RoChess drag %s -> %s", source, target)
+            await self.session.call("Drag", from_loc=source, to_loc=target, board_drag=True)
+        finally:
+            self.agent.notify("desktop_mouse_done")
 
 
 def alike(seen, board):
@@ -128,10 +170,11 @@ def begin(kind, reader, seen):
         light = reader.light
         seen = facing(seen, light)
         start = boards.Chess()
-        if light:
-            return start if alike(seen, start.seen()) else None
-        # White moves first, and may have done so already
-        return next((p for p in (start, *map(start.play, start.moves())) if alike(seen, p.seen())), None)
+        # A spectator view can keep White below even when we play Black.
+        if alike(seen, start.seen()):
+            return start
+        replies = [p for p in map(start.play, start.moves()) if alike(seen, p.seen())]
+        return replies[0] if len(replies) == 1 else None
     for rows in (2, 3):
         for odd in (0, 1):
             start = boards.Draughts.start(rows, odd)
@@ -180,8 +223,21 @@ class Game:
         self.agent, self.table, self.kind = agent, table, kind
         self.reader = self.position = None
         self.me, self.moved, self.past = 1, 0, []
+        self.engine = None
         self.before = set()  # What was written in the window when the game began, such as the rules
         self.first = True  # Later the board has been in sight: no looking further down the page
+        self.roblox = kind == "chess" and getattr(table, "roblox", False)
+        self.bottom = 1
+        goal = getattr(agent, "goal", "") if kind == "chess" else ""
+        goal = steps.GAP.sub(lambda m: m[1] or "", goal)
+        self.resuming = bool(re.search(r"เล่นต่อ|เดินต่อ|จากเดิม|เกมเดิม|หมากรุก\s*ต่อ|ต่อเกม|ค้าง|\b(?:resume|continue)\b", goal, re.I))
+        self.as_white = bool(re.search(r"(?:เล่น|เป็น|เดิน|ฝั่ง|ฝ่าย)(?:เป็น|ฝั่ง|ฝ่าย|ตัว|สี)*ขาว|as white", goal, re.I))
+        self.as_black = not self.as_white and bool(
+            re.search(r"(?:เล่น|เป็น|เดิน|ฝั่ง|ฝ่าย)(?:เป็น|ฝั่ง|ฝ่าย|ตัว|สี)*ดำ|as black", goal, re.I)
+            or steps.CHESS_OPPONENT_FIRST.search(goal) and re.search(r"ก่อน|first", goal, re.I)
+        )
+        self.unsure = False  # Whose turn it is, in a game that had begun
+        self.side_unsure = False  # Which color is ours when joining mid-game without explicit color or checkpoint
         self.closed = 0  # Boxes over the board that were declined
         self.pressed = Counter()  # And where: some do not go away
         self.size = (1 << 16, 1 << 16)  # Of the picture: Windows also lists what lies outside of the window
@@ -193,42 +249,110 @@ class Game:
             image = await asyncio.to_thread(self.table.picture)
             seen = await asyncio.to_thread(self.reader.seen, image)
             if seen == before:
-                return facing(seen, self.me == 1) if self.kind == "chess" else seen
+                self.stable_image = image
+                return facing(seen, self.bottom == 1) if self.kind == "chess" else seen
             before = seen
             await asyncio.sleep(0.15)
         return None
 
-    async def sit_down(self):
-        """Find the board and know its position."""
-        ends, found = time.monotonic() + FIND, False
+    async def sit_down(self, begun=False):
+        """Find the board and know its position. begun: also that of a game that has begun."""
+        ends, found, before, tried = time.monotonic() + FIND, False, None, set()
         looks, done = 0, set()
         while True:
             image = await asyncio.to_thread(self.table.picture)
             self.size = image.size
-            reader = await asyncio.to_thread(Reader, self.kind, image)
+            read_board = asyncio.to_thread(Reader, self.kind, image, roblox=self.roblox)
+            if self.roblox and "result" not in done:
+                done.add("result")
+                ended, reader = await asyncio.gather(aborted(image), read_board)
+                if ended:
+                    LOG.info("Game chess: RoChess game aborted")
+                    raise DesktopError("desktop_chess_aborted")
+            else:
+                reader = await read_board
+            if self.roblox and reader.grid and "park" not in done and isinstance(self.table, Table):
+                done.add("park")
+                await self.table.park(reader.grid)
             if reader.grid and (reader.sides or self.kind == "xo"):
                 found, self.reader = True, reader
-                self.me = 1 if self.kind != "chess" or reader.light else -1
+                self.bottom = 1 if self.kind != "chess" or reader.light else -1
+                self.me = -1 if self.as_black else 1 if self.as_white else self.bottom
+                self.stable_image = image
                 seen = await self.look()
-                position = seen and begin(self.kind, reader, facing(seen, self.me == 1) if self.kind == "chess" else seen)
+                image = self.stable_image
+                position = seen and begin(self.kind, reader, seen if self.bottom == 1 else facing(seen, False))
+                opening = bool(position)
+                if self.kind == "chess" and begun and position and position.turn == -1 and not self.as_white:
+                    self.me = -1
+                self.unsure = False
+                self.side_unsure = False
+                if self.kind == "chess" and seen and begun and HIDDEN not in seen:
+                    last = resume.saved_chess()
+                    if last and (self.resuming or not position):
+                        # In an endgame the kings can cross. Match the position in both
+                        # orientations rather than assuming the lower pieces are ours.
+                        options = {last.position.seen(): last.position} | answers(last.position)
+                        reverse = tuple(reversed(seen))
+                        if seen not in options and reverse in options:
+                            self.bottom *= -1
+                            reader.sides = reader.sides[::-1]
+                            seen = reverse
+                        if seen in options:
+                            position = options[seen]
+                            if not (self.as_black or self.as_white):
+                                self.me = last.me
+                if seen and begun and not position and seen == before and seen not in tried:  # Twice the same: nothing moves
+                    tried.add(seen)
+                    pixels = np.asarray(image.convert("RGB"), np.float32)
+                    position = await asyncio.to_thread(
+                        resume.find, self.kind, pixels, reader.grid, seen, self.bottom, roblox=self.roblox
+                    )
+                    if not position and self.kind == "chess":
+                        flipped_seen = tuple(reversed(seen))
+                        flipped_pos = await asyncio.to_thread(
+                            resume.find, self.kind, pixels, reader.grid, flipped_seen, -self.bottom, roblox=self.roblox
+                        )
+                        if flipped_pos:
+                            self.bottom *= -1
+                            reader.sides = reader.sides[::-1]
+                            seen = flipped_seen
+                            position = flipped_pos
+                            if not (self.as_black or self.as_white):
+                                self.me = self.bottom
+                    self.unsure = bool(position)
+                    if position and self.kind == "chess" and not (self.as_black or self.as_white):
+                        self.side_unsure = True
+                before = seen
                 if position and position.moves():
+                    if self.kind == "chess" and opening and not self.unsure and HIDDEN not in seen:
+                        await asyncio.to_thread(resume.learn, np.asarray(image.convert("RGB"), np.float32), reader.grid, position, self.bottom)
                     self.position = position
                     self.me = position.turn if self.kind == "xo" else self.me
-                    LOG.info("Game %s: board found, square %.0f px", self.kind, reader.grid.cell)
+                    resume.keep(self.kind, position, self.me, self.bottom)
+                    LOG.info("Game %s: board found, square %.0f px, side=%s turn=%s bottom=%s",
+                             self.kind, reader.grid.cell, self.me, position.turn, self.bottom)
                     return
             looks = 0 if reader.grid else looks + 1
-            if reader.grid and "cut" not in done and reader.grid.top + (reader.grid.size + 1) * reader.grid.cell > image.height:
+            if self.roblox:
+                if time.monotonic() > ends - FIND + 5:
+                    raise DesktopError("desktop_game_middle" if found else "desktop_game_no_board")
+                await asyncio.sleep(0.2)
+                continue
+            margin = 0 if self.kind == "chess" else 1
+            if reader.grid and "cut" not in done and reader.grid.top + (reader.grid.size + margin) * reader.grid.cell > image.height:
                 done.add("cut")  # Its last rows may be below the window
                 await self.table.scroll((image.width // 2, image.height // 2))
                 await asyncio.sleep(1.5)
                 continue
-            if not reader.grid and looks > 3 and len(done) < 8 and await self.enter(image, done):
+            slow = looks > 1 and time.monotonic() > ends - FIND + 6  # On a busy computer one look takes seconds
+            if not self.resuming and not reader.grid and (looks > 3 or slow) and len(done) < 8 and await self.enter(image, done):
                 ends = time.monotonic() + FIND  # The next page may load as long
                 await asyncio.sleep(1.5)
                 continue
             if time.monotonic() > ends:
                 raise DesktopError("desktop_game_middle" if found else "desktop_game_no_board")
-            if not await self.clear() and not (found and await self.clear(EASY)):
+            if not await self.clear() and not (found and not self.resuming and await self.clear(EASY)):
                 await asyncio.sleep(0.5)
 
     async def enter(self, image, done):
@@ -258,15 +382,52 @@ class Game:
         return False
 
     def spot(self, square):
-        return self.reader.grid.middle(63 - square if self.kind == "chess" and self.me < 0 else square)
+        return self.reader.grid.middle(63 - square if self.kind == "chess" and self.bottom < 0 else square)
 
-    async def wait(self, options, seconds):
+    def selected_opening(self, seen, move):
+        """RoChess can leave an unmoved pawn selected with both advance dots visible."""
+        if not seen or HIDDEN in seen or self.moved or not self.roblox:
+            return False
+        source, target = move
+        if self.position.board[boards.INSIDE[source]] != self.me * boards.PAWN:
+            return False
+        advances = {source - self.me * 8, source - self.me * 16}
+        if target not in advances or set(self.differs(seen)) != advances:
+            return False
+        return {b for a, b in self.position.moves() if a == source} == advances
+
+    async def wait(self, options, seconds, *, opening=None):
         """The first of these boards that shows up, or None. options: {what is seen: position}"""
         ends, strange = time.monotonic() + seconds, None
+        check_result, covered = time.monotonic() + 3, False
         while time.monotonic() < ends:
             seen = await self.look()
             if seen in options:
                 return options[seen]
+            if opening and self.selected_opening(seen, opening):
+                # Confirm the selection survived animation, then complete it once.
+                confirmed = await self.look()
+                if confirmed in options:
+                    return options[confirmed]
+                if confirmed == seen:
+                    target = opening[1]
+                    opening = None
+                    LOG.info("Game chess: RoChess opening selected, completing destination %d", target)
+                    await self.table.click(self.spot(target))
+                    if isinstance(self.table, Table):
+                        await self.table.park(self.reader.grid)
+                    ends = time.monotonic() + seconds
+                    continue
+            if self.roblox and seen and (time.monotonic() >= check_result or seen.count(HIDDEN) >= 4 and not covered):
+                check_result = time.monotonic() + 5
+                covered = seen.count(HIDDEN) >= 4
+                if await aborted(self.stable_image):
+                    raise DesktopError("desktop_chess_aborted")
+            if self.roblox:
+                # RoChess draws its own UI. Never use a partial match or press
+                # an unrelated control while waiting for a server update.
+                await asyncio.sleep(0.1)
+                continue
             if seen is None or not self.differs(seen):
                 strange = None
             else:
@@ -328,8 +489,6 @@ class Game:
         return next((result for result, pattern in TOLD if any(len(w) < 80 and pattern.search(w) for w in words)), None)
 
     async def find_again(self):
-        import numpy as np
-
         def work():
             pixels = np.asarray(self.table.picture().convert("RGB"), np.float32)
             return noughts(pixels) if self.kind == "xo" else checkered(pixels)
@@ -338,7 +497,21 @@ class Game:
 
     async def move(self):
         """Make the best move. False: the board did not take it."""
-        move = await think(self.position, self.past)
+        move = None
+        if self.roblox and self.me == 1 and not self.moved and self.position.pack() == boards.Chess().pack():
+            move = (51, 35)
+        if self.roblox and self.me == -1 and not self.moved:
+            # Reply before the first-move clock expires. Only use exact opening positions.
+            for opening, reply in (
+                ((52, 36), (12, 28)), ((51, 35), (11, 27)),
+                ((50, 34), (12, 28)), ((54, 46), (11, 27)),
+            ):
+                if self.position.pack() == boards.Chess().play(opening).pack() and reply in self.position.moves():
+                    move = reply
+                    break
+        if move is None and self.engine is not None:
+            move = await self.engine.choose(self.position)
+        move = move or await think(self.position, self.past)
         after = self.position.play(move)
         # The answer may come before the next look
         options = {after.seen(): after} | answers(after)
@@ -348,6 +521,13 @@ class Game:
         ends = time.monotonic() + LOST
         while True:  # Never click on something that lies over the board, such as an invitation to another game
             seen = await self.look()
+            if self.unsure and seen and self.differs(seen) and (now := answers(self.turned()).get(seen)):
+                self.position, self.unsure = now, False  # It was the turn of the other side
+                if self.kind == "chess":
+                    resume.keep("chess", now, self.me, self.bottom)
+                return True
+            if self.kind == "chess" and seen and HIDDEN not in seen and self.differs(seen):
+                raise DesktopError("desktop_game_lost")
             if seen and not set(self.differs(seen)) & set(move) and not any(seen[square] == HIDDEN for square in move):
                 break
             if time.monotonic() > ends:
@@ -356,9 +536,16 @@ class Game:
                 await asyncio.sleep(0.5)
         self.agent.notify("desktop_acting")
         spots = [self.spot(square) for square in move]
+        if self.roblox:
+            LOG.info("Game chess: RoChess attempting move %s", move)
         crowned = self.kind == "chess" and move[1] // 8 in (0, 7) and abs(self.position.board[boards.INSIDE[move[0]]]) == boards.PAWN
         picture = await asyncio.to_thread(self.table.picture) if crowned else None
-        await self.table.click(*spots[:2])
+        if self.roblox:
+            await self.table.drag(*spots)
+            if isinstance(self.table, Table):
+                await self.table.park(self.reader.grid)
+        else:
+            await self.table.click(*spots[:2])
         if crowned:
             await self.crown(picture, spots[1])
         now = None
@@ -373,22 +560,38 @@ class Game:
                 break  # The site made the other jumps itself
             now = None
             await self.table.click(spots[number])
-        now = now or await self.wait(options, 4)
+        if self.roblox and not self.moved:
+            now = await self.wait(options, 4, opening=move)
+        else:
+            now = now or await self.wait(options, 4)
+        if self.roblox and now is None:
+            # Read one last time for a delayed server update. Never resend a move.
+            seen = await self.look()
+            now = options.get(seen)
+            if now is None:
+                LOG.info("Game chess: RoChess move %s unconfirmed, no retry, changed=%s",
+                         move, self.differs(seen) if seen else None)
+                if await aborted(self.stable_image):
+                    raise DesktopError("desktop_chess_aborted")
+                raise DesktopError("desktop_game_stuck")
         if now is None and crowned:
             await self.table.click(spots[1])
             now = await self.wait(options, 3)
         seen = now or await self.look()
         if now is None and (seen is None or self.differs(seen)):  # Something happened: the site took the move and is slow, or shows its result
             now = after if seen and not after.moves() else await self.wait(options, LOST)
-        elif now is None and len(spots) == 2:  # Some boards only know dragging
+        elif now is None and len(spots) == 2:
             await self.table.drag(*spots)
             now = await self.wait(options, 3)
+        if self.roblox:
+            LOG.info("Game chess: RoChess move %s verified=%s", move, now is not None)
         if now is None:
             return False
         if self.kind == "xo" and now.board[move[0]] != self.me:
             self.me = -self.me
         self.past.append(json.dumps(after.pack()))
-        self.position, self.moved = now, self.moved + 1
+        self.position, self.moved, self.unsure = now, self.moved + 1, False
+        resume.keep(self.kind, now, self.me, self.bottom)
         self.agent.log.append(f"{self.kind} {self.moved}: {'-'.join(map(str, move))}")
         if self.agent.progress:
             self.agent.progress(self.agent.log[-1], self.moved, 0)
@@ -406,34 +609,84 @@ class Game:
 
     async def play(self):
         """1 won, 0 drawn, -1 lost."""
-        await self.sit_down()
-        self.before = {name for _, name, *_ in await self.table.session.reader.page() or ()}
+        if self.kind == "chess":
+            self.engine = chess_engine.Engine()
         try:
-            return await self.moves()
-        except DesktopError as error:
-            if error.reason not in ("desktop_game_lost", "desktop_game_stuck") or (result := await self.told()) is None:
-                raise
-            return result
+            return await self._play()
+        finally:
+            if self.engine is not None:
+                await self.engine.close()
+                self.engine = None
+
+    async def _play(self):
+        await self.sit_down(begun=self.first)
+        if not self.roblox:
+            self.before = {name for _, name, *_ in await self.table.session.reader.page() or ()}
+        since = 0
+        while True:
+            try:
+                return await self.moves()
+            except DesktopError as error:
+                if self.roblox or error.reason not in ("desktop_game_lost", "desktop_game_stuck"):
+                    raise
+                if (result := await self.told()) is not None:
+                    return result
+                if self.moved == since:
+                    raise
+                since = self.moved  # The game went well so far: read the board anew, once for each such stretch
+                try:
+                    await self.sit_down(begun=True)
+                except DesktopError:
+                    raise error from None
+
+    def turned(self):
+        """The present position with the other side to move."""
+        other = type(self.position)(*self.position.pack())
+        other.turn = -other.turn
+        return other
 
     async def moves(self):
         stuck = 0
+        side_flipped = False
         while self.position.moves():
             if self.position.turn == self.me and not stuck:
                 if await self.move():
+                    self.side_unsure = False
                     continue
+                if (
+                    self.kind == "chess"
+                    and self.side_unsure
+                    and not self.moved
+                    and not side_flipped
+                    and not (self.as_white or self.as_black)
+                ):
+                    side_flipped = True
+                    self.me = -self.me
+                    if self.position.turn != self.me:
+                        self.position = self.turned()
+                    self.side_unsure = False
+                    LOG.info("Game chess: first mid-game move had no effect; switching to side=%s", self.me)
+                    resume.keep(self.kind, self.position, self.me, self.bottom)
+                    continue
+                if self.roblox and not self.unsure:
+                    raise DesktopError("desktop_game_stuck")
                 stuck = 1
                 if self.moved:  # A board that no longer takes a legal move: the site has ended the game
                     raise DesktopError("desktop_game_stuck")
             # At the start the other side may be the one to begin
-            waiting = self.position
-            if stuck:
-                waiting = type(waiting)(*waiting.pack())
-                waiting.turn = -waiting.turn
+            waiting = self.turned() if stuck else self.position
             self.agent.notify("desktop_game_waiting")
-            answer = await self.wait(answers(waiting), 30 if stuck else PATIENCE)
+            guess = self.unsure and not stuck
+            answer = await self.wait(answers(waiting), 30 if stuck else 8 if guess else PATIENCE)
+            if answer is None and guess and self.turned().moves():  # Nobody moves: it is the own turn
+                self.position = self.turned()
+                continue
             if answer is None:
                 raise DesktopError("desktop_game_stuck" if stuck else "desktop_game_silent")
-            self.position, stuck = answer, 0
+            if self.side_unsure and self.kind == "chess" and not (self.as_white or self.as_black):
+                self.me = answer.turn
+            self.position, stuck, self.unsure, self.side_unsure = answer, 0, False, False
+            resume.keep(self.kind, answer, self.me, self.bottom)
         return self.position.winner() * self.me
 
 
@@ -459,6 +712,9 @@ async def play(agent, session, kind, again="", table=None):
     table = table or Table(agent, session)
     if not table.session.target:
         table.session.target = apps.foreground()
+    if kind == "chess" and isinstance(table, Table):
+        table.roblox = apps.window_title(table.session.target).strip().casefold() == "roblox"
+        LOG.info("Game chess: starting, Roblox=%s", table.roblox)
     fresh = again != "new"
     if again == "new":  # The last one may still lie there, finished
         await next_game(table, set())
@@ -475,6 +731,7 @@ async def play(agent, session, kind, again="", table=None):
                 return "desktop_game_no_next", f"{tally[1]}-{tally[0]}-{tally[-1]}"  # Some sites ask for the opponent first
             raise
         tally[result] += 1
+        resume.forget()
         LOG.info("Game %s over: %d after %d moves", kind, result, game.moved)
         if not again or again == "won" and result == 1:
             break

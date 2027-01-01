@@ -11,7 +11,7 @@ from contextlib import contextmanager
 import httpx
 
 from .core import CLOUD_PROVIDERS, Failure, FairyError, Message, Profile, Provider
-from .local_llm import EngineError, shared
+from .local_llm import EngineError, LocalEngine, shared
 from .persona import Persona
 from .tls import trusted
 from .usage import Call, estimate_turns, reported
@@ -57,10 +57,77 @@ NOT_MINIMAL: set[str] = set()  # Models that refused the smallest level: low is 
 RESTING: dict[tuple, float] = {}  # (endpoint, model, key) out of requests, and when to ask it again
 
 
+class _CutOff(FairyError):
+    """The stream ended early or hit its output limit, independently of any filter."""
+
+
+class _LengthCut(_CutOff):
+    """Explicit length stop, distinct from a network interruption or a filter."""
+
+
+def _shorter_evidence(turns):
+    """Keep the full question and source labels even when dropping long extracts."""
+    first = int(turns[0]["role"] == "system")
+    if len(turns) - first > 2:
+        return turns[:first] + turns[first + 2:]
+    text = turns[-1]["content"]
+    intro, _, rest = text.partition("\nEvidence:\n")
+    evidence, _, question = rest.rpartition("\nQuestion: ")
+    if not evidence or not question:
+        return None
+    blocks = re.split(r"\n\n(?=\[\d+\] )", evidence)
+    shorter = []
+    for block in blocks:
+        title, sep, body = block.partition("\n")
+        if len(body) > 200:
+            keep = max(80, len(body) // 3)
+            body = body[:keep] + "\n…\n" + body[-keep:]
+        shorter.append(title + sep + body)
+    joined = "\n\n".join(shorter)
+    if len(joined) >= len(evidence):
+        return None
+    prompt = f"{intro}\nEvidence:\n{joined}\nQuestion: {question}"
+    return [*turns[:-1], {**turns[-1], "content": prompt}]
+
+
+def _mixed_tokens(turns):
+    extra = sum(len(re.findall(r"[ก-๛]", t["content"])) for t in turns if isinstance(t["content"], str))
+    return estimate_turns(turns) + extra // 3
+
+
+def _fit_evidence(turns, context):
+    # Thai can require substantially more space than the normal estimate of three characters/token.
+    budget = context - min(ANSWER_ROOM, context // 4)
+    while budget > 0:
+        if _mixed_tokens(turns) <= budget:
+            break
+        smaller = _shorter_evidence(turns)
+        if not smaller:
+            break
+        turns = smaller
+    return turns
+
+
+def _less_code(turns, first):
+    """Preserve the original task and the latest tool pair, including any refusal to edit."""
+    # History alternates task, action, result. Only shorten tool output, never user instructions.
+    for i in range(first + 2, len(turns), 2):
+        text = turns[i].get("content")
+        if isinstance(text, str) and text.startswith("Result:") and len(text) > 600:
+            keep = min(800, len(text) // 4)
+            summary = text[:keep] + "\n[... omitted, read specific lines if needed ...]\n" + text[-keep:]
+            return [*turns[:i], {**turns[i], "content": summary}, *turns[i + 1:]]
+    if len(turns) - first >= 5:
+        return turns[:first + 1] + turns[first + 3:]
+    return None
+
+
 def lighter(turns: list[dict], kind: str) -> list[dict] | None:
     """The request with less in it, after the engine said it does not fit: the oldest turns go first, then the middle
     of a long text Fairy added herself. None when only the user's own words are left."""
     first = 1 if turns and turns[0]["role"] == "system" else 0
+    if kind == "code":
+        return _less_code(turns, first)
     if len(turns) - first > 1:
         return turns[:first] + turns[first + 2 if len(turns) - first > 2 else first + 1 :]
     text = turns[-1]["content"]
@@ -149,12 +216,17 @@ class ChatProvider:
                 raise FairyError(Failure.VISION)
         cancel = threading.Event()
         try:
-            self._running = await asyncio.to_thread(engine.ensure, self.profile.model, cancel)
+            workload = self.kind
+            if workload == "code" and getattr(self, "code_speed", "") == "turbo":
+                workload = "code_turbo"
+            options = {"workload": workload} if isinstance(engine, LocalEngine) else {}
+            self._running = await asyncio.to_thread(engine.ensure, self.profile.model, cancel, **options)
         except asyncio.CancelledError:
             cancel.set()  # The loading thread stops the process
             raise
         except EngineError as exc:
-            raise FairyError(Failure.MODEL if exc.code == "model" else Failure.ENGINE) from None
+            failures = {"model": Failure.MODEL, "incompatible": Failure.ENGINE_COMPAT}
+            raise FairyError(failures.get(exc.code, Failure.ENGINE)) from None
 
     def client(self, read_timeout: float, *, google_catalog: bool = False) -> httpx.AsyncClient:
         secret = self._running.key if self._running else self.secret
@@ -264,6 +336,27 @@ class ChatProvider:
         seen: dict[str, int] = {}
         written: list[int] = []
         started = time.monotonic()
+        local_code = self.kind == "code" and self.profile.provider is Provider.FAIRY
+        evidence = (
+            self.kind == "search" and self.profile.provider is Provider.FAIRY
+            and isinstance(turns[-1]["content"], str) and "\nEvidence:\n" in turns[-1]["content"]
+            and "\nQuestion: " in turns[-1]["content"]
+        )
+        previous = ""
+        continued = False
+        if evidence or local_code:
+            # Keep enough source material to answer even when extra-high is selected.
+            reserve = min(THINKING.get(self.effort, 0), self._running.context // 3)
+        if evidence:
+            turns = payload["messages"] = _fit_evidence(turns, self._running.context - reserve)
+        retried_code = False
+        if local_code and self._running.context:
+            budget = self._running.context - min(ANSWER_ROOM, self._running.context // 4) - reserve
+            while _mixed_tokens(turns) > budget:
+                smaller = lighter(turns, "code")
+                if smaller is None:
+                    break
+                turns = payload["messages"] = smaller
         asks = self.ask_usage and not claude and not self.ollama
         if asks:
             payload["stream_options"] = {"include_usage": True}
@@ -272,12 +365,13 @@ class ChatProvider:
         if self.profile.provider is Provider.FAIRY:
             payload["temperature"], payload["top_p"] = SAMPLING.get(self.kind, CHAT_SAMPLING)
             payload["cache_prompt"] = True  # Keep the persona prompt's cache between turns
-            if self.kind in ("control", "desktop"):
-                # Keep desktop action steps fast: skip long hidden <think> chains on reasoning models
-                payload["chat_template_kwargs"] = {"enable_thinking": False}
-            elif budget := self._thinking(turns):
+            budget = self._thinking(turns)
+            if budget:
                 payload["chat_template_kwargs"] = {"enable_thinking": True}
                 payload["thinking_budget_tokens"] = budget
+            elif evidence or self.effort in EFFORTS or self.kind in ("control", "desktop", "code"):
+                # Explicit off, insufficient space, and automatic low-latency paths.
+                payload["chat_template_kwargs"] = {"enable_thinking": False}
         if self.profile.local and action_json:
             if self.ollama:
                 payload.update(format="json", options={"temperature": 0, "num_predict": 256})
@@ -296,9 +390,16 @@ class ChatProvider:
                             try:
                                 await self._check_length(response)
                             except FairyError:
-                                if (less := lighter(payload["messages"], self.kind)) is None:
+                                if evidence:
+                                    tail = turns[-2:] if previous else []
+                                    less = _shorter_evidence(turns[:-2] if previous else turns)
+                                    if less:
+                                        less += tail
+                                else:
+                                    less = lighter(turns, self.kind)
+                                if less is None:
                                     raise
-                                payload["messages"] = less
+                                turns = payload["messages"] = less
                                 continue
                             if response.status_code in {400, 422}:
                                 # A server that does not know an option: ask again without it.
@@ -324,11 +425,89 @@ class ChatProvider:
                                 if claude
                                 else self._events(response, seen)
                             )
-                            async for content in events:
-                                if content:
+                            if local_code:
+                                # Buffer one JSON action. A partial tool request must never reach the executor.
+                                parts = []
+                                size = 0
+                                try:
+                                    async for content in events:
+                                        size += len(content)
+                                        if size > 30_000:
+                                            raise _CutOff(Failure.INCOMPLETE)
+                                        parts.append(content)
+                                except _CutOff:
+                                    if retried_code or _attempt == 11:
+                                        raise
+                                    retried_code = True
+                                    payload.pop("thinking_budget_tokens", None)
+                                    payload["chat_template_kwargs"] = {"enable_thinking": False}
+                                    turns = lighter(turns, "code") or list(turns)
+                                    turns[0] = {**turns[0], "content": system + (
+                                        "\nYour last response was cut off and was not executed. "
+                                        "Return one small, complete JSON action. Prefer a short exact edit "
+                                        "over rewriting a file. Do not repeat completed actions."
+                                    )}
+                                    payload["messages"] = turns
+                                    seen.clear()
+                                    self.tokens.clear()
+                                    continue
+                                if size:
                                     has_text = True
-                                    written.append(len(content))
-                                    yield content
+                                    written.append(size)
+                                    yield "".join(parts)
+                            elif evidence:
+                                parts = []
+                                try:
+                                    async for content in events:
+                                        if content:
+                                            parts.append(content)
+                                            written.append(len(content))
+                                            if not continued:
+                                                has_text = True
+                                                yield content
+                                except _LengthCut:
+                                    if continued or _attempt == 11:
+                                        raise
+                                    self._note(seen, turns, "", sum(written), started)
+                                    seen.clear()
+                                    written.clear()
+                                    started = time.monotonic()
+                                    has_text = False
+                                    previous = "".join(parts)
+                                    turns = _shorter_evidence(turns) or list(turns)
+                                    if previous:
+                                        turns = _fit_evidence(turns, max(1024, self._running.context - 640))
+                                        turns += [
+                                            {"role": "assistant", "content": previous[-1200:]},
+                                            {"role": "user", "content": (
+                                                "Continue exactly from the last character, even mid-word. "
+                                                "Finish briefly using the same evidence. Do not repeat any text."
+                                            )},
+                                        ]
+                                    else:
+                                        turns = [*turns[:-1], {**turns[-1], "content": turns[-1]["content"] +
+                                                 "\nAnswer directly in one short sentence."}]
+                                    continued = True
+                                    payload.pop("thinking_budget_tokens", None)
+                                    payload["chat_template_kwargs"] = {"enable_thinking": False}
+                                    payload["messages"] = turns
+                                    continue
+                                if continued:
+                                    rest = "".join(parts)
+                                    for n in range(min(len(previous), len(rest)), 3, -1):
+                                        if previous.endswith(rest[:n]):
+                                            rest = rest[n:]
+                                            break
+                                    if not rest.strip():
+                                        raise FairyError(Failure.INCOMPLETE)
+                                    has_text = True
+                                    yield rest
+                            else:
+                                async for content in events:
+                                    if content:
+                                        has_text = True
+                                        written.append(len(content))
+                                        yield content
                         break
         finally:
             if has_text or seen:
@@ -339,13 +518,14 @@ class ChatProvider:
     def _effort(self) -> str:
         """The thinking level to ask for with this request, or "" to send none.
 
-        Code and screen control are not asked: their work is hard. Claude and Ollama use other settings, and Fairy's
+        Code and files use explicit choices. Claude and Ollama use other settings, and Fairy's
         own engine a budget (_thinking). Automatic means no thinking on LM Studio (a thinking model shows nothing for
         many seconds) and the model's own way elsewhere. Routing questions on LM Studio never think: their answer is
         one word.
         """
         provider = self.profile.provider
-        if self._effort_unsupported or self.kind not in QUICK_KINDS:
+        explicit_task = self.kind in ("code", "files") and self.effort in EFFORTS
+        if self._effort_unsupported or (self.kind not in QUICK_KINDS and not explicit_task):
             return ""
         if provider is Provider.GEMINI and self.kind in ("control", "desktop") and not self.effort:
             model = self.profile.model.casefold().removeprefix("models/")
@@ -369,9 +549,10 @@ class ChatProvider:
     def _thinking(self, turns: list[dict]) -> int:
         """Tokens Fairy's own model may think about these turns: the chosen level, or less in a long chat. 0 is none."""
         wanted = THINKING.get(self.effort)
-        if wanted is None or self.kind not in ("chat", "search"):
+        if wanted is None or self.kind not in ("chat", "search", "code", "files"):
             return 0
-        budget = min(wanted, self._running.context - estimate_turns(turns) - ANSWER_ROOM)
+        used = _mixed_tokens(turns) if self.kind in ("search", "code", "files") else estimate_turns(turns)
+        budget = min(wanted, self._running.context - used - ANSWER_ROOM)
         return budget if budget >= THINKING["low"] else 0  # Cut any shorter it is only a wait
 
     def _turns(self, messages: list[Message]) -> list[dict]:
@@ -629,11 +810,13 @@ class ChatProvider:
                     self.tokens += [(word["token"], word["logprob"]) for word in words]
                     yield choice.get("delta", {}).get("content") or ""
                     reason = choice.get("finish_reason")
-                    if reason in {"length", "content_filter"}:
+                    if reason == "length":
+                        raise _LengthCut(Failure.INCOMPLETE)
+                    if reason == "content_filter":
                         raise FairyError(Failure.INCOMPLETE)
                     finished = finished or reason is not None
         if not finished:
-            raise FairyError(Failure.INCOMPLETE)
+            raise _CutOff(Failure.INCOMPLETE)
 
     @staticmethod
     async def _sse(response: httpx.Response) -> AsyncIterator[str]:

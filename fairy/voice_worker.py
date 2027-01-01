@@ -39,11 +39,52 @@ def emit(event, value=""):
     print(json.dumps([event, value]), flush=True)
 
 
+def dispatch_speech(value, stop_event, played=None, next_text=None):
+    """Dispatch a speech string or payload dict to ElevenLabs, Azure, or local TTS."""
+    from . import online_voice
+    from .voice_audio import speak
+
+    if not isinstance(value, dict):
+        if played is None:
+            return speak(value, stop_event)
+        return speak(value, stop_event, played=played)
+
+    text = value.get("text", "")
+    style = value.get("style", "natural")
+    speed = value.get("speed", 1.0)
+    clear = value.get("clear", True)
+
+    if value.get("online_provider") == online_voice.ELEVENLABS_PROVIDER and style != "blip":
+        fallback = (
+            (lambda rest: speak(rest, stop_event, style, speed, "", clear, played=played))
+            if value.get("fallback", True)
+            else None
+        )
+        return online_voice.speak_elevenlabs(
+            text,
+            stop_event,
+            value.get("voice_id", ""),
+            model_id=value.get("model_id") or online_voice.ELEVENLABS_DEFAULT_MODEL,
+            style=style,
+            speed=speed,
+            played=played,
+            fallback=fallback,
+            next_text=next_text,
+        )
+
+    if style == "reference_jp" and next_text and not value.get("online"):
+        return speak(text, stop_event, style, speed, played=played, next_text=next_text)
+    if played is None:
+        return speak(text, stop_event, style, speed, value.get("online", ""), clear)
+    return speak(text, stop_event, style, speed, value.get("online", ""), clear, played=played)
+
+
 class Conversation:
     def __init__(self, options, notify=emit):
         from .voice_audio import Keyword
 
         self.notify = notify
+        self.input_muted = bool(options.get("input_muted"))
         self.armed = options["armed"]
         self.keyword = Keyword(options["sensitivity"]) if self.armed else None
         # The user's own way of saying the name, if they taught it to Fairy.
@@ -67,9 +108,13 @@ class Conversation:
         self.audio = bytearray()
         self.interrupt = Event()
         self.playback = Queue()
-        self.speech_queue = deque(maxlen=16)
+        self.speech_queue = deque(maxlen=64)
         self.duplex = bool(options.get("duplex", False))
+        self.allow_barge_in = bool(options.get("barge_in", True))
         self.live_session = bool(options.get("live_session"))
+        self.follow_audio = deque(maxlen=80)  # 2.4 seconds of 30 ms mic blocks, RAM only
+        self.follow_overflow = False
+        self.onset_blocks = deque(maxlen=16)  # Endpoint window plus 180 ms before it.
         self.fast_endpoint = self.live_session and bool(options.get("fast_endpoint", True))
         self.orders = self.fast_endpoint and bool(options.get("orders"))
         self.barge = BargeInDetector()
@@ -94,6 +139,10 @@ class Conversation:
     def enter(self, mode):
         from pocketsphinx import Endpointer
 
+        if mode != "review":
+            self.follow_audio.clear()
+            self.follow_overflow = False
+        self.onset_blocks.clear()
         if self.live_session and mode == "armed":
             mode = "listening"
         self.interrupt.set()
@@ -128,6 +177,36 @@ class Conversation:
         self.notify("state", mode)
 
     def command(self, action, value=None):
+        if action == "input_muted":
+            self.input_muted = bool(value)
+            if self.mode != "speaking":
+                self.enter("listening")
+            return
+        if action == "discard_follow":
+            self.follow_audio.clear()
+            self.follow_overflow = False
+            if self.live_session and self.armed and self.mode in ("transcribing", "review", "listening"):
+                self.enter("listening")
+            return
+        if self.live_session and self.armed and action in ("arm", "listen", "speak_reply", "speak_chunk"):
+            # A late acknowledgement must not cancel a new decode or split a phrase.
+            if self.mode == "transcribing" or (self.mode == "listening" and (self.audio or action in ("arm", "listen"))):
+                return
+            if self.mode == "review" and self.follow_overflow:
+                self.enter("listening")
+                self.notify("notice", "voice_overflow")
+                return
+            if self.mode == "review" and self.follow_audio:
+                blocks = tuple(self.follow_audio)
+                self.enter("listening")
+                now = monotonic()
+                if now - blocks[0][0] > 2.4:
+                    self.notify("notice", "voice_overflow")
+                    return
+                for at, block in blocks:
+                    self.feed(block, partial=False, at=at)
+                if action in ("arm", "listen") or self.audio or self.mode != "listening":
+                    return
         if action == "listen":
             earlier = self.session_deadline
             self.enter("listening")
@@ -176,27 +255,85 @@ class Conversation:
             self.speaking_since = monotonic()
             self._start_speech(value)
 
+    def _note_played(self, piece, rate):
+        """Safely report played PCM to echo cancellation without ever crashing playback."""
+        try:
+            if piece is not None and len(piece) > 0 and rate > 0:
+                self.own.played(piece, rate)
+        except Exception:
+            pass
+
     def _start_speech(self, value):
-        from .voice_audio import speak
+        from . import online_voice
 
         self.interrupt = token = Event()
-        words, *how = (
-            (
-                value.get("text", ""),
-                value.get("style", "natural"),
-                value.get("speed", 1.0),
-                value.get("online", ""),
-                value.get("clear", True),
-            )
-            if isinstance(value, dict)
-            else (value,)
-        )
-
+        words = value.get("text", "") if isinstance(value, dict) else value
         self.words, self.words_at = words, monotonic()
+        # An interrupted prefetch must never consume a later reply.
+        pending = self.speech_queue = deque(self.speech_queue, maxlen=self.speech_queue.maxlen)
+
+        def next_local():
+            if token.is_set():
+                return ""
+            try:
+                head = pending[0]
+            except IndexError:
+                return None  # More text may arrive during playback.
+            if (not isinstance(head, dict) or head.get("online_provider") or head.get("online")
+                    or head.get("style") != value.get("style")
+                    or head.get("speed", 1.0) != value.get("speed", 1.0)):
+                return ""
+            try:
+                more = pending.popleft().get("text", "")
+            except IndexError:
+                return ""
+            if token.is_set() or self.interrupt is not token:
+                return ""
+            self.words = (self.words + " " + more).strip()
+            return more
+
+
+        def pop_matching_elevenlabs():
+            if not isinstance(value, dict) or value.get("online_provider") != online_voice.ELEVENLABS_PROVIDER:
+                return ""
+            if token.is_set() or not self.speech_queue:
+                return ""
+            try:
+                head = self.speech_queue[0]
+            except IndexError:
+                return ""
+            if not isinstance(head, dict):
+                return ""
+            same = (
+                head.get("online_provider") == online_voice.ELEVENLABS_PROVIDER
+                and head.get("voice_id") == value.get("voice_id")
+                and (head.get("model_id") or online_voice.ELEVENLABS_DEFAULT_MODEL)
+                == (value.get("model_id") or online_voice.ELEVENLABS_DEFAULT_MODEL)
+                and head.get("style", "natural") == value.get("style", "natural")
+                and head.get("speed", 1.0) == value.get("speed", 1.0)
+            )
+            if not same:
+                return ""
+            try:
+                nxt = self.speech_queue.popleft()
+            except IndexError:
+                return ""
+            more = nxt.get("text", "")
+            if more:
+                self.words = (self.words + " " + more).strip()
+            return more
 
         def play():
             try:
-                heard = speak(words, token, *how, played=self.own.played)
+                heard = dispatch_speech(
+                    value,
+                    token,
+                    played=self._note_played,
+                    next_text=next_local if (
+                        isinstance(value, dict) and value.get("style") == "reference_jp"
+                        and not value.get("online_provider")
+                    ) else pop_matching_elevenlabs,
+                )
                 result = "voice_online_failed" if heard is False else "done"
             except Exception:
                 result = "voice_tts_error"
@@ -284,6 +421,7 @@ class Conversation:
         return generation, transcript(self.model, pcm, partial)
 
     def close(self):
+        self.follow_audio.clear()
         self.interrupt.set()
         self.executor.shutdown(cancel_futures=True)
         if self.local_asr is not None:
@@ -295,19 +433,32 @@ class Conversation:
             self.early_job = None
 
     def feed(self, block, partial=True, at=None):
+        if self.input_muted:
+            return
+        if self.live_session and self.armed and self.mode in ("transcribing", "review"):
+            if block is None or len(self.follow_audio) == self.follow_audio.maxlen:
+                self.follow_overflow = True  # Never interpret the tail of a truncated order.
+            elif not self.follow_overflow:
+                self.follow_audio.append((at if at is not None else monotonic(), block))
+            return
         if (
             self.mode not in ("armed", "speaking", "listening", "calibrating")
             or monotonic() < self.mute_until
         ):
+            return
+        if self.mode == "speaking" and not self.allow_barge_in:
             return
         if block is None:
             self.enter(self.mode if self.mode != "speaking" else "listening")
             self.notify("notice", "voice_overflow")
             return
         mixed, over = block, self.own.over(block, at or monotonic())
-        if self.mode == "speaking" if over is None else over < 0.5 * frame_rms(block):
+        rms = frame_rms(block)
+        if self.mode == "speaking" if over is None else over < 0.5 * rms:
             block = bytes(len(block))  # Her own voice from the loudspeaker is as good as silence
         self.report_level(block)
+        if self.live_session and self.mode == "listening" and not self.audio:
+            self.onset_blocks.append(block)
         data = self.endpoint.process(block)
         if data or self.endpoint.in_speech:
             self.unsure.clear()
@@ -319,6 +470,13 @@ class Conversation:
             self.discard_early()
             self.quiet_frames = 0
             if not self.audio and self.mode == "listening":
+                if self.onset_blocks:
+                    # Keep soft initial consonants without duplicating VAD's own look-back.
+                    recent = b"".join(self.onset_blocks)
+                    offset = recent.find(data[:960])
+                    if offset > 0 and offset % 2 == 0:
+                        self.audio.extend(recent[max(0, offset - 5760):offset])
+                    self.onset_blocks.clear()
                 self.notify("begin")
                 if self.local_asr is not None:
                     # Load while the user is still talking. A failed start is retried, then
@@ -330,12 +488,18 @@ class Conversation:
         if self.mode in ("armed", "speaking", "calibrating"):
             # Cap memory on continuous background conversation.
             if self.mode == "speaking":
-                if self.duplex and over is not None and self.barge.feed(
+                # Residual speaker echo below 35% of mic RMS must not trigger false barge-in.
+                barge_loud = (
+                    0.0
+                    if self.own.gain is not None and over is not None and over < 0.35 * rms
+                    else over
+                )
+                if self.duplex and self.allow_barge_in and barge_loud is not None and self.barge.feed(
                     mixed,
                     in_speech=bool(self.endpoint.in_speech or data or self.own.gain is not None),
                     elapsed=monotonic() - self.speaking_since,
                     ambient=self.ambient,
-                    loud=over,
+                    loud=barge_loud,
                 ):
                     onset = self.barge.take_onset()
                     self.cut_off()
@@ -370,7 +534,11 @@ class Conversation:
                 self.audio.clear()
                 if self.mode == "calibrating":
                     self.take_sample(heard)
-                else:
+                elif (
+                    not mostly_rumble(heard)
+                    and not only_noise(heard)
+                    and (not self.ambient or frame_rms(heard) >= self.ambient * 1.35)
+                ):
                     decision = self.judge.consider(heard, self.keyword, self.personal)
                     if decision.wake:
                         self.enter("listening")
@@ -516,28 +684,15 @@ class Conversation:
 def main():
     session = None
     try:
-        from .voice_audio import inputs, open_input
+        from .voice_audio import inputs, open_input, prepare_reference
 
+        if "--warm" in sys.argv:
+            prepare_reference()
         if "--read" in sys.argv:
-            from .voice_audio import speak
-
             try:
                 heard = json.loads(sys.stdin.buffer.readline())
-                if isinstance(heard, dict):
-                    if (
-                        speak(
-                            heard.get("text", ""),
-                            Event(),
-                            heard.get("style", "natural"),
-                            heard.get("speed", 1.0),
-                            heard.get("online", ""),
-                            heard.get("clear", True),
-                        )
-                        is False
-                    ):
-                        emit("notice", "voice_online_failed")
-                else:
-                    speak(heard, Event())
+                if dispatch_speech(heard, Event()) is False:
+                    emit("notice", "voice_online_failed")
             except Exception:
                 emit("notice", "voice_tts_error")
             return
@@ -562,6 +717,8 @@ def main():
 
         with open_input(options["device"], capture) as stream:
             session = Conversation(options)
+            if options.get("prepare_reference"):
+                Thread(target=prepare_reference, daemon=True).start()
             input_stopped = False
             Thread(target=receive, daemon=True).start()
             while session.mode != "off":
@@ -577,7 +734,11 @@ def main():
                     queued = frames.qsize()
                     for _ in range(queued):
                         at, block = frames.get_nowait()
-                        if action == "release":
+                        if action == "release" or (
+                            session.live_session and session.armed
+                            and action in ("arm", "listen", "speak_reply", "speak_chunk")
+                            and session.mode in ("listening", "transcribing", "review")
+                        ):
                             session.feed(block, partial=False, at=at)
                     session.command(action, value)
                 session.tick()

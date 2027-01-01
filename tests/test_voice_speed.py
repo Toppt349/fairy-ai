@@ -108,6 +108,57 @@ class VoiceSpeedAndAccuracyTests(unittest.TestCase):
         boosted = np.frombuffer(voice_audio.prepare_speech_pcm(speech, ambient=53.0), dtype="<i2")
         self.assertGreater(int(np.max(np.abs(boosted))), 1800)
 
+    def test_false_wake_word_rejection_in_classify_features_and_armed_worker(self):
+        from fairy import wake_voice
+
+        candidates = [(12, 42)]
+        span = (10, 45)
+        # Empty and common unrelated English verifier words must be rejected as "no"
+        for bad in ("", "   ", "the", "ok", "yes", "this", "what", "and"):
+            with self.subTest(bad=bad):
+                self.assertEqual(voice_audio.classify(bad, candidates, span, 0.7), "no")
+        # Other unrelated single words must never trigger an immediate "yes" wake
+        for other in ("banana", "computer", "weather"):
+            with self.subTest(other=other):
+                self.assertNotEqual(voice_audio.classify(other, candidates, span, 0.7), "yes")
+        # Real Fairy wake calls still pass cleanly
+        self.assertEqual(voice_audio.classify("fairy", candidates, span, 0.7), "yes")
+        self.assertEqual(voice_audio.classify("hey fairy", candidates, span, 1.1), "yes")
+
+        # Faint room hiss (peak < 180) must be rejected by wake_voice.features()
+        t = np.arange(int(wake_voice.RATE * 0.5)) / wake_voice.RATE
+        faint_hiss = (120.0 * np.sin(2 * np.pi * 400 * t)).astype(np.int16).tobytes()
+        self.assertIsNone(wake_voice.features(faint_hiss))
+
+        # Armed Conversation must skip judge.consider() for rumble and sub-ambient clips
+        events = []
+        with (
+            patch("fairy.voice_audio.Keyword", return_value=MagicMock()),
+            patch("fairy.voice_worker.PersonalWake.load", return_value=None),
+        ):
+            session = Conversation(
+                {"armed": True, "sensitivity": "normal"},
+                notify=lambda ev, val="": events.append((ev, val)),
+            )
+        self.addCleanup(session.close)
+        session.judge = MagicMock()
+        session.ambient = 500.0
+        session.endpoint = MagicMock(in_speech=False)
+        session.endpoint.process.return_value = b""
+
+        # Sub-ambient clip (< 1.35 * 500 = 675 RMS)
+        sub_ambient = (450.0 * np.sin(2 * np.pi * 350 * t)).astype(np.int16).tobytes()
+        session.audio.extend(sub_ambient)
+        session.feed(bytes(960), partial=False)
+        session.judge.consider.assert_not_called()
+
+        # Low-frequency rumble clip (60 Hz)
+        rumble = (2000.0 * np.sin(2 * np.pi * 60 * t)).astype(np.int16).tobytes()
+        session.audio.extend(rumble)
+        session.feed(bytes(960), partial=False)
+        session.judge.consider.assert_not_called()
+        self.assertFalse(any(ev == "wake" for ev, _ in events))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -159,7 +159,7 @@ from .camera.island_camera import IslandCamera
 from .camera.page import VisionPage
 from .camera.service import CameraService
 from .celebrate import Celebrations
-from .code_page import CodePage
+from .code_page import CodePage, MenuControl
 from .code_tools import Workspace, WorkspaceError
 from .code_ui import Approval
 from .companion import Companion, blocked
@@ -891,6 +891,7 @@ class MainWindow(QWidget):
             self.tools_btn,
             self.attach,
             self.screen_btn,
+            self.chat_model_btn,
             self.effort_btn,
             self.talk,
             self.pause,
@@ -1042,7 +1043,10 @@ class MainWindow(QWidget):
 
     def switch_page(self, index):
         self.heading.setText(self.t(HEADINGS[index]))
-        self.heading.setVisible(index != 0)  # The home page greets instead
+        coding = index == 4
+        self.heading.setVisible(index != 0 and not coding)
+        self.sidebar.setVisible(not coding)
+        self.fit_page_margins(coding)
         if self.stack.currentIndex() == index:
             return
         typing = self.focusWidget() is self.input  # Qt hands the focus on when the page changes
@@ -1238,6 +1242,17 @@ class MainWindow(QWidget):
             self.update()
             self.resized.start()  # Back from the taskbar or from full size
 
+    def fit_page_margins(self, coding):
+        gutter = max(18, int((self.width() - self.sidebar.width()) * 0.025))
+        compact = self.height() < 620
+        short = self.height() < SHORT_WINDOW
+        if coding:
+            self.pane.setContentsMargins(0, 0, 0, 0)
+            self.pane.setSpacing(0)
+        else:
+            self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
+            self.pane.setSpacing(7 if compact else 12 if short else 14)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         if self.closing:
@@ -1251,9 +1266,8 @@ class MainWindow(QWidget):
         )  # The content fills the window instead of staying one width
         if hasattr(self, "vision_page"):
             self.fit_text(scale_for(self.width()))
-        self.pane.setContentsMargins(gutter, 8 if compact else 16 if short else 20, gutter, 8)
+        self.fit_page_margins(self.stack.currentIndex() == 4)
         self.fit_reading_column(usable - 2 * gutter)
-        self.pane.setSpacing(7 if compact else 12 if short else 14)
         eye = 64 if compact else 78 if short else 96
         self.hero.eye.setFixedSize(eye, eye)
         self.greeting.setStyleSheet("font-size: 25px;" if compact else "")
@@ -1630,6 +1644,9 @@ class MainWindow(QWidget):
         self.input.textChanged.connect(self.refresh_controls)
         self.input.textChanged.connect(self.wake_local_model)
         compose.addWidget(self.input)
+        self.model_row = QHBoxLayout()
+        self.model_row.setSpacing(6)
+        compose.addLayout(self.model_row)
         actions = QHBoxLayout()
         actions.setSpacing(6)
         self.status = label("", muted=True)
@@ -1666,6 +1683,11 @@ class MainWindow(QWidget):
         self.icon_roles.append((self.screen_btn, "desktop", "muted"))
         self.screen_btn.clicked.connect(self.ask_screen)
         actions.addWidget(self.screen_btn)
+        self.chat_actions = actions
+        self.chat_model_btn = MenuControl()
+        self.chat_model_btn.setObjectName("chatModel")
+        self.chat_model_btn.clicked.connect(lambda: self.code_page.open_model_menu(self.chat_model_btn))
+        actions.addWidget(self.chat_model_btn)
         self.effort_btn = button("", flat=True)
         self.effort_btn.clicked.connect(self.choose_effort)
         actions.addWidget(self.effort_btn)
@@ -1896,8 +1918,10 @@ class MainWindow(QWidget):
         self.status.setText(self.t("look_taking"))
         conversation = self.conversation
 
+        from_island = quick_prompt is not None and self.island.entry.text().strip() == prompt.strip()
+        live_voice = bool(getattr(self.voice, "live_submission", False))
         worker = self.voice_window_worker = RequestWorker(screen_ask.capture_window(target), self)
-        worker._meta = (target, endpoint, conversation, prompt, quick_prompt)
+        worker._meta = (target, endpoint, conversation, prompt, quick_prompt, from_island, live_voice)
         worker.outcome.connect(self._on_voice_window_done)
         worker.finished.connect(worker.deleteLater)
         self.island.sync()
@@ -1911,7 +1935,17 @@ class MainWindow(QWidget):
             self.finish_voice_window(worker, state, image, *meta)
 
     def finish_voice_window(
-        self, worker, state, image, target, endpoint, conversation, prompt, quick_prompt
+        self,
+        worker,
+        state,
+        image,
+        target,
+        endpoint,
+        conversation,
+        prompt,
+        quick_prompt,
+        from_island=None,
+        live_voice=False,
     ):
         if worker is not self.voice_window_worker:
             return
@@ -1920,8 +1954,15 @@ class MainWindow(QWidget):
         self.island.sync()
         if worker.cancelled and not self.closing and self.conversation == conversation:
             self.status.setText(self.t("cancelled"))
+            self.voice.pending = False
             self.voice.after_phrase(spoke=False)
-        current = self.prompt() if quick_prompt is None else self.island.entry.text().strip()
+        if from_island is None:
+            from_island = quick_prompt is not None
+        draft_changed = (
+            self.prompt() != prompt.strip()
+            if quick_prompt is None
+            else (self.island.entry.text().strip() != prompt.strip() if from_island else False)
+        )
         if (
             self.closing
             or worker.cancelled
@@ -1929,8 +1970,11 @@ class MainWindow(QWidget):
             or self.voice.window_target != target
             or self.profile.endpoint != endpoint
             or self.attachments
-            or current != prompt.strip()
+            or draft_changed
         ):
+            if live_voice and not self.closing and not worker.cancelled:
+                self.voice.pending = False
+                self.voice.after_phrase(spoke=False)
             return
         item = self.screen_item(image) if state == "complete" else None
         if item is None:
@@ -1938,14 +1982,20 @@ class MainWindow(QWidget):
             sent = self.send(
                 quick_prompt=quick_prompt, looked=True, local_text=self.t("voice_window_failed")
             )
-            if sent and quick_prompt is not None:
+            if sent and from_island:
                 self.island.entry.clear()
+            elif not sent and live_voice:
+                self.voice.pending = False
+                self.voice.after_phrase(spoke=False)
             return
         self.attachments.append(item)
         self.refresh_attachments()
         if not self.send(quick_prompt=quick_prompt, looked=True, scoped_window=True):
             self.remove_attachment(0)
-        elif quick_prompt is not None:
+            if live_voice:
+                self.voice.pending = False
+                self.voice.after_phrase(spoke=False)
+        elif from_island:
             self.island.entry.clear()
 
     DECK_BLOCK = re.compile(r"```deck\s*\n\s*\{\s*\"id\"\s*:\s*\"([0-9A-Za-z-]+)\"", re.S)
@@ -2761,6 +2811,7 @@ class MainWindow(QWidget):
 
     def show_model(self) -> None:
         model = self.profile.model
+        self.code_page.label_model(self.chat_model_btn)
         place = self.t("local" if self.profile.local else "cloud")
         name = (model[:31] + "…") if len(model) > 32 else model
         self.model.setText(f"{name} · {place}" if name else self.t("connect"))
@@ -2789,10 +2840,9 @@ class MainWindow(QWidget):
         return menu
 
     def choose_effort(self) -> None:
-        menu = self.effort_menu()
-        above = QPoint(0, menu.sizeHint().height())  # The button sits at the foot of the window
-        menu.exec(self.effort_btn.mapToGlobal(QPoint(0, 0)) - above)
-        menu.deleteLater()
+        from .effort_slider import EffortPopup
+
+        EffortPopup(self, self.effort_btn).open_at_button()
 
     def set_effort(self, level: str) -> None:
         self.store.set_preference("think_effort", level)
@@ -2802,6 +2852,7 @@ class MainWindow(QWidget):
         busy = self.worker is not None or self.deck_worker is not None
         for widget in (self.new, self.conversations, self.search, self.settings, self.model):
             widget.setEnabled(not busy)
+        self.chat_model_btn.setEnabled(not busy)
         self.talk.setEnabled(not busy or bool(self.worker and self.voice.voice_turn))
         self.remove.setVisible(self.conversation is not None)
         self.remove.setEnabled(not busy)
@@ -2905,6 +2956,14 @@ class MainWindow(QWidget):
         """On a wide window the messages and the message box share one centred column of READING_WIDTH."""
         if not hasattr(self, "feed"):
             return
+        narrow = width < 710 * max(1.0, getattr(self, "text_scale", 1.0))
+        separate = narrow and not self.control_only
+        if separate != (self.model_row.indexOf(self.chat_model_btn) >= 0):
+            target = self.model_row if separate else self.chat_actions
+            index = 0 if separate else target.indexOf(self.status)
+            for offset, widget in enumerate((self.chat_model_btn, self.effort_btn)):
+                target.insertWidget(index + offset, widget, 0, Qt.AlignmentFlag.AlignLeft)
+            self.model_row.setAlignment(Qt.AlignmentFlag.AlignLeft)
         self.reading_room = width
         column = round(READING_WIDTH * max(1.0, getattr(self, "text_scale", 1.0)))
         side = max(0, (width - column) // 2)
@@ -2967,6 +3026,15 @@ class MainWindow(QWidget):
         owner = self.t("owner_fairy" if assistant else "owner_you")
         copy.setToolTip(self.t("copy"))
         copy.setAccessibleName(self.t("copy_from", owner=owner))
+        if assistant and message.status in {"active", "complete", remembered.LOCAL_RECALL,
+                                            home_iot.LOCAL_STATUS, project_tasks.LOCAL_STATUS,
+                                            screen_ask.LOCAL_STATUS, GAME_STATUS}:
+            from .read_aloud import ReadAloudButton
+
+            reader = ReadAloudButton(self)
+            controls.addWidget(reader)
+        else:
+            reader = None
         controls.addWidget(copy)
         layout.addLayout(controls)
         text = RenderedMessage()
@@ -2986,7 +3054,11 @@ class MainWindow(QWidget):
             line.addWidget(bubble, 4)
         self.feed.insertWidget(self.feed.count() - 1, row)
         # Keep each message's copy button and text between the feed and the composer.
-        QWidget.setTabOrder(self.last_feed_stop, copy)
+        if reader is not None:
+            QWidget.setTabOrder(self.last_feed_stop, reader)
+            QWidget.setTabOrder(reader, copy)
+        else:
+            QWidget.setTabOrder(self.last_feed_stop, copy)
         QWidget.setTabOrder(copy, text)
         QWidget.setTabOrder(text, self.input)
         self.last_feed_stop = text
@@ -3008,6 +3080,10 @@ class MainWindow(QWidget):
                 GAME_STATUS,
             },
         )
+        if reader is not None:
+            text.reader = reader
+            if message.status != "active":
+                reader.ready(text)
         append_sources(
             text,
             message.sources
@@ -3558,6 +3634,9 @@ class MainWindow(QWidget):
         return None
 
     def sync_input_mode(self):
+        self.chat_model_btn.setVisible(not self.control_only)
+        if hasattr(self, "reading_room"):
+            self.fit_reading_column(self.reading_room)
         for btn, key, active in (
             (self.chat_mode_btn, "mode_chat", not self.control_only),
             (self.freefall_btn, "mode_control", self.control_only),
@@ -3682,6 +3761,17 @@ class MainWindow(QWidget):
                 elif unclear and self.may_be_wish(goal):
                     forced_plan = Command("agent", goal, "unclear")
                 if answered is None and not forced_plan:
+                    if goal and quick_prompt is None and window_tools.live_session_active(self):
+                        window_tools.move_live_session(self, False)
+                        return self.send(
+                            checked,
+                            quick_prompt=quick_prompt,
+                            forced_plan=forced_plan,
+                            looked=looked,
+                            local_text=local_text,
+                            code_task=code_task,
+                            scoped_window=scoped_window,
+                        )
                     self.status.setText(self.t("mode_control_refused" if goal else "mode_control_hint"))
                     if goal and not self.voice.live_submission:  # Not for every word the open microphone hears
                         self.island.say_notice(self.t("mode_control_refused"))
@@ -4036,6 +4126,7 @@ class MainWindow(QWidget):
             scoped_window=scoped_window,
             can_ask=self.turn_can_ask,
             code=(*code, self.t) if code else None,
+            code_minutes=self.store.preference("code_minutes", "0") if code else "0",
             control_marker=control_marker,
             playbook_hint=playbook_hint,
         )
@@ -5477,6 +5568,7 @@ class MainWindow(QWidget):
                 shown = asking.as_text(found)  # A second question in a row is only text
             self.active_message.display(shown, markdown=state == "complete")
             if state == "complete":
+                self.active_message.reader.ready(self.active_message)
                 self.show_draft(self.active_message, content)
             if question is not None:
                 self.show_question(self.active_message, question)
@@ -5753,6 +5845,9 @@ class MainWindow(QWidget):
 
     def stop_response(self) -> None:
         self.voice.queue.clear()
+        if getattr(self, "_live_session_active", False) and self.voice.process:
+            self.voice.loosely = ""
+            self.voice.write("discard_follow")
         if self.voice_window_worker is not None:
             self.voice_window_worker.cancel()
         if self.deck_worker is not None:

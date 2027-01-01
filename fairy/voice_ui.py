@@ -27,6 +27,7 @@ from . import (
     copilot_overlay,
     displays,
     online_voice,
+    reference_voice,
     routing,
     screen_ask,
     voice_fx,
@@ -35,7 +36,7 @@ from .apps import App, installed, open_ahead
 from .core import CONVERSATION_WINDOW, LISTEN_WINDOW, FairyError
 from .desktop_control import LOG, Command, early_launch
 from .duplex import SentenceStream
-from .freefall import loose
+from .freefall import loose, steps
 from .material import style_titlebar
 from .reply_sound import play_wake_sound
 from .voice_audio import can_hear
@@ -68,6 +69,7 @@ def launch(proc, *args):
 
 
 class Voice(QObject):
+    reading_changed = Signal(object)
     made_out = Signal(str, str)  # What was heard, and the order that is meant
 
     def __init__(self, main):
@@ -78,6 +80,9 @@ class Voice(QObject):
         self.armed = False
         self.read_only = False
         self.start_queue = []
+        self.prepared_reader = None
+        self.reader_timeout = QTimer(self, singleShot=True, interval=120000)
+        self.reader_timeout.timeout.connect(self.discard_reader)
         self.calibration_listener = None
         self.listening_since = 0.0
         self.restart_count = False  # A new request restarts the quiet countdown (listening again)
@@ -105,6 +110,8 @@ class Voice(QObject):
         self.stopped = False  # After "stop", the ending job must not talk over the answer
         self.live_spoken_goal = ""
         self.queue = []  # Requests said in a live session while a job runs
+        self.queue_timer = QTimer(self, singleShot=True, interval=150)
+        self.queue_timer.timeout.connect(self.run_next)
         self.last_order = ""  # The last one carried out, for "อีกที"
         self.opened_early = False  # The phrase being said has opened its app already
         self.loosely = ""  # What the small model is asked about now
@@ -157,6 +164,8 @@ class Voice(QObject):
         if state == "listening" and (self.state != "listening" or self.restart_count):
             self.listening_since = monotonic()
             self.restart_count = False
+        if state != "speaking":
+            self.reading_changed.emit(None)
         self.state = state
         self.sync()
         if page := getattr(self.main, "minecraft_page", None):
@@ -173,22 +182,65 @@ class Voice(QObject):
             speed = float(store.preference("voice_speed", "1.0"))
         except ValueError:
             speed = 1.0
-        speed = getattr(self.main, "mood_pace", lambda value: value)(
-            speed
-        )  # A little slower when sleepy
-        spoken = {"text": text, "style": store.preference("voice_style", "natural"), "speed": speed}
-        if region := self.online_region():
+        style = store.preference("voice_style", "natural")
+        if style != "reference_jp":
+            speed = getattr(self.main, "mood_pace", lambda value: value)(speed)
+        spoken = {"text": text, "style": style, "speed": speed}
+        if spoken["style"] in reference_voice.STYLES:
+            return spoken
+        if elevenlabs := self.online_elevenlabs():
+            spoken.update(elevenlabs)
+        elif region := self.online_region():
             spoken["online"] = region
         if store.preference("voice_clear", "1") == "0":
             spoken["clear"] = False
         return spoken
 
-    def online_region(self) -> str:
-        """The Azure region when the user switched the online voice on, else ""."""
+    def online_allowed(self) -> bool:
+        """Online voice requires explicit opt-in and is never sent in offline mode."""
         store = self.main.store
-        if store.preference("voice_online") != "1":
+        return (
+            store.preference("voice_online") == "1"
+            and store.preference("web_mode", "auto") != "offline"
+        )
+
+    def online_provider(self) -> str:
+        """Active online TTS provider ('azure' or 'elevenlabs'), or '' when disabled or offline."""
+        if not self.online_allowed():
             return ""
-        return store.preference("voice_online_region", "")
+        provider = self.main.store.preference("voice_online_provider", online_voice.AZURE_PROVIDER)
+        if provider == online_voice.ELEVENLABS_PROVIDER:
+            return online_voice.ELEVENLABS_PROVIDER
+        return online_voice.AZURE_PROVIDER
+
+    def online_region(self) -> str:
+        """The Azure region when the user switched the Azure online voice on, else ""."""
+        if self.online_provider() != online_voice.AZURE_PROVIDER:
+            return ""
+        return self.main.store.preference("voice_online_region", "")
+
+    def online_elevenlabs(self) -> dict[str, str] | None:
+        """ElevenLabs speech payload fields when enabled and configured, else None."""
+        if self.online_provider() != online_voice.ELEVENLABS_PROVIDER:
+            return None
+        store = self.main.store
+        voice_id = store.preference("voice_online_elevenlabs_voice_id", "").strip()
+        model_id = (
+            store.preference(
+                "voice_online_elevenlabs_model_id", online_voice.ELEVENLABS_DEFAULT_MODEL
+            ).strip()
+            or online_voice.ELEVENLABS_DEFAULT_MODEL
+        )
+        try:
+            voice_id = online_voice.validate_elevenlabs_voice_id(voice_id)
+            model_id = online_voice.validate_elevenlabs_model_id(model_id)
+        except ValueError:
+            return None
+        return {
+            "online_provider": online_voice.ELEVENLABS_PROVIDER,
+            "voice_id": voice_id,
+            "model_id": model_id,
+        }
 
     def say_aloud(self, spoken):
         """Say it now, unless the microphone is busy with the user's own words."""
@@ -207,7 +259,8 @@ class Voice(QObject):
                 self.process.write(data)
 
     def duplex_enabled(self) -> bool:
-        return self.main.store.preference("voice_duplex", "0") == "1"
+        default = "1" if getattr(self.main, "_live_session_active", False) else "0"
+        return self.main.store.preference("voice_duplex", default) == "1"
 
     def should_speak_reply(self) -> bool:
         if live_muted(self.main):
@@ -226,12 +279,34 @@ class Voice(QObject):
         for chunk in self.sentence_stream.feed(text):
             spoken = self.speech(chunk)
             if self.follow_up():
+                self.restart_count = True
                 spoken["then"] = "listen"
             self.write("speak_chunk", spoken)
             self.streamed_speech = True
 
+    def discard_reader(self):
+        self.reader_timeout.stop()
+        reader, self.prepared_reader = self.prepared_reader, None
+        if reader is not None:
+            reader.kill()
+            reader.waitForFinished(500)
+            reader.deleteLater()
+
+    def prepare_reply(self):
+        self.discard_reader()
+        if getattr(self.main, "_live_session_cloud", False) or not self.should_speak_reply():
+            return
+        if self.main.store.preference("voice_style", "natural") not in reference_voice.STYLES:
+            return
+        if not self.process:
+            self.prepared_reader = QProcess(self)
+            launch(self.prepared_reader, "--read", "--warm")
+            self.reader_timeout.start()
+
     def stop_speaking(self) -> None:
         """Immediately halt any active or queued TTS playback."""
+        self.reading_changed.emit(None)
+        self.discard_reader()
         self.sentence_stream.reset()
         self.streamed_speech = False
         if self.process and self.armed:
@@ -242,6 +317,10 @@ class Voice(QObject):
     def start(self, armed, reply=None):
         if getattr(self.main, "_live_session_cloud", False):
             return
+        prepared = None
+        if reply is not None and self.prepared_reader is not None:
+            if self.prepared_reader.state() != QProcess.ProcessState.NotRunning:
+                prepared, self.prepared_reader = self.prepared_reader, None
         self.stop()
         if reply is None and not can_hear():
             QTimer.singleShot(0, self.offer_hearing)  # Later: a live session may be half begun
@@ -250,13 +329,17 @@ class Voice(QObject):
         self.read_only = reply is not None
         self.start_queue.clear()
         self.set_state("speaking" if self.read_only else "starting")
-        proc = self.process = QProcess(self)
+        proc = self.process = prepared if prepared is not None else QProcess(self)
         options = {
             "armed": armed,
+            "prepare_reference": armed and self.main.store.preference("voice_style", "natural") in reference_voice.STYLES
+            and (self.main.store.preference("voice_tts") == "1" or self.main.store.preference("voice_read_all") == "1"),
             "device": self.main.store.preference("voice_device", ""),
+            "input_muted": bool(getattr(self.main, "_live_session_active", False) and getattr(self.main, "_live_mic_muted", False)),
             "sensitivity": self.main.store.preference("voice_sensitivity", "normal"),
             "window": self.window(),
             "duplex": self.duplex_enabled(),
+            "barge_in": self.main.store.preference("voice_barge_in", "1" if getattr(self.main, "_live_session_active", False) else "0") == "1",
             "live_session": bool(getattr(self.main, "_live_session_active", False)),
             "fast_endpoint": self.main.store.preference("voice_fast_endpoint", "1") == "1",
             "orders": live_control(self.main),
@@ -274,7 +357,10 @@ class Voice(QObject):
         proc.readyReadStandardOutput.connect(lambda: self.read(proc))
         proc.finished.connect(lambda *_: self.ended(proc))
         proc.errorOccurred.connect(lambda _: self.failed(proc))
-        launch(proc, *(["--read"] if self.read_only else []))
+        if prepared is None:
+            launch(proc, *(["--read"] if self.read_only else []))
+        elif prepared.state() == QProcess.ProcessState.Running:
+            opened()
 
     def offer_hearing(self):
         """Instead of a microphone that nothing here understands."""
@@ -316,6 +402,7 @@ class Voice(QObject):
         proc.deleteLater()
 
     def stop(self):
+        self.discard_reader()
         self.pointed_frame = None
         self.mic_timer.stop()
         self.mic_lost, self.mic_tries = False, 0
@@ -325,7 +412,9 @@ class Voice(QObject):
             proc.waitForFinished(1500)
         self.end_command()
         self.finish_due = self.stopped = False
+        self.queue_timer.stop()
         self.queue.clear()
+        self.loosely = ""
         self.cancel_draft()
         self.pending = self.voice_turn = self.called = False
         self.turn_result = None
@@ -467,6 +556,9 @@ class Voice(QObject):
         answer = ""
         if kind == "stop":
             self.queue.clear()  # Also when the job just ended
+            self.loosely = ""
+            if getattr(main, "_live_session_active", False) and not main.busy():
+                self.write("discard_follow")
         if kind in ("stop", "pause", "resume") and not main.busy():
             answer = t("voice_busy_nothing")
         elif kind == "stop":
@@ -543,18 +635,42 @@ class Voice(QObject):
 
     def run_next(self):
         """Start the next request that was said while a job ran."""
+        self.queue_timer.stop()
         if not getattr(self.main, "_live_session_active", False):
             self.queue.clear()
-        elif self.state == "speaking":  # Starting a job would cut off the last result
-            QTimer.singleShot(300, self.run_next)
-        elif self.queue and not (self.main.worker or self.main.pending_steer or self.commanding):
-            self.submit_live(self.queue.pop(0))
+        if not self.queue:
+            return
+        if (self.state in ("speaking", "transcribing") or self.commanding or self.main.pending_steer or self.main.capturing
+                or self.main.worker or self.main.voice_window_worker or self.loosely or QApplication.activeModalWidget()):
+            self.queue_timer.start()
+            return
+        value = self.queue.pop(0)
+        if not self.submit_live(value) and not self.loosely and not getattr(self.main, "control_only", False):
+            draft = self.draft_text()
+            self.write_draft(draft + (" " if draft else "") + value)
+            self.say(self.main.t("voice_review"))
+        if self.queue and not self.main.worker:
+            self.queue_timer.start()
+
+    def chess_request(self, value):
+        """Only an explicit, completed chess order in Control can skip the draft."""
+        if not getattr(self.main, "control_only", False) or self.target is not None:
+            return ""
+        goal = steps.chess_words(value)
+        if not steps.GAMES["chess"].search(goal) or getattr(self.main, "ask_goal", ""):
+            return ""
+        order = steps.going_on(goal)
+        return goal if order and order[:2] == ("game", "chess") else ""
 
     def submit_live(self, value):
         """Send what was said in a live session. False when it was not taken, or not yet."""
         self.loosely = ""
         if self.last_order and loose.AGAIN.fullmatch(value):
             value = self.last_order
+        if goal := self.chess_request(value):
+            sent = self.send_live(goal)
+            LOG.info("Voice chess: live submitted=%s", bool(sent))
+            return sent
         sent = self.send_live(value)
         if not sent and live_control(self.main) and self.main.worker is None:
             self.make_out(value)
@@ -566,6 +682,8 @@ class Voice(QObject):
             sent = self.main.send(quick_prompt=value, **({"forced_plan": plan} if plan else {}))
         finally:
             self.live_submission = False
+        if not sent:
+            self.pending = False
         if sent and self.main.worker is not None and self.main.worker.desktop:
             self.last_order = value
             self.reply(self.main.t("live_accepted"), shown)  # An order said aloud could be heard as the next one
@@ -599,10 +717,16 @@ class Voice(QObject):
 
     def carry_out(self, heard, order):
         """The model's answer, unless something else was said or begun since."""
-        if heard != self.loosely or not live_control(self.main) or self.main.worker is not None:
+        if heard != self.loosely:
             return
         self.loosely = ""
+        if not live_control(self.main) or self.main.worker is not None:
+            return
         if not order:
+            if heard and heard.strip():
+                msg = self.main.t("live_control_not_order", text=heard.strip()[:60])
+                self.say(msg)
+                self.main.island.say_notice(msg, 4500)
             self.run_next()  # Only talk: it does not hold up what was said after it
         elif order == heard:
             self.send_live(heard, plan=Command("agent", heard))
@@ -634,6 +758,9 @@ class Voice(QObject):
         self.frame_timer.stop()
 
     def handle_event(self, event, value):
+        if (getattr(self.main, "_live_session_active", False) and getattr(self.main, "_live_mic_muted", False)
+                and event in ("begin", "partial", "final", "wake", "barge_in")):
+            return
         if event in ("begin", "wake", "error", "standby", "barge_in"):
             self.clear_pointed_frame()
         if event in ("begin", "wake"):
@@ -707,12 +834,26 @@ class Voice(QObject):
                 job = self.main.worker is not None and self.main.worker.desktop
                 live = getattr(self.main, "_live_session_active", False)
                 open_talk = self.duplex_enabled() or self.main.store.preference("copilot_mode", "0") == "1"
+                if (live and value and not job and self.target is None and not QApplication.activeModalWidget()
+                        and (self.main.worker is None or not open_talk)
+                        and not copilot_overlay.is_steer_request(value)
+                        and not routing.busy_command(value)
+                        and not (self.own_words and "".join(value.split()) in "".join(self.own_words.split()))):
+                    self.queue.append(value)
+                    self.queue_timer.start()
+                    self.write("listen")
+                    return
                 if value and job and (live or open_talk and routing.busy_command(value) == "stop"):
                     self.run_command(value)  # It began before the job did: a stop, a correction or the next order all the same
                     return
                 if (
                     value
                     and self.main.worker is not None
+                    and self.state != "speaking"
+                    and not (
+                        self.own_words
+                        and "".join(value.split()) in "".join(self.own_words.split())
+                    )
                     and (
                         copilot_overlay.is_steer_request(value)
                         # The open microphone also hears the room: that may cut in on an answer, not on a job
@@ -722,7 +863,7 @@ class Voice(QObject):
                     self.main.update_copilot_mic("heard", heard=f"✓ {value}")
                     self.stop_speaking()
                     self.main.send(quick_prompt=value)
-                if getattr(self.main, "_live_session_active", False):
+                if getattr(self.main, "_live_session_active", False) and self.state != "speaking":
                     self.write("listen")
             return
         if event == "barge_in":
@@ -808,6 +949,14 @@ class Voice(QObject):
             # Live speech is a request even when the composer already has a draft,
             # focus changed, or the recognizer did not send a begin event.
             self.cancel_draft()
+            if self.queue or self.main.pending_steer or self.loosely or self.main.capturing:
+                if routing.busy_command(value) == "stop":
+                    self.run_command(value)
+                else:
+                    self.queue.append(value)
+                    self.queue_timer.start()
+                    self.after_phrase(True)
+                return
             if not self.submit_live(value):
                 if getattr(self.main, "control_only", False):
                     self.pending = False
@@ -818,9 +967,28 @@ class Voice(QObject):
                 self.pending = True
                 self.say(self.main.t("voice_review"))
                 self.after_phrase(True)
+        elif (
+            event == "final" and value and self.target is None
+            and not getattr(self.main, "_live_session_active", False)
+            and (self.called or self.main.store.preference("voice_auto") == "1")
+            and not QApplication.activeModalWidget() and not self.main.attachments
+            and (goal := self.chess_request(value))
+        ):
+            # Keep the composer's existing text out of the command, even without a begin event.
+            self.cancel_draft()
+            sent = self.send_live(goal)
+            LOG.info("Voice chess: mic submitted=%s", bool(sent))
+            if not sent:
+                self.say(self.main.t("mode_control_refused"))
+            if self.main.worker is None and not self.main.capturing:
+                self.after_phrase(True)
         elif event in ("partial", "final"):
             if event == "partial":
                 self.open_early(value)
+                if live_control(self.main):
+                    if value:
+                        self.main.update_copilot_mic("hearing", heard=value)
+                    return
             if self.original is not None and self.draft_text() == self.preview:
                 self.preview, caret = self.join_speech(self.split[0], value, self.split[1])
                 self.write_draft(self.preview, caret)
@@ -934,6 +1102,7 @@ class Voice(QObject):
                 self.write("listen")  # Stay open for hands-free mid-task Co-Pilot steering
             else:
                 self.write("arm")  # Still listening for the name while the answer is made
+        self.prepare_reply()
 
     def follow_up(self):
         """After a spoken request and its answer, keep listening for a short while without the name."""
@@ -942,8 +1111,10 @@ class Voice(QObject):
         )
 
     def finished(self):
+        if self.prepared_reader is not None and not (self.turn_result and self.should_speak_reply()):
+            self.discard_reader()
         if self.queue:
-            QTimer.singleShot(300, self.run_next)  # By then the voice process has said that it speaks
+            self.queue_timer.start()
         if self.interrupt is not None:
             self.end_command()
             self.finish_due = False
@@ -963,10 +1134,11 @@ class Voice(QObject):
             return
         if self.streamed_speech:
             if self.process and self.armed and self.turn_result:
+                if self.follow_up():
+                    self.restart_count = True
                 for tail in self.sentence_stream.flush():
                     spoken = self.speech(tail)
                     if self.follow_up():
-                        self.restart_count = True
                         spoken["then"] = "listen"
                     self.write("speak_chunk", spoken)
             self.sentence_stream.reset()
@@ -1049,7 +1221,9 @@ class VoiceOptions(QDialog):
         self.devices = probe = QProcess(self)
 
         def available():
-            while probe.canReadLine():
+            from shiboken6 import isValid
+
+            while isValid(probe) and isValid(device) and probe.canReadLine():
                 kind, values = json.loads(bytes(probe.readLine()))
                 if kind == "devices":
                     for name in values:
@@ -1067,6 +1241,9 @@ class VoiceOptions(QDialog):
         self.finished.connect(end_probe)
         style = Select()
         style.setAccessibleName(t("voice_style"))
+        if reference_voice.available():
+            for key in reference_voice.STYLES:
+                style.addItem(t("voice_style_" + key), key)
         for key in ("natural", "calm", "bright", *voice_fx.STYLES):
             style.addItem(t("voice_style_" + key), key)
         style.setCurrentIndex(max(0, style.findData(store.preference("voice_style", "natural"))))
@@ -1087,17 +1264,24 @@ class VoiceOptions(QDialog):
         )
         style_form = QFormLayout()
         hear = button(t("voice_try"))
-        hear.clicked.connect(
-            lambda: voice.say_aloud(
-                {
-                    "text": t("voice_try_words"),
-                    "style": style.currentData(),
-                    "speed": pace.currentData(),
-                    "clear": clear.isChecked(),
-                    **({"online": region} if (region := voice.online_region()) else {}),
-                }
-            )
-        )
+
+        def try_voice():
+            spoken = {
+                "text": t("voice_try_words"),
+                "style": style.currentData(),
+                "speed": pace.currentData(),
+                "clear": clear.isChecked(),
+            }
+            if spoken["style"] in reference_voice.STYLES:
+                voice.say_aloud(spoken)
+                return
+            if elevenlabs := voice.online_elevenlabs():
+                spoken.update(elevenlabs)
+            elif current_region := voice.online_region():
+                spoken["online"] = current_region
+            voice.say_aloud(spoken)
+
+        hear.clicked.connect(try_voice)
         style_row = QHBoxLayout()
         style_row.addWidget(style, 1)
         style_row.addWidget(hear)
@@ -1113,6 +1297,7 @@ class VoiceOptions(QDialog):
         greet = Toggle(t("voice_greet"))
         follow = Toggle(t("voice_follow"))
         duplex = Toggle(t("voice_duplex"))
+        barge_in = Toggle(t("voice_barge_in"))
         fast_endpoint = Toggle(t("voice_fast_endpoint"))
         fast_endpoint.setChecked(store.preference("voice_fast_endpoint", "1") == "1")
         duck = Toggle(t("voice_duck"))
@@ -1122,7 +1307,9 @@ class VoiceOptions(QDialog):
         speak.toggled.connect(lambda on: speak_all.setEnabled(on and not live_session_active(main)))
         greet.setChecked(store.preference("voice_greet") == "1")
         follow.setChecked(store.preference("voice_follow", "1") == "1")
-        duplex.setChecked(store.preference("voice_duplex", "0") == "1")
+        live_default = "1" if live_session_active(main) else "0"
+        duplex.setChecked(store.preference("voice_duplex", live_default) == "1")
+        barge_in.setChecked(store.preference("voice_barge_in", live_default) == "1")
         duck.setChecked(store.preference("voice_duck", "1") == "1")
         # Her voice first: what is changed most often. The rest is folded away.
         layout.addWidget(speak)
@@ -1136,7 +1323,7 @@ class VoiceOptions(QDialog):
         layout = QVBoxLayout(more)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
-        for item in (greet, duplex, fast_endpoint, duck):
+        for item in (greet, duplex, barge_in, fast_endpoint, duck):
             layout.addWidget(item)
         clear = Toggle(t("voice_clear"))
         here = clear_voice.folder() is not None
@@ -1144,8 +1331,19 @@ class VoiceOptions(QDialog):
         layout.addWidget(clear)
         online = Toggle(t("voice_online"))
         online.setChecked(store.preference("voice_online") == "1")
-        warning = QLabel(t("voice_online_note") + " " + t("voice_online_try"))
+        provider_select = Select()
+        provider_select.setAccessibleName(t("voice_online_provider"))
+        provider_select.addItem(t("voice_online_provider_azure"), online_voice.AZURE_PROVIDER)
+        provider_select.addItem(
+            t("voice_online_provider_elevenlabs"), online_voice.ELEVENLABS_PROVIDER
+        )
+        saved_provider = store.preference("voice_online_provider", online_voice.AZURE_PROVIDER)
+        provider_index = provider_select.findData(saved_provider)
+        provider_select.setCurrentIndex(provider_index if provider_index >= 0 else 0)
+        warning = QLabel()
         warning.setWordWrap(True)
+
+        # Azure Speech fields
         region = QLineEdit(store.preference("voice_online_region", ""))
         region.setPlaceholderText("southeastasia")
         region.setAccessibleName(t("voice_online_region"))
@@ -1172,48 +1370,227 @@ class VoiceOptions(QDialog):
             except FairyError as error:
                 main.say_error(error)
                 return
-            store.set_preference("voice_online", "0")
-            online.setChecked(False)
+            if store.preference("voice_online_provider", online_voice.AZURE_PROVIDER) == online_voice.AZURE_PROVIDER:
+                store.set_preference("voice_online", "0")
+                online.setChecked(False)
+            secret.clear()
             show_key()
 
         forget_key.clicked.connect(drop_key)
         region.textChanged.connect(show_key)
         show_key()
-        fields = QWidget()
-        online_form = QFormLayout(fields)
-        online_form.setContentsMargins(0, 0, 0, 0)
-        online_form.addRow(t("voice_online_region"), region)
+
+        azure_fields = QWidget()
+        azure_form = QFormLayout(azure_fields)
+        azure_form.setContentsMargins(0, 0, 0, 0)
+        azure_form.addRow(t("voice_online_region"), region)
         key_row = QHBoxLayout()
         key_row.addWidget(secret, 1)
         key_row.addWidget(forget_key)
-        online_form.addRow(t("voice_online_key"), key_row)
-        center_labels(online_form)
+        azure_form.addRow(t("voice_online_key"), key_row)
+        center_labels(azure_form)
+
+        # ElevenLabs fields
+        el_voice_id = QLineEdit(store.preference("voice_online_elevenlabs_voice_id", ""))
+        el_voice_id.setPlaceholderText("21m00Tcm4TlvDq8ikWAM")
+        el_voice_id.setAccessibleName(t("voice_online_elevenlabs_voice_id"))
+        el_model_id = Select()
+        el_model_id.setEditable(True)
+        el_model_id.setInsertPolicy(Select.InsertPolicy.NoInsert)
+        el_model_id.setAccessibleName(t("voice_online_elevenlabs_model_id"))
+        for model_name in online_voice.ELEVENLABS_SUGGESTED_MODELS:
+            el_model_id.addItem(model_name, model_name)
+        saved_el_model = (
+            store.preference(
+                "voice_online_elevenlabs_model_id", online_voice.ELEVENLABS_DEFAULT_MODEL
+            ).strip()
+            or online_voice.ELEVENLABS_DEFAULT_MODEL
+        )
+        el_model_id.setCurrentText(saved_el_model)
+        if el_model_id.lineEdit() is not None:
+            el_model_id.lineEdit().setPlaceholderText(online_voice.ELEVENLABS_DEFAULT_MODEL)
+            el_model_id.lineEdit().setAccessibleName(t("voice_online_elevenlabs_model_id"))
+        el_secret = QLineEdit()
+        el_secret.setEchoMode(QLineEdit.EchoMode.Password)
+        el_secret.setAccessibleName(t("voice_online_elevenlabs_key"))
+        el_forget_key = button(t("voice_online_forget"), flat=True)
+        el_test = button(t("voice_online_elevenlabs_test"))
+
+        def el_saved_key() -> bool:
+            try:
+                return online_voice.has_elevenlabs_key(main.credentials)
+            except FairyError:
+                return False
+
+        def show_el_key():
+            have = el_saved_key()
+            el_secret.setPlaceholderText(t("voice_online_kept") if have else "")
+            el_forget_key.setEnabled(have)
+
+        def drop_el_key():
+            try:
+                online_voice.delete_elevenlabs_key(main.credentials)
+            except FairyError as error:
+                main.say_error(error)
+                return
+            if (
+                store.preference("voice_online_provider", online_voice.AZURE_PROVIDER)
+                == online_voice.ELEVENLABS_PROVIDER
+            ):
+                store.set_preference("voice_online", "0")
+                online.setChecked(False)
+            el_secret.clear()
+            show_el_key()
+
+        def validate_el_inputs():
+            raw_voice = el_voice_id.text().strip()
+            raw_model = el_model_id.currentText().strip() or online_voice.ELEVENLABS_DEFAULT_MODEL
+            try:
+                valid_voice = online_voice.validate_elevenlabs_voice_id(raw_voice)
+                valid_model = online_voice.validate_elevenlabs_model_id(raw_model)
+            except ValueError:
+                return None, None
+            if not (el_secret.text().strip() or el_saved_key()):
+                return None, None
+            return valid_voice, valid_model
+
+        def confirm_elevenlabs() -> bool:
+            already = (
+                store.preference("voice_online") == "1"
+                and store.preference("voice_online_provider", online_voice.AZURE_PROVIDER)
+                == online_voice.ELEVENLABS_PROVIDER
+            )
+            if already:
+                return True
+            return main.confirm(
+                t("voice_online_provider_elevenlabs"),
+                t("voice_online_elevenlabs_note"),
+                t("allow"),
+            )
+
+        def test_elevenlabs():
+            if store.preference("web_mode", "auto") == "offline":
+                warning.setText(t("voice_online_offline"))
+                return
+            valid_voice, valid_model = validate_el_inputs()
+            if not valid_voice or not valid_model:
+                warning.setText(t("voice_online_elevenlabs_missing"))
+                return
+            if not confirm_elevenlabs():
+                return
+            if el_secret.text().strip():
+                try:
+                    online_voice.save_elevenlabs_key(el_secret.text().strip(), main.credentials)
+                except (FairyError, ValueError):
+                    warning.setText(t("voice_online_elevenlabs_missing"))
+                    return
+                el_secret.clear()
+                show_el_key()
+            warning.setText(t("voice_online_elevenlabs_note") + " " + t("voice_online_try"))
+            voice.say_aloud(
+                {
+                    "text": t("voice_try_words"),
+                    "style": style.currentData(),
+                    "speed": pace.currentData(),
+                    "clear": clear.isChecked(),
+                    "online_provider": online_voice.ELEVENLABS_PROVIDER,
+                    "voice_id": valid_voice,
+                    "model_id": valid_model,
+                    "fallback": False,
+                }
+            )
+
+        el_forget_key.clicked.connect(drop_el_key)
+        el_test.clicked.connect(test_elevenlabs)
+        show_el_key()
+
+        elevenlabs_fields = QWidget()
+        el_form = QFormLayout(elevenlabs_fields)
+        el_form.setContentsMargins(0, 0, 0, 0)
+        el_form.addRow(t("voice_online_elevenlabs_voice_id"), el_voice_id)
+        el_form.addRow(t("voice_online_elevenlabs_model_id"), el_model_id)
+        el_key_row = QHBoxLayout()
+        el_key_row.addWidget(el_secret, 1)
+        el_key_row.addWidget(el_forget_key)
+        el_form.addRow(t("voice_online_elevenlabs_key"), el_key_row)
+        el_test_row = QHBoxLayout()
+        el_test_row.addWidget(el_test)
+        el_test_row.addStretch()
+        el_form.addRow("", el_test_row)
+        center_labels(el_form)
+
+        provider_row_widget = QWidget()
+        provider_form = QFormLayout(provider_row_widget)
+        provider_form.setContentsMargins(0, 0, 0, 0)
+        provider_form.addRow(t("voice_online_provider"), provider_select)
+        center_labels(provider_form)
+
         layout.addWidget(online)
+        layout.addWidget(provider_row_widget)
         layout.addWidget(warning)
-        layout.addWidget(fields)
-        for part in (warning, fields):  # Out of the way until it is wanted
-            part.setVisible(online.isChecked())
-            online.toggled.connect(part.setVisible)
+        layout.addWidget(azure_fields)
+        layout.addWidget(elevenlabs_fields)
+
+        def sync_online_ui(*_):
+            enabled = online.isChecked()
+            is_elevenlabs = provider_select.currentData() == online_voice.ELEVENLABS_PROVIDER
+            provider_row_widget.setVisible(enabled)
+            warning.setVisible(enabled)
+            azure_fields.setVisible(enabled and not is_elevenlabs)
+            elevenlabs_fields.setVisible(enabled and is_elevenlabs)
+            note_key = (
+                "voice_online_elevenlabs_note" if is_elevenlabs else "voice_online_note"
+            )
+            warning.setText(t(note_key) + " " + t("voice_online_try"))
+
+        online.toggled.connect(sync_online_ui)
+        provider_select.currentIndexChanged.connect(sync_online_ui)
+        sync_online_ui()
 
         def save_online() -> bool:
-            """False keeps the dialog open: the region or key is missing, or the user said no."""
-            name = region.text().strip().lower()
+            """False keeps the dialog open: required fields are missing, or the user said no."""
             if not online.isChecked():
                 store.set_preference("voice_online", "0")
                 return True
-            if not online_voice.REGION.fullmatch(name) or not (secret.text() or saved_key()):
+            selected_provider = provider_select.currentData()
+            if selected_provider == online_voice.ELEVENLABS_PROVIDER:
+                valid_voice, valid_model = validate_el_inputs()
+                if not valid_voice or not valid_model:
+                    warning.setText(t("voice_online_elevenlabs_missing"))
+                    return False
+                if not confirm_elevenlabs():
+                    return False
+                if el_secret.text().strip():
+                    try:
+                        online_voice.save_elevenlabs_key(el_secret.text().strip(), main.credentials)
+                    except (FairyError, ValueError):
+                        warning.setText(t("voice_online_elevenlabs_missing"))
+                        return False
+                store.set_preference("voice_online_provider", online_voice.ELEVENLABS_PROVIDER)
+                store.set_preference("voice_online_elevenlabs_voice_id", valid_voice)
+                store.set_preference("voice_online_elevenlabs_model_id", valid_model)
+                store.set_preference("voice_online", "1")
+                return True
+            name = region.text().strip().lower()
+            if not online_voice.REGION.fullmatch(name) or not (secret.text().strip() or saved_key()):
                 warning.setText(t("voice_online_missing"))
                 return False
-            if store.preference("voice_online") != "1" and not main.confirm(
+            already_azure = (
+                store.preference("voice_online") == "1"
+                and store.preference("voice_online_provider", online_voice.AZURE_PROVIDER)
+                == online_voice.AZURE_PROVIDER
+            )
+            if not already_azure and not main.confirm(
                 t("voice_online"), t("voice_online_note"), t("allow")
             ):
                 return False
-            if secret.text():
+            if secret.text().strip():
                 try:
                     main.credentials.write(online_voice.key_slot(name), secret.text().strip())
                 except FairyError:
                     warning.setText(t("voice_online_missing"))
                     return False
+            store.set_preference("voice_online_provider", online_voice.AZURE_PROVIDER)
             store.set_preference("voice_online_region", name)
             store.set_preference("voice_online", "1")
             return True
@@ -1259,6 +1636,7 @@ class VoiceOptions(QDialog):
                 ("greet", str(int(greet.isChecked()))),
                 ("follow", str(int(follow.isChecked()))),
                 ("duplex", str(int(duplex.isChecked()))),
+                ("barge_in", str(int(barge_in.isChecked()))),
                 ("fast_endpoint", str(int(fast_endpoint.isChecked()))),
                 ("duck", str(int(duck.isChecked()))),
                 ("clear", str(int(clear.isChecked() or not here))),

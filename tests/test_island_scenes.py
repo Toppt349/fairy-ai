@@ -133,7 +133,8 @@ class IslandSceneTests(unittest.TestCase):
         QTest.qWait(30)
         spot = island.q_live.mapTo(island, island.q_live.rect().center())
         QTest.mouseClick(island.q_live, Qt.MouseButton.LeftButton)
-        self.assertTrue(window_tools.live_session_active(window) and window.control_only)
+        self.assertTrue(window_tools.live_session_active(window))
+        self.assertTrue(window.control_only)
         window.voice.start.assert_called_once_with(True)
         QTest.qWait(30)
         under = island.childAt(spot)  # The notice moved the card: another switch can be there now
@@ -151,6 +152,11 @@ class IslandSceneTests(unittest.TestCase):
         self.assertTrue(island.q_mic.isVisibleTo(island) and island.q_mic.isChecked())
         self.assertEqual(island.q_mic.text(), window.t("tray_live_switch"))
         self.assertEqual(island.q_mic.accessibleName(), window.t("island_q_live_stop"))
+        self.assertTrue(island.q_input.isVisibleTo(island))
+        for expected in (True, False):
+            island.q_input.click()
+            self.assertEqual(window._live_mic_muted, expected)
+            self.assertTrue(window_tools.live_session_active(window))
         island.q_mic.click()
         self.assertFalse(window_tools.live_session_active(window) or window.control_only)
         self.assertEqual(island.q_mic.text(), window.t("island_n_mic"))
@@ -159,6 +165,22 @@ class IslandSceneTests(unittest.TestCase):
         island.q_more.click()
         self.assertTrue(island.q_live.isVisibleTo(island))  # Back in its place, off
         self.assertFalse(island.q_live.isChecked())
+
+    def test_live_mic_focus_does_not_pin_island_after_pointer_leaves(self):
+        window, island = self.live_ready()
+        window._live_session_active = True
+        self.addCleanup(setattr, window, "_live_session_active", False)
+        window.voice.island_draft = True
+        window.voice.state = "listening"
+        with (
+            patch("fairy.island.QCursor.pos", return_value=QPoint(-30000, -30000)),
+            patch.object(type(island), "isActiveWindow", return_value=True),
+            patch.object(QApplication, "focusWidget", return_value=island.q_input),
+        ):
+            island.expand(True)
+            self.assertTrue(island.collapse_timer.isActive())
+            desktop.until(lambda: not island.expanded)
+        self.assertTrue(window._live_session_active)
 
     def test_every_switch_has_room_for_its_name_with_hand_music_and_live_on(self):
         window, island = self.live_ready()
@@ -172,7 +194,7 @@ class IslandSceneTests(unittest.TestCase):
         need = QFontMetrics(font).horizontalAdvance
         with patch.object(island, "hand_control", return_value=hands):
             island.toggle_more()
-            for live, count in ((False, 9), (True, 8)):
+            for live, count in ((False, 9), (True, 9)):
                 if live:
                     window_tools.toggle_live_session(window)
                     self.addCleanup(window_tools.toggle_live_session, window)
@@ -324,6 +346,27 @@ class IslandSceneTests(unittest.TestCase):
         self.assertFalse(soft_rect(box, 38).contains(QPointF(12, 22)))
         self.assertTrue(soft_rect(box, 38, square_top=True).contains(QPointF(12, 22)))
         self.assertFalse(soft_rect(box, 38, square_top=True).contains(QPointF(12, 218)))
+
+    def test_long_question_note_stays_compact_and_strips_markdown(self):
+        window, island = self.opened()
+        long_note = (
+            "รายงานการค้นหา: ข้อมูลล่าสุดเกี่ยวกับรถบินได้\n\n"
+            + "* **Tesla Roadster (รุ่น Rocket):** มีการติดตั้ง Cold-Gas Thrusters เพื่อให้ลอยตัวได้จริงในการทดสอบ\n"
+            + "* **การผลิตเป้าหมาย:** บริษัทตั้งเป้าผลิตรถรุ่นนี้ในปี 2028\n"
+            + "* **สถานะปัจจุบัน:** ยังไม่มีการส่งมอบที่ยืนยันได้ " * 5
+        )
+        island.show_question(
+            SimpleNamespace(
+                text="ต้องการให้ค้นหาข้อมูลเพิ่มเติมเกี่ยวกับข้อจำกัดทางกฎหมายหรือไม่",
+                note=long_note,
+                options=["ตรวจสอบข้อจำกัดทางกฎหมาย", "เปรียบเทียบเทคโนโลยี eVTOL", "ค้นหาใบรับรอง FAA"],
+            )
+        )
+        island.grab()
+        shown_note = island.words.text()
+        self.assertNotIn("**", shown_note)
+        self.assertLess(len(shown_note), len(long_note))
+        self.assertLess(island.height(), 460)
 
 
 if __name__ == "__main__":

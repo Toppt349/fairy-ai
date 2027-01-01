@@ -21,6 +21,75 @@ class VoiceTests(unittest.TestCase):
         self.addCleanup(session.close)
         return session
 
+    def test_live_buffers_follow_up_until_review_and_preserves_next_decode(self):
+        session = self.session(True)
+        session.live_session = True
+        session.enter("transcribing")
+        session.job = Future()
+        session.feed(bytes(960))
+        session.job.set_result((session.generation, "เปิดเครื่องคิดเลข"))
+        session.tick()
+        self.assertEqual(session.mode, "review")
+        session.feed(bytes(960))
+        with patch.object(session, "feed") as feed:
+            session.command("arm")
+            session.command("listen")
+            self.assertEqual(feed.call_count, 2)
+        session.enter("transcribing")
+        epoch = session.generation
+        session.command("speak_reply", "ok")
+        session.command("listen")
+        self.assertEqual((session.generation, session.mode), (epoch, "transcribing"))
+
+    def test_live_follow_up_is_bounded_and_discarded_on_stop_or_pause(self):
+        session = self.session(True)
+        session.live_session = True
+        for action in ("discard_follow", "pause"):
+            session.enter("transcribing")
+            for _ in range(200):
+                session.feed(bytes(960))
+            self.assertEqual(len(session.follow_audio), 80)
+            session.command(action)
+            self.assertFalse(session.follow_audio)
+
+    def test_live_onset_keeps_soft_start_without_duplicating_detected_frames(self):
+        session = self.session(True)
+        session.live_session = True
+        session.local_asr = None
+        session.enter("listening")
+        quiet, start, end = (bytes([v]) * 960 for v in (1, 2, 3))
+        session.endpoint = Mock(in_speech=False)
+        session.endpoint.process.side_effect = [None, None, start + end]
+        for block in (quiet, start, end):
+            session.feed(block)
+        self.assertEqual(session.audio, quiet + start + end)
+
+    def test_overflow_never_submits_a_truncated_order(self):
+        session = self.session(True)
+        session.live_session = True
+        session.enter("review")
+        for _ in range(81):
+            session.feed(bytes(960))
+        with patch.object(session, "feed") as feed:
+            session.command("listen")
+            feed.assert_not_called()
+        self.assertIn(("notice", "voice_overflow"), self.events)
+        self.assertEqual(session.mode, "listening")
+
+    def test_input_mute_drops_microphone_blocks_and_invalidates_pending_transcript(self):
+        session = self.session(True)
+        session.live_session = True
+        session.enter("transcribing")
+        epoch = session.generation
+        session.command("input_muted", True)
+        self.assertGreater(session.generation, epoch)
+        session.endpoint = Mock()
+        session.feed(bytes(960))
+        session.endpoint.process.assert_not_called()
+        session.command("input_muted", False)
+        self.assertFalse(session.input_muted)
+        self.assertEqual(session.mode, "listening")
+
     def test_late_transcript_and_interrupted_playback_are_discarded(self):
         session = self.session()
         pending = Future()

@@ -47,6 +47,7 @@ class Failure(StrEnum):
     EMPTY = "empty"
     STORAGE = "storage"
     ENGINE = "engine"
+    ENGINE_COMPAT = "engine_compat"
     VISION = "vision"
     CONTEXT = "context"
     FULL_SCREEN = "full_screen"

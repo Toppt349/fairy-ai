@@ -125,19 +125,74 @@ def point(value, boxes):
     return x, y
 
 
+async def board_hover(backend, check, location):
+    backend.post(OSEvent("mouse_move", *location))
+    await asyncio.sleep(0.06)
+    check()
+    backend.move_relative(1, 0)
+    await asyncio.sleep(0.1)
+    check()
+    actual = backend.cursor_position()
+    if max(abs(a - b) for a, b in zip(actual, location)) > 3:
+        logging.getLogger("fairy.desktop_control").info("RoChess cursor missed square: %s vs %s", actual, location)
+        raise OSError("Board cursor moved")
+
+
+async def board_path(backend, check, start, end):
+    """Track Windows pointer acceleration while the button remains held."""
+    distance = max(abs(b - a) for a, b in zip(start, end))
+    steps = max(16, (distance + 15) // 16)
+    gain = 1.0
+    previous = start
+    sent = 0
+    for index in range(1, steps + 9):
+        await asyncio.sleep(0.008)
+        check()
+        actual = backend.cursor_position()
+        if sent >= 4:
+            travelled = max(abs(b - a) for a, b in zip(previous, actual))
+            if travelled:
+                gain = min(4.0, max(0.5, (gain + travelled / sent) / 2))
+        if index > steps and max(abs(b - a) for a, b in zip(actual, end)) <= 2:
+            break
+        progress = min(index / steps, 1.0)
+        waypoint = tuple(round(a + (b - a) * progress) for a, b in zip(start, end))
+        delta = tuple(max(-16, min(16, round((b - a) / gain))) for a, b in zip(actual, waypoint))
+        previous, sent = actual, max(map(abs, delta))
+        if sent:
+            backend.move_relative(*delta)
+
+    # A low pointer speed or a delayed frame may leave a residual offset.
+    # Correct it before releasing, without starting another drag or click.
+    await asyncio.sleep(0.06)
+    check()
+    actual = backend.cursor_position()
+    if max(abs(b - a) for a, b in zip(actual, end)) > 2:
+        backend.post(OSEvent("mouse_drag", *end))
+    await asyncio.sleep(0.06)
+    check()
+    actual = backend.cursor_position()
+    logging.getLogger("fairy.desktop_control").info("RoChess cursor at release: %s expected %s", actual, end)
+    if max(abs(b - a) for a, b in zip(actual, end)) > 3:
+        # If the endpoint is inaccessible, return the piece to its own square.
+        backend.post(OSEvent("mouse_drag", *start))
+        await asyncio.sleep(0.06)
+        raise OSError("Board cursor missed destination")
+
+
 async def dispatch(backend, check, boxes, tool, args):
     """Stay on the requesting loop. Cancellation always unwinds held buttons."""
     permitted = {
         "Shortcut": {"shortcut"},
         "Move": {"loc", "from_loc", "drag"},
-        "Drag": {"from_loc", "to_loc"},
+        "Drag": {"from_loc", "to_loc", "board_drag"},
         "Scroll": {"loc", "direction", "wheel_times"},
-        "Click": {"loc", "clicks", "button"},
+        "Click": {"loc", "clicks", "button", "board_click"},
         "Type": {"loc", "text", "clear", "press_enter"},
     }
     if tool not in permitted or args.keys() - permitted[tool]:
         raise ValueError
-    if any(type(args[k]) is not bool for k in ("drag", "clear", "press_enter") if k in args):
+    if any(type(args[k]) is not bool for k in ("drag", "clear", "press_enter", "board_click", "board_drag") if k in args):
         raise ValueError
     post = backend.post
     loc = point(args["loc"], boxes) if "loc" in args else (None, None)
@@ -159,15 +214,24 @@ async def dispatch(backend, check, boxes, tool, args):
             all(left <= x < r and t <= y < b for x, y in (start, end)) for left, t, r, b in boxes
         ):
             raise ValueError
-        with held(post, OSEvent("mouse_down", *start), OSEvent("mouse_up")):
-            for i in range(1, 17):
-                await asyncio.sleep(0.008)
-                check()
-                post(
-                    OSEvent(
-                        "mouse_drag", *(round(a + (b - a) * i / 16) for a, b in zip(start, end))
-                    )
-                )
+        board = args.get("board_drag", False)
+        if board:
+            await board_hover(backend, check, start)
+        # The pointer is already over the piece. Keep the button press separate
+        # from movement so the game can pick up the source before the first step.
+        down = OSEvent("mouse_down") if board else OSEvent("mouse_down", *start)
+        with held(post, down, OSEvent("mouse_up")):
+            if board:
+                await asyncio.sleep(0.06)
+                await board_path(backend, check, start, end)
+            else:
+                distance = max(abs(b - a) for a, b in zip(start, end))
+                steps = min(96, max(16, (distance + 23) // 24))
+                for i in range(1, steps + 1):
+                    await asyncio.sleep(0.008)
+                    check()
+                    waypoint = tuple(round(a + (b - a) * i / steps) for a, b in zip(start, end))
+                    post(OSEvent("mouse_drag", *waypoint))
     elif tool == "Move":
         post(OSEvent("mouse_move", *point(loc, boxes)))
     elif tool in {"Click", "Type"}:
@@ -190,12 +254,15 @@ async def dispatch(backend, check, boxes, tool, args):
                 if i:
                     await asyncio.sleep(0.045)
                     check()
+                if args.get("board_click"):
+                    await board_hover(backend, check, loc)
                 with held(
                     post,
-                    OSEvent("mouse_down", *loc, button=button),
+                    OSEvent("mouse_down", button=button) if args.get("board_click") else OSEvent("mouse_down", *loc, button=button),
                     OSEvent("mouse_up", button=button),
                 ):
-                    pass
+                    if args.get("board_click"):
+                        await asyncio.sleep(0.055)
         if typing:
             if "loc" in args:
                 await asyncio.sleep(0.06)

@@ -88,8 +88,14 @@ class IdeaCard(QPushButton):
         super().__init__()
         self.setObjectName("codeIdea")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        column = QVBoxLayout(self)
-        column.setContentsMargins(16, 10, 16, 10)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(12, 7, 12, 7)
+        row.setSpacing(8)
+        self.symbol = QLabel()
+        self.symbol.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        row.addWidget(self.symbol)
+        column = QVBoxLayout()
+        row.addLayout(column, 1)
         column.setSpacing(2)
         self.name, self.detail = QLabel(), QLabel()
         for line, object_name in ((self.name, "codeIdeaTitle"), (self.detail, "codeIdeaDetail")):
@@ -147,7 +153,8 @@ class Welcome(QWidget):
         for index in range(4):
             card = IdeaCard()
             card.clicked.connect(lambda _=False, i=index: self.idea.emit(self.t(f"code_idea_{i + 1}_task")))
-            grid.addWidget(card, index // 2, index % 2)
+            grid.addWidget(card, 0, index)
+            grid.setColumnStretch(index, 1)
             self.cards.append(card)
         self.recent_title = label("", muted=True)
         self.recent_holder, self.recent_row = self.grid()
@@ -163,6 +170,9 @@ class Welcome(QWidget):
         column.addWidget(self.subtitle)
         column.addSpacing(8)
         column.addWidget(self.pick, 0, middle)
+        self.compose = QVBoxLayout()
+        self.compose.setContentsMargins(0, 4, 0, 8)
+        column.addLayout(self.compose)
         column.addWidget(self.grid_holder)
         column.addSpacing(8)
         column.addWidget(self.recent_title)
@@ -179,18 +189,24 @@ class Welcome(QWidget):
 
     def set_icon(self, color: str, dpr: float) -> None:
         self.badge.setPixmap(pixmap("edit", color, 24, dpr))
+        for card, glyph in zip(self.cards, ("file", "wrench", "search", "check")):
+            card.symbol.setPixmap(pixmap(glyph, color, 16, dpr))
+        for card in self.recent:
+            card.symbol.setPixmap(pixmap("folder", color, 17, dpr))
 
     def show_for(self, project: str, recent) -> None:
         """With a project the ideas show; without one the only thing to do is to choose it."""
         t = self.t
-        self.title.setText(t("code_ready_title" if project else "code_first_title"))
-        self.subtitle.setText(t("code_ready_what", project=project) if project else t("code_first_what"))
+        self.title.setText(t("coding_start" if project else "code_first_title"))
+        self.subtitle.setText(t("coding_in", project=project) if project else t("code_first_what"))
         self.pick.setText(t("code_pick_folder"))
         self.pick.setVisible(not project)
         self.badge.setVisible(not project)  # With a project the room is for the ideas
         self.grid_holder.setVisible(bool(project))
         for number, card in enumerate(self.cards, 1):
             card.say(t(f"code_idea_{number}"), t(f"code_idea_{number}_what"))
+            card.detail.hide()
+            card.setToolTip(card.detail.text())
         self.recent_title.setText(t("code_recent"))
         self.recent_title.setVisible(bool(recent))
         self.recent_holder.setVisible(bool(recent))

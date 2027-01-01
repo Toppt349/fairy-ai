@@ -23,6 +23,7 @@ WORDS = {
     "pc": "พีซี", "usb": "ยูเอสบี", "wifi": "ไวไฟ", "url": "ยูอาร์แอล", "http": "เอชทีทีพี",
     "https": "เอชทีทีพีเอส", "html": "เอชทีเอ็มแอล", "css": "ซีเอสเอส", "json": "เจสัน",
     "sql": "เอสคิวแอล", "pdf": "พีดีเอฟ", "ok": "โอเค", "okay": "โอเค", "windows": "วินโดวส์",
+    "roblox": "โรบล็อกซ์", "freefall": "ฟรีฟอล", "chatgpt": "แชตจีพีที", "gemini": "เจมิไน",
     "chrome": "โครม", "edge": "เอดจ์", "firefox": "ไฟร์ฟอกซ์", "google": "กูเกิล",
     "youtube": "ยูทูบ", "gmail": "จีเมล", "github": "กิตฮับ", "line": "ไลน์", "discord": "ดิสคอร์ด",
     "spotify": "สปอติฟาย", "notepad": "โน้ตแพด", "paint": "เพนต์", "python": "ไพทอน", "java": "จาวา",
@@ -149,9 +150,11 @@ def cut(body: str) -> list[str]:
             out.append(body)
             break
         at = body.rfind(" ", 0, MAX_PIECE)
-        at = at if at > MAX_PIECE // 2 else MAX_PIECE
+        if at <= MAX_PIECE // 2:
+            endings = re.finditer(r"ค่ะ|ครับ|คะ", body[:MAX_PIECE])
+            at = max((m.end() for m in endings if m.end() > MAX_PIECE // 2), default=MAX_PIECE)
         # Never cut in front of a vowel sign or tone mark, which belongs to the letter before it.
-        while at > 1 and "ั" <= body[at] <= "๎" and body[at] not in "าำ":
+        while at > 1 and (body[at - 1] in "เแโใไ" or body[at] in "ัาำิีึืฺุู็่้๊๋์ํ๎"):
             at -= 1
         out.append(body[:at].strip())
         body = body[at:].strip()

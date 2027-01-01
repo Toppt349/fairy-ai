@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .code_ui import DiffColors
+from .code_ui import DiffColors, breakable, wrap_detail
 from .widgets import button, label
 
 # Drawn, not typed: the fonts on a PC may not have a symbol such as ◔, and it then shows as an empty box.
@@ -101,7 +101,7 @@ class Viewer(QPlainTextEdit):
         self.setObjectName("codeView")
         self.setReadOnly(True)
         self.setTabChangesFocus(True)
-        self.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        wrap_detail(self)
         self.setFrameShape(QFrame.Shape.NoFrame)
         if diff:
             self.colorizer = DiffColors(self.document())
@@ -115,8 +115,14 @@ class Viewer(QPlainTextEdit):
     def fit(self) -> None:
         if not self.limit:
             return
-        tall = self.fontMetrics().lineSpacing() * self.blockCount() + 28  # Its padding and the bar below
+        lines = max(self.blockCount(), self.document().lineCount())
+        tall = self.fontMetrics().lineSpacing() * lines + 28
         self.setFixedHeight(min(self.limit, tall))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self.fit()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -302,7 +308,7 @@ class UserCard(Card):
 
     def __init__(self, text: str, who="คุณ"):
         super().__init__("user")
-        body = label(text)
+        body = label(breakable(text))
         body.setAccessibleName(f"{who}: {text}")
         body.setWordWrap(True)
         body.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
@@ -311,7 +317,7 @@ class UserCard(Card):
 
 class Thought(QLabel):
     def __init__(self, text: str):
-        super().__init__(text)
+        super().__init__(breakable(text))
         self.setTextFormat(Qt.TextFormat.PlainText)  # A model's words are never read as a page
         self.setObjectName("codeThought")
         self.setWordWrap(True)
@@ -320,7 +326,7 @@ class Thought(QLabel):
 
 class Note(QLabel):
     def __init__(self, text: str):
-        super().__init__(text)
+        super().__init__(breakable(text))
         self.setTextFormat(Qt.TextFormat.PlainText)
         self.setObjectName("codeNote")
         self.setProperty("shell", text.startswith("$ "))  # What a command printed, in the code font
@@ -360,7 +366,7 @@ class PlanCard(Card):
             line = QHBoxLayout(row)
             line.setContentsMargins(0, 0, 0, 0)
             line.setSpacing(8)
-            words = label(step)
+            words = label(breakable(step))
             words.setObjectName("codePlanDone" if finished else "codePlanStep")
             words.setWordWrap(True)
             line.addWidget(StatusIcon("ok" if finished else "todo"))
@@ -385,7 +391,7 @@ class ToolCard(Card):
         head = QHBoxLayout()
         head.setSpacing(8)
         self.glyph = StatusIcon("running")
-        self.title = label(title, strong=True)
+        self.title = label(breakable(title), strong=True)
         self.title.setWordWrap(True)
         self.status = label("", muted=True)
         self.toggle = FoldButton(shown=expanded)
@@ -409,11 +415,15 @@ class ToolCard(Card):
         self.output: Viewer | None = None
         self.decided = False  # The user's or the rules' answer is already in the status line
         self.asking = QWidget()
-        row = QHBoxLayout(self.asking)
+        actions = QVBoxLayout(self.asking)
+        actions.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         self.warn = label("", note=True)
         self.warn.setWordWrap(True)
-        row.addWidget(self.warn, 1)
+        actions.addWidget(self.warn)
+        actions.addLayout(row)
+        row.addStretch()
         self.deny = button("ไม่อนุญาต")
         self.allow = button("อนุญาต", primary=True)
         self.deny.setAutoDefault(True)
@@ -430,6 +440,9 @@ class ToolCard(Card):
         self.allow.clicked.connect(lambda: self.reply(True))
         row.addWidget(self.deny)
         row.addWidget(self.allow)
+        self.full = button("", quick=True)
+        self.full.hide()
+        actions.addWidget(self.full)
         self.asking.hide()
         self.column.addWidget(self.asking)
 
@@ -469,6 +482,7 @@ class ToolCard(Card):
 
     def decision(self, state: str, warn=False) -> None:
         if state == "asking":
+            self.fold(True)
             self.mark("asking")
             self.glyph.set("asking")
             self.status.setText("รอคุณอนุญาต")
@@ -499,7 +513,8 @@ class ToolCard(Card):
             self.mark("ok" if ok else "fail")
             self.glyph.set("ok" if ok else "fail")
         if summary and not self.decided:
-            self.status.setText(summary)
+            self.status.setToolTip(summary)
+            self.status.setText(self.status.fontMetrics().elidedText(summary, Qt.TextElideMode.ElideRight, 155))
         self.show_output(output)
 
 
@@ -545,7 +560,12 @@ class EditCard(ToolCard):
 
 class CommandCard(ToolCard):
     def __init__(self, step: int, command: str):
-        super().__init__(step, "run", "$ " + command, expanded=False)
+        long = len(command) > 55 or "\n" in command
+        super().__init__(step, "run", "$ " + (command[:14] + "…" if long else command), expanded=long)
+        if long:
+            self.command_view = viewer(command, 164)
+            self.body_layout.addWidget(self.command_view)
+            self.sync_toggle()
         self.title.setObjectName("codeCommand")
         self.command = command
 
@@ -557,7 +577,7 @@ class AskCard(Card):
 
     def __init__(self, question: str, options):
         super().__init__("ask")
-        text = label(question)
+        text = label(breakable(question))
         text.setWordWrap(True)
         self.column.addWidget(text)
         row = QHBoxLayout()

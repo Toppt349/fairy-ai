@@ -117,7 +117,7 @@ TOP_GAP = 8  # Default space between the screen's top edge and the island; 0 is 
 TOP_GAP_MAX = 48
 HOVER_MARGIN = 8
 HOVER_DELAY = 240  # Long enough that passing over it on the way to a browser tab does not open it
-REPLY_MAX_HEIGHT = 162  # Six lines
+REPLY_MAX_HEIGHT = 118  # Four compact lines (scrollable when longer)
 PEEK_ROWS = 2  # Lines of an answer on the card that opens by itself
 # The rim takes the colour of what matters right now; nothing glows while Fairy is idle.
 AURA = {
@@ -816,6 +816,7 @@ class FairyIsland(QWidget):
             ("q_hand", "hand", INK.accent, lambda: self.main.toggle_hand_control()),
             ("q_hand_pause", "pause", INK.accent, lambda: self.hand_control().toggle_pause()),
             ("q_music", "music", INK.violet, lambda: self.toggle_music_box()),
+            ("q_input", "listen", OK, self.toggle_live_input),
             ("q_live", "spark", OK, lambda: toggle_live_session(self.main)),  # Last: it leaves the row while it is on
         ):
             chip = Switch(glyph, tone)
@@ -949,6 +950,8 @@ class FairyIsland(QWidget):
                 status = t("mic_countdown", seconds=left)
             elif voice.state == "armed" and self.state == "idle":
                 status = t("mic_armed")
+        if live_session_active(self.main) and getattr(self.main, "_live_mic_muted", False):
+            status = t("mic_paused")
         if self.cloud_hears() and status == t("idle"):
             status = t("mic_listening")
         elif music and self.state in ("idle", "complete") and not self.live:
@@ -967,7 +970,7 @@ class FairyIsland(QWidget):
             (self.main.worker and getattr(self.main.worker, "desktop", None))
             or self.state.startswith("desktop_")
         )
-        mic_listening = bool(voice is not None and voice.state == "listening")
+        mic_listening = bool(voice is not None and voice.state == "listening" and not (live_session_active(self.main) and getattr(self.main, "_live_mic_muted", False)))
         if self.main.worker and self.live:
             done, total = self.step
             # The count comes first so a long step name is the part that gets shortened.
@@ -1042,6 +1045,8 @@ class FairyIsland(QWidget):
             aloud = False
         speech = "live_sound_off" if aloud else "live_sound_on"  # What a press does
         live = live_session_active(self.main)  # Its stop stands in the first row, in the place of the name switch
+        muted = getattr(self.main, "_live_mic_muted", False)
+        mic_action = "island_mic_enable" if muted else "island_mic_disable"
         self.sound.setToolTip(t(speech + "_tip"))
         self.sound.setAccessibleName(t(speech + "_tip"))
         self.sound.setIcon(icon("volume" if aloud else "mute", INK.text, 18, dpr))
@@ -1052,6 +1057,7 @@ class FairyIsland(QWidget):
                 "island_q_live_stop" if live else "island_q_mic",
                 mic_on or live,
             ),
+            (self.q_input, mic_action, mic_action, not muted),
             (self.q_live, "tray_live_switch", "island_q_live", False),
             (self.q_speech, "island_n_speech", speech + "_tip", aloud),
             (self.q_control, "island_q_control", "island_q_control", self.pref("desktop_control") == "1"),
@@ -1087,13 +1093,14 @@ class FairyIsland(QWidget):
             chip.setIcon(icon(glyph, chip.ink(), chip.iconSize().width(), dpr))
             chip.setEnabled(
                 idle
-                or (live and chip is self.q_mic)
+                or (live and chip in (self.q_mic, self.q_input))
                 or chip in (self.q_hand, self.q_hand_pause, self.q_music, self.q_speech, self.q_more)
             )  # Stopping is never blocked; the music box and her voice can be switched any time
         first, second = self.strips
         home = first if hands.enabled else second  # While the hand is in control, its stop is always in view
         if home.indexOf(self.q_hand) < 0:
             home.insertWidget(3 if hands.enabled else 1, self.q_hand, 1)
+        self.q_input.setVisible(live)
         self.q_web.setVisible(self.more_on)
         self.q_hand.setVisible(self.more_on or hands.enabled)
         self.q_hand_pause.setVisible(self.more_on and hands.enabled)
@@ -1312,7 +1319,7 @@ class FairyIsland(QWidget):
             kind, tone, title = t("error"), INK.danger, self.why
         if self.attention and self.attention != "ask":
             kind, tone = t("island_attention_" + self.attention), WARN
-        most = 90 if scene in ("think", "reply") else 400
+        most = 90 if scene in ("think", "reply") else 120 if scene == "question" else 400
         title = title if len(title) <= most else title[:most].rstrip() + "…"
         return kind, tone, title, words
 
@@ -1338,6 +1345,10 @@ class FairyIsland(QWidget):
             self.words.ensurePolished()
             said = " ".join(MARKS.sub("", plain(self.reply.toPlainText())).split())
             words = first_rows(words or said, self.words.font(), room - beside)
+        elif scene == "question" and words:
+            self.words.ensurePolished()
+            cleaned = " ".join(MARKS.sub("", plain(words)).split())
+            words = first_rows(cleaned, self.words.font(), room - beside)
         elif scene in ("reply", "control", "think"):  # One line, the answer or the screen needs the room
             self.title.ensurePolished()
             title = self.title.fontMetrics().elidedText(title, Qt.TextElideMode.ElideRight, room - beside)
@@ -1702,6 +1713,22 @@ class FairyIsland(QWidget):
         self.files_button.setAccessibleName(self.main.t("island_files", n=count, names=names))
         self.arrange()
 
+    def toggle_live_input(self):
+        if not live_session_active(self.main):
+            return
+        muted = not getattr(self.main, "_live_mic_muted", False)
+        self.main._live_mic_muted = muted
+        cloud = getattr(self.main, "gemini_live_worker", None)
+        if cloud is not None:
+            cloud.set_input_muted(muted)
+        voice = self.main.voice
+        if voice.process:
+            if muted:
+                voice.end_command()
+                voice.cancel_draft()
+            voice.write("input_muted", muted)
+        self.sync()
+
     def press_listening(self):
         """The first switch: waiting for the name, or the end of the live assistant while that is on."""
         if live_session_active(self.main):
@@ -1969,7 +1996,7 @@ class FairyIsland(QWidget):
 
     def cloud_hears(self):
         """Gemini Live is on: the microphone, and in Control mode the screen, leave this PC. `voice` knows nothing of it."""
-        return getattr(self.main, "gemini_live_worker", None) is not None
+        return getattr(self.main, "gemini_live_worker", None) is not None and not (live_session_active(self.main) and getattr(self.main, "_live_mic_muted", False))
 
     def hand_gesture(self, state, text):
         """The eye answers what the hand really did (a click presses it, a drag looks along, a stop closes it)."""
@@ -2311,7 +2338,7 @@ class FairyIsland(QWidget):
                 self.shown = "ask"  # An old answer is one press away; the island opens for a new question
             self.details.show()  # Before the first frame, so the field can take the typing
             self.idle_since = monotonic()
-            if self.isVisible() and self.hit(QCursor.pos()):
+            if self.isVisible():
                 self.collapse_timer.start()  # Opened under the pointer: a missed leave event must not leave it open
             self.dismissed_cursor = None
         else:
@@ -2641,7 +2668,8 @@ class FairyIsland(QWidget):
         if self.over_bud(cursor):
             return
         if self.expanded:
-            self.collapse_timer.stop()
+            if not self.collapse_timer.isActive():
+                self.collapse_timer.start()
             if self.brief:
                 self.read_on()
         elif self.state != "waiting" and cursor != self.dismissed_cursor:
@@ -2656,6 +2684,7 @@ class FairyIsland(QWidget):
         if (
             voice
             and voice.island_draft
+            and not live_session_active(self.main)
             and voice.state in ("starting", "listening", "transcribing")
         ):
             self.collapse_timer.start()
@@ -2673,9 +2702,8 @@ class FairyIsland(QWidget):
             and focus is not None
             and self.isAncestorOf(focus)
             and (
-                focus is not self.entry
-                or self.entry.text().strip()
-                or monotonic() - self.idle_since < FOCUS_GRACE
+                (focus is self.entry and (self.entry.text().strip() or monotonic() - self.idle_since < FOCUS_GRACE))
+                or (focus is not self.entry and self.testAttribute(Qt.WidgetAttribute.WA_KeyboardFocusChange))
             )
         ):
             self.collapse_timer.start()

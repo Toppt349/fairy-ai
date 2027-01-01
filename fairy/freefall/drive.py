@@ -69,6 +69,7 @@ from . import (
     picker,
     profiles,
     quiz,
+    resume,
     song,
     steps,
     tabs,
@@ -76,7 +77,7 @@ from . import (
     trace,
 )
 from ._win32 import point_hits_window
-from .click_review import patch_matches
+from .click_review import patch_matches, patches_match
 from .core.act.executor import INPUT_VERBS, ExecResult, Executor
 from .core.act.mapping import Mapping
 from .core.brain.loop import Brain, BrainConfig
@@ -124,6 +125,7 @@ class FairyBrain(Brain):
 
     empty_turns = 0
     stale_retries = 0
+    stale_since_seq = None
     decide_seconds = 30.0  # The final check by a model on this PC: 8 of 14 unclear ends were 8 s into it (2026-12-27)
     gave_up = False  # A step kept failing: the run is stuck, nobody interrupted it
     settle_seconds = 0.35
@@ -168,6 +170,10 @@ class FairyBrain(Brain):
                 self.gave_up = True
                 self.killswitch.trigger("Unverified action cannot be repeated")
                 return
+            # Isolated UI changes separated by successful actions are not a stuck loop.
+            if self._seq_at_mutation != self.stale_since_seq:
+                self.stale_since_seq = self._seq_at_mutation
+                self.stale_retries = 0
             self.stale_retries += 1
             if self.stale_retries > 2 and not self.provider.rescue():
                 self.gave_up = True
@@ -1410,6 +1416,20 @@ class DriveExecutor(Executor):
 
             if verb == "drag":
                 start, end = target("1"), target("2")
+
+                def review_drag():
+                    current = Screen(self.session).grab(frame.display, max(frame.width, frame.height))
+                    return (
+                        current.info["geometry"] == frame.display
+                        and current.info["foreground"] == frame.meta["foreground"]
+                        and patches_match(frame.jpeg, current, [(args["x1"], args["y1"]), (args["x2"], args["y2"])])
+                    )
+
+                if not await asyncio.to_thread(review_drag) or not all(
+                    point_hits_window(self.session.target, *spot) for spot in (start, end)
+                ):
+                    return ExecResult(cmd, error="Fresh observation required; drag source or destination changed.")
+                self.session.check()
                 step.update({"from": list(start), "to": list(end)})
                 xy = start
             else:
@@ -1926,7 +1946,7 @@ async def drive(agent):
         going, rest = steps.going_on(goal), ""
     plays = going and going[0] in ("finish", "rounds") and steps.PLAYS.search(going[1])
     more = ("on" if going[0] == "rounds" else steps.more_play(goal) or "") if plays else None if going else steps.more_play(goal)
-    if more is not None and not rest and (game := await asyncio.to_thread(game_shown)):  # "เล่นอีกรอบ" names no game, the page does
+    if more is not None and not rest and (game := await asyncio.to_thread(game_shown) or resume.last_kind()):  # "เล่นอีกรอบ" names no game, the page does
         try:
             return await drive_one(agent, ("game", game, more))
         except DesktopError as error:

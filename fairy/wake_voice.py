@@ -63,7 +63,7 @@ def features(pcm):
     if len(samples) < RATE * 0.15:
         return None
     peak = np.abs(samples).max()
-    if peak < 60:
+    if peak < 180:
         return None
     samples = np.append(samples[0], samples[1:] - 0.97 * samples[:-1]) / peak
     count = 1 + (len(samples) - FRAME) // HOP

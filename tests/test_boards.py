@@ -2,18 +2,42 @@
 
 import asyncio
 import random
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from fairy.desktop_errors import DesktopError
-from fairy.freefall import board_eye, boards, games
+from fairy.freefall import board_eye, boards, games, resume
 from fairy.freefall.board_eye import HIDDEN, Reader, offered
 
 CELL, LEFT, TOP = 60, 150, 70
+
+
+def setUpModule():
+    folder = tempfile.TemporaryDirectory()  # Never the looks of the user's own games
+    unittest.addModuleCleanup(folder.cleanup)
+    swap = patch.object(resume, "data_dir", lambda: Path(folder.name))
+    swap.start()
+    unittest.addModuleCleanup(swap.stop)
+    unittest.addModuleCleanup(resume.forget)
+
+
+def lettered(position, me=1):
+    """A chess board whose pieces have shapes of their own."""
+    seen = games.facing(position.seen(), me == 1)
+    image = drawn("chess", [0] * 64)
+    pen, font = ImageDraw.Draw(image), ImageFont.load_default(46)
+    for square, side in enumerate(seen):
+        if side:
+            piece = position.board[boards.INSIDE[square if me > 0 else 63 - square]]
+            middle = (LEFT + (square % 8 + 0.5) * CELL, TOP + (square // 8 + 0.5) * CELL)
+            pen.text(middle, " PNBRQK"[abs(piece)], font=font, anchor="mm", stroke_width=2, fill=(250, 250, 250) if piece > 0 else (15, 15, 15))
+    return image
 
 
 def count(position, depth):
@@ -179,7 +203,83 @@ def play(site, again=""):
         return asyncio.run(games.play(agent, site.session, site.kind, again, site)), agent
 
 
+class Resuming(unittest.TestCase):
+    def setUp(self):
+        resume.forget()
+
+    def test_a_few_moves_from_a_known_position_are_found(self):
+        chance = random.Random(3)
+        for start in (boards.Chess(), boards.Draughts.start(3, 1)):
+            now = start
+            for _ in range(5):
+                now = now.play(chance.choice(now.moves()))
+            self.assertEqual(resume.reach(start, now.seen(), seconds=20).pack()[0], now.pack()[0])
+
+    def test_black_may_come_in_after_the_other_side_began_and_a_few_moves(self):
+        now, chance = boards.Chess(), random.Random(8)
+        for moved in range(1, 6):
+            now = now.play(chance.choice(now.moves()))
+            if moved in (1, 3, 5):
+                image = lettered(now, -1)
+                reader = Reader("chess", image)
+                raw = reader.seen(image)
+                self.assertFalse(reader.light)
+                there = games.begin("chess", reader, raw) or resume.find("chess", np.asarray(image, np.float32), reader.grid, games.facing(raw, False), -1)
+                self.assertEqual(there.board, now.board)
+
+    def test_a_chess_game_half_way_is_read_from_the_outlines_of_a_set_seen_before(self):
+        chance, half = random.Random(5), boards.Chess()
+        for _ in range(40):
+            half = half.play(chance.choice(half.moves()))
+        for me in (1, -1):
+            image = lettered(half, me)
+            reader = Reader("chess", image)
+            pixels = np.asarray(image, np.float32)
+            with self.subTest(me=me):
+                (resume.data_dir() / "chess-looks.json").unlink(missing_ok=True)
+                self.assertIsNone(resume.read_chess(pixels, reader.grid, half.seen(), me))
+                begin = lettered(boards.Chess(), me)
+                resume.learn(np.asarray(begin, np.float32), Reader("chess", begin).grid, boards.Chess(), me)
+                self.assertEqual(resume.read_chess(pixels, reader.grid, half.seen(), me).board, half.board)
+
+    def test_a_game_that_was_left_goes_on_after_moves_of_the_user(self):
+        site = Site("draughts", boards.Draughts.start(3, 1), box_at_end="You win!", stop_after=9)
+        chance = random.Random(2)
+        for _ in range(16):
+            site.position = site.position.play(chance.choice(site.position.moves()))
+        resume.keep("draughts", site.position, 1)
+        for _ in range(2):
+            site.position = site.position.play(chance.choice(site.position.moves()))
+        resume.LAST.position.turn = -1  # A wrong guess whose turn it is does not hold it up
+        self.assertEqual(resume.last_kind(), "draughts")
+        self.assertEqual(play(site)[0][0], "desktop_game_won")
+        self.assertGreater(site.moves, 2)
+        self.assertIsNone(resume.last_kind())  # It is over
+
+    def test_when_it_was_not_the_own_turn_the_answer_is_taken_over(self):
+        board = [0] * 64
+        board[60], board[42], board[3], board[21] = 1, 1, -1, -1
+        game = games.Game(SimpleNamespace(log=[]), SimpleNamespace(), "draughts")
+        game.position, game.unsure = boards.Draughts(board), True
+        after = game.turned().play((3, 10))
+        with patch.object(games, "think", AsyncMock(return_value=(60, 51))), patch.object(game, "look", AsyncMock(return_value=after.seen())):
+            self.assertTrue(asyncio.run(game.move()))
+        self.assertEqual((game.position.board, game.position.turn, game.moved, game.unsure), (after.board, 1, 0, False))
+
+    def test_a_crown_is_told_from_a_man(self):
+        board = [0] * 64
+        board[60], board[42], board[44], board[26], board[3], board[21], board[5] = 1, 1, 1, 1, -1, -1, -1
+        image = drawn("draughts", board)
+        x, y = LEFT + 26 % 8 * CELL + 30, TOP + 26 // 8 * CELL + 30
+        ImageDraw.Draw(image).polygon([(x - 12, y + 9), (x - 12, y - 9), (x, y), (x + 12, y - 9), (x + 12, y + 9)], fill=(200, 160, 40))
+        position = resume.read_draughts(np.asarray(image, np.float32), Reader("draughts", image).grid, tuple(board))
+        self.assertEqual([i for i, piece in enumerate(position.board) if abs(piece) == 2], [26])
+
+
 class Playing(unittest.TestCase):
+    def setUp(self):
+        resume.forget()
+
     def test_noughts_and_crosses_until_one_game_is_won(self):
         site = Site("xo", boards.XO())
         (key, value), agent = play(site, "won")
@@ -322,7 +422,7 @@ class Playing(unittest.TestCase):
                 if asked == "(Easy)":
                     self.assertEqual((play(site)[0][0], site.invitation), (outcome, None))
                 else:
-                    with self.assertRaises(DesktopError) as caught:
+                    with patch.object(games, "FIND", 5), self.assertRaises(DesktopError) as caught:
                         play(site)
                     self.assertEqual((caught.exception.reason, site.moves), (outcome, 0))
 
@@ -391,9 +491,9 @@ class Playing(unittest.TestCase):
         self.assertEqual(len(refused), 1)
 
     def test_a_game_that_has_begun_or_a_page_without_a_board_is_said_to_be_so(self):
-        half = boards.Chess()
-        for _ in range(6):
-            half = half.play(half.moves()[0])
+        half, chance = boards.Chess(), random.Random(1)
+        for _ in range(40):  # Beyond what can be tried out, and these pieces all look alike
+            half = half.play(chance.choice(half.moves()))
         site = Site("chess", half)
         for kind, table, reason in (("chess", site, "desktop_game_middle"), ("thai chess", site, "desktop_game_thai_chess")):
             table.kind = kind

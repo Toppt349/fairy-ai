@@ -85,6 +85,7 @@ class GeminiLiveWorker(QThread):
         self._full_access = full_access
         self._gate = SafetyGate(platform="windows")
         self._closing = threading.Event()
+        self.input_muted = False
         self._mic_device = mic_device
         self._interval = max(0.5, 1.0 / max(0.2, fps))
         self._fps_fn = fps_fn
@@ -118,6 +119,11 @@ class GeminiLiveWorker(QThread):
     def resolve_confirmation(self, approved: bool) -> None:
         self._confirm_result = bool(approved)
         self._confirm_event.set()
+
+    def set_input_muted(self, on: bool) -> None:
+        self.input_muted = on
+        if self._audio_io is not None:
+            self._audio_io.set_muted(on)
 
     def set_silent(self, on: bool) -> None:
         self.silent = on
@@ -258,6 +264,8 @@ class GeminiLiveWorker(QThread):
             return
         audio_io = live_audio.LiveAudioIO(self._mic_device) if self._audio_live else None
         self._audio_io = audio_io
+        if audio_io is not None:
+            audio_io.set_muted(self.input_muted)
         audio_out_ok = bool(audio_io is not None and audio_io.start_output())
         client = gemini_live.GeminiLiveClient(
             self._api_key,
@@ -277,7 +285,7 @@ class GeminiLiveWorker(QThread):
 
             async def send_audio(chunk):
                 await asyncio.wait_for(self._setup_ready.wait(), timeout=15)
-                if not stop_ev.is_set():
+                if not stop_ev.is_set() and not self.input_muted:
                     await client.send_audio(chunk)
 
             if self._audio_live and (

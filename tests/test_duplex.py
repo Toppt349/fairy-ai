@@ -170,6 +170,35 @@ class DuplexWorkerTests(unittest.TestCase):
         self.assertFalse(any(ev == "standby" for ev, _ in events))
         self.assertEqual(session.deadline, float("inf"))
 
+    def test_reference_prefetches_late_chunk_during_output(self):
+        session, _ = self._make_session(duplex_on=True)
+        first_write, second_ready = threading.Event(), threading.Event()
+        calls = []
+
+        def render(text, *args):
+            calls.append(text)
+            if text == "สองค่ะ":
+                second_ready.set()
+            yield np.ones(2400, np.float32), 24000, 0.3
+
+        def write(piece):
+            if not first_write.is_set():
+                first_write.set()
+                self.assertTrue(second_ready.wait(2))
+
+        with patch("fairy.voice_audio.reference_audio", side_effect=render), \
+                patch("sounddevice.OutputStream") as stream, patch("fairy.voice_audio.release_soon"):
+            stream.return_value.write.side_effect = write
+            session.command("speak_chunk", {"text": "หนึ่งค่ะ", "style": "reference_jp"})
+            self.assertTrue(first_write.wait(2))
+            session.command("speak_chunk", {"text": "สองค่ะ", "style": "reference_jp"})
+            session.command("speak_chunk", {"text": "อื่น", "style": "natural"})
+            _, status = session.playback.get(timeout=4)
+            self.assertEqual(status, "done")
+            self.assertEqual(calls, ["หนึ่งค่ะ", "สองค่ะ"])
+            self.assertEqual(session.speech_queue[0]["text"], "อื่น")
+            stream.assert_called_once()
+
     def test_speak_chunk_queues_and_advances_seamlessly(self):
         session, events = self._make_session(duplex_on=True)
         spoken_texts = []
@@ -495,6 +524,38 @@ class DuplexUiWiringTests(unittest.TestCase):
         self.assertTrue(window_tools.duplex_enabled(self.window))
         items = window_tools.build_palette_items(self.window)
         self.assertTrue(any("Full-Duplex" in it.title and "(เปิด)" in it.title for it in items))
+
+    def test_reference_jp_keeps_selected_speed_when_sleepy(self):
+        self.store.set_preference("voice_style", "reference_jp")
+        self.store.set_preference("voice_speed", "1.05")
+        with patch.object(self.window, "mood_pace", return_value=0.8):
+            self.assertEqual(self.window.voice.speech("คืนนี้ค่ะ")["speed"], 1.05)
+
+    def test_reference_voice_keeps_short_greeting_with_the_next_phrase(self):
+        self.store.set_preference("voice_duplex", "1")
+        self.store.set_preference("voice_tts", "1")
+        self.store.set_preference("voice_style", "reference_jp")
+        voice = self.window.voice
+        voice.armed = voice.voice_turn = True
+        with patch.object(voice, "process", MagicMock()), patch.object(voice, "write") as write:
+            voice.stream_delta("สวัสดีค่ะ ")
+            write.assert_not_called()
+            voice.stream_delta("วันนี้สบายดีไหม")
+            voice.turn_result = "สวัสดีค่ะ วันนี้สบายดีไหม"
+            voice.finished()
+            self.assertEqual([c.args[1]["text"] for c in write.call_args_list], ["สวัสดีค่ะ วันนี้สบายดีไหม"])
+
+    def test_reader_prepares_without_mic_and_cancels_on_stop(self):
+        self.store.set_preference("voice_read_all", "1")
+        self.store.set_preference("voice_style", "reference_jp")
+        voice = self.window.voice
+        with patch("fairy.voice_ui.launch") as launch:
+            voice.prepare_reply()
+            launch.assert_called_once_with(voice.prepared_reader, "--read", "--warm")
+            self.assertIsNone(voice.process)
+            voice.stop_speaking()
+            self.assertIsNone(voice.prepared_reader)
+            self.assertFalse(voice.reader_timeout.isActive())
 
     def test_streaming_tts_emits_speak_chunks_and_flushes_tail(self):
         self.store.set_preference("voice_duplex", "1")

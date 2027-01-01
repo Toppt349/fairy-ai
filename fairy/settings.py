@@ -40,6 +40,7 @@ from . import (
     window_live,
     window_tools,
 )
+from .coder import CODE_MINUTES
 from .core import CLOUD_PROVIDERS, DEFAULT_ENDPOINTS, FairyError, Profile, Provider
 from .credentials import Credentials
 from .icons import icon
@@ -881,11 +882,24 @@ class Settings(QWidget):
         form = section("code")
         self.code_root = store.preference("code_root")
         self.code_folder = label(self.code_root or t("code_no_folder_set"), note=True)
+        self.code_folder.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.code_folder.setToolTip(self.code_root)
         self.code_folder.setWordWrap(True)
         choose = button(t("code_pick_folder"))
         choose.clicked.connect(self.pick_code_folder)
         form.addRow(t("code_folder_label"), self.code_folder)
         form.addRow(choose)
+        self.code_minutes = Select()
+        for minutes in CODE_MINUTES:
+            text = t("code_unlimited") if minutes == "0" else t("code_minutes", count=minutes)
+            self.code_minutes.addItem(text, minutes)
+        current = self.code_minutes.findData(store.preference("code_minutes", "0"))
+        self.code_minutes.setCurrentIndex(max(0, current))
+        self.code_minutes.setAccessibleName(t("code_duration"))
+        form.addRow(t("code_duration"), self.code_minutes)
+        duration_hint = label(t("code_duration_hint"), note=True)
+        duration_hint.setWordWrap(True)
+        form.addRow(duration_hint)
         how = label(t("code_how"), note=True)
         how.setWordWrap(True)
         form.addRow(how)
@@ -1405,6 +1419,7 @@ class Settings(QWidget):
         if folder:
             self.code_root = folder
             self.code_folder.setText(folder)
+            self.code_folder.setToolTip(folder)
             self.choice_made()
 
     def choices(self) -> list[tuple[str, object]]:
@@ -1461,6 +1476,7 @@ class Settings(QWidget):
             ("quick_hotkey", self.quick_hotkey.currentData()),
             ("screen_auto", int(self.screen_auto.isChecked())),
             ("code_root", self.code_root),
+            ("code_minutes", self.code_minutes.currentData()),
             ("companion", int(self.companion_on.isChecked())),
             ("deck_theme", self.deck_theme.currentData()),
             ("deck_slides", self.deck_slides.value()),

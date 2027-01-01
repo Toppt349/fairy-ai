@@ -60,6 +60,14 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.events, [])
         self.assertEqual(chord("Win+Up"), ["cmd", "up"])
 
+    async def test_long_drag_tracks_end_without_large_jumps(self):
+        with patch("fairy.freefall.input.asyncio.sleep", new_callable=AsyncMock):
+            await self.send("Drag", from_loc=[790, 590], to_loc=[2, 3])
+        path = [(e.x, e.y) for e in self.events if e.kind != "mouse_up"]
+        self.assertEqual(path[-1], (2, 3))
+        self.assertTrue(all(abs(a - b) <= 24 for p, q in zip(path, path[1:]) for a, b in zip(p, q)))
+        self.assertEqual(self.events[-1].kind, "mouse_up")
+
     async def test_drag_cancel_releases_button(self):
         task = asyncio.create_task(self.send("Drag", from_loc=[1, 1], to_loc=[55, 55]))
         await asyncio.sleep(0)

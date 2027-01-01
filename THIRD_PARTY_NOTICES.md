@@ -1,5 +1,20 @@
 # Third-party notices
 
+## Optional local CUDA engine
+
+The [llama.cpp b13866 release](https://github.com/ggml-org/llama.cpp/releases/tag/b13866) provides the MIT-licensed Windows x64 engine. The CUDA 13.5 archive and companion runtime were verified against the release SHA-256 digests and installed outside the checkout. NVIDIA runtime libraries remain subject to NVIDIA licensing. NVML is queried through the installed Windows driver.
+
+## Optional CUDA reference voice
+
+Optional local runtime under voice-reference/cuda124, outside the checkout. [ONNX Runtime GPU 1.24.4](https://pypi.org/project/onnxruntime-gpu/1.24.4/) (MIT) and NVIDIA packages nvidia-cublas-cu12 12.9.1.4, nvidia-cuda-runtime-cu12 12.9.79, nvidia-cuda-nvrtc-cu12 12.9.86, nvidia-cufft-cu12 11.4.1.4 and nvidia-cudnn-cu12 9.10.2.21 are installed separately. See included licenses and [NVIDIA SDK terms](https://developer.nvidia.com/cuda-toolkit-archive). No binaries redistributed. Design references include [DakeQQ F5-TTS-ONNX](https://github.com/DakeQQ/F5-TTS-ONNX) and [ONNX Runtime I/O binding](https://onnxruntime.ai/docs/performance/tune-performance/iobinding.html). No replacement model or third-party inference script was bundled.
+
+## Optional personal reference voice
+
+Local assets outside the checkout include [F5-TH-ONNX](https://huggingface.co/VIZINTZOR/F5-TH-ONNX) revision 91eaf6026e24b1db5338aa302eba288b9732b220, [Vachana G2P 0.0.3](https://pypi.org/project/vachana-g2p/), [PyThaiNLP 5.1.2](https://pypi.org/project/pythainlp/) and [ONNX Runtime DirectML 1.24.4](https://pypi.org/project/onnxruntime-directml/). See upstream terms and installed package notices. The model card does not specify a redistribution license. These assets and the personal recording are excluded from the checkout.
+
+## Stockfish 19
+Optional standalone local UCI engine by the Stockfish developers. GNU GPL v3, see [official source and license](https://github.com/official-stockfish/Stockfish/tree/sf_19) and [official release](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19). The executable and NNUE files are external to the checkout. The upstream package with AUTHORS, Copying.txt and source is retained locally. For another Windows x64 installation extract stockfish-windows-x86-64-universal.zip (SHA-256 3c8bf1f9ea66a09350a40df4f632288285ac206d99f33ab5842c408fc30b48a7) under Fairy's data directory in engines/sf19, retaining the stockfish subfolder. If redistributing, include the license and supply the matching complete corresponding source under the GPL.
+
 The project installs Python packages from upstream wheels. It does not vendor their binaries, images or source. Preserve the notices shipped in the installed packages if creating a distribution and verify the complete transitive license inventory against the exact shipped versions.
 
 | Component | Decision and compatibility | License or upstream notice |

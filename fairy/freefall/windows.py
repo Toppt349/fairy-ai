@@ -229,6 +229,15 @@ class WindowsBackend:
         self._user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
         self._user32.SendInput.restype = wintypes.UINT
 
+    def move_relative(self, dx: int, dy: int) -> None:
+        self._dispatch([_mouse_input(MOUSEEVENTF_MOVE, dx, dy)])
+
+    def cursor_position(self) -> tuple[int, int]:
+        point = wintypes.POINT()
+        if not self._user32.GetCursorPos(ctypes.byref(point)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return point.x, point.y
+
     def _dispatch(self, inputs: list[INPUT]) -> None:
         if not inputs:
             return

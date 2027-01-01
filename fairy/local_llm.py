@@ -16,6 +16,7 @@ from time import monotonic
 
 import httpx
 
+from . import resource_policy as resources
 from .local_asr import ProcessJob
 from .local_settings import EngineSettings, load_settings
 from .model_files import Catalog, Installed, Library, load_catalog
@@ -75,7 +76,7 @@ def _file_bytes(path: Path | None) -> int | None:
     if path is None:
         return 0
     try:
-        return path.stat().st_size
+        return resources.weights(path)
     except OSError:
         return None
 
@@ -123,16 +124,17 @@ def server_args(
     *,
     offload_mmproj: bool = True,
     context_size: int | None = None,
+    budget=None,
 ) -> list[str]:
     args = [str(exe), "-m", str(model.path)]
     if model.mmproj:
         args += ["--mmproj", str(model.mmproj)]
     args += ["-a", model.name, "--host", "127.0.0.1", "--port", str(port)]
     args += ["-np", "1", "-c", str(context_size or settings.context_size), "--jinja", "--reasoning", "off"]
-    args += ["--no-ui", "--offline", "--sleep-idle-seconds", str(settings.idle_seconds)]
+    args += ["--no-ui", "--offline", "--sleep-idle-seconds", str(budget.idle if budget else settings.idle_seconds)]
     args += [
         "--cache-ram",
-        str(settings.cache_ram),
+        str(budget.cache if budget else settings.cache_ram),
         "--cache-reuse",
         "256",
     ]  # Reuse the shared prompt start
@@ -156,6 +158,8 @@ def server_args(
             margin = 256
         elif pictures and pictures <= 512 << 20:
             margin = 512  # Holo's 350 MiB took 130 more at work. A bigger part gets the engine's own 1024
+    if budget and settings.gpu_layers is None:
+        margin = max(margin or 0, budget.margin)
     if margin is not None:
         args += ["--fit-target", str(margin)]
     if settings.gpu_layers is not None:
@@ -216,11 +220,14 @@ class LocalEngine:
         self.exe: Path | None = None
         self.layers = self.read_speed = self.write_speed = None
         self.asleep = False  # Resting: the engine runs, but its model has to load again
+        self._last_used = 0.0
+        self._cuda_failed = None
         self.waker: threading.Thread | None = None
         self.fastest: dict[tuple, float] = {}  # Tokens a second, by model and layers on the card
         self.asked = 0.0  # When the last question came
         self.healer: threading.Thread | None = None
         self.healed: float | None = None
+        self.draft_active = self.draft_requested = False
         self.rank = self.rank_now = 0  # Windows priority class: the usual one, and the one while hurried
 
     def hurry(self, on: bool) -> None:
@@ -248,6 +255,7 @@ class LocalEngine:
         )
 
     def note_timings(self, timings: dict) -> None:
+        self._last_used = monotonic()
         for name, key in (
             ("read_speed", "prompt_per_second"),
             ("write_speed", "predicted_per_second"),
@@ -327,7 +335,7 @@ class LocalEngine:
     def running(self, name: str) -> bool:
         return self.status() is not None and self.model is not None and self.model.name == name
 
-    def ensure(self, name: str, cancel: threading.Event | None = None) -> Running:
+    def ensure(self, name: str, cancel: threading.Event | None = None, *, workload="chat") -> Running:
         """Start the engine with this model, or return the one already running it."""
         cancel, loading = cancel or threading.Event(), False
         self.asked = monotonic()
@@ -343,59 +351,155 @@ class LocalEngine:
                 settings = replace(settings, mode="saving", device="cpu", context=4096, keep=1800)
                 model = model and replace(model, mmproj=None)
             exe = self.library.engine_exe(self.catalog.engine)
+            cuda = resources.cuda_sibling(exe, settings)
+            if cuda == self._cuda_failed:
+                cuda = None
+            self._last_used = monotonic()
             same = model is not None and model == self.model and settings == self.settings
-            same = same and exe == self.exe  # Another engine build means a fresh start
+            same = same and (cuda or exe) == self.exe  # Another engine build means a fresh start
+            turbo = (
+                workload == "code_turbo" and model is not None and settings.device != "cpu"
+                and (_file_bytes(model.path) or 0) > (8 << 30)
+            )
             if same and self.status():
-                self.wake()
-                return self.current
+                switch = (turbo and not self.draft_requested) or (
+                    workload == "code" and self.draft_active
+                )
+                if not switch or not self._confirmed_idle():
+                    self.wake()
+                    return self.current
+            self.draft_requested = turbo
+            self.draft_active = False
             self._stop()
             if exe is None:
                 raise EngineError("engine")
             if model is None:
                 raise EngineError("model")
-            listing = self._list(exe)
-            vram_bytes = card_memory_from_listing(listing)
-            offload_mmproj = mmproj_fits_vram(model, vram_bytes, settings)
-            found = devices(listing)
-            card = pick_device(listing)
-            attempts = [(None, True, "CPU")]
-            if found and settings.device != "cpu":
-                label = dict(found).get(card, "GPU")
-                attempts.insert(0, (card, False, label))
-            if settings.device == "gpu":
-                attempts = [a for a in attempts if not a[1]]  # No silent move to the CPU
-            # A build that cannot compress the cache or use flash attention gets one plain try on the same device.
-            plain = replace(settings, flash_attn=False)
-            if settings.flash_attn:
-                attempts = [x for a in attempts for x in (a, (*a, plain))]
             while not LOADING.acquire(timeout=0.1):
                 if cancel.is_set() or self.stopping.is_set():
                     raise EngineError("cancelled")
             loading = True
-            for device, cpu, label, *other in attempts:
-                began = monotonic()
-                active_settings = other[0] if other else settings
-                ctx_cap = context_cap_for_vram(model, active_settings, vram_bytes) if not cpu else None
-                running = self._start(
-                    exe,
-                    model,
-                    device,
-                    cpu,
-                    label,
-                    cancel,
-                    active_settings,
-                    offload_mmproj=offload_mmproj,
-                    context_size=ctx_cap,
-                )
+            for binary in ([cuda, exe] if cuda else [exe]):
+                if cancel.is_set() or self.stopping.is_set():
+                    raise EngineError("cancelled")
+                running = self._try_backend(binary, model, settings, cancel, binary == cuda, workload)
                 if running:
-                    self.settings, self.load_seconds = settings, monotonic() - began
-                    self.exe = exe
+                    self.settings, self.exe = settings, binary
+                    self._last_used = monotonic()
+                    if settings.keep is None and isinstance(self.process, subprocess.Popen):
+                        threading.Thread(target=self._watch_pressure, args=(self.process,), daemon=True).start()
                     return running
+                if binary == cuda:
+                    self._cuda_failed = cuda  # Do not restart a working Vulkan fallback each turn.
             raise EngineError("start")
         finally:
             if loading:
                 LOADING.release()
             self.lock.release()
+
+    def _try_backend(self, exe, model, settings, cancel, cuda, workload):
+        listing = self._list(exe)
+        card = pick_device(listing)
+        if cuda and (not card or not card.startswith("CUDA")):
+            return None
+        vram = card_memory_from_listing(listing)
+        found = dict(devices(listing))
+        attempts = []
+        if found and settings.device != "cpu":
+            attempts.append((card, False, found.get(card, "GPU")))
+        if not cuda and settings.device != "gpu":
+            attempts.append((None, True, "CPU"))
+        pressure = resources.sample()
+        size = _file_bytes(model.path) or 0
+        draft = (
+            self.draft_requested and card and settings.device != "cpu"
+            and not pressure.low and self._supports_draft(exe)
+        )
+        for device, cpu, label in attempts:
+            for flash in ((True, False) if settings.flash_attn else (False,)):
+                if cancel.is_set() or self.stopping.is_set():
+                    raise EngineError("cancelled")
+                active = replace(settings, flash_attn=flash)
+                ctx = active.context_size if cpu else context_cap_for_vram(model, active, vram)
+                budget = resources.plan(
+                    active, pressure, listing, device, size, ctx,
+                    mmproj_fits_vram(model, vram, active), cuda, workload,
+                )
+                began = monotonic()
+                for use_draft in ((True, False) if draft and not cpu else (False,)):
+                    if cancel.is_set() or self.stopping.is_set():
+                        raise EngineError("cancelled")
+                    try:
+                        running = self._start(
+                            exe, model, device, cpu, label, cancel, active,
+                            offload_mmproj=budget.vision_gpu, context_size=budget.context,
+                            budget=budget, draft=use_draft,
+                        )
+                    except EngineError as error:
+                        if not use_draft or error.code != "incompatible":
+                            raise
+                        running = None
+                    if running:
+                        self.draft_active = use_draft
+                        break
+                    draft = False
+                if running:
+                    self.load_seconds = monotonic() - began
+                    return running
+        return None
+
+    def _watch_pressure(self, process):
+        """Only retire a confirmed idle server. Never resize a running generation."""
+        while not self.stopping.wait(5):
+            if self.process is not process or process.poll() is not None:
+                return
+            if self.asleep:
+                continue
+            pressure = resources.sample()
+            if not (pressure.low or pressure.fullscreen or pressure.voice):
+                continue
+            grace = 30 if pressure.low or pressure.fullscreen else 90
+            if monotonic() - self._last_used < grace:
+                continue
+            with self.lock:
+                if self.process is not process or self.stopping.is_set():
+                    return
+                if self.asleep or monotonic() - self._last_used < grace:
+                    continue
+                if self._confirmed_idle():
+                    self._stop()
+                    return
+                self._last_used = monotonic()
+
+    def _confirmed_idle(self):
+        current = self.status()
+        if current is None:
+            return False
+        try:
+            response = httpx.get(
+                current.url.removesuffix("/v1") + "/slots",
+                headers={"Authorization": f"Bearer {current.key}"},
+                trust_env=False, timeout=1,
+            )
+            slots = response.json() if response.is_success else None
+            return isinstance(slots, list) and bool(slots) and all(
+                isinstance(s, dict) and s.get("is_processing") is False for s in slots
+            )
+        except (httpx.HTTPError, ValueError):
+            return False
+
+    def _supports_draft(self, exe: Path) -> bool:
+        try:
+            help_text = self.run(
+                [str(exe), "--help"], cwd=exe.parent, stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                encoding="utf-8", errors="replace", timeout=8, creationflags=NO_WINDOW,
+            ).stdout
+            return all(flag in help_text for flag in (
+                "--spec-type", "ngram-simple", "--spec-ngram-simple-size-n", "--spec-ngram-simple-size-m"
+            ))
+        except (OSError, subprocess.SubprocessError):
+            return False
 
     def _list(self, exe: Path) -> str:
         try:
@@ -426,6 +530,8 @@ class LocalEngine:
         *,
         offload_mmproj: bool = True,
         context_size: int | None = None,
+        budget=None,
+        draft=False,
     ) -> Running | None:
         """One attempt. None means it failed and another way may be tried."""
         with socket.socket() as listener:
@@ -435,6 +541,8 @@ class LocalEngine:
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("LLAMA_")}
         env["LLAMA_API_KEY"] = key
         ready, began = False, monotonic()
+        incompatible = threading.Event()
+        watcher = None
         self.layers = self.read_speed = self.write_speed = None
         self.asleep = False
         self.rank = getattr(
@@ -452,7 +560,11 @@ class LocalEngine:
                     settings,
                     offload_mmproj=offload_mmproj,
                     context_size=context_size,
-                ),
+                    budget=budget,
+                ) + ([
+                    "--spec-type", "ngram-simple",
+                    "--spec-ngram-simple-size-n", "6", "--spec-ngram-simple-size-m", "8",
+                ] if draft else []),
                 cwd=exe.parent,
                 env=env,
                 stdin=subprocess.DEVNULL,
@@ -462,7 +574,8 @@ class LocalEngine:
             )
             self.job.attach(self.process)
             if output := getattr(self.process, "stdout", None):
-                threading.Thread(target=self._watch, args=(output,), daemon=True).start()
+                watcher = threading.Thread(target=self._watch, args=(output, incompatible), daemon=True)
+                watcher.start()
             with httpx.Client(
                 base_url=f"http://127.0.0.1:{port}",
                 headers={"Authorization": f"Bearer {key}"},
@@ -491,15 +604,24 @@ class LocalEngine:
             if not ready:
                 self._stop()
         if not ready:
+            if watcher is not None:
+                watcher.join(timeout=0.5)
+            if incompatible.is_set() and not cancel.is_set() and not self.stopping.is_set():
+                raise EngineError("incompatible")
             return None
         self.model = model
         self.current = Running(f"http://127.0.0.1:{port}/v1", key, label, context_size or settings.context_size)
         return self.current
 
-    def _watch(self, output) -> None:
+    def _watch(self, output, incompatible=None) -> None:
         """Drain the engine's log, keeping only the layer count and whether it rests. Nothing is stored."""
         try:
             for line in output:
+                # Only retain the failure category, never the engine's raw output.
+                if incompatible is not None and b"error loading model" in line.lower() and (
+                    b"unknown pre-tokenizer type" in line.lower() or b"unknown model architecture" in line.lower()
+                ):
+                    incompatible.set()
                 found = OFFLOADED.search(line)
                 if self.process is None or self.process.stdout is not output:
                     continue
@@ -537,7 +659,9 @@ def preload(engine, name: str, cancel: threading.Event) -> threading.Thread | No
 
     def work():
         try:
-            engine.ensure(name, cancel)
+            pressure = resources.sample()
+            if not (pressure.low or pressure.fullscreen or pressure.voice):
+                engine.ensure(name, cancel)
         except Exception:  # noqa: BLE001 - the same error is reported when a question is sent
             pass
 

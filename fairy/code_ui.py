@@ -1,7 +1,7 @@
 """The question Fairy asks before it changes a file or runs a command in the coding mode."""
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat
+from PySide6.QtGui import QColor, QSyntaxHighlighter, QTextCharFormat, QTextOption
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QPlainTextEdit, QVBoxLayout
 
 from .material import style_titlebar
@@ -38,6 +38,23 @@ class DiffColors(QSyntaxHighlighter):
             self.setFormat(0, len(text), self.removed)
 
 
+def wrap_detail(view):
+    view.setLineWrapMode(QPlainTextEdit.LineWrapMode.WidgetWidth)
+    view.setWordWrapMode(QTextOption.WrapMode.WrapAtWordBoundaryOrAnywhere)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+
+def breakable(text):
+    """Give plain labels a break point inside long paths. Never change the executed command."""
+    import re
+
+    return re.sub(
+        r"[!-~]{25,}",
+        lambda match: "\u200b".join(match[0][i : i + 16] for i in range(0, len(match[0]), 16)),
+        text,
+    )
+
+
 class Approval(QDialog):
     """Shows the diff of a change or the exact command, and has Allow and Don't allow buttons.
 
@@ -54,13 +71,17 @@ class Approval(QDialog):
             else t({"edit": "code_approve_edit", "mcp": "mcp_approve"}.get(kind, "code_approve_command"))
         )
         self.setWindowTitle(heading)
-        self.setMinimumWidth(640)
+        self.setMinimumWidth(360)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(22, 18, 22, 16)
         layout.setSpacing(10)
-        layout.addWidget(label(heading, cardTitle=True))
+        header = label(breakable(heading), cardTitle=True)
+        header.setWordWrap(True)
+        layout.addWidget(header)
         if kind != "project":
-            layout.addWidget(label(title if kind in ("edit", "mcp") else t("code_command_in"), strong=True))
+            caption = label(breakable(title) if kind in ("edit", "mcp") else t("code_command_in"), strong=True)
+            caption.setWordWrap(True)
+            layout.addWidget(caption)
         if warn:
             note = label(t("mcp_warn" if kind == "mcp" else "code_command_warn"), note=True)
             note.setStyleSheet(f"color: {main.colors.danger};")
@@ -76,8 +97,7 @@ class Approval(QDialog):
             f"QPlainTextEdit {{ background: {self.colors.surface}; color: {self.colors.text}; {code} "
             f"border: 1px solid {self.colors.line}; border-radius: 11px; padding: 8px; }}"
         )
-        if code:
-            view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        wrap_detail(view)
         view.setPlainText(detail)
         view.setMinimumHeight(240 if kind == "edit" else 70)
         self.colorizer = DiffColors(view.document()) if kind == "edit" else None
@@ -94,7 +114,7 @@ class Approval(QDialog):
         row.addWidget(self.deny)
         row.addWidget(self.allow)
         layout.addLayout(row)
-        self.resize(760, {"edit": 440, "project": 340}.get(kind, 220))
+        self.resize(min(620, main.width() - 48), {"edit": 420, "project": 340}.get(kind, 260))
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
 
     def showEvent(self, event):

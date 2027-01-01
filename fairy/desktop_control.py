@@ -37,7 +37,7 @@ from .apps import (
 from .apps import launch as launch_app
 from .desktop_errors import ControlError, DesktopError
 from .freefall.session import Host
-from .freefall.steps import TAB, going_on
+from .freefall.steps import TAB, chess_words, going_on
 from .research import public_url
 
 LOG = logging.getLogger(__name__)
@@ -733,6 +733,14 @@ def scroll_command(text):
 
 def _command(text, apps=None, aliases=None):
     text = LEAD.sub("", text.strip()).strip()
+    if re.fullmatch(r"(?:เล่น|เดิน)ต่อ(?:จากเดิม|เกมเดิม|จากที่ค้างไว้)?", POLITE.sub("", text).strip()):
+        from .freefall import resume
+
+        if resume.last_kind() == "chess":
+            return Command("agent", "เล่นหมากรุกต่อจากเดิม")
+    if re.search(r"หมาก\s*[รล]ุก|เชส|\bchess\b", text, re.I) and not QUESTION.search(text):
+        if (game := going_on(text)) and game[:2] == ("game", "chess"):
+            return Command("agent", chess_words(text))
     if plan := shortcut_command(text) or tab_command(text) or window_command(text, apps, aliases):
         return plan
     if plan := play_first(text, aliases):
@@ -751,6 +759,11 @@ def _command(text, apps=None, aliases=None):
         if plan is not None:
             return plan
     if media := sysfast.media_request(POLITE.sub("", text)):
+        if POLITE.sub("", text) == "เล่นต่อ":
+            from .freefall import resume
+
+            if resume.last_kind():  # A game was left a short while ago: not the music
+                return Command("agent", text)
         return Command("media", media[0], (media[1],))
     if volume := sysfast.volume_request(POLITE.sub("", text)):
         return Command("volume", volume[0], (volume[1],))

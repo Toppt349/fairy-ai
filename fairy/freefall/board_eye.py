@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 
 INK = 28  # How far a pixel must be from the colour of its square, of 255, to belong to a piece
+ROCHESS_INK = 12  # Cream on pale blue differs by only 20-26. Web boards can have texture this strong.
 OTHER = 45  # How far a corner of a square must be from the colour of such squares to be something else
 HIDDEN = 2  # What a square counts as when something lies over a part of it
 
@@ -109,13 +110,27 @@ def _board(pixels, by, cell, at, contrast):
         left, top, cell = x0 + 1, y0 + 1, (wide + high) / 2
     side = cell
     grid = Grid(left, top, side, 8)
-    share, better = _turns(pixels, grid), True
+    share, better = _fits(pixels, grid), True
     while better:  # Empty rows look alike, so it may lie some rows and columns aside
         beside = [Grid(grid.left + dx * side, grid.top + dy * side, side, 8) for dx, dy in ((0, -1), (0, 1), (-1, 0), (1, 0), (0, -2), (0, 2))]
-        best, there = max(((_turns(pixels, g), g) for g in beside), key=lambda pair: pair[0])
+        best, there = max(((_fits(pixels, g), g) for g in beside), key=lambda pair: pair[0])
         if better := best > share:
             share, grid = best, there
-    return grid if share > 0.85 else None
+    return grid if _turns(pixels, grid) > 0.85 else None
+
+
+def _fits(pixels, grid):
+    """How well the board lies here. Its weakest row and column count too: the frame above it may have the colours, but no edges between squares."""
+    if not (share := _turns(pixels, grid)):
+        return 0.0
+    weakest = []
+    for picture, start, along in ((pixels, grid.left, grid.top), (pixels.swapaxes(0, 1), grid.top, grid.left)):
+        lines = [round(start + k * grid.cell) for k in range(1, 8)]
+        rows = [[round(along + (row + part) * grid.cell) for part in (0.1, 0.9)] for row in range(8)]
+        change = [[np.abs(np.diff(picture[max(0, a) : b, x - 3 : x + 4], axis=1)).max(axis=(1, 2), initial=0).mean() for x in lines] for a, b in rows]
+        middle = np.median(change, axis=1)
+        weakest.append(middle.min() / max(1.0, np.median(middle)))
+    return share + 0.2 * min(1.0, *map(float, weakest))
 
 
 def _turns(pixels, grid):
@@ -209,12 +224,12 @@ def _ground(pixels, grid, square):
     return np.median(_corners(pixels, grid, square), axis=0)
 
 
-def _ink(pixels, grid, square, edge=0.2):
+def _ink(pixels, grid, square, edge=0.2, threshold=INK):
     """(share of the middle that is not the colour of the square, the mean colour of that part)"""
     middle = _patch(pixels, grid, square, edge, edge, 1 - edge, 1 - edge)
     if not len(middle):
         return 0.0, np.zeros(3)
-    inked = np.abs(middle - _ground(pixels, grid, square)).max(axis=1) > INK
+    inked = np.abs(middle - _ground(pixels, grid, square)).max(axis=1) > threshold
     return float(inked.mean()), middle[inked].mean(axis=0) if inked.any() else np.zeros(3)
 
 
@@ -267,7 +282,8 @@ def offered(before, after, cell):
 class Reader:
     """Reads one board again and again."""
 
-    def __init__(self, kind, image):
+    def __init__(self, kind, image, *, roblox=False):
+        self.threshold = ROCHESS_INK if roblox and kind == "chess" else INK
         pixels = np.asarray(image.convert("RGB"), np.float32)
         self.kind = kind
         self.grid = noughts(pixels) if kind == "xo" else checkered(pixels)
@@ -278,15 +294,29 @@ class Reader:
 
     def learn(self, pixels):
         """The two colours, from pieces that stand apart at the top and at the bottom."""
-        seen = [_ink(pixels, self.grid, s) for s in range(64)]
+        seen = [_ink(pixels, self.grid, s, threshold=self.threshold) for s in range(64)]
         groups = [[seen[s][1] for s in rows if seen[s][0] > 0.12] for rows in (range(48, 64), range(16))]
-        if min(map(len, groups)) < 4:
+        if min(map(len, groups)) < 4 and not (groups := self.apart(seen)):
             return
         colours = [np.median(group, axis=0) for group in groups]
         if np.abs(colours[0] - colours[1]).max() > 40:
             self.sides = colours
         ground = np.array([_ground(pixels, self.grid, s) for s in range(64)])
         self.squares = [np.median(ground[[s for s in range(64) if (s // 8 + s % 8) % 2 == kind]], axis=0) for kind in (0, 1)]
+
+    @staticmethod
+    def apart(seen):
+        """The colours of the own pieces and of the others late in a game, wherever they stand: the own ones are further down."""
+        pieces = [(s // 8, colour) for s, (share, colour) in enumerate(seen) if share > 0.22]
+        if len(pieces) < 2:
+            return None
+        colours = np.array([colour for _, colour in pieces])
+        far = np.abs(colours[:, None] - colours[None]).sum(axis=2)
+        one, two = np.unravel_index(far.argmax(), far.shape)
+        first = far[one] <= far[two]
+        rows = np.array([row for row, _ in pieces])
+        groups = [colours[first], colours[~first]] if rows[first].mean() >= rows[~first].mean() else [colours[~first], colours[first]]
+        return groups if all(map(len, groups)) else None
 
     def hidden(self, pixels, square):
         """Part of this square is covered: some of its corners have another colour. All four alike: the site marks it."""
@@ -304,15 +334,20 @@ class Reader:
         covered one."""
         pixels = np.asarray(image.convert("RGB"), np.float32)
         found = []
+        threshold = self.threshold
         for square in range(self.grid.size ** 2):
-            share, colour = _ink(pixels, self.grid, square)
+            share, colour = _ink(pixels, self.grid, square, threshold=threshold)
             if self.kind == "xo":
                 # An X has something in its middle, an O has not
                 cross = _ink(pixels, self.grid, square, 0.44)[0] > 0.3
                 found.append(0 if share < 0.03 else 1 if cross else -1)
             else:
                 # A dot or a ring only marks where a piece may go: a piece is big and has a middle
-                piece = share >= 0.22 and _ink(pixels, self.grid, square, 0.38)[0] >= 0.25
+                piece = share >= 0.22 and _ink(pixels, self.grid, square, 0.38, threshold)[0] >= 0.25
+                # Some chess sets have a hollow queen. Require substantial ink
+                # in both wider bands so destination dots still count as empty.
+                if self.kind == "chess" and not piece and share >= 0.4:
+                    piece = _ink(pixels, self.grid, square, 0.30, threshold)[0] >= 0.35
                 mine, other = (float(np.abs(colour - side).sum()) for side in self.sides)
                 found.append(HIDDEN if self.hidden(pixels, square) else 0 if not piece else 1 if mine < other else -1)
         return tuple(found)

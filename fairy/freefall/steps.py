@@ -94,7 +94,7 @@ GAMES = {
     "xo": re.compile(r"(?<![a-z])(?:x\s*[-/]?\s*o|o\s*[-/]?\s*x)(?![a-z])|เอ็กซ์\s*โอ|โอ\s*เอ็กซ์|\btic[\s-]*tac[\s-]*toe\b", re.I),
 }
 STARTED = re.compile(r"(?:ฉัน|ผม|เรา|หนู)?(?:กด)?เริ่ม(?:เกม)?(?:ให้)?แล้ว(?:นะ|ครับ|ค่ะ|คะ)*\W*$")  # "เล่นเกมนี้ให้จบ กดเริ่มแล้ว"
-PLAYS = re.compile(r"เล่น|เดินหมาก|เดินให้|แข่ง|\bplay\b", re.I)
+PLAYS = re.compile(r"เล่น|เดินหมาก|เดินให้|เดินต่อ|แข่ง|\bplay\b", re.I)
 WATCHES = re.compile(
     r"เพลง|เพลย์ลิสต์|วิดีโอ|วีดีโอ|คลิป|หนัง|ซีรี|ละคร|อนิเมะ|พอดแคสต์|ยูทูบ|\b(?:song|music|playlist|video|clip|movie|series|episode|podcast|youtube|spotify)s?\b", re.I
 )
@@ -121,6 +121,10 @@ PLAY_THIS = re.compile(r"(?:ช่วย)?เล่น(?:ต่อ)?(?:เกม
 
 MORE = re.compile(r"เกม|กระดาน|อีก|ใหม่|เริ่ม|ต่อ|\b(?:game|board|again|another|new|on)\b", re.I)
 ANEW = re.compile(r"อีก|ใหม่|\b(?:again|another|new)\b", re.I)
+CHESS_OPPONENT_FIRST = re.compile(
+    r"(?:อีกฝ่าย|อีกฝั่ง|คู่แข่ง|ฝั่งตรงข้าม|ฝ่ายตรงข้าม|คู่ต่อสู้|ฝั่งนั้น|ศัตรู|เขา)\s*"
+    r"(?:เริ่ม)?(?:เดิน|เล่น|ขยับ|เริ่ม)(?:ไป)?(?:ก่อน(?:แล้ว)?|แล้ว)|opponent (?:started|moved) first", re.I
+)
 NO_PLAY = re.compile(  # Told not to, about another program, or a button of that name
     r"อย่า|ห้าม|ไม่|หยุด|พัก|ออก|ปิด|\W*(?:ช่วย)?(?:เปิด|เข้า)|\W*(?:ช่วย)?(?:กด|คลิก)\s*(?:ที่|ปุ่ม)*\s*(?:เล่น|play)|\b(?:stop|don't|pause|quit)\b", re.I
 )
@@ -137,13 +141,26 @@ def more_play(goal):
     return "new" if ANEW.search(said) else ""
 
 
+def chess_words(text):
+    """Normalise common Thai microphone slips only for chess order matching."""
+    text = re.sub(r"หมาก\s*[ลร]ุก", "หมากรุก", text)
+    if "หมากรุก" in text:
+        text = re.sub(r"^\s*(?:อ๋อ|เอ่อ|อ่า)[,\s]*(?=(?:ช่วย|งั้น|กด|เล่น|เดิน))", "", text)
+    return text
+
+
 def going_on(goal):
     """What kind of work that goes on by itself this is, or None.
 
     ("game", which, "on" | "won" | "new" | ""), ("quiz", hand it in), ("press", name of the button), ("finish", the goal without the words for
     its end) or ("rounds", the goal for one round), which only the user ends"""
     plain = STARTED.sub("", GAP.sub(lambda m: m[1] or "", KEEP.sub(r"\1", goal)))
-    said = QUOTED.sub("", plain)
+    said = chess_words(QUOTED.sub("", plain))
+    if GAMES["chess"].search(said) and not GAMES["thai chess"].search(said):
+        # "อีกฝ่าย" is the opponent, never a request for another round.
+        said = re.sub(r"อีก(?:ฝ่าย|ฝั่ง|ด้าน|คน|ข้าง)", "คู่แข่ง", CHESS_OPPONENT_FIRST.sub("", said)).strip()
+        said = re.sub(r"^(?:resume|continue)\s+(?:the\s+)?chess\b", "play chess", said, flags=re.I)
+        said = re.sub(r"^(?:ช่วย)?(?:ต่อเกม|เล่นต่อจากเดิมในเกม)หมากรุก", "เล่นหมากรุกต่อ", said)
     if not BEGINS.match(said) or AS_TEXT.search(said):
         return None
     watches, lasts, until = WATCHES.search(said), ONWARD.search(said) or KEEP.search(goal), UNTIL.search(said)

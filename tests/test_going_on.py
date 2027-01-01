@@ -6,9 +6,9 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from fairy.desktop_control import ordered
+from fairy.desktop_control import command, ordered
 from fairy.desktop_errors import ControlError, DesktopError
-from fairy.freefall import drive, ending, quiz, steps
+from fairy.freefall import drive, ending, quiz, resume, steps
 from fairy.freefall.steps import going_on
 from fairy.strings import STRINGS
 from fairy.uia import Internal
@@ -39,6 +39,7 @@ class Orders(unittest.TestCase):
     def test_another_round_of_the_game_in_front_is_told_from_a_press(self):
         for text, wanted in {
             "กดเริ่มใหม่แล้วก็เล่นอีกรอบ": "new", "เล่น อีก รอบ": "new", "เล่นเกมใหม่": "new", "play again": "new", "เริ่มเล่นเลย": "", "เล่นเกมต่อไป": "",
+            "เล่นต่อ": "", "เล่นต่อจากที่ค้างไว้": "", "เดินต่อให้หน่อย": "",
             "เล่นเกมต่อโดยคลิกในช่องว่างบนกระดาน": "", "คลิกวางวงกลมบนกระดานเพื่อเริ่มเล่นต่อเลย": "", "เล่นเกมต่อจากการวางสัญลักษณ์ล่าสุดบนกระดาน": "",
             "กดเริ่มเกมใหม่": None, "กดปุ่มเล่นใหม่": None, "กด “เล่นอีกครั้ง”": None, "เล่นเพลงต่อ": None, "หยุดเล่นเกม": None, "อย่าเล่นเกมต่อ": None,
             "เปิด Chrome แล้วเล่นเกมต่อ": None, "ค้นหาเกมเล่นใหม่": None, "เกมนี้เล่นต่อยังไง": None, "เมื่อวานเล่นเกมต่อ": None,
@@ -46,6 +47,13 @@ class Orders(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(steps.more_play(text), wanted)
         self.assertEqual(going_on("เล่นเกม tic tac toe ในหน้าจอนี้ให้จบ กดเริ่มแล้ว"), ("game", "xo", ""))
+
+    def test_play_on_is_the_game_that_was_left_and_else_the_music(self):
+        with patch.object(resume, "last_kind", return_value="chess"):
+            self.assertEqual(command("เล่นต่อเลย", []).action, "agent")
+            self.assertEqual(command("เล่นเพลงต่อ", []).action, "media")
+        with patch.object(resume, "last_kind", return_value=None):
+            self.assertEqual(command("เล่นต่อ", []).action, "media")
 
     def test_work_with_an_end_is_told_from_work_that_only_the_user_ends(self):
         for text, once in {

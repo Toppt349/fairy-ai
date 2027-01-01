@@ -56,6 +56,15 @@ class Pondering(unittest.TestCase):
         ):
             self.assertEqual(ponder.wanted(prompt, effort, quick=quick), expected, (prompt, effort, quick))
 
+    def test_native_manual_effort_reaches_the_answer_without_a_second_pass(self):
+        from fairy.core import Provider
+
+        for effort in ("none", "low", "medium", "high", "xhigh"):
+            model = Model("ANSWER: test", effort=effort)
+            model.profile.provider = Provider.FAIRY
+            self.answer(model)
+            self.assertEqual([(kind, level) for kind, level, *_ in model.asked], [("chat", effort)])
+
     def test_the_answer_is_given_the_working(self):
         model = Model("1. ซี < บี < แอน\nANSWER: ซี")
         said, steps = self.answer(model, earlier=[Message("user", "ก่อนหน้า"), Message("assistant", "ค่ะ")])

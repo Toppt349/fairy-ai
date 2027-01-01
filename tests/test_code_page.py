@@ -8,14 +8,16 @@ from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QDialog, QFileDialog, QPushButton
 
 from fairy import code_page, code_tools
 from fairy.code_cards import AskCard, EditCard, PlanCard, Thought, ToolCard, UserCard, Viewer
-from fairy.core import Profile, Provider
+from fairy.core import Message, Profile, Provider
 from fairy.credentials import Credentials
+from fairy.effort_slider import EffortPopup
 from fairy.providers import ChatProvider
 from fairy.storage import Storage
 from fairy.window import MainWindow
@@ -136,7 +138,255 @@ class PageCase(unittest.TestCase):
         return (self.project / "calc.py").read_text(encoding="utf-8")
 
 
+class ChatModelTests(PageCase):
+    def test_model_menu_corners_and_keyboard_selection_in_both_themes(self):
+        from types import SimpleNamespace
+
+        w = self.window
+        w.nav["chat"].click()
+        for theme in ("dark", "light"):
+            self.store.set_preference("theme", theme)
+            w.load_preferences()
+            w.refresh_language()
+            with (
+                patch.object(code_page, "shared") as engine,
+                patch.object(self.page, "popup_at") as popup,
+                patch.object(w, "use_local_model") as select,
+            ):
+                engine.return_value.library.models.return_value = [SimpleNamespace(name="demo.gguf")]
+                w.chat_model_btn.click()
+                menu = popup.call_args.args[0]
+                menu.popup(w.chat_model_btn.mapToGlobal(w.chat_model_btn.rect().topLeft()))
+                QTest.qWait(50)
+                image = menu.grab().toImage()
+                for x in (0, image.width() - 1):
+                    for y in (0, image.height() - 1):
+                        self.assertEqual(image.pixelColor(x, y).alpha(), 0)
+                choices = [a for a in menu.actions() if a.isCheckable()]
+                self.assertEqual(sum(a.isChecked() for a in choices), 1)
+                self.assertTrue(all(not a.icon().isNull() for a in choices))
+                menu.setActiveAction(choices[1])
+                QTest.keyClick(menu, Qt.Key.Key_Up)
+                self.assertEqual(menu.activeAction(), choices[0])
+                QTest.keyClick(menu, Qt.Key.Key_Return)
+                select.assert_called_once_with("demo.gguf")
+                menu.deleteLater()
+
+    def test_chat_switches_local_and_saved_profiles_without_losing_draft(self):
+        from types import SimpleNamespace
+
+        w = self.window
+        w.nav["chat"].click()
+        w.input.setPlainText("ข้อความที่ยังไม่ส่ง")
+        with (
+            patch.object(code_page, "shared") as engine,
+            patch.object(self.page, "popup_at") as popup,
+            patch.object(w, "load_local_model"),
+        ):
+            engine.return_value.library.models.return_value = [SimpleNamespace(name="a&b.gguf")]
+            w.chat_model_btn.click()
+            menu, anchor = popup.call_args.args
+            self.assertIs(anchor, w.chat_model_btn)
+            local, saved = [a for a in menu.actions() if a.isCheckable()]
+            self.assertTrue(saved.isChecked())
+            local.trigger()
+            self.assertEqual(w.profile.provider, Provider.FAIRY)
+            self.assertEqual(w.profile.model, "a&b.gguf")
+            self.assertEqual(self.page.model_btn.text(), w.chat_model_btn.text())
+            w.chat_model_btn.click()
+            local, saved = [a for a in popup.call_args.args[0].actions() if a.isCheckable()]
+            self.assertTrue(local.isChecked())
+            with patch.object(w, "answering", return_value=True):
+                saved.trigger()
+                self.assertEqual(w.profile.provider, Provider.FAIRY)
+            saved.trigger()
+            self.assertEqual(w.profile.provider, Provider.LM_STUDIO)
+            self.assertEqual(w.chat_model_btn.text(), "tiny")
+            self.assertEqual(w.input.toPlainText(), "ข้อความที่ยังไม่ส่ง")
+            self.assertIsNone(w.worker)
+
+    def test_chat_model_layout_and_control_mode(self):
+        w = self.window
+        w.nav["chat"].click()
+        w.profile = Profile.checked(Provider.LM_STUDIO, "http://localhost:1234/v1", "long-" * 35)
+        w.show_model()
+        for width, height in ((1366, 768), (800, 600), (900, 600), (1920, 1080), (800, 600)):
+            w.resize(width, height)
+            QTest.qWait(60)
+            card = w.input.parentWidget()
+            for item in (w.chat_model_btn, w.effort_btn, w.talk, w.submit):
+                self.assertTrue(item.isVisible())
+                self.assertTrue(card.rect().contains(item.geometry()))
+            self.assertFalse(w.chat_model_btn.geometry().intersects(w.effort_btn.geometry()))
+        w.control_only = True
+        w.sync_input_mode()
+        self.assertTrue(w.chat_model_btn.isHidden())
+        w.control_only = False
+        w.sync_input_mode()
+        self.assertTrue(w.chat_model_btn.isVisible())
+
+
+class ReadAloudTests(PageCase):
+    def test_completed_replies_can_play_switch_stop_and_finish(self):
+        voice = self.window.voice
+        self.store.set_preference("voice_tts", "0")
+        self.store.set_preference("voice_online", "0")
+        a = self.window.add_message(Message("assistant", "**สวัสดีค่ะ**")).reader
+        b = self.window.add_message(Message("assistant", "คำตอบที่สอง")).reader
+        with patch("fairy.voice_ui.launch") as launch:
+            a.click()
+            launch.assert_called_once_with(voice.process, "--read")
+            self.assertFalse(voice.armed)
+            self.assertTrue(a.playing)
+            self.assertEqual(a.words, "สวัสดีค่ะ")
+            b.click()
+            self.assertFalse(a.playing)
+            self.assertTrue(b.playing)
+            self.assertEqual(voice.own_words[-len(b.words):], b.words)
+            b.click()
+            self.assertFalse(b.playing)
+            self.assertIsNone(voice.process)
+            a.click()
+            voice.ended(voice.process)
+            self.assertFalse(a.playing)
+
+    def test_excludes_unfinished_answers_and_respects_microphone(self):
+        for role, status in (("user", "complete"), ("assistant", "error"), ("assistant", "cancelled")):
+            view = self.window.add_message(Message(role, "text", status))
+            self.assertFalse(hasattr(view, "reader"))
+        view = self.window.add_message(Message("assistant", "", "active"))
+        self.assertTrue(view.reader.isHidden())
+        view.display("Answer", markdown=True)
+        view.reader.ready(view)
+        self.assertFalse(view.reader.isHidden())
+        voice = self.window.voice
+        with patch.object(voice, "tell") as tell, patch.object(voice, "start") as start:
+            voice.set_state("listening")
+            view.reader.click()
+            tell.assert_called_once_with("read_aloud_busy")
+            start.assert_not_called()
+            voice.set_state("off")
+
+    def test_code_answer_has_playback_only_on_success(self):
+        from fairy.read_aloud import ReadAloudButton
+
+        self.page.show_answer({"state": "stopped", "answer": "partial"})
+        self.page.show_answer({"state": "ok", "answer": "**Done**"})
+        self.assertEqual([b.words for b in self.page.findChildren(ReadAloudButton)], ["Done"])
+
+
 class RunTests(PageCase):
+    def test_code_uses_the_selected_thinking_level(self):
+        button = self.page.effort_btn
+        self.assertTrue(button.isVisible())
+        self.assertIn("อัตโนมัติ", button.text())
+        button.click()
+        popup = button.findChild(EffortPopup)
+        self.assertTrue(popup.auto.isChecked())
+        slider = popup.track
+        self.assertEqual(slider.maximum(), 4)
+        QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=slider.center(1).toPoint())
+        QTest.mouseMove(slider, slider.center(3).toPoint())
+        self.assertEqual(self.store.preference("think_effort", ""), "")
+        QTest.mouseRelease(slider, Qt.MouseButton.LeftButton, pos=slider.center(3).toPoint())
+        popup.close()
+        self.assertIn("สูง", button.text())
+        self.assertIn("สูง", self.window.effort_btn.text())
+        self.assertEqual(self.store.preference("think_effort"), "high")
+        self.model({"do": "done", "say": "ok"})
+        self.ask("describe this folder")
+        self.assertFalse(button.isEnabled())
+        self.assertEqual(self.page.api.effort, "high")
+        self.wait_done()
+        self.assertTrue(button.isEnabled())
+
+    def test_thinking_popup_dismisses_for_an_existing_window(self):
+        other = QPushButton("Other")
+        self.addCleanup(other.close)
+        other.show()
+        QTest.qWait(60)
+        for _ in range(2):
+            self.window.activateWindow()
+            until(lambda: self.app.focusWindow() == self.window.windowHandle())
+            self.page.effort_btn.click()
+            slider = self.app.activePopupWidget().track
+            QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=slider.center(3).toPoint())
+            other.activateWindow()
+            until(lambda: self.app.activePopupWidget() is None)
+            QTest.mouseRelease(other, Qt.MouseButton.LeftButton)
+            QTest.qWait(60)
+            self.assertEqual(self.app.focusWindow(), other.windowHandle())
+
+    def test_thinking_popup_recovers_after_switching_windows(self):
+        for anchor in (self.page.effort_btn, self.window.effort_btn):
+            if anchor is self.window.effort_btn:
+                self.window.nav["chat"].click()
+            for dragging in (False, True):
+                self.window.set_effort("low")
+                anchor.click()
+                popup = self.app.activePopupWidget()
+                slider = popup.track
+                if dragging:
+                    QTest.mousePress(slider, Qt.MouseButton.LeftButton, pos=slider.center(2).toPoint())
+                    QTest.mouseMove(slider, slider.center(4).toPoint())
+                    self.assertTrue(slider.isSliderDown())
+                self.app.sendEvent(popup, QEvent(QEvent.Type.WindowDeactivate))
+                self.assertIsNone(self.app.activePopupWidget())
+                self.assertFalse(slider.isSliderDown())
+                if dragging:
+                    QTest.mouseRelease(slider, Qt.MouseButton.LeftButton)
+                self.assertEqual(self.store.preference("think_effort"), "low")
+                QTest.mouseClick(anchor, Qt.MouseButton.LeftButton)
+                reopened = self.app.activePopupWidget()
+                track = reopened.track
+                self.assertEqual(track.value(), 1)
+                QTest.mouseClick(track, Qt.MouseButton.LeftButton, pos=track.center(3).toPoint())
+                self.assertEqual(self.store.preference("think_effort"), "high")
+                reopened.close()
+                QTest.qWait(20)
+
+    def test_thinking_popup_has_four_transparent_corners(self):
+        for theme in ("dark", "light"):
+            with self.subTest(theme=theme):
+                self.store.set_preference("theme", theme)
+                self.window.load_preferences()
+                self.page.effort_btn.click()
+                popup = self.app.activePopupWidget()
+                self.assertIsInstance(popup, EffortPopup)
+                image = popup.grab().toImage()
+                for x in (0, image.width() - 1):
+                    for y in (0, image.height() - 1):
+                        self.assertEqual(image.pixelColor(x, y).alpha(), 0)
+                self.assertEqual(image.pixelColor(24, 24).alpha(), 255)
+                popup.close()
+                QTest.qWait(20)
+
+    def test_thinking_controls_share_keyboard_auto_and_motion_settings(self):
+        self.window.motion_enabled = True
+        self.page.effort_btn.click()
+        popup = self.page.effort_btn.findChild(EffortPopup)
+        slider = popup.track
+        QTest.mouseClick(slider, Qt.MouseButton.LeftButton, pos=slider.center(4).toPoint())
+        self.assertEqual(self.store.preference("think_effort"), "xhigh")
+        self.assertEqual(slider.animation.state(), slider.animation.State.Running)
+        until(lambda: slider.position == 4)
+        QTest.keyClick(slider, Qt.Key.Key_Home)
+        self.assertEqual(self.store.preference("think_effort"), "none")
+        QTest.keyClick(slider, Qt.Key.Key_Escape)
+        self.assertFalse(popup.isVisible())
+        self.window.nav["chat"].click()
+        self.window.motion_enabled = False
+        self.window.effort_btn.click()
+        chat = self.window.effort_btn.findChild(EffortPopup)
+        self.assertFalse(chat.auto.isChecked())
+        QTest.keyClick(chat.track, Qt.Key.Key_Right)
+        self.assertEqual(chat.track.position, 1)
+        self.assertEqual(self.store.preference("think_effort"), "low")
+        chat.auto.click()
+        self.assertEqual(self.store.preference("think_effort"), "")
+        self.assertIn("อัตโนมัติ", self.page.effort_btn.text())
+        chat.close()
+
     def test_a_task_shows_the_thoughts_the_plan_the_steps_and_a_diff_that_waits_for_a_yes(self):
         self.model(*FIX)
         self.ask("แก้บั๊กใน add ให้เทสต์ผ่าน")
@@ -730,6 +980,199 @@ class DesignTests(PageCase):
 
     def test_the_feed_is_see_through_like_the_other_pages(self):
         self.assertEqual(self.page.feed.parentWidget().objectName(), "feed")
+
+
+class ProjectWorkspaceTests(PageCase):
+    def test_coding_composer_moves_without_losing_draft_and_back_restores_navigation(self):
+        page = self.page
+        self.assertTrue(self.window.sidebar.isHidden())
+        self.assertTrue(page.empty.isAncestorOf(page.input))
+        page.input.setPlainText("line one")
+        before = page.input.height()
+        page.input.setPlainText("one\ntwo\nthree\nfour\nfive")
+        QTest.qWait(40)
+        self.assertGreater(page.input.height(), before)
+        page.note("status")
+        self.assertTrue(page.foot.isAncestorOf(page.input))
+        self.assertTrue(page.input.isVisible())
+        self.assertTrue(page.input.toPlainText().endswith("five"))
+        page.start_over()
+        self.assertTrue(page.empty.isAncestorOf(page.input))
+        page.back.click()
+        self.assertFalse(self.window.sidebar.isHidden())
+        self.assertNotEqual(self.window.stack.currentIndex(), 4)
+
+    def test_composer_menus_and_permission_switch(self):
+        page = self.page
+        with patch.object(page, "popup_at") as popup:
+            page.attach.click()
+            menu = popup.call_args.args[0]
+            self.assertEqual(menu.actions()[0].text(), self.window.t("code_attach_files"))
+            menu.actions()[-1].trigger()
+            self.assertEqual(page.input.toPlainText(), "/")
+            page.permission.click()
+            popup.call_args.args[0].actions()[-1].trigger()
+            self.assertEqual(page.mode.currentData(), "read")
+            with patch.object(code_page, "shared") as engine:
+                engine.return_value.library.models.return_value = []
+                page.model_btn.click()
+            self.assertEqual(popup.call_args.args[0].actions()[-1].text(), self.window.t("coding_model"))
+
+    def test_speed_selection_is_independent_and_reports_actual_rates(self):
+        from fairy.usage import Call
+
+        page = self.page
+        self.store.set_preference("think_effort", "high")
+        self.assertEqual(page.speed, "fast")
+
+        async def stream(api, messages, *, system):
+            self.assertEqual(api.effort, "high")
+            self.assertEqual(api.code_speed, page.speed)
+            seconds = 2.0 if page.speed == "standard" else 1.0
+            api.calls.append(Call(50, 40, True, seconds, "code", "tiny", True))
+            yield '{"do":"done","say":"ok"}'
+
+        with patch.object(ChatProvider, "stream", stream):
+            for speed in ("standard", "fast", "turbo"):
+                page.select_speed(speed)
+                self.assertEqual(self.store.preference("code_speed"), speed)
+                self.ask("test")
+                self.assertFalse(page.speed_btn.isEnabled())
+                self.wait_done()
+                self.assertTrue(page.speed_btn.isEnabled())
+                self.assertIn("tok/s", page.rate.text())
+                if speed != "standard":
+                    self.assertIn("2.00×", page.rate.text())
+        self.assertEqual(self.store.preference("think_effort"), "high")
+
+    def test_coding_deadline_defaults_to_unlimited_and_saves(self):
+        from fairy.settings import Settings
+
+        settings = Settings(self.window, self.store, self.vault, Provider.LM_STUDIO, self.window.t)
+        self.addCleanup(settings.close)
+        self.assertEqual(settings.code_minutes.currentData(), "0")
+        settings.code_minutes.setCurrentIndex(settings.code_minutes.findData("60"))
+        settings.save_now()
+        self.assertEqual(self.store.preference("code_minutes"), "60")
+        self.model({"do": "done", "say": "ok"})
+        with patch.object(code_page, "CodeAgent", wraps=code_page.CodeAgent) as agent:
+            self.ask("inspect")
+            self.wait_done()
+            self.assertEqual(agent.call_args.kwargs["time_limit"], 3600)
+            self.assertTrue(agent.call_args.kwargs["continue_batches"])
+
+    def test_resume_legacy_timeout_uses_previous_work(self):
+        data = sample(self.project, "review", time.time())
+        turn = data["turns"][0]
+        turn.update(state="error", answer="หมดเวลาที่กำหนดแล้วแต่ยังไม่เสร็จค่ะ")
+        turn["events"][0]["applied"] = True
+        code_page.save_session(self.window, data)
+        self.assertTrue(self.page.open_session(data["id"]))
+        self.model({"do": "done", "say": "ok"})
+        button = next(
+            b for b in self.page.findChildren(QPushButton) if b.text() == self.window.t("code_resume_work")
+        )
+        button.click()
+        self.wait_done()
+        self.assertIn("Resume the interrupted task", self.seen[0][0])
+        self.assertIn("Changed: calc.py", self.seen[0][0])
+
+    def test_full_access_continues_then_resets(self):
+        page = self.page
+        self.model(
+            *FIX[:3],
+            {"do": "run", "command": "python -c \"print(42)\""},
+            {"do": "run", "command": "rd /s /q ."},
+            FIX[-1],
+        )
+        self.ask("fix")
+        until(lambda: page.asker is not None and page.asker.asking.isVisible())
+        self.assertTrue(page.asker.full.isVisible())
+        page.asker.full.click()
+        until(lambda: page.runner is None or (page.asker and page.asker.asking.isVisible()))
+        self.assertIsNone(page.runner)
+        self.assertTrue(page.revoke.isVisible())
+        self.assertIn("return a + b", self.source())
+        commands = [c for c in self.cards(ToolCard) if c.tool == "run"]
+        self.assertEqual([c.property("state") for c in commands], ["ok", "fail"])
+        page.revoke.click()
+        self.assertFalse(page.full_access.is_set())
+        page.full_access.set()
+        page.start_over()
+        self.assertFalse(page.full_access.is_set())
+
+    def test_long_approvals_fit_without_panning(self):
+        from fairy.code_ui import Approval
+
+        page = self.page
+        self.window.resize(800, 600)
+        command = "python " + "a" * 700
+        page.begin_turn("a" * 360)
+        page.turn = {"mode": "ask"}
+        page.tool_card(dict(tool="run", id=1, command=command), True)
+        card = page.cards[1]
+        card.decision("asking", True)
+        box = Approval(self.window, "edit", "a" * 120, command, True)
+        self.addCleanup(box.close)
+        box.show()
+        QTest.qWait(90)
+        self.assertEqual(page.scroll.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(card.command_view.toPlainText(), command)
+        self.assertEqual(card.command_view.horizontalScrollBar().maximum(), 0)
+        self.assertLessEqual(card.allow.mapTo(page, card.allow.rect().topRight()).x(), page.width())
+        self.assertLessEqual(box.width(), self.window.width())
+        view = box.findChild(code_page.QPlainTextEdit)
+        self.assertEqual(view.horizontalScrollBar().maximum(), 0)
+
+    def test_picker_search_and_quoted_paths(self):
+        page = self.page
+        extra = self.project / "my file.py"
+        extra.write_text("number = 1", encoding="utf-8")
+        page.file_query.setText("TESTS/test")
+        self.assertEqual(page.tree.topLevelItemCount(), 1)
+        page.choose_result()
+        selected = [str(extra), str(self.project / "calc.py"), str(extra)]
+        with patch.object(code_page.QFileDialog, "getOpenFileNames", return_value=(selected, "")):
+            page.pick_files.click()
+        text = page.input.toPlainText()
+        context, names = page.mentioned(self.window.workspace_for(str(self.project)), text)
+        self.assertEqual(names, ["tests/test_calc.py", "my file.py", "calc.py"])
+        self.assertIn("number = 1", context)
+        page.add_files(["another.py"])
+        self.assertEqual(page.input.toPlainText(), text)
+
+    def test_reject_mixed_selections(self):
+        outside = self.project.parent / "outside.py"
+        outside.write_text("outside")
+        for path in (outside, self.project / ".env"):
+            files = [str(self.project / "calc.py"), str(path)]
+            with patch.object(code_page.QFileDialog, "getOpenFileNames", return_value=(files, "")):
+                self.page.pick_files.click()
+            self.assertEqual(self.page.input.toPlainText(), "")
+            self.assertEqual(self.page.side_how.text(), self.window.t("code_invalid_files"))
+
+    def test_resume_and_switch_projects(self):
+        page = self.page
+        other = self.project.parent / "other"
+        other.mkdir()
+        current = sample(self.project, "fix", time.time())
+        for entry in (current, sample(other, "review", time.time())):
+            code_page.save_session(self.window, entry)
+        page.refresh_header()
+        self.assertEqual(page.recent_tasks.count(), 1)
+        page.resume_task(page.recent_tasks.item(0))
+        self.assertEqual(page.session["id"], current["id"])
+        page.add_files(["calc.py"])
+        page.populate_projects()
+        page.project_menu.actions()[-1].trigger()
+        self.assertEqual(page.folder(), str(other))
+        self.assertEqual(page.recent_tasks.item(0).text(), "review")
+        self.assertEqual(page.input.toPlainText(), "")
+        page.use_folder(str(self.project))
+        self.assertIn("@calc.py", page.input.toPlainText())
+        page.set_running(True)
+        self.assertFalse(page.pick_files.isEnabled() or page.recent_tasks.isEnabled())
+        page.set_running(False)
 
 
 class LayoutTests(PageCase):

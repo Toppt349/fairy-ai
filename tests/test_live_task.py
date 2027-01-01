@@ -595,6 +595,34 @@ class HandoverTests(unittest.TestCase):
         voice.handle_event("begin", "")
         voice.handle_event("final", words)
 
+    def test_live_queue_recovers_from_busy_timer_without_duplicate_submission(self):
+        voice, job = self.local_job()
+        voice.queue.append("เปิดเครื่องคิดเลข")
+        with patch.object(self.main, "send", return_value=True) as send:
+            voice.run_next()
+            voice.run_next()
+            send.assert_not_called()
+            self.main.worker = None
+            desktop.until(lambda: send.called)
+            voice.run_next()
+            send.assert_called_once_with(quick_prompt="เปิดเครื่องคิดเลข")
+        self.assertFalse(voice.queue_timer.isActive())
+
+    def test_live_final_during_capture_waits_for_send_to_be_ready(self):
+        voice, job = self.local_job()
+        self.main.worker = None
+        self.main.capturing = True
+        try:
+            with patch.object(self.main, "send", return_value=True) as send:
+                voice.handle_event("final", "เปิดเครื่องคิดเลข")
+                voice.run_next()
+                send.assert_not_called()
+                self.main.capturing = False
+                desktop.until(lambda: send.called)
+                send.assert_called_once_with(quick_prompt="เปิดเครื่องคิดเลข")
+        finally:
+            self.main.capturing = False
+
     def test_a_request_during_a_job_waits_for_its_turn(self):
         voice, job = self.local_job()
         with patch.object(self.main.takeover_guard, "fairy_acting", True, create=True):

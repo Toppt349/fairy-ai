@@ -10,6 +10,17 @@ import numpy as np
 from fairy import thai_speech, voice_audio
 
 
+class ReadingTests(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(thai_speech.prepare("Roblox ChatGPT Gemini Freefall"),
+                         "โรบล็อกซ์ แชตจีพีที เจมิไน ฟรีฟอล")
+
+    def test_long_text(self):
+        first = "วันนี้" * 10 + "ค่ะ"
+        self.assertEqual(thai_speech.cut(first + "อีกนิด" * 8)[0], first)
+        self.assertEqual(thai_speech.cut("ก" * 89 + "เก่ง")[1], "เก่ง")
+
+
 class NumberTests(unittest.TestCase):
     def test_whole_numbers_are_read_as_thai_words(self):
         cases = {

@@ -4,6 +4,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from fairy import coder
 from fairy.code_tools import Workspace
@@ -66,6 +67,83 @@ class CoderCase(unittest.TestCase):
         )
         self.agent = agent
         return asyncio.run(agent.run())
+
+
+class ContinuousCodingTests(CoderCase):
+    def test_crossing_the_old_fifteen_minute_limit(self):
+        for minutes in ("0", "15", "60"):
+            with self.subTest(minutes=minutes), patch.object(coder, "time") as clock:
+                clock.monotonic.side_effect = [0, 0, 901, 902]
+                model = FakeModel({"do": "list"}, {"do": "done", "say": "finished"})
+                agent = self.agent_for(model, time_limit=coder.coding_seconds(minutes))
+                if minutes == "15":
+                    with self.assertRaises(CodeError) as error:
+                        asyncio.run(agent.run())
+                    self.assertEqual(error.exception.code, "time")
+                else:
+                    self.assertEqual(asyncio.run(agent.run()), "finished")
+
+    def agent_for(self, model, **options):
+        return CodeAgent(
+            "inspect", model, self.work, Approvals(), lambda *_: None,
+            continue_batches=True, emit=self.steps.append, **options,
+        )
+
+    def test_unlimited_carries_history_past_forty_actions(self):
+        model = FakeModel(
+            *[{"do": "plan", "steps": [str(i)]} for i in range(42)],
+            {"do": "done", "say": "finished"},
+        )
+        agent = self.agent_for(model, time_limit=0, max_steps=40)
+        self.assertEqual(asyncio.run(agent.run()), "finished")
+        self.assertTrue(any(e["type"] == "continuing" for e in self.steps))
+        self.assertIn("Continue from the current state", model.seen[40][0][1])
+        self.assertLessEqual(max(map(len, model.seen)), coder.HISTORY + 1)
+
+    def test_deadline_and_stop_during_generation(self):
+        class Slow:
+            async def stream(self, *args, **kwargs):
+                await asyncio.sleep(60)
+                yield ""
+
+        async def check():
+            with self.assertRaises(CodeError) as error:
+                await self.agent_for(Slow(), time_limit=0.02).run()
+            self.assertEqual(error.exception.code, "time")
+            task = asyncio.create_task(self.agent_for(Slow(), time_limit=0).run())
+            await asyncio.sleep(0.02)
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(check())
+
+    def test_transient_disconnect_retries_generation_only(self):
+        class Interrupted(FakeModel):
+            async def stream(self, messages, *, system=None):
+                if len(self.seen) == 1:
+                    self.seen.append([])
+                    raise coder.FairyError(coder.Failure.INCOMPLETE)
+                async for part in super().stream(messages, system=system):
+                    yield part
+
+        model = Interrupted({"do": "list"}, {"do": "done", "say": "ok"})
+        self.assertEqual(asyncio.run(self.agent_for(model).run()), "ok")
+        self.assertEqual(sum(e["type"] == "tool" for e in self.steps), 1)
+        self.assertEqual(sum(e["type"] == "reconnecting" for e in self.steps), 1)
+
+    def test_skip_covered_lines_but_allow_modified_or_truncated_content(self):
+        agent = self.agent_for(FakeModel())
+        path = self.root / "large.css"
+        path.write_text(("a" * 90 + "\n") * 120)
+        request = {"path": path.name, "start": 1, "end": 120}
+        agent.read_range(request)
+        self.assertIn("Already in context", agent.read_range(dict(request, start=20, end=35)))
+        self.assertIn("100|", agent.read_range(dict(request, start=100)))
+        path.write_text("fresh")
+        self.assertIn("fresh", agent.read_range(request))
+        agent.round_number += coder.HISTORY
+        self.assertIn("fresh", agent.read_range(request))
 
 
 class CodeAgentTests(CoderCase):

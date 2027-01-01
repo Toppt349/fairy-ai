@@ -228,16 +228,15 @@ def move_live_session(window, control: bool) -> None:
 
 
 def toggle_live_session(window, *, start_mic: bool = True, control: bool | None = None) -> bool:
-    """1-click Live Co-Pilot session: controls the screen by voice, and restores everything on off.
-
-    `control` None: control the screen when Windows control is allowed, else stay in the mode in use.
+    """1-click Live Co-Pilot session: enters Control mode when desktop control is enabled (unless `control` is explicit),
+    and restores everything on off.
     """
     store = window.store
     voice = getattr(window, "voice", None)
     if not live_session_active(window):
         was_control = bool(getattr(window, "control_only", False))
         if control is None:
-            control = was_control or store.preference("desktop_control") == "1"
+            control = store.preference("desktop_control", "0") == "1"
         if control != was_control:
             window.select_input_mode(control)
         prev = {key: store.preference(key, default) for key, default in LIVE_SESSION_PREFS}
@@ -247,6 +246,7 @@ def toggle_live_session(window, *, start_mic: bool = True, control: bool | None 
         window._live_session_prev = prev
         for key, _ in LIVE_SESSION_PREFS:
             store.set_preference(key, "1")
+        window._live_mic_muted = False
         window._live_session_active = True
         instead = ""  # Why this PC listens although Gemini Live was chosen
         if start_mic and voice is not None:
@@ -296,6 +296,11 @@ def toggle_live_session(window, *, start_mic: bool = True, control: bool | None 
 
         window_live.stop_gemini_live(window)
     window.pending_steer = None
+    if getattr(window, "voice_window_worker", None) is not None:
+        window.voice_window_worker.cancel()
+        window.voice_window_worker = None
+    if hasattr(window, "capturing"):
+        window.capturing = False
     worker = getattr(window, "worker", None)
     if worker and worker.desktop:
         worker.cancel()
@@ -305,6 +310,8 @@ def toggle_live_session(window, *, start_mic: bool = True, control: bool | None 
     if getattr(window, "takeover_timer", None) is not None:
         window.takeover_timer.stop()
     if voice is not None:
+        voice.loosely = ""
+        voice.pending = False
         voice.stop_speaking()
         if not prev.get("_mic_was_armed") and voice.process:
             voice.stop()

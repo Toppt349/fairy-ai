@@ -280,6 +280,8 @@ class FirstPageTests(PageCase):
     def test_a_new_session_starts_at_the_top_of_the_first_page(self):
         page, bar = self.page, self.page.scroll.verticalScrollBar()
         self.window.resize(800, 600)
+        # The compact composer now fits at 800x600. Keep a scrollable welcome for this regression.
+        page.scroll.setMaximumHeight(260)
         for day, name in enumerate(("one", "two", "three"), 1):
             self.used(name, day)
         for number in range(40):

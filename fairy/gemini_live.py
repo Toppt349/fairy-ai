@@ -20,6 +20,8 @@ from dataclasses import dataclass
 
 import httpx
 
+from .persona import OPEN_DISCUSSION
+
 LIVE_WS_URL = (
     "wss://generativelanguage.googleapis.com/ws/"
     "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent"
@@ -253,7 +255,7 @@ def build_setup_message(
 ) -> dict:
     """Build the initial Gemini Live WebSocket setup payload."""
     resource = normalize_model_resource(model)
-    lang_note = (
+    lang_note = "\n" + OPEN_DISCUSSION.get(language, OPEN_DISCUSSION["th"]) + (
         "\nRespond primarily in natural Thai."
         if language != "en"
         else "\nRespond primarily in concise English."
