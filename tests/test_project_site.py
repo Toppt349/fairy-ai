@@ -37,6 +37,16 @@ class PresentationTests(unittest.TestCase):
             re.findall(r'<section id="([^"]+)"', html),
         )
 
+    def test_tour_has_controls_examples_and_local_assets(self):
+        html = (SITE / "index.html").read_text(encoding="utf-8")
+        for control in ("present", "back", "toggle", "forward", "exit"):
+            self.assertRegex(html, f'<button [^>]*id="{control}"')
+        self.assertEqual(html.count('class="focus"'), 5)
+        self.assertIn("ตัวอย่างจำลอง", html)
+        self.assertIn('id="quantity">3</output>', html)
+        self.assertIn('id="total">360 บาท', html)
+        self.assertNotRegex(html, r'<(?:script|img)[^>]*src="https?://')
+
     def test_downloads_and_readme(self):
         html = (SITE / "index.html").read_text(encoding="utf-8")
         name = f"FairyAI-Setup-{__version__}.exe"

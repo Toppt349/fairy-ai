@@ -1,5 +1,11 @@
 # Project state
 
+## Guided website presentation
+
+The site places the original Dynamic Island eye on an illustrated CRT console. The opt-in Thai presentation walks through voice, coding, model choices and Windows setup.
+
+Four static tests, scoped Ruff and JavaScript syntax checks passed. Chrome verified CRT centering at seven widths from 320 to 1920 pixels, autoplay through all four chapters, manual controls and demo interactions. Mobile checks used emulation.
+
 ## Interactive Fairy eye
 
 The site still uses the original Dynamic Island WebP. Eye gaze and scroll now settle without a permanent JavaScript render loop. Stars are painted only at initialization and on viewport size changes.

@@ -1,5 +1,11 @@
 # Roadmap
 
+## Guided website presentation
+
+Next, validate the guided tour in mobile Safari on physical hardware and update the site installer links and preview for the next desktop release.
+
+Four static tests, scoped Ruff and JavaScript syntax checks passed. Chrome verified CRT centering at seven widths from 320 to 1920 pixels, autoplay through all four chapters, manual controls and demo interactions. Mobile checks used emulation.
+
 ## Interactive Fairy eye
 
 Next, verify the eye trajectory and frame pacing on physical Android and iOS devices while changing orientation and opening the mobile browser toolbar.

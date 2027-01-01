@@ -1,5 +1,11 @@
 # Changelog
 
+## Guided website presentation
+
+Added a four-chapter presentation with playback controls, simulated commands, an interactive shopping cart code example, local and cloud comparison and a Windows setup guide. Updated the README preview.
+
+Four static tests, scoped Ruff and JavaScript syntax checks passed. Chrome verified CRT centering at seven widths from 320 to 1920 pixels, autoplay through all four chapters, manual controls and demo interactions. Mobile checks used emulation.
+
 ## Interactive Fairy eye
 
 Added blinks, idle glances, touch and keyboard greetings, subtle sparkles, a chapter navigator, moving orbit highlights and model labels. Pause and reduced motion apply to the new effects.

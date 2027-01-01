@@ -79,8 +79,8 @@ function measure() {
     return {
       x: rect.x + rect.width / 2,
       y: scrollY + rect.y + rect.height / 2,
-      at: section.offsetTop + section.offsetHeight / 2 - height / 2,
-      scale: [1, 0.91, 0.49, 0.89, 0.76][index],
+      at: section.offsetTop + (width <= 850 ? 0 : (section.offsetHeight - height) / 2),
+      scale: [1, 0.56, 0.39, 0.75, 0.54][index],
       copy: section.querySelector('.copy'),
     };
   });
@@ -89,7 +89,11 @@ function measure() {
   desiredY = visualY = Math.max(scrollY, 0);
   lastLayout = -1;
   if (resized) paintStars();
-  schedule();
+  // Place the eye on the glass before first paint, even when Chrome defers
+  // the first animation frame while resizing or restoring a background tab.
+  if (frame) cancelAnimationFrame(frame);
+  frame = 0;
+  draw(performance.now());
 }
 function layout() {
   const y = visualY;
@@ -98,28 +102,37 @@ function layout() {
   const a = points[index],
     b = points[index + 1];
   const fraction = clamp((y - a.at) / Math.max(1, b.at - a.at));
-  const t = paused ? Number(fraction >= 0.5) : smooth(fraction);
+  const t = paused
+    ? Number(fraction >= 0.5)
+    : width <= 850
+      ? smooth(clamp((fraction - 0.28) / 0.54))
+      : smooth(fraction);
   const blend = (key) => a[key] + (b[key] - a[key]) * t;
   const phase = index + t;
-  const arc = paused ? 0 : Math.sin(Math.PI * fraction);
+  const arc = paused ? 0 : Math.sin(Math.PI * (width <= 850 ? t : fraction));
   centerX = blend('x');
   centerY = blend('y') - blend('at');
   if (width <= 850 || paused) centerY = blend('y') - y;
-  if (index === 0 && !paused) {
+  if (width > 850 && !paused) centerY -= height * 0.12 * arc;
+  if (width <= 850 && index === 0 && !paused) {
     centerX -= Math.min(width * 0.235, 365) * arc;
     centerY -= height * 0.18 * arc;
   } else if (width <= 850 && !paused) {
     centerX += (index === 1 ? 1 : -1) * arc * width * 0.29;
   }
   // Catch up to the departing title when a mouse wheel jumps a whole line.
-  if (index === 0 && !paused) centerY -= Math.max(0, Math.min(90, desiredY - y)) * (1 - t);
+  if (width <= 850 && index === 0 && !paused)
+    centerY -= Math.max(0, Math.min(90, desiredY - y)) * (1 - t);
   const scale = blend('scale') * (1 - arc * 0.51);
   eye.style.transform = `translate3d(${centerX - size / 2}px,${centerY - size / 2}px,0) scale(${scale})`;
   const tilt = paused ? 0 : Math.sin(phase * Math.PI) * 24;
   tracks.forEach((track, i) => (track.style.rotate = tilt * (i === 1 ? -1 : 1) + 'deg'));
-  const fade = clamp(Math.min(phase, 4 - phase) * 1.25);
-  sky.style.opacity = 1 - fade * 0.87;
-  sky.style.transform = `scale(${1 + fade * 0.13})`;
+  eye.classList.toggle('docked', phase < 0.16);
+  sky.classList.toggle('standby', phase > 0.9);
+  const fade = clamp(phase * 1.2);
+  sky.style.opacity = 1 - fade * 0.97;
+  const retreat = width <= 850 && index === 0 ? -y * (1 - t) : 0;
+  sky.style.transform = `translate3d(0,${retreat}px,0) scale(${1 + fade * 0.13})`;
   progress.style.transform = `scaleX(${clamp(y / points[4].at)})`;
   header.classList.toggle('solid', y > 40);
   const next = Math.round(phase);
@@ -132,7 +145,7 @@ function layout() {
   }
   for (let i = 1; i <= 3; i++) {
     const { at, copy } = points[i];
-    const part = paused ? 0 : Math.max(-1, Math.min(1, (at - y) / height));
+    const part = paused || width <= 850 ? 0 : Math.max(-1, Math.min(1, (at - y) / height));
     copy.style.transform = `translate3d(0,${part * 38}px,0)`;
     copy.style.opacity = 1 - smooth(clamp((Math.abs(part) - 0.23) * 1.6));
     if (i === 2)
@@ -313,6 +326,13 @@ document.documentElement.addEventListener('pointerleave', () => {
   lastLayout = -1;
   schedule();
 });
+const signal = document.querySelector('.signal');
+for (let n = 0; n < 60; n++) {
+  const pixel = document.createElement('i');
+  pixel.style.height = 5 + Math.random() ** 2 * 68 + '%';
+  pixel.style.animationDelay = -Math.random() * 2 + 's';
+  signal.append(pixel);
+}
 const wave = document.querySelector('.wave');
 for (let n = -24; n <= 24; n++) {
   const bar = document.createElement('i');
@@ -320,21 +340,203 @@ for (let n = -24; n <= 24; n++) {
   bar.style.animationDelay = -Math.random() * 2 + 's';
   wave.append(bar);
 }
+const examples = [
+  [
+    'เปิดเครื่องคิดเลขให้หน่อย',
+    'เปิดเครื่องคิดเลขให้แล้วค่ะ อยากคำนวณอะไรต่อคะ',
+    'เลือกคุมจอ แล้วบอกชื่อแอปที่ติดตั้งไว้บนเครื่อง',
+  ],
+  [
+    'จะบันทึกงานเป็น PDF ต้องกดตรงไหน',
+    'ในหน้าต่างพิมพ์ ให้เลือก Microsoft Print to PDF แล้วกดพิมพ์เพื่อเลือกที่เก็บไฟล์ค่ะ',
+    'ใช้โมเดลที่อ่านภาพได้ แล้วเลือกหน้าต่างที่ต้องการให้ Fairy ดู',
+  ],
+  [
+    'เดี๋ยวก่อน สรุปสั้น ๆ แค่สองข้อก็พอ',
+    'ได้ค่ะ ข้อแรก เลือกเครื่องพิมพ์ PDF ข้อสอง กดพิมพ์แล้วตั้งชื่อไฟล์',
+    'เปิดไมค์ในโหมดผู้ช่วยสด แล้วพูดแทรกเมื่อต้องการเปลี่ยนคำสั่ง',
+  ],
+];
+function reveal(element) {
+  if (!paused)
+    element.animate(
+      [
+        { opacity: 0.1, transform: 'translateY(8px)' },
+        { opacity: 1, transform: 'none' },
+      ],
+      { duration: 320, easing: 'ease-out' },
+    );
+}
+const commands = document.querySelectorAll('.examples button');
+commands.forEach((button, index) =>
+  button.addEventListener('click', () => {
+    for (const option of commands) option.setAttribute('aria-pressed', String(button === option));
+    ['request', 'answer', 'guide'].forEach(
+      (id, i) => (document.getElementById(id).textContent = examples[index][i]),
+    );
+    reveal(document.querySelector('.exchange'));
+    blink();
+  }),
+);
+const quantity = document.querySelector('#quantity');
+const total = document.querySelector('#total');
+const [minus, plus] = document.querySelectorAll('.stepper button');
+function changeQuantity(by) {
+  const value = Math.min(99, Math.max(1, Number(quantity.value) + by));
+  quantity.value = value;
+  minus.disabled = value === 1;
+  plus.disabled = value === 99;
+  total.textContent = (value * 120).toLocaleString('th-TH') + ' บาท';
+  reveal(total.parentElement);
+}
+minus.addEventListener('click', () => changeQuantity(-1));
+plus.addEventListener('click', () => changeQuantity(1));
 const choices = document.querySelectorAll('.choice button');
+const facts = document.querySelectorAll('.facts dd');
+const localInfo = [...facts].map((el) => el.textContent);
+const onlineInfo = [
+  'งานที่อยากใช้โมเดลบนคลาวด์โดยไม่ต้องติดตั้งโมเดลในเครื่อง',
+  'ใส่คีย์ API ของบริการที่เลือก เช่น Gemini, OpenAI หรือ Groq',
+  'ต้องต่ออินเทอร์เน็ต ข้อความจะส่งไปยังผู้ให้บริการและอาจมีค่าใช้จ่าย',
+];
 choices.forEach((choice) =>
   choice.addEventListener('click', () => {
     const online = choice.dataset.mode === 'cloud';
     for (const option of choices) option.setAttribute('aria-pressed', String(choice === option));
     eye.classList.toggle('cloud', online);
-    document.querySelector('#detail').textContent = online
-      ? 'ใช้คีย์ API ของคุณกับบริการอย่าง Gemini, OpenAI หรือ Groq ข้อความจะส่งไปยังผู้ให้บริการที่เลือก'
-      : 'ใช้โมเดลที่ดาวน์โหลดไว้ หรือเชื่อมกับ LM Studio และ Ollama บนคอมพิวเตอร์ของคุณ';
+    facts.forEach((el, i) => (el.textContent = (online ? onlineInfo : localInfo)[i]));
     nodes[0].textContent = online ? 'Gemini' : 'LM Studio';
     nodes[1].textContent = online ? 'Groq' : 'Ollama';
+    reveal(document.querySelector('.facts'));
     blink();
-    measure();
   }),
 );
+// Opt-in presentation. Only the demo controls change, never the user's device.
+const tour = document.querySelector('#tour');
+const launch = document.querySelector('#present');
+const toggle = document.querySelector('#toggle');
+const forward = document.querySelector('#forward');
+const back = document.querySelector('#back');
+const exit = document.querySelector('#exit');
+const slide = document.querySelector('#slide');
+const sequence = [
+  [() => commands[0].click(), () => commands[1].click(), () => commands[2].click()],
+  [() => changeQuantity(3 - Number(quantity.value)), () => changeQuantity(1), () => changeQuantity(-2)],
+  [() => choices[0].click(), () => choices[1].click()],
+  [],
+];
+let pageIndex = 0,
+  cueIndex = 0,
+  timer,
+  playing = false;
+let cueProgress;
+function showLowerContent() {
+  const section = sections[pageIndex + 1];
+  const missing = section.getBoundingClientRect().bottom - innerHeight;
+  if (missing > 36 && !paused) {
+    // Leave the chapter's bottom padding outside the viewport so the
+    // heading and example stay below the sticky header on smaller screens.
+    window.scrollBy({ top: missing - 32, behavior: 'smooth' });
+  }
+}
+function pauseTour() {
+  playing = false;
+  cueProgress?.cancel();
+  clearTimeout(timer);
+  toggle.textContent = pageIndex === 3 ? 'ดูซ้ำ' : 'เล่น';
+  toggle.setAttribute('aria-label', pageIndex === 3 ? 'เล่นซ้ำ' : 'เล่นต่อ');
+}
+function startCue() {
+  clearTimeout(timer);
+  if (pageIndex === 3) {
+    pauseTour();
+    return;
+  }
+  playing = true;
+  toggle.textContent = 'พัก';
+  toggle.setAttribute('aria-label', 'พักการนำเสนอ');
+  const duration = pageIndex === 2 ? 8400 : 5600;
+  cueProgress?.cancel();
+  if (!paused)
+    cueProgress = progress.animate(
+      [
+        { transform: 'scaleX(' + cueIndex / sequence[pageIndex].length + ')' },
+        { transform: 'scaleX(' + (cueIndex + 1) / sequence[pageIndex].length + ')' },
+      ],
+      { duration, fill: 'forwards' },
+    );
+  timer = setTimeout(() => {
+    cueIndex++;
+    if (cueIndex >= sequence[pageIndex].length) {
+      goToSlide(pageIndex + 1, true);
+    } else {
+      sequence[pageIndex][cueIndex]();
+      showLowerContent();
+      startCue();
+    }
+  }, duration);
+}
+function goToSlide(index, autoplay) {
+  pageIndex = index;
+  cueIndex = 0;
+  sequence[index][0]?.();
+  slide.textContent = index + 1 + ' / 4';
+  back.disabled = index === 0;
+  forward.disabled = index === 3;
+  sections[index + 1].scrollIntoView({ behavior: paused ? 'instant' : 'smooth' });
+  if (autoplay && index < 3) startCue();
+  else pauseTour();
+}
+function endTour() {
+  pauseTour();
+  tour.hidden = true;
+  header.classList.remove('presenting');
+}
+launch.addEventListener('click', () => {
+  header.classList.add('presenting');
+  tour.hidden = false;
+  goToSlide(0, !paused);
+  toggle.focus({ preventScroll: true });
+});
+toggle.addEventListener('click', () => {
+  if (pageIndex === 3) goToSlide(0, true);
+  else if (playing) pauseTour();
+  else startCue();
+});
+back.addEventListener('click', () => goToSlide(pageIndex - 1, playing));
+forward.addEventListener('click', () => goToSlide(pageIndex + 1, playing));
+exit.addEventListener('click', () => {
+  endTour();
+  motion.focus({ preventScroll: true });
+});
+document.addEventListener('keydown', (event) => {
+  if (tour.hidden || event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.key === 'Escape') exit.click();
+  if (['PageUp', 'PageDown', 'Home', 'End', 'ArrowDown', 'ArrowUp'].includes(event.key)) pauseTour();
+  if (event.key === 'ArrowLeft') back.click();
+  if (event.key === 'ArrowRight') forward.click();
+});
+document.addEventListener('click', (event) => {
+  if (tour.hidden || !event.isTrusted) return;
+  if (event.target.closest('a')) endTour();
+  else if (event.target.closest('.examples,.cart,.choice')) pauseTour();
+});
+for (const type of ['touchmove', 'wheel']) {
+  window.addEventListener(
+    type,
+    () => {
+      if (playing) pauseTour();
+    },
+    { passive: true },
+  );
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && playing) pauseTour();
+});
+reduced.addEventListener('change', () => {
+  if (playing) pauseTour();
+});
+
 setMotion(paused);
 measure();
 document.fonts.ready.then(measure);
